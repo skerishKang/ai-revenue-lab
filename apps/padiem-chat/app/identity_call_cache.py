@@ -110,8 +110,12 @@ class CachedIdentityAuthority:
     shared with the SQLite session cache) are the per-request reads; they
     repeat inside one request and, for the Engine PC-files poll, once per
     poll. The revoke/delete/membership calls and the schema helpers delegate
-    untouched. Session revocation therefore lands immediately on revocation
-    events rather than at window expiry.
+    untouched, and so does ``ensure_connector_context_for_product_user``
+    (#261223): its ok is the authority's judgement of the account at that
+    moment, and the PC repair paths ask only after the authority has just said
+    the scope is missing, so a remembered ok would skip the repair. Session
+    revocation therefore lands immediately on revocation events rather than at
+    window expiry.
     """
 
     def __init__(self, inner: Any, *, ttl_seconds: int = 60,

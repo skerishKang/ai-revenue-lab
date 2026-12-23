@@ -251,12 +251,20 @@ def _native_remote_scope(context, tool_id, arguments):
 
 class CatalogToolCapabilities:
     """Read the existing B14 catalog; no provider/model policy is copied here."""
-    def __init__(self, binding, request_factory):
+    def __init__(self, binding, request_factory, *, proof_secret=None):
         self.binding, self.request_factory = binding, request_factory
+        self.proof_secret = proof_secret
 
     async def _model_row(self, model_id):
         try:
-            request = self.request_factory("https://b14.internal/api/pilot/models", method="GET")
+            from app.b14_service_proof import MIN_PROOF_SECRET_LENGTH, service_proof_headers
+            secret = self.proof_secret
+            proven = isinstance(secret, str) and len(secret) >= MIN_PROOF_SECRET_LENGTH
+            path = "/api/pilot/admin/models" if proven else "/api/pilot/models"
+            options = {"method": "GET"}
+            if proven:
+                options["headers"] = service_proof_headers(secret, b"")
+            request = self.request_factory("https://b14.internal" + path, **options)
             response = await self.binding.fetch(request.js_object)
             if int(response.status) != 200:
                 return None
@@ -469,7 +477,8 @@ class PcToolsTurnRuntime:
                                  and not any(ord(c) < 32 for c in args["path"]))
             )
         if not valid_args:
-            from app.claw_pc_query_step_driver import _pc_refusal, _PC_QUERY_OWNER
+            from app.pc_file_refusal import _pc_refusal
+            from app.pc_file_transport import _PC_QUERY_OWNER
             print("pc_files_chat_call mode=arguments stage=pc_file_arguments_invalid", flush=True)
             token = _PC_QUERY_OWNER.set((self.payload["subject_id"], self.payload["session_id"],
                                          self.payload["app_id"], self.context["device_id"]))
@@ -547,7 +556,7 @@ class PcToolsTurnRuntime:
             "agent_definition", "compiled_agent_profile", "tool_authorization", "tool_runtime",
         )):
             raise OrchestrationError("pc_tool_admission_failed", "PC tool authority is unavailable.")
-        from app.claw_pc_query_step_driver import _PC_QUERY_OWNER
+        from app.pc_file_transport import _PC_QUERY_OWNER
         from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
         # The model never supplies owner/device; they come from admitted context.
         from app.orchestration_service import _pc_query_stream_owner

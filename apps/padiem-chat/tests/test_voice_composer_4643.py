@@ -389,6 +389,9 @@ const R = {};
     status_live: status.getAttribute("aria-live"),
     label_text: labelSpan ? labelSpan.textContent : null,
     status_text_is_shipped_wiring: status.textContent === copy.ko["voice-unavailable-wiring"],
+    status_text_is_shipped_signin: status.textContent === copy.ko["voice-unavailable-signin"],
+    mic_tooltip: button.getAttribute("data-padiem-tooltip"),
+    mic_aria: button.getAttribute("aria-label"),
     ready_copy_used: status.textContent === copy.ko["voice-ready"],
     start_result: startResult,
     stop_result: stopResult,
@@ -1030,8 +1033,12 @@ def test_default_off_is_unavailable_with_zero_activity() -> None:
     assert result["aria_disabled"] == "false"
     assert result["voice_state"] == "unavailable"
     assert result["aria_pressed"] == "false"
-    assert result["status_key"] == "voice-unavailable-wiring"
-    assert result["status_text_is_shipped_wiring"] is True, result
+    # #10292: before sign-in the status text answers with the sign-in guidance,
+    # the same words the voice picker beside the microphone already uses.
+    assert result["status_key"] == "voice-unavailable-signin"
+    assert result["status_text_is_shipped_signin"] is True, result
+    assert result["status_text_is_shipped_wiring"] is False, result
+    assert result["mic_tooltip"] == result["mic_aria"]
     assert result["ready_copy_used"] is False
     assert result["status_role"] == "status" and result["status_live"] == "polite"
     assert result["label_text"] == _shipped["ko"]["voice-mic"]

@@ -8,6 +8,7 @@
   ]);
   const GRADE_LABEL = new Map(GRADES.map((g) => [g.id, g.label]));
   const UNKNOWN_REASON = "확인이 필요한 이유";
+  const REQUEST_FAILED_TEXT = "요청을 마치지 못했습니다. 잠시 후 다시 시도해 주세요.";
   const ERROR_TEXT = Object.freeze({
     model_order_version_conflict: "그사이 순서가 바뀌었습니다. 새로 불러온 뒤 다시 바꿔 주세요",
     model_order_unreadable: "저장된 순서 파일을 읽지 못했습니다. 복구 저장으로 새로 저장할 수 있습니다.",
@@ -60,7 +61,7 @@
     const code = err && typeof err.code === "string" ? err.code : "";
     if (Object.prototype.hasOwnProperty.call(ERROR_TEXT, code)) return ERROR_TEXT[code];
     if (err && err.status === 409) return ERROR_TEXT.model_order_version_conflict;
-    return UNKNOWN_REASON;
+    return `${REQUEST_FAILED_TEXT} (${UNKNOWN_REASON})`;
   }
 
   function reasonText(code) {
@@ -120,7 +121,8 @@
     const src = value && typeof value === "object" ? value : {};
     return {
       order: Array.isArray(src.order) ? src.order.slice() : [],
-      disabled: new Set(Array.isArray(src.disabled) ? src.disabled : []),
+      disabled: new Set(src.disabled instanceof Set ? src.disabled
+        : (Array.isArray(src.disabled) ? src.disabled : [])),
       image_order: Array.isArray(src.image_order) ? src.image_order.slice() : [],
     };
   }

@@ -103,6 +103,7 @@
 
 .eyebrow,
 .empty-state h1,
+.empty-login-hint,
 .starter-grid {
   grid-column: 1 / -1;
 }

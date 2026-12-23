@@ -1595,8 +1595,11 @@ async def pc_file_exchange_reference(request: Request) -> JSONResponse:
         # .hwp whose bytes are a real HWPX (ZIP) package falls through and is
         # read as HWPX below, exactly like a .hwpx upload.
         return _error(422, "legacy_hwp_unsupported")
+    # The document parsers join on demand, never at the Worker's cold init (#6034).
+    from .document_read_threads import read_document_off_loop
+
     try:
-        text = _reference_text(name, content)
+        text = await read_document_off_loop(_reference_text, name, content)
     except _ReferenceExtractionUnavailable:
         return _error(
             503,

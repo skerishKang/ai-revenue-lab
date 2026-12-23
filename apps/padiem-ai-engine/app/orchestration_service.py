@@ -50,6 +50,7 @@ from padiem_ai_core.agent_approval import tool_invocation_digest
 from padiem_ai_core.contracts import ErrorClass
 from padiem_ai_core.execution_runtime import ExecutionRuntimeError
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+from padiem_ai_core.pc_work_failure import pc_work_failure_answer
 from padiem_ai_core.tool_runtime import ToolInvocation
 
 from app.execution_context_wire import parse_execution_context
@@ -292,6 +293,22 @@ class PreparedOrchestrationStream:
     pc_progress: bool = False
     pc_turn: bool = False
     pc_metrics_state: dict[str, bool] | None = None
+    pc_driver: Any = None
+
+
+_PC_OUTCOMES = frozenset({
+    "needs_confirmation", "needs_info", "forbidden", "failed", "completed",
+})
+
+
+def _pc_outcome_fields(driver: Any) -> dict[str, str]:
+    outcome = getattr(driver, "pc_outcome", None)
+    if not isinstance(outcome, str) or outcome not in _PC_OUTCOMES:
+        return {}
+    reason = getattr(driver, "pc_failure_reason", None)
+    if outcome == "failed" and pc_work_failure_answer(reason) is not None:
+        return {"pc_outcome": outcome, "pc_failure_reason": reason}
+    return {"pc_outcome": outcome}
 
 
 PC_STREAM_HEARTBEAT_SECONDS = 10.0
@@ -962,6 +979,11 @@ class OrchestrationEngineService:
             # call, so it cannot fall through the file callback or file prompt.
             # configure_request_scope still intersects the server authorization.
             declared_plan = "browser"
+        if ceiling in {"files_write", "files_edit"} and declared_plan is None:
+            # The canonical write plan already fixed the owner's requested
+            # scope. Declaring it server-side keeps the model on the write
+            # tool instead of asking it to re-classify the turn.
+            declared_plan = ceiling
         if pc_gateway is not None and ceiling is not None and declared_plan is None:
             # An external MCP request names its tool id rather than declaring a
             # model plan, and its continuation carries only the job id it
@@ -1176,8 +1198,10 @@ class OrchestrationEngineService:
         *,
         app_id: str,
         request_fingerprint_value: str | None = None,
+        pc_driver: Any = None,
     ) -> dict[str, Any]:
         body = result.to_public_dict()
+        body.update(_pc_outcome_fields(pc_driver))
         # #1745: Core's OrchestrationResult.to_public_dict evidence block is
         # forwarded unmodified. Orchestration reuses the same canonical Evidence
         # model (Core citation authority behind app.evidence_projection) and the
@@ -1615,6 +1639,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=app_id,
                 request_fingerprint_value=request_fingerprint_value,
+                pc_driver=getattr(orch_req, "agent_step_driver", None),
             )
         except ServiceContractError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
@@ -1929,6 +1954,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=app_id,
                 request_fingerprint_value=request_fp,
+                pc_driver=getattr(resume_req, "agent_step_driver", None),
             )
         except ServiceContractError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
@@ -2192,7 +2218,7 @@ class OrchestrationEngineService:
         # closed without it (pc_query_admission_required) and no Chat dispatch
         # is ever created. Bind the owner only for the exact canonical
         # PC-query plan; every other stream keeps the unset default.
-        from app.claw_pc_query_step_driver import _PC_QUERY_OWNER, _PC_PROGRESS_SINK
+        from app.pc_file_transport import _PC_QUERY_OWNER, _PC_PROGRESS_SINK
         from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
 
         declared_identity_token = None
@@ -2273,6 +2299,7 @@ class OrchestrationEngineService:
                 pc_progress=pc_stream,
                 pc_turn=pc_turn,
                 pc_metrics_state=pc_metrics_state,
+                pc_driver=getattr(orch_req, "agent_step_driver", None),
             )
         if task in done:
             if first_event_task not in done:
@@ -2296,6 +2323,7 @@ class OrchestrationEngineService:
                     pc_progress=pc_stream,
                     pc_turn=pc_turn,
                     pc_metrics_state=pc_metrics_state,
+                    pc_driver=getattr(orch_req, "agent_step_driver", None),
                 )
             try:
                 await task
@@ -2328,6 +2356,7 @@ class OrchestrationEngineService:
             pc_progress=pc_stream,
             pc_turn=pc_turn,
             pc_metrics_state=pc_metrics_state,
+            pc_driver=getattr(orch_req, "agent_step_driver", None),
         )
 
     async def iter_ndjson(self, prepared: PreparedOrchestrationStream) -> AsyncIterator[str]:
@@ -2413,6 +2442,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=prepared.app_id,
                 request_fingerprint_value=prepared.request_fingerprint_value,
+                pc_driver=prepared.pc_driver,
             )
             yield _stream_result_line(orchestration_body)
         except asyncio.CancelledError as exc:

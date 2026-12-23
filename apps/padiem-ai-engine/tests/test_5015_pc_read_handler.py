@@ -15,6 +15,7 @@ import json
 import pytest
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_handler, pc_file_result
 from app.claw_pc_query_step_driver import (
     PC_FILES_READ_MAX_BYTES,
     PC_LIST_FILES_TOOL_ID,
@@ -92,7 +93,8 @@ def _install(
             return {"dispatch": result or _result_row()}
         raise AssertionError("unexpected mode " + str(mode))
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
     return modes
 

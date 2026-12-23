@@ -251,7 +251,7 @@ Current URL-level presentation contract includes:
 ?lang=en
 ```
 
-The current default/fallback is `padiem-glass`. Locale fallback is Korean (`ko`). Locale preference is currently represented through explicit URL state (`?lang=ko|en`). The browser-persistence privacy contract forbids `localStorage` / `sessionStorage` for this preference. A future account-level cross-product preference requires a separately approved trusted authority.
+The current default/fallback is `padiem-glass`. Locale fallback is Korean (`ko`). Locale order is explicit URL state (`?lang=ko|en`), then the value the person picked with the language button (stored as one `localStorage` value `padiem.chat.locale`), then Korean. A URL value applies to that page only and is never remembered; `sessionStorage`, cookies and account data are not used, unavailable storage behaves like before, and a future account-level cross-product preference requires a separately approved trusted authority.
 
 ## Cloudflare Worker boundary
 

@@ -252,7 +252,7 @@ async def _resolve_owner_session(
 
 async def _resolve_execution_target(
     request: Any, *, session_id: str | None, selected_device_id: str | None,
-    account_ref: str | None = None,
+    account_ref: str | None = None, scope_missing: bool = False,
 ) -> PcExecutionTarget:
     """Resolve the deployment's single command-capable Mesh target.
 
@@ -270,6 +270,10 @@ async def _resolve_execution_target(
     if not callable(command_target):
         return PcExecutionTarget(status=_EXEC_OWNER_UNAVAILABLE)
     if account_ref is None:
+        if scope_missing:
+            # #261223: this request already asked for this very session's scope
+            # and the authority answered that there is none.
+            return PcExecutionTarget(status=_EXEC_OWNER_UNAVAILABLE)
         identity = getattr(state, "control_plane_identity_authority", None)
         scope_port = getattr(identity, "resolve_connector_owner_scope", None)
         if (
@@ -446,10 +450,15 @@ async def _resolve_connector_scope_now(
             request, owner_id=owner_id, workspace_id=workspace_id, pc_scope_tenant_only=False,
         )
 
-    first = await strict_crosscheck() if require_strict else await _run()
+    # #261223: with both switches off the first resolution is already the strict
+    # cross-check, so repeating it only re-read the same answers. Decided once,
+    # before the first read, so the skipped repeat is always one that ran strict.
+    strict_first = require_strict or not (
+        pc_scope_tenant_only_enabled() or account_key_mode_enabled())
+    first = await strict_crosscheck() if strict_first else await _run()
     if first.ready or first.status != _PC_SCOPE_NOT_ESTABLISHED:
         return first
-    strict = first if require_strict else await strict_crosscheck()
+    strict = first if strict_first else await strict_crosscheck()
     if strict.ready or strict.status != _PC_SCOPE_NOT_ESTABLISHED:
         return strict
     retried = await _ensure_scope_then_retry(
@@ -602,7 +611,8 @@ async def _resolve_connector_scope_crosscheck(
                 )
         except IdentityBridgeError as exc:
             if exc.code == _SCOPE_NOT_ESTABLISHED:
-                outcome = PcConnectorScope(status=_PC_SCOPE_NOT_ESTABLISHED)
+                outcome = PcConnectorScope(
+                    status=_PC_SCOPE_NOT_ESTABLISHED, session_id=session_id)
         except Exception:
             pass
     if shadow_context_enabled():
@@ -903,6 +913,8 @@ async def _resolve_pc_work_context_now(
         selected_device_id=selected_device_id, execution_device_id=execution_device_id,
         require_strict=True,
     )
+    scope_missing = (connector.status == _PC_SCOPE_NOT_ESTABLISHED
+                     and session is not None and connector.session_id == session)
     broker_owner = connector.account_ref if connector.ready else owner
     broker_workspace = connector.workspace_ref if connector.ready else workspace
     devices: list[PcWorkDevice] = []
@@ -1064,6 +1076,7 @@ async def _resolve_pc_work_context_now(
             session_id=connector.session_id if connector.ready else session,
             selected_device_id=pinned_device,
             account_ref=connector.account_ref if connector.ready else None,
+            scope_missing=scope_missing,
         )
         if links:
             linked = _link_execution_target(links, pinned_device)
@@ -1075,6 +1088,7 @@ async def _resolve_pc_work_context_now(
             session_id=connector.session_id if connector.ready else session,
             selected_device_id=selected_device_id,
             account_ref=connector.account_ref if connector.ready else None,
+            scope_missing=scope_missing,
         )
         if links:
             linked = _link_execution_target(links, selected_device_id)

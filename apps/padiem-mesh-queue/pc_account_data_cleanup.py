@@ -10,6 +10,29 @@ from app.pc_device_pairing_store import D1PcPairingStore, _user_id
 from padiem_ai_core.pc_background import delete_account_background_jobs
 
 
+#: Kinds whose stored operation is only the kind and its own switches or offsets. A PC
+#: that is still working needs them to end its job; every other kind carries content.
+_CONTENT_FREE_OPERATIONS = ("shell", "output_page", "session", "browser_act")
+
+
+def _dispatch_content_cleanup_statements(db, user_id):
+    """Empty what the kept replay-prevention rows still carry beside them.
+
+    The dispatch row itself stays (its presence refuses a replay), so the rows tied to
+    it by ON DELETE CASCADE are never removed by that rule and are emptied here.
+    """
+    owned = "dispatch_id IN (SELECT dispatch_id FROM oracle_mesh_dispatch WHERE user_id=?)"
+    kinds = ",".join("?" * len(_CONTENT_FREE_OPERATIONS))
+    return [
+        db.prepare("DELETE FROM oracle_mesh_page_result WHERE " + owned).bind(user_id),
+        db.prepare(
+            "UPDATE queue_background_dispatch SET job_operation_json=NULL WHERE " + owned
+            + " AND job_operation_json IS NOT NULL"
+            " AND json_extract(job_operation_json,'$.op') NOT IN (" + kinds + ")"
+        ).bind(user_id, *_CONTENT_FREE_OPERATIONS),
+    ]
+
+
 class QueuePcAccountDataStore(D1PcPairingStore):
     """Use one idempotent queue RPC for account-bound SQL and disk cleanup."""
 
@@ -133,4 +156,8 @@ class QueuePcAccountDataStore(D1PcPairingStore):
         if self.helper_report_store is not None:
             # While the dispatch rows still name the account: they are how its jobs are found.
             await self.helper_report_store.delete_account(user_id)
+        # The next statements and the ones that take the account out of the dispatch
+        # rows run without a pause in between. Stopping here is safe: the rows still
+        # name the account, so a retry finds them.
+        await self.db.batch(_dispatch_content_cleanup_statements(self.db, user_id))
         return await super().delete_account_pc_data(user_id=user_id)

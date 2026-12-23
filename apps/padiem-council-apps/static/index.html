@@ -22,9 +22,13 @@
     * Chat/Claw 화면과 별도 진입점이며, 임미란 의원 홈페이지(별도 래퍼)와도 다른 사용자 진입이다.
     * 이 앱은 자체 AI 엔진·라우터·인증·저장을 두지 않는다. 생성은 기존 PADIEM 공용 계약
       (POST /api/chat/stream, B14 라우터)을, 저장은 기존 프로젝트 파일 계약(/api/projects/{pid}/files)을,
-      로그인은 기존 세션 계약(POST /api/auth/password/login, GET /api/auth/status)을 그대로 사용한다.
-    * 로그인이 필요하면 이 화면 안에서 한다. PADIEM Chat 홈페이지로 이동시키지 않는다.
-      Google 로그인은 제공자 왕복이 끝나면 이 화면으로 돌아온다(서명된 상태값의 허용 목록으로만 판정).
+      로그인은 기존 세션 계약(GET /api/auth/status)과 공통 로그인 화면(/auth/shared/start
+      ?return_to=%2Fapps%2Fcouncil%2F)을 그대로 사용한다. 이 화면에는 비밀번호 칸이 없다(#10280).
+    * 로그인하지 않은 방문자가 '로그인'이나 도구를 고르면 고른 도구를 기억해 두고 같은 탭으로
+      공통 로그인 화면으로 이동한다. 로그인이 끝나면 return_to 로 이 화면에 돌아오고, 기억한
+      도구가 바로 열린다. 서버가 로그인 상태를 답하지 못하면 옮기지 않고 창에 알린다.
+    * 쓰는 중 세션이 끝나면 이동하지 않고 창을 띄운다. '로그인'은 새 탭에서 공통 로그인을 열고,
+      이 탭으로 돌아오면 상태를 한 번 확인해 같은 계정이면 쓰던 그대로 이어 쓴다.
     * 미로그인 상태에서는 설명만 보이고, 도구 빌더는 붙지 않는다(fail-closed).
     * 첫 화면의 시네마틱 구조·국가 4·스타일 5는 #5967 정본을 그대로 옮긴 것이다.
       두 축은 독립적이다: 국가는 음계와 사진만, 스타일은 그 재료의 역할과 성격만 바꾼다.
@@ -33,8 +37,8 @@
   -->
   <link rel="stylesheet" href="/padiem-tokens.css" />
   <link rel="stylesheet" href="/padiem-themes.css" />
-  <link rel="stylesheet" href="./static/council-app.css?v=ddafc9e4" />
-  <script type="application/json" id="padiem-asset-versions">{"assets/ATTRIBUTION.md":"ec91846d","assets/IMAGE-SLOTS.md":"62758390","assets/fonts/LICENSE-MaruBuri-NAVER.txt":"cacefe00","assets/fonts/LICENSE-PlayfairDisplay-OFL-1.1.txt":"aac9acd4","assets/fonts/LICENSE-Pretendard-OFL-1.1.txt":"14d6e897","assets/fonts/MaruBuri-Bold.woff2":"c8af5b6f","assets/fonts/MaruBuri-Regular.woff2":"e57ef6cc","assets/fonts/PlayfairDisplay-Bold-latin.woff2":"e90a9418","assets/fonts/Pretendard-Bold.woff2":"2d1cd41d","assets/fonts/Pretendard-Medium.woff2":"faae7e3f","assets/fonts/Pretendard-Regular.woff2":"5f473645","assets/fonts/Pretendard-SemiBold.woff2":"dae60b27","assets/meeting-card.jpg":"7a63c4af","assets/parliament-fr-hero.jpg":"6d938045","assets/parliament-hero.jpg":"9f5a06e5","assets/parliament-uk-hero.jpg":"c6f02283","assets/parliament-us-hero.jpg":"46393697","assets/sns-card.jpg":"b350d00a","assets/speech-card.jpg":"b3abc302","council-app.css":"ddafc9e4","council-app.js":"104f1615","document-export.js":"bd6d73b5","pc-file-exchange.css":"a9e1b224","pc-file-exchange.js":"412e58e3","photo-resize.js":"f9cf022a","project-file-upload.js":"e658f90e","site-feedback.js":"290dc6c5","tus-upload.js":"ae495d74"}</script>
+  <link rel="stylesheet" href="./static/council-app.css?v=07ef4769" />
+  <script type="application/json" id="padiem-asset-versions">{"assets/ATTRIBUTION.md":"ec91846d","assets/IMAGE-SLOTS.md":"62758390","assets/fonts/LICENSE-MaruBuri-NAVER.txt":"cacefe00","assets/fonts/LICENSE-PlayfairDisplay-OFL-1.1.txt":"aac9acd4","assets/fonts/LICENSE-Pretendard-OFL-1.1.txt":"14d6e897","assets/fonts/MaruBuri-Bold.woff2":"c8af5b6f","assets/fonts/MaruBuri-Regular.woff2":"e57ef6cc","assets/fonts/PlayfairDisplay-Bold-latin.woff2":"e90a9418","assets/fonts/Pretendard-Bold.woff2":"2d1cd41d","assets/fonts/Pretendard-Medium.woff2":"faae7e3f","assets/fonts/Pretendard-Regular.woff2":"5f473645","assets/fonts/Pretendard-SemiBold.woff2":"dae60b27","assets/meeting-card.jpg":"7a63c4af","assets/parliament-fr-hero.jpg":"6d938045","assets/parliament-hero.jpg":"9f5a06e5","assets/parliament-uk-hero.jpg":"c6f02283","assets/parliament-us-hero.jpg":"46393697","assets/sns-card.jpg":"b350d00a","assets/speech-card.jpg":"b3abc302","council-app.css":"07ef4769","council-app.js":"00fae2ea","document-export.js":"bd6d73b5","pc-file-exchange.css":"a9e1b224","pc-file-exchange.js":"412e58e3","photo-resize.js":"f9cf022a","project-file-upload.js":"e658f90e","site-feedback.js":"290dc6c5","tus-upload.js":"ae495d74"}</script>
 </head>
 <body class="council-body">
   <a class="council-skip" href="#councilMain">본문 바로가기</a>
@@ -228,28 +232,11 @@
     <section class="council-auth" id="councilAuthPanel" hidden role="dialog" aria-modal="true" aria-labelledby="councilAuthTitle">
       <button type="button" class="council-auth-close" id="councilAuthClose" aria-label="닫기">×</button>
       <h2 id="councilAuthTitle">PADIEM 로그인</h2>
-      <p class="council-auth-lead">
-        의원3종은 기존 PADIEM 계정으로 사용합니다. 계정을 새로 만들지 않고, 이 화면에서 로그인한 뒤
-        선택한 업무에 바로 이어집니다.
-      </p>
-      <form id="councilLoginForm" class="council-form council-auth-form">
-        <label>이메일
-          <input name="identifier" type="email" autocomplete="username" required />
-        </label>
-        <label>비밀번호
-          <input name="password" type="password" autocomplete="current-password" required />
-        </label>
-        <p class="council-auth-status" id="councilAuthStatus" role="status" aria-live="polite" hidden></p>
-        <div class="council-form-actions">
-          <button type="submit" class="council-login">로그인</button>
-        </div>
-      </form>
-      <p class="council-auth-signup">계정이 없나요? <a id="councilSignupLink"
-        href="/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F">PADIEM 회원가입</a></p>
-      <p class="council-auth-alt" id="councilGoogleRow" hidden>
-        <a class="council-google" id="councilGoogleLogin"
-           href="/auth/google/start?return_to=%2Fapps%2Fcouncil%2F">Google로 로그인</a>
-      </p>
+      <p class="council-auth-status" id="councilAuthStatus" role="status" aria-live="polite" hidden></p>
+      <p class="council-auth-newtab" id="councilAuthNewTabHint" hidden>로그인은 새 탭에서 열립니다. 마친 뒤 이 탭으로 돌아오면 쓰던 글이 그대로 있습니다.</p>
+      <div class="council-form-actions">
+        <a class="council-login" id="councilAuthLoginLink" href="/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F" target="_blank" rel="noopener">로그인</a>
+      </div>
     </section>
     <footer class="council-footer">
       <p class="council-footer-photo" id="councilPhotoCredit">
@@ -260,7 +247,7 @@
       </p>
     </footer>
   </main>
-  <script src="./static/council-app.js?v=104f1615" defer></script>
+  <script src="./static/council-app.js?v=00fae2ea" defer></script>
   <script src="./static/site-feedback.js?v=290dc6c5" defer></script>
 </body>
 </html>

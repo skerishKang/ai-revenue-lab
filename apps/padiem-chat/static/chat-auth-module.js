@@ -189,6 +189,11 @@
     if (guestLoginHint) {
       guestLoginHint.hidden = !(sessionState === "guest" && deps.authState.model_requires_session === true);
     }
+    // #10292: there is nothing to empty or restore before sign-in, so the
+    // guest's history heading carries no trash entry. A signed-in member keeps
+    // the same toggle as before.
+    const historyTrashToggle = document.getElementById("historyTrashToggleButton");
+    if (historyTrashToggle) historyTrashToggle.hidden = sessionState !== "signed_in";
 
     if (deps.accountContainer) {
       deps.accountContainer.dataset.accountState = sessionState;
@@ -254,7 +259,11 @@
   function authMethodEnabled(name) {
     return Boolean(deps.authState && deps.authState.methods && deps.authState.methods[name] === true);
   }
-  async function loadAuthStatus() {
+  // ``recheck`` is a background look at a session this screen already shows (the member
+  // came back to the tab, or the renewal timer ran). When such a look gets no usable
+  // answer, nothing is known to have changed: the open conversation, the draft and the
+  // attachments stay. A real answer, 401 included, is always applied.
+  async function loadAuthStatus(options) {
     // #6114: a Python Worker restart can eat the first status read (1101/1102).
     // A request that produced NO answer is never a signed-out answer: ask once
     // more before the browser presents unreachable. A definitive guest answer
@@ -268,6 +277,7 @@
     // the neutral "pending" presentation stays on screen, and the flight's
     // final answer, ready or not, is what gets presented below.
     let data = null;
+    let rejected = false;
     try {
       data = await fetchAuthStatusOnce({ fresh: true, boot: true });
       // The server reports a display-only hint; cookies remain HttpOnly.
@@ -287,9 +297,12 @@
           }
         } catch (_) { /* keep the definitive guest status; never mask it as unreachable */ }
       }
-    } catch (_) {
+    } catch (error) {
       data = null;
+      rejected = error?.status === 401;
     }
+    if (options?.recheck === true && deps.authState.authenticated === true && !rejected
+        && (data?.ready !== true || data.session_state === "unavailable")) return;
     try {
       if (!data) throw new Error("auth status unavailable");
       deps.applyAuthState(data);
@@ -424,7 +437,7 @@
     const read = window.PadiemAuthStatusRead;
     if (options && options.boot && read && read.readBoot) {
       const answer = await read.readBoot({ fresh: true });
-      if (!answer.ok || !answer.data) throw new Error("auth status unavailable");
+      if (!answer.ok || !answer.data) throw Object.assign(new Error("auth status unavailable"), { status: answer.status });
       return answer.data;
     }
     if (options && options.boot) {
@@ -445,7 +458,7 @@
           const data = await response.json().catch(() => null);
           return { ok: response.ok, status: response.status, data };
         })();
-    if (!answer.ok || !answer.data) throw new Error("auth status unavailable");
+    if (!answer.ok || !answer.data) throw Object.assign(new Error("auth status unavailable"), { status: answer.status });
     return answer.data;
   }
 
@@ -455,7 +468,7 @@
     sharedRefreshTimer = setTimeout(async () => {
       try {
         const response = await fetch("/auth/shared/refresh", { method: "POST", headers: { "Accept": "application/json" }, cache: "no-store" });
-        if (response.ok) await deps.loadAuthStatus();
+        if (response.ok) await deps.loadAuthStatus({ recheck: true });
       } catch (_) { /* The next status read retries without treating failure as sign-out. */ }
     }, 14 * 60 * 1000);
   }
@@ -463,7 +476,7 @@
       function wireSessionRefresh() {
         // Background tabs may have their timers suspended beyond access expiry.
         document.addEventListener("visibilitychange", () => {
-          if (document.visibilityState === "visible" && deps.authState.shared_login_enabled === true) void deps.loadAuthStatus();
+          if (document.visibilityState === "visible" && deps.authState.shared_login_enabled === true) void deps.loadAuthStatus({ recheck: true });
         });
       }
 
@@ -478,6 +491,9 @@
               deps.setNote(deps.uiT(deps.authState.status_reachable === false ? "login-unreachable-title" : "login-unavailable-title"), "error");
               return;
             }
+            // The member pressed 로그인. If the retried read says this browser is still
+            // signed in, that press is answered; it is never a request to sign out.
+            if (deps.authState.authenticated) return;
           }
           if (!deps.authState.authenticated) {
             deps.openAuthDialog();

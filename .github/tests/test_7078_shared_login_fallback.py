@@ -74,11 +74,21 @@ def test_qa_provisioning_and_b66_smoke_cover_the_moved_login():
 
 
 def test_the_council_client_also_moves():
+    # #10280: 의원3종은 앱 안에서 이메일 로그인을 시도하지 않고, 도구를 고르면
+    # 같은 탭에서 공통 로그인(/auth/shared/start, return_to=/apps/council/)으로
+    # 바로 간다. 이메일 로그인 응답의 이동 주소를 기다리던 옛 경로 대신 실제
+    # 공통 로그인 이동을 확인한다.
     council = (
         REPO / "apps" / "padiem-council-apps" / "static" / "council-app.js"
     ).read_text(encoding="utf-8")
-    assert "email_login_moved" in council
-    assert "window.location.assign(data.login_url)" in council
+    assert (
+        'const SHARED_LOGIN_URL = "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F";'
+        in council
+    )
+    assert "function goToSharedLogin(tool)" in council
+    assert "loc.assign(SHARED_LOGIN_URL)" in council
+    assert "if (!session.signedIn) { openLoginHere(tool); return; }" in council
+    assert "return goToSharedLogin(tool);" in council
 
 
 # The Chat retry-page header names the finish stage; the client may only

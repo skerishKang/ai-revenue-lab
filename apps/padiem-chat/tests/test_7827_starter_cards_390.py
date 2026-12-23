@@ -106,7 +106,9 @@ def test_chip_band_and_card_height_are_untouched() -> None:
     assert "right: 11px;" in shell_rule
     home_rows, = (rule.declarations for rule in parse_rules(FIRST_USE)
                   if rule.selectors == ['.app-shell[data-state="home"] .starter-grid'])
-    assert home_rows == {"grid-auto-rows": "145px", "align-items": "stretch"}
+    # #10292: 145px is the floor of the row, not a ceiling, so a longer
+    # connection state word grows the row instead of spilling past the card.
+    assert home_rows == {"grid-auto-rows": "minmax(145px, auto)", "align-items": "stretch"}
 
 
 def test_wide_layout_has_no_clamp_or_ellipsis_rule() -> None:

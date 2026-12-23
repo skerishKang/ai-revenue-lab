@@ -289,7 +289,7 @@ def _log_orchestration_refusal(body: bytes, code: str) -> None:
         trace = context.get("trace_id")
     if not isinstance(trace, str) or not re.fullmatch(r"tr_[A-Za-z0-9_.:-]{1,125}", trace) or "chat_pcq_" in trace:
         trace = "none"
-    if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,127}", code):
+    if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_.]{0,127}", code):
         code = "unknown"
     logging.getLogger(__name__).warning(
         "pc_engine stage=refused run_hash=%s dispatch_id=none trace_id=%s code=%s",
@@ -513,7 +513,7 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
             runtime_factory=runtime_factory,
             pc_work_metrics_reporter=pc_work_metrics_reporter,
             pc_streaming_runtime_factory=streaming_runtime_factory,
-            pc_tools_capability=CatalogToolCapabilities(binding, Request),
+            pc_tools_capability=CatalogToolCapabilities(binding, Request, proof_secret=proof_secret),
             b14_service_bound=True,
             idempotency_adapter=idempotency_adapter,
             # #4379: the durable ledger owns the tool payloads, so a long run

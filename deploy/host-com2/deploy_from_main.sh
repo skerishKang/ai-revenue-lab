@@ -386,6 +386,204 @@ acquire_deploy_lock() {
   say "LOCK=ACQUIRED PATH=$lock_path"
 }
 
+# Which release a rollback goes back to.
+#
+# The checkout moves to the target before any service is switched and stays there when
+# the run fails, so its HEAD only says what was tried last. Each service therefore keeps
+# its own record, $state_dir/service-releases/<service>:
+#   good=     the release this service last answered its health contract on
+#   tried=    releases that were on their way in since then and never confirmed
+#   pending=  1 until the last wanted release has landed; the next plan selects the
+#             service again even when the changed-file list no longer names it
+# It is written before the checkout moves, so a run that is killed leaves it behind.
+# The record is believed only while the running code agrees with it: the service's link
+# has to name `good`, or a release in `tried`.
+declare -A release_good=() release_tried=() release_pending=()
+declare -A rollback_base=() rollback_from=()
+
+is_release_sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
+
+load_release_record() {
+  local service=$1 file="$state_dir/service-releases/$1" key value word
+  release_good[$service]=''
+  release_tried[$service]=''
+  release_pending[$service]=0
+  [[ -f $file && ! -L $file && -r $file ]] || return 0
+  while IFS='=' read -r key value; do
+    case $key in
+      good)
+        if is_release_sha "$value" || [[ $value == path:/* ]]; then release_good[$service]=$value; fi ;;
+      tried)
+        for word in $value; do
+          if is_release_sha "$word"; then
+            release_tried[$service]+="${release_tried[$service]:+ }$word"
+          fi
+        done ;;
+      pending) if [[ $value == 1 ]]; then release_pending[$service]=1; fi ;;
+    esac
+  done < "$file"
+  return 0
+}
+
+# $1 a name under the state directory, $2 the whole content. Replaced in one step: a
+# killed run leaves the old file or the new one, never half of either.
+write_state_file() {
+  local target="$state_dir/$1" temp
+  mkdir -p -- "${target%/*}" || return 1
+  temp=$(mktemp "${target%/*}/.${target##*/}-XXXXXX") || return 1
+  if ! printf '%s\n' "$2" > "$temp" || ! sync -- "$temp" || ! mv -fT -- "$temp" "$target"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+}
+
+save_release_record() {
+  local service=$1
+  write_state_file "service-releases/$service" \
+    "good=${release_good[$service]}"$'\n'"tried=${release_tried[$service]}"$'\n'"pending=${release_pending[$service]}" \
+    || { say "RELEASE_RECORD=UNWRITABLE service=$service"; return 1; }
+}
+
+# What the service's own link points into: a commit, "path:<directory>" for an operator
+# copy B14 or the executor was linked back to, or nothing when no release can be named.
+running_release() {
+  local link suffix='' actual release sha root
+  local -a roots=("$source_stage_dir" "$previous_dir")
+  case $1 in
+    chat) link=$chat_app; suffix=/apps/padiem-chat/app ;;
+    b14) link=$b14_app; suffix=/apps/korean-ai-platform ;;
+    queue) link=$queue_root/app; suffix=/apps/padiem-chat/app ;;
+    executor) link=$executor_src; roots=("$executor_releases") ;;
+    *) return 0 ;;
+  esac
+  [[ -L $link ]] || return 0
+  actual=$(readlink -f -- "$link") || return 0
+  [[ -d $actual ]] || return 0
+  release=${actual%"$suffix"}
+  sha=${release##*/}
+  if is_release_sha "$sha" && [[ $actual == "$release$suffix" ]]; then
+    for root in "${roots[@]}"; do
+      root=$(readlink -f -- "$root") || continue
+      if [[ $release == "$root/$sha" ]]; then printf '%s' "$sha"; return 0; fi
+    done
+  fi
+  case $1 in b14|executor) printf 'path:%s' "$actual" ;; esac
+  return 0
+}
+
+# One look at the health contract of the code that runs now, before anything changes.
+running_service_healthy() {
+  case $1 in
+    chat) unit_active "$CHAT_UNIT" && "$python_bin" \
+      "$ops_checkout/deploy/host-com2/chat/health.py" --url "$chat_health_url" ;;
+    b14) unit_active "$B14_UNIT" && "$python_bin" \
+      "$ops_checkout/deploy/host-com2/b14/health.py" --url "$b14_health_url" ;;
+    queue) unit_active "$QUEUE_UNIT" && queue_health_ok bash "$queue_root/deploy/health_check.sh" ;;
+    executor) executor_process_alive ;;
+    *) return 1 ;;
+  esac
+}
+
+# Sets rollback_base[$1] and rollback_from[$1]:
+#   RECORD    the recorded good release, and the running code agrees with the record
+#   CHECKOUT  no record yet and nothing contradicts the checkout: the release it is on
+#   RUNNING   the record is missing or contradicted, and the code that runs now answers
+#             its health contract at this moment
+#   NONE      nothing proves a good release. The deploy still goes forward, but a
+#             rollback stops and asks for a person instead of picking one
+# P01 is not here: its installer snapshots the live app in the same run.
+resolve_rollback_base() {
+  local service=$1 running good tried base='' from=NONE
+  running=$(running_release "$service")
+  good=${release_good[$service]}
+  tried=" ${release_tried[$service]} "
+  if [[ -n $good && -n $running ]] && [[ $running == "$good" || $tried == *" $running "* ]]; then
+    base=$good; from=RECORD
+  elif [[ -z $good && -z ${release_tried[$service]} ]] && [[ -z $running || $running == "$old" ]]; then
+    base=$old; from=CHECKOUT
+  elif [[ -n $running && $tried != *" $running "* ]] && running_service_healthy "$service" >/dev/null; then
+    base=$running; from=RUNNING
+  fi
+  if is_release_sha "$base"; then
+    "$git_bin" -C "$ops_checkout" rev-parse --verify --quiet "$base^{commit}" >/dev/null || base=''
+  elif [[ -n $base && ! -d ${base#path:} ]]; then
+    base=''
+  fi
+  [[ -n $base ]] || from=NONE
+  rollback_base[$service]=$base
+  rollback_from[$service]=$from
+  say "GOOD_RELEASE_${service^^}=${base:-UNKNOWN} source=$from"
+}
+
+# Called with the checkout still on the old commit. From here a kill at any point leaves
+# a record that names the good release and the one that was on its way in.
+record_run_start() {
+  local service
+  write_state_file last_applied_sha "$diff_base" || fail RELEASE_RECORD_UNWRITABLE
+  for service in b14 p01 chat queue executor; do
+    (( wanted[$service] )) || continue
+    if [[ ${rollback_from[$service]:-NONE} != RECORD && " ${release_tried[$service]} " != *" $(running_release "$service") "* ]]; then
+      release_tried[$service]=''
+    fi
+    release_good[$service]=${rollback_base[$service]:-}
+    # An operator copy that is not linked yet is no commit: the checkout's one is only
+    # a stand-in for it, and a rollback records the copy itself.
+    if [[ $service == executor && ${rollback_from[executor]} == CHECKOUT \
+          && ! -d $executor_releases/$old ]]; then release_good[executor]=''; fi
+    tried_before[$service]=${release_tried[$service]}
+    if [[ " ${release_tried[$service]} " != *" $resolved "* ]]; then
+      release_tried[$service]+="${release_tried[$service]:+ }$resolved"
+    fi
+    release_pending[$service]=1
+    tried_chain[$service]=${release_tried[$service]}
+    save_release_record "$service" || fail RELEASE_RECORD_UNWRITABLE
+  done
+}
+
+# The service answered its health contract on this run's release.
+record_landed() {
+  release_good[$1]=$resolved
+  release_tried[$1]=''
+  release_pending[$1]=0
+  save_release_record "$1" || true
+}
+
+# The service never left the release it ran, so this run's commit was not tried on it.
+record_untouched() {
+  release_tried[$1]=${tried_before[$1]}
+  save_release_record "$1" || true
+}
+
+# A service that already landed goes back after a failed check. The record says so first:
+# a run killed on the way must not leave a record that calls this release good.
+take_service_back() {
+  release_good[$1]=${rollback_base[$1]:-}
+  release_tried[$1]=${tried_chain[$1]}
+  release_pending[$1]=1
+  save_release_record "$1" || true
+  timed_restart "$1-rollback" "rollback_$1"
+}
+
+# The rollback answered the health contract: what runs now is a good release, and this
+# run's release still has to land.
+record_rolled_back() {
+  local running
+  running=$(running_release "$1")
+  release_good[$1]=${running:-${rollback_base[$1]:-}}
+  release_tried[$1]=''
+  release_pending[$1]=1
+  save_release_record "$1" || true
+}
+
+# Nothing left to land: the next run compares files from here.
+record_run_end() {
+  local service
+  for service in b14 p01 chat queue executor; do
+    if (( release_pending[$service] )); then return 0; fi
+  done
+  write_state_file last_applied_sha "$resolved" || say 'RELEASE_RECORD=UNWRITABLE service=all'
+}
+
 # One result line per attempted rollback, next to the SUMMARY tokens.
 report_rollback() { printf 'ROLLBACK=%s service=%s reason=%s\n' "$1" "$2" "$3"; }
 
@@ -417,8 +615,9 @@ rollback_this_run() {
       # Not running before this run: a rollback would start it, so the code stays
       # for a person to put back, as before.
       result[$line]=ROLLBACK_REQUIRED
-    elif timed_restart "$line-rollback" "rollback_$line"; then
+    elif take_service_back "$line"; then
       result[$line]=ROLLBACK
+      record_rolled_back "$line"
       report_rollback done "$line" "$reason"
     else
       result[$line]=ROLLBACK_FAILED
@@ -438,7 +637,7 @@ rollback_this_run() {
 #   unknown    its rollback failed part way; only a person can tell
 #   unchanged  not part of this run (SKIP)
 final_state_line() {
-  local line word out=''
+  local line word out='' other=''
   for line in b14 p01 chat queue executor; do
     case ${result[$line]} in
       PASS|HELD|ROLLBACK_REQUIRED) word=new ;;
@@ -447,8 +646,12 @@ final_state_line() {
       *) word=unchanged ;;
     esac
     out+="${out:+ }$line:$word"
+    # After an earlier failed run "previous" is not the checkout's commit: name it.
+    if [[ $word == previous && -n ${rollback_base[$line]:-} && ${rollback_base[$line]} != "$old" ]]; then
+      other+="${other:+,}$line:${rollback_base[$line]}"
+    fi
   done
-  printf 'FINAL_STATE=%s new=%s previous=%s' "$out" "$resolved" "$old"
+  printf 'FINAL_STATE=%s new=%s previous=%s%s' "$out" "$resolved" "$old" "${other:+ previous_by_service=$other}"
 }
 
 # The script moves the checkout it lives in, and bash keeps reading this file as
@@ -1082,8 +1285,8 @@ stage_source() {
 # (or, in a dry run, would go) and how much space came back. A failure here never
 # changes the deploy result.
 prune_deploy_copies() {
-  local helper="$ops_checkout/deploy/host-com2/prune_deploy_copies.py" line='' status=0
-  local -a mode=()
+  local helper="$ops_checkout/deploy/host-com2/prune_deploy_copies.py" line='' status=0 service
+  local -a mode=() good=()
   case "${copy_prune,,}" in
     0|off|false|no|disabled) say 'COPY_PRUNE=OFF reason=SWITCH'; return 0 ;;
     1|on|true|yes|enabled) ;;
@@ -1098,8 +1301,12 @@ prune_deploy_copies() {
     say 'COPY_PRUNE=SKIPPED reason=HELPER_MISSING'
     return 0
   fi
+  # The release a service was last good on is its rollback source, whatever its age.
+  for service in b14 chat queue executor; do
+    if is_release_sha "${release_good[$service]:-}"; then good+=(--protect "${release_good[$service]}"); fi
+  done
   line=$("$python_bin" "$helper" ${mode[@]+"${mode[@]}"} \
-    --protect "$resolved" --protect "${old:-}" \
+    --protect "$resolved" --protect "${old:-}" ${good[@]+"${good[@]}"} \
     --live "$chat_app" --live "$chat_root" --live "$b14_app" --live "$executor_src" \
     --live "$queue_root" --live "$p01_root" \
     --target src "$source_stage_dir" "$deploy_base" "$keep_source_copies" \
@@ -1125,30 +1332,44 @@ verify_staged_source() {
     || fail SOURCE_PERMISSIONS_STAGED_P01
 }
 
-# Move the production checkout to $resolved and keep $previous_dir/$old as the
-# rollback source. The script-only path uses this too: the next plan reads this
+# Rollback sources must be traversable by the service but not writable by it.
+prepare_previous_checkout() {
+  local sha=$1
+  [[ ! -L $previous_dir && ! -L $previous_dir/$sha ]] || fail PREVIOUS_CHECKOUT_INVALID
+  install -d -m 0755 -- "$previous_dir" || fail PREVIOUS_DIR_UNWRITABLE
+  if [[ ! -d $previous_dir/$sha ]]; then
+    (umask 022; "$git_bin" -C "$ops_checkout" worktree add --detach --quiet \
+      "$previous_dir/$sha" "$sha") || fail PREVIOUS_CHECKOUT_FAILED
+  fi
+  if [[ ${EUID} -eq 0 ]]; then
+    chown root:root "$previous_dir" || fail PREVIOUS_CHECKOUT_FAILED
+    chown -R root:root "$previous_dir/$sha" || fail PREVIOUS_CHECKOUT_FAILED
+  fi
+  find "$previous_dir/$sha" -type d -exec chmod a+rx,go-w {} + || fail PREVIOUS_CHECKOUT_FAILED
+  find "$previous_dir/$sha" -type f -exec chmod a+r,go-w {} + || fail PREVIOUS_CHECKOUT_FAILED
+  assert_service_readable PREVIOUS "$previous_dir/$sha" "$read_check_user" \
+    || fail SOURCE_PERMISSIONS_PREVIOUS
+}
+
+# Move the production checkout to $resolved and keep the releases a rollback may need
+# (the replaced one and each service's own last good one) as rollback sources. The script-only path uses this too: the next plan reads this
 # checkout, so a change to the script itself has to land here before it can act.
 move_checkout_to_target() {
   if [[ -n $("$git_bin" -C "$ops_checkout" status --porcelain --untracked-files=no) ]]; then
     fail CHECKOUT_DIRTY
   fi
 
-  # Rollback sources must be traversable by the service but not writable by it.
-  [[ ! -L $previous_dir && ! -L $previous_dir/$old ]] || fail PREVIOUS_CHECKOUT_INVALID
-  install -d -m 0755 -- "$previous_dir" || fail PREVIOUS_DIR_UNWRITABLE
-  if [[ ! -d $previous_dir/$old ]]; then
-    (umask 022; "$git_bin" -C "$ops_checkout" worktree add --detach --quiet \
-      "$previous_dir/$old" "$old") || fail PREVIOUS_CHECKOUT_FAILED
-  fi
-  if [[ ${EUID} -eq 0 ]]; then
-    chown root:root "$previous_dir" || fail PREVIOUS_CHECKOUT_FAILED
-    chown -R root:root "$previous_dir/$old" || fail PREVIOUS_CHECKOUT_FAILED
-  fi
-  find "$previous_dir/$old" -type d -exec chmod a+rx,go-w {} + || fail PREVIOUS_CHECKOUT_FAILED
-  find "$previous_dir/$old" -type f -exec chmod a+r,go-w {} + || fail PREVIOUS_CHECKOUT_FAILED
-  assert_service_readable PREVIOUS "$previous_dir/$old" "$read_check_user" \
-    || fail SOURCE_PERMISSIONS_PREVIOUS
+  prepare_previous_checkout "$old"
   say "PREVIOUS_CHECKOUT=$previous_dir/$old"
+  local service base
+  for service in chat b14 queue; do
+    base=${rollback_base[$service]:-}
+    if is_release_sha "$base" && [[ $base != "$old" ]]; then
+      prepare_previous_checkout "$base"
+      say "GOOD_CHECKOUT_${service^^}=$previous_dir/$base"
+    fi
+  done
+  record_run_start
 
   (umask 022; "$git_bin" -C "$ops_checkout" checkout --detach --quiet "$resolved") \
     || fail CHECKOUT_MOVE_FAILED
@@ -1325,10 +1546,15 @@ stage_b14_shared_module() {
 }
 
 b14_rollback_source() {  # The newest thing that is provably the previous code, or nothing.
-  local candidate displaced
-  displaced=$(ls -1dt "$b14_app".displaced-* 2>/dev/null | head -1 || true)
-  for candidate in "$source_stage_dir/$old/apps/korean-ai-platform" \
-                   "$previous_dir/$old/apps/korean-ai-platform" \
+  local candidate displaced='' base=${rollback_base[b14]:-}
+  [[ -n $base ]] || return 1
+  if [[ $base == path:* ]]; then printf '%s' "${base#path:}"; return 0; fi
+  # Without a record the unit may still have run a hand copy, which this run displaced.
+  if [[ ${rollback_from[b14]} == CHECKOUT ]]; then
+    displaced=$(ls -1dt "$b14_app".displaced-* 2>/dev/null | head -1 || true)
+  fi
+  for candidate in "$source_stage_dir/$base/apps/korean-ai-platform" \
+                   "$previous_dir/$base/apps/korean-ai-platform" \
                    "$displaced"; do
     [[ -n $candidate && -d $candidate ]] && { printf '%s' "$candidate"; return 0; }
   done
@@ -1354,7 +1580,11 @@ deploy_b14() {
 # Chat's live links point into a checkout, so its rollback is the previous
 # checkout itself.
 rollback_chat() {
-  local previous="$previous_dir/$old"
+  local previous="$previous_dir/${rollback_base[chat]:-}"
+  if [[ -z ${rollback_base[chat]:-} ]]; then
+    printf 'COM2_DEPLOY_CHAT_ROLLBACK=MANUAL PREVIOUS=UNKNOWN\n' >&2
+    return 1
+  fi
   [[ -d $previous/deploy/host-com2/chat ]] || { say 'CHAT_ROLLBACK=NO_PREVIOUS_CHECKOUT'; return 1; }
   # The failing unit waits in `activating` for its next Restart=always attempt,
   # where is-active is false. The helper stops it unconditionally and proves it
@@ -1414,7 +1644,10 @@ rollback_p01() {
 }
 
 rollback_b14() {
-  local previous="$previous_dir/$old/apps/korean-ai-platform" source
+  local previous=UNKNOWN source
+  if [[ -n ${rollback_base[b14]:-} ]]; then
+    previous="$previous_dir/${rollback_base[b14]}/apps/korean-ai-platform"
+  fi
   if source=$(b14_rollback_source); then
     with_service_stopped "$B14_UNIT" B14_ROLLBACK "$b14_port" || return 1
     link_b14_app "$source" || return 1
@@ -1429,7 +1662,9 @@ rollback_b14() {
   wait_service_down B14_ROLLBACK "$B14_UNIT" "$b14_port" || return 1
   "$systemctl_bin" start "$B14_UNIT" || return 1
   wait_service_ready B14_ROLLBACK "$B14_UNIT" "$b14_port" \
-    "$python_bin" "$staged/deploy/host-com2/b14/health.py" --url "$b14_health_url"
+    "$python_bin" "$staged/deploy/host-com2/b14/health.py" --url "$b14_health_url" || true
+  # Up or not, it runs the code this run put there: never report that as rolled back.
+  return 1
 }
 
 # What a service actually runs, computed from the code itself.
@@ -1638,9 +1873,13 @@ executor_no_traceback() {
 }
 
 executor_rollback_source() {
-  local candidate displaced
-  displaced=$(ls -1dt "$executor_src".displaced-* 2>/dev/null | head -1 || true)
-  for candidate in "$executor_releases/$old" "$displaced"; do
+  local candidate displaced='' base=${rollback_base[executor]:-}
+  [[ -n $base ]] || return 1
+  if [[ $base == path:* ]]; then printf '%s' "${base#path:}"; return 0; fi
+  if [[ ${rollback_from[executor]} == CHECKOUT ]]; then
+    displaced=$(ls -1dt "$executor_src".displaced-* 2>/dev/null | head -1 || true)
+  fi
+  for candidate in "$executor_releases/$base" "$displaced"; do
     [[ -n $candidate && -d $candidate ]] && { printf '%s' "$candidate"; return 0; }
   done
   return 1
@@ -1820,10 +2059,22 @@ sync_executor_unit_file() {
   say "EXECUTOR_UNITS=UPDATED:$EXECUTOR_UNIT"
 }
 
+# $1 a service, $2 an installed file, $3 this run's commit: the commit whose backup holds
+# the file as the last good release had it. When an earlier run was cut off, the backup
+# this run took is already that run's copy, so the oldest unconfirmed one wins.
+unit_backup_sha() {
+  local sha
+  for sha in ${tried_chain[$1]:-}; do
+    if [[ -f $2.bak-$sha ]]; then printf '%s' "$sha"; return 0; fi
+  done
+  printf '%s' "$3"
+}
+
 restore_executor_unit_file() {
   # $1 the commit whose install is being rolled back. Only a deploy that copied
   # the unit has a backup to put back.
-  local sha=$1 target="$executor_unit_dir/$EXECUTOR_UNIT"
+  local sha target="$executor_unit_dir/$EXECUTOR_UNIT"
+  sha=$(unit_backup_sha executor "$target" "$1")
   if [[ ! -f $target.bak-$sha ]]; then
     say 'EXECUTOR_UNITS_ROLLBACK=NONE'
     return 0
@@ -1984,9 +2235,10 @@ sync_queue_installer_files() {
 restore_queue_installer_files() {
   # $1 the commit whose install is being rolled back. Only the files that deploy
   # replaced come back; one it created stays, because the host had none before.
-  local sha=$1 name target restored=0 reload=0
+  local sha name target restored=0 reload=0
   for name in "${QUEUE_INSTALLER_FILES[@]}"; do
     target=$(queue_installer_target "$name")
+    sha=$(unit_backup_sha queue "$target" "$1")
     [[ -f $target.bak-$sha ]] || continue
     if [[ -e $target ]]; then
       # Same rule as the copy: the installed mode and owner stay as they are.
@@ -2010,9 +2262,10 @@ restore_queue_installer_files() {
 }
 
 queue_rollback_source() {
-  local candidate
-  for candidate in "$source_stage_dir/$old/apps/padiem-mesh-queue" \
-                   "$previous_dir/$old/apps/padiem-mesh-queue"; do
+  local candidate base=${rollback_base[queue]:-}
+  [[ -n $base ]] || return 1
+  for candidate in "$source_stage_dir/$base/apps/padiem-mesh-queue" \
+                   "$previous_dir/$base/apps/padiem-mesh-queue"; do
     [[ -d $candidate ]] && { printf '%s' "$candidate"; return 0; }
   done
   return 1
@@ -2300,7 +2553,8 @@ rollback_queue() {
     with_service_stopped "$QUEUE_UNIT" QUEUE_ROLLBACK || return 1
     stage_queue_code "$source" "$link_root" || return 1
   else
-    printf 'COM2_DEPLOY_QUEUE_ROLLBACK=MANUAL PREVIOUS=%s\n' "$previous_dir/$old" >&2
+    printf 'COM2_DEPLOY_QUEUE_ROLLBACK=MANUAL PREVIOUS=%s\n' \
+      "${rollback_base[queue]:+$previous_dir/}${rollback_base[queue]:-UNKNOWN}" >&2
   fi
   # The forward run replaced the installer-owned files; put them back before the
   # unit starts on the previous code.
@@ -2453,6 +2707,7 @@ PY
       return 1
     fi
     if ! printf '%s\n' "$sql" | "${as_user[@]}" "$python_bin" -c '
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -2463,11 +2718,18 @@ if not sql.strip():
     print("COM2_DEPLOY_CHAT_MIGRATION=EMPTY NAME=%s" % name)
     raise SystemExit(1)
 con = sqlite3.connect(db, isolation_level=None)
-con.executescript(sql)
+# One file and its ledger row land together or not at all. A file that stopped in the
+# middle used to leave half a schema with no ledger row, and every later deploy then
+# stopped on "duplicate column name". A file that opens its own transaction keeps it.
+own_transaction = re.search(
+    r"^\s*BEGIN(\s+(DEFERRED|IMMEDIATE|EXCLUSIVE))?(\s+TRANSACTION)?\s*;", sql, re.I | re.M)
+con.executescript(sql if own_transaction else "BEGIN IMMEDIATE;\n" + sql + "\n;")
 con.execute(
     "INSERT OR REPLACE INTO padiem_local_migration_ledger (name, applied_at) VALUES (?, ?)",
     (name, datetime.now(timezone.utc).isoformat()),
 )
+if con.in_transaction:
+    con.execute("COMMIT")
 con.close()
 print("COM2_DEPLOY_CHAT_MIGRATION_APPLIED_ONE=%s" % name)
 ' "$chat_db" "$name"; then
@@ -2633,6 +2895,9 @@ run_deploy() {
   declare -A wanted=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
   declare -A reason_files=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
   declare -A result=([chat]=SKIP [p01]=SKIP [b14]=SKIP [queue]=SKIP [executor]=SKIP)
+  # The releases that were on their way in when this run began, plus its own.
+  declare -A tried_before=() tried_chain=()
+  local diff_base candidate not_landed='' since_checkout='' queue_running=''
 
   "$git_bin" -C "$ops_checkout" fetch --quiet origin main || fail GIT_FETCH_FAILED
   origin=$("$git_bin" -C "$ops_checkout" rev-parse origin/main) || fail GIT_FETCH_FAILED
@@ -2737,6 +3002,17 @@ run_deploy() {
       ;;
   esac
 
+  # A service the last run could not land is selected again: its files may be the same
+  # in both commits by now, and the checkout already sits on the one that failed.
+  for service in b14 p01 chat queue executor; do
+    load_release_record "$service"
+    if (( release_pending[$service] )); then
+      wanted[$service]=1
+      not_landed+="${not_landed:+,}$service"
+    fi
+  done
+  if [[ -n $not_landed ]]; then say "NOT_LANDED=$not_landed"; fi
+
   # The diff base must be the code the host is running, not "whatever the ops
   # checkout HEAD happens to be". A dry run, an operator checkout or an earlier
   # run of the SAME sha leaves HEAD at $resolved; the diff is then empty and
@@ -2744,8 +3020,10 @@ run_deploy() {
   # still behind. Measured 2026-11-09: a #7243 plan printed p01:SKIP
   # reason_files=0 for exactly this reason. Fall back to the last applied sha,
   # then to the parent commit, and say which base was used.
+  # After a run that did not land, HEAD is that run's commit, so the same record is the
+  # base for the services it left behind; the others are compared from HEAD as before.
   diff_base=$old
-  if [[ $diff_base == "$resolved" ]]; then
+  if [[ -n $not_landed || $diff_base == "$resolved" ]]; then
     if [[ -s $state_dir/last_applied_sha ]]; then
       candidate=$(tr -d '\r\n' < "$state_dir/last_applied_sha") || candidate=''
       if [[ -n $candidate ]] \
@@ -2762,6 +3040,13 @@ run_deploy() {
 
   changed=$("$git_bin" -C "$ops_checkout" diff --name-only "$diff_base" "$resolved") \
     || fail GIT_DIFF_FAILED
+  if [[ -n $not_landed && $diff_base != "$old" ]]; then
+    since_checkout=$("$git_bin" -C "$ops_checkout" diff --name-only "$old" "$resolved") \
+      || fail GIT_DIFF_FAILED
+    changed=$(printf '%s\n%s\n' "$changed" "$since_checkout" | sort -u)
+  else
+    since_checkout=$changed
+  fi
   while IFS= read -r line; do
     [[ -n $line ]] || continue
     say "CHANGED=$line"
@@ -2791,6 +3076,10 @@ run_deploy() {
       continue
     fi
     for service in $mapped; do
+      # Already on the checkout's commit: only what changed after it counts.
+      if (( ! release_pending[$service] )) && ! grep -Fqx -- "$line" <<<"$since_checkout"; then
+        continue
+      fi
       case "$service" in
         chat|p01|b14|queue|executor)
           wanted[$service]=1
@@ -2802,7 +3091,7 @@ run_deploy() {
     # A module the queue imports selects it even when the path maps elsewhere:
     # the Chat tree and the shared packages are linked into the queue root.
     if [[ -n $queue_dependent ]] && (( ! wanted[queue] )) \
-      && grep -Fqx -- "$line" <<<"$queue_dependent"; then
+      && grep -Fqx -- "$line" <<<"$since_checkout" && grep -Fqx -- "$line" <<<"$queue_dependent"; then
       wanted[queue]=1
       reason_files[queue]=$((reason_files[queue] + 1))
       say "QUEUE_IMPORTED=$line"
@@ -2810,12 +3099,25 @@ run_deploy() {
     # The executor stages kagent and the Core modules kagent imports, so the
     # same rule decides it: a path that maps elsewhere can still be its code.
     if [[ -n $executor_dependent ]] && (( ! wanted[executor] )) \
-      && grep -Fqx -- "$line" <<<"$executor_dependent"; then
+      && grep -Fqx -- "$line" <<<"$since_checkout" && grep -Fqx -- "$line" <<<"$executor_dependent"; then
       wanted[executor]=1
       reason_files[executor]=$((reason_files[executor] + 1))
       say "EXECUTOR_IMPORTED=$line"
     fi
   done <<<"$changed"
+  # The queue's own files are compared above, the modules it links in are not. Its link
+  # names the release they come from, so ask that one what changed since.
+  queue_running=$(running_release queue)
+  if (( ! wanted[queue] )) && [[ -n $queue_running && -n $queue_dependent && $queue_running != "$old" ]]; then
+    while IFS= read -r line; do
+      if [[ -n $line ]] && grep -Fqx -- "$line" <<<"$queue_dependent"; then
+        wanted[queue]=1
+        queue_mismatch=1
+        say "QUEUE_IMPORTED_SINCE_RUNNING_RELEASE=$line"
+        break
+      fi
+    done < <("$git_bin" -C "$ops_checkout" diff --name-only "$queue_running" "$resolved" 2>/dev/null || true)
+  fi
 
   if (( file_lane_changed )); then
     say 'FILE_LANE_INSTALL_ACTION=APPROVAL_REQUIRED reason=SOURCE_CHANGED'
@@ -2845,6 +3147,9 @@ run_deploy() {
       else
         reason=RUNNING_CODE_MISMATCH
       fi
+    fi
+    if (( release_pending[$line] )); then
+      if (( mismatch || reason_files[$line] )); then reason+=+NOT_LANDED; else reason=NOT_LANDED; fi
     fi
     say "DECISION_${line^^}=$state reason_files=${reason_files[$line]} reason=$reason"
   done
@@ -2903,6 +3208,7 @@ run_deploy() {
     if (( deploy_script_changed )); then
       if (( apply )); then
         move_checkout_to_target
+        record_run_end
         say 'CHECKOUT_ONLY=YES reason=DEPLOY_SCRIPT_CHANGED'
         say "SUMMARY=chat:SKIP p01:SKIP b14:SKIP queue:SKIP executor:SKIP $(file_lane_summary_word)"
         # This run moved the checkout and kept the old release as a rollback worktree.
@@ -2942,6 +3248,10 @@ run_deploy() {
 
   ensure_target_units_ready "$services"
 
+  for line in b14 chat queue executor; do
+    if (( wanted[$line] )); then resolve_rollback_base "$line"; fi
+  done
+
   move_checkout_to_target
 
   # Nothing above touched a service; from here the host is being changed, so the
@@ -2973,6 +3283,9 @@ run_deploy() {
     timed_restart "$line" "deploy_$line" || deploy_status=$?
     if (( deploy_status == 0 )); then
       result[$line]=PASS
+      # A unit that was not running was not started either, so nothing answered; the queue
+      # still has its presence check ahead.
+      if (( was_active[$line] )) && [[ $line != queue ]]; then record_landed "$line"; fi
       continue
     fi
     failed=1
@@ -2980,8 +3293,10 @@ run_deploy() {
       # #9705: the service was never stopped, so there is nothing to roll back, and a
       # rollback would stop the one thing that is still serving.
       result[$line]=PREPARE_FAILED
+      record_untouched "$line"
     elif timed_restart "$line-rollback" "rollback_$line"; then
       result[$line]=ROLLBACK
+      record_rolled_back "$line"
       report_rollback done "$line" deploy_failed
     else
       result[$line]=ROLLBACK_FAILED
@@ -2997,6 +3312,7 @@ run_deploy() {
     for line in b14 p01 chat queue executor; do
       if (( wanted[$line] )) && [[ ${result[$line]} == SKIP ]]; then
         result[$line]=NOT_ATTEMPTED
+        record_untouched "$line"
         not_attempted+="${not_attempted:+,}$line"
       fi
     done
@@ -3024,6 +3340,8 @@ run_deploy() {
       # An executor that already ended the run keeps its own halt token.
       halt_service=${halt_service:-queue}
       say_journal "HALT=queue result=${result[queue]} stage=presence check=queue_presence:FAIL ${queue_presence_word#FAIL }"
+    elif (( was_active[queue] )); then
+      record_landed queue
     fi
   fi
 
@@ -3124,6 +3442,7 @@ run_deploy() {
     say_journal "ROLLBACK_ACTION=OPERATOR_REQUIRED services=$manual"
   fi
   if (( failed )); then say_journal "$(final_state_line)"; else say "$(final_state_line)"; fi
+  record_run_end
   local file_lane_word; file_lane_word=$(file_lane_summary_word)
   say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization queue_presence:$queue_presence $ai_word $file_lane_word $(cron_timer_word)${halt_service:+ halt:$halt_service}"
   if [[ $file_lane_word == file-lane:FAIL ]] && (( file_lane_changed )); then failed=1; fi

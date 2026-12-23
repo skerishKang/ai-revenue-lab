@@ -488,6 +488,31 @@ function Get-PadiemHelperPairFields {
   }
 }
 
+function Get-PadiemHelperCarriedPair {
+  param($Prior, [string] $UserSid)
+  # The document parser and the release manifest an install of the offered helper left in
+  # the folder: their digests, or $null. This installer never places those two files, so
+  # the only trusted values are the ones the previous record named. They are carried over
+  # only when both files are there, each still is byte for byte what that record named, and
+  # each still has its own descriptor. A digest is never taken from the disk as a new one.
+  try {
+    if (-not $Prior) { return $null }
+    $carried = @{}
+    foreach ($entry in @(@("parser_sha256", "padiem-document-parser.exe"), @("release_manifest_sha256", "pc-helper-manifest.json"))) {
+      $named = ([string] $Prior[$entry[0]]).ToLowerInvariant()
+      if ($named -notmatch '^[0-9a-f]{64}$') { return $null }
+      $path = Join-Path $PadiemUserHelperStateDir $entry[1]
+      if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+      if (-not (Test-PadiemHelperSecurity -Path $path -Kind "program" -UserSid $UserSid)) { return $null }
+      if ((Get-PadiemSha256 -Path $path) -ne $named) { return $null }
+      $carried[$entry[0]] = $named
+    }
+    return $carried
+  } catch {
+    return $null
+  }
+}
+
 function Get-PadiemInstalledHelperState {
   param([string] $Url)
   # "kept" only when the helper on this PC is a strictly newer release and every
@@ -894,6 +919,9 @@ function Install-PadiemUserHelper {
       Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
       return $false
     }
+    # What the previous record names, read again on the cleared folder: a record another
+    # account put there is gone by now, so it cannot vouch for a parser.
+    $priorPair = Get-PadiemHelperPairFields -Path $PadiemUserHelperStatus
     # A newer helper already on this PC is never lowered by re-running the install file.
     # Only the download and the program replacement are skipped for it; every other step
     # below runs as it always has. Only this final judgement decides. Its record keeps the
@@ -972,6 +1000,11 @@ function Install-PadiemUserHelper {
       }
       $status.user = $consoleUser
       if ($lookupReason) { $status.reason = $lookupReason }
+      # The parser and manifest left in the folder stay named, so the next update knows them.
+      $carriedPair = Get-PadiemHelperCarriedPair -Prior $priorPair -UserSid $userSid
+      if ($carriedPair) {
+        foreach ($name in @($carriedPair.Keys)) { $status[$name] = $carriedPair[$name] }
+      }
       Write-PadiemHelperStatus -Status $status -UserSid $userSid
     }
     try {

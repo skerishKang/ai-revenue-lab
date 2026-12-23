@@ -7,19 +7,23 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import inspect
 import json
 import logging
 import secrets
+import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
+
+import httpx
 
 from .auth import SESSION_COOKIE, decode_session_claims, oauth_return_target
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route
 
+from .request_timing import measure
 from .session_revocation_guard import session_verdict
+from .shared_login_access_claims import verified_access_claims
 from .swallowed_failure_log import log_swallowed_failure
 
 from .shared_auth_compare_flow import AUTH, TOKEN_URL, ComparisonFlow, _await, _b64, _encoded, _un64
@@ -108,31 +112,54 @@ RESTART_LOGIN_PATH = '/auth/shared/start'
 # The languages the Chat language picker offers.
 LOGIN_LANGS = ('ko', 'en')
 
-_RESTART_PAGE = (
-    '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
-    '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    '<meta name="robots" content="noindex"><title>로그인을 다시 시작해 주세요</title>'
-    '<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;'
-    'display:flex;min-height:100vh;align-items:center;justify-content:center;'
-    'background:#f6f6f7;color:#1c1c1e}main{max-width:28rem;margin:1rem;padding:2rem;'
-    'background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08)}'
-    'h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0;line-height:1.55}'
-    'a.button{display:inline-block;margin-top:1rem;padding:.6rem 1.1rem;border-radius:8px;'
-    'background:#1c1c1e;color:#fff;text-decoration:none}code{font-size:.8rem;color:#6e6e73}'
-    '</style></head><body><main>'
-    '<h1>로그인을 처음부터 다시 시작해 주세요</h1>'
-    '<p>이 로그인 요청은 이 주소에서 시작한 로그인과 맞지 않습니다. 로그인 창을 연 지 '
-    '10분이 지났거나, 다른 주소에서 시작했거나, 브라우저가 쿠키를 막은 경우입니다.</p>'
-    '<a class="button" href="{restart}">다시 로그인</a>'
-    '<p><code>{code}</code></p></main></body></html>'
-)
+_RESTART_PAGES = {
+    'ko': (
+        '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex"><title>로그인을 다시 시작해 주세요</title>'
+        '<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;'
+        'display:flex;min-height:100vh;align-items:center;justify-content:center;'
+        'background:#f6f6f7;color:#1c1c1e}main{max-width:28rem;margin:1rem;padding:2rem;'
+        'background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08)}'
+        'h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0;line-height:1.55}'
+        'a.button{display:inline-block;margin-top:1rem;padding:.6rem 1.1rem;border-radius:8px;'
+        'background:#1c1c1e;color:#fff;text-decoration:none}code{font-size:.8rem;color:#6e6e73}'
+        '</style></head><body><main>'
+        '<h1>로그인을 처음부터 다시 시작해 주세요</h1>'
+        '<p>이 로그인 요청은 이 주소에서 시작한 로그인과 맞지 않습니다. 로그인 창을 연 지 '
+        '10분이 지났거나, 다른 주소에서 시작했거나, 브라우저가 쿠키를 막은 경우입니다.</p>'
+        '<a class="button" href="{restart}">다시 로그인</a>'
+        '<p><code>{code}</code></p></main></body></html>'
+    ),
+    'en': (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex"><title>Start signing in again</title>'
+        '<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;'
+        'display:flex;min-height:100vh;align-items:center;justify-content:center;'
+        'background:#f6f6f7;color:#1c1c1e}main{max-width:28rem;margin:1rem;padding:2rem;'
+        'background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08)}'
+        'h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0;line-height:1.55}'
+        'a.button{display:inline-block;margin-top:1rem;padding:.6rem 1.1rem;border-radius:8px;'
+        'background:#1c1c1e;color:#fff;text-decoration:none}code{font-size:.8rem;color:#6e6e73}'
+        '</style></head><body><main>'
+        '<h1>Start signing in again from the beginning</h1>'
+        '<p>This sign-in request does not match the one started on this address. It may have '
+        'been more than 10 minutes since the sign-in window opened, it may have started on '
+        'another address, or your browser may be blocking cookies.</p>'
+        '<a class="button" href="{restart}">Sign in again</a>'
+        '<p><code>{code}</code></p></main></body></html>'
+    ),
+}
+_RESTART_PAGE = _RESTART_PAGES['ko']
 
 
-def _restart_login_response(code, headers, request=None):
+def _restart_login_response(code, headers, request=None, *, language=None, include_language=False):
     """The 400 answer for a mismatched callback: what happened, and the way back in."""
-    href = _restart_login_href(request)
+    lang = language if language in LOGIN_LANGS else 'ko'
+    href = _restart_login_href(request, language=lang if include_language else None)
     return HTMLResponse(
-        _RESTART_PAGE.replace('{restart}', href).replace('{code}', code),
+        _RESTART_PAGES[lang].replace('{restart}', href).replace('{code}', code),
         status_code=400, headers=headers)
 
 
@@ -158,17 +185,26 @@ _RETRY_LATER_PAGES = {
 }
 
 
-def _retry_later_page(request) -> str:
-    language = (request.headers.get('accept-language') or '').split(',')[0].strip().lower()
-    english = language.startswith('en')
-    title, body, action = _RETRY_LATER_PAGES['en' if english else 'ko']
-    return ('<!doctype html><html lang="' + ('en' if english else 'ko') + '">'
+def _browser_language(request):
+    headers = getattr(request, 'headers', None)
+    raw = headers.get('accept-language') if headers is not None else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    language = raw.split(',')[0].strip().lower()
+    return 'en' if language.startswith('en') else 'ko'
+
+
+def _retry_later_page(request, *, language=None, include_language=False) -> str:
+    lang = language if language in LOGIN_LANGS else (_browser_language(request) or 'ko')
+    title, body, action = _RETRY_LATER_PAGES[lang]
+    return ('<!doctype html><html lang="' + lang + '">'
             '<head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex"><title>' + title + '</title>'
             '<style>' + _RETRY_LATER_STYLE + '</style></head><body><main>'
             '<h1>' + title + '</h1><p>' + body + '</p>'
-            '<a class="button" href="' + _restart_login_href(request) + '">' + action + '</a>'
+            '<a class="button" href="' + _restart_login_href(
+                request, language=lang if include_language else None) + '">' + action + '</a>'
             '</main></body></html>')
 
 
@@ -192,9 +228,12 @@ def _login_code(stage, code):
     return 'unknown'
 
 
-def _retry_later_response(request, headers, stage, code):
+def _retry_later_response(request, headers, stage, code, *,
+                          language=None, include_language=False):
     merged = {**headers, 'X-Padiem-Login-Code': _login_code(stage, code)}
-    return HTMLResponse(_retry_later_page(request), status_code=503, headers=merged)
+    return HTMLResponse(_retry_later_page(
+        request, language=language, include_language=include_language),
+        status_code=503, headers=merged)
 
 
 # Authority rejection codes that mean the presented credential is dead. When
@@ -203,9 +242,32 @@ def _retry_later_response(request, headers, stage, code):
 # 503 so the browser keeps its retry semantics.
 _REFRESH_REJECTION_CODES = frozenset({
     'invalid_grant', 'invalid_token', 'invalid_client', 'unauthorized_client',
-    'invalid_exchange', 'unknown_account', 'invalid_shared_credential',
+    'unknown_account', 'invalid_shared_credential',
     'invalid_verified_claims', 'invalid_token_endpoint', 'exchange_rejected',
 })
+
+# "Could not ask right now". Only these keep the renewed refresh credential. Every
+# other failure, a missing or inactive account link included, is treated as before.
+_REFRESH_TEMPORARY_CODES = frozenset({
+    'control_plane_identity_unavailable', 'control_plane_rpc_invalid',
+    'identity_authority_storage_error', 'service_rpc_http_failed',
+    'service_rpc_rate_limited', 'jwks_unavailable', 'invalid_jwks',
+})
+
+
+def _refresh_failure_is_temporary(error):
+    seen = set()
+    while isinstance(error, Exception) and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, (OSError, httpx.TransportError, sqlite3.OperationalError)):
+            return True
+        code = getattr(error, 'code', None)
+        if not isinstance(code, str) and len(error.args) == 1:
+            code = error.args[0]
+        if isinstance(code, str) and code in _REFRESH_TEMPORARY_CODES:
+            return True
+        error = error.__cause__
+    return False
 
 
 def _refresh_failure_code(error):
@@ -244,12 +306,17 @@ def _finish_failure_code(error, stage):
     return code
 
 
+def _set_refresh_cookie(response, refresh):
+    response.set_cookie(REFRESH_COOKIE, refresh, secure=True, httponly=True,
+                        samesite='lax', path=REFRESH_PATH, max_age=REFRESH_SECONDS)
+    return response
+
+
 def issue_shared_cookies(response, access, refresh):
     """Service host only; refresh is sent only to the common-auth endpoints."""
     response.set_cookie(ACCESS_COOKIE, access, secure=True, httponly=True,
                         samesite='lax', path='/', max_age=ACCESS_SECONDS)
-    response.set_cookie(REFRESH_COOKIE, refresh, secure=True, httponly=True,
-                        samesite='lax', path=REFRESH_PATH, max_age=REFRESH_SECONDS)
+    _set_refresh_cookie(response, refresh)
     # Presentation-only hint: never carries a credential or authorizes access.
     response.set_cookie(MARKER_COOKIE, '1', secure=True, httponly=True,
                         samesite='lax', path='/', max_age=REFRESH_SECONDS)
@@ -297,9 +364,7 @@ async def attach_chat_default_session(
     """
 
     try:
-        claims = verifier.verify(access)
-        if inspect.isawaitable(claims):
-            claims = await claims
+        claims = await verified_access_claims(request, verifier, access)
         account_id = claims.get("accountId") if isinstance(claims, dict) else None
         if not isinstance(account_id, str) or not account_id.startswith("sub_"):
             return None
@@ -387,14 +452,18 @@ def login_return_target(request):
     return safe_login_return(request.cookies.get(LOGIN_RETURN_COOKIE))
 
 
-def _restart_login_href(request):
-    """Keep an allowlisted council/admin return across the restart page link."""
-    if request is None:
-        return RESTART_LOGIN_PATH
-    cookies = getattr(request, 'cookies', None)
-    raw = cookies.get(LOGIN_RETURN_COOKIE) if hasattr(cookies, 'get') else None
-    target = oauth_return_target(safe_login_return(raw))
-    return RESTART_LOGIN_PATH + ('?' + urlencode({'return_to': target}) if target else '')
+def _restart_login_href(request, *, language=None):
+    """Keep the allowlisted return target and picked language across the link."""
+    params = {}
+    if request is not None:
+        cookies = getattr(request, 'cookies', None)
+        raw = cookies.get(LOGIN_RETURN_COOKIE) if hasattr(cookies, 'get') else None
+        target = oauth_return_target(safe_login_return(raw))
+        if target:
+            params['return_to'] = target
+    if language in LOGIN_LANGS:
+        params['lang'] = language
+    return RESTART_LOGIN_PATH + ('?' + urlencode(params) if params else '')
 
 
 def clear_login_return_cookie(response):
@@ -455,13 +524,53 @@ class SharedLoginFlow(ComparisonFlow):
         origin = request.headers.get('origin')
         return isinstance(origin, str) and origin.strip() in self.allowed_origins
 
+    def _state_cookie_lang(self, request):
+        """The language in a valid signed state cookie, or None."""
+        cookies = getattr(request, 'cookies', None)
+        raw = cookies.get(STATE_COOKIE) if hasattr(cookies, 'get') else None
+        if not isinstance(raw, str) or not raw:
+            return None
+        parts = raw.split('.')
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            return None
+        try:
+            mac = _b64(self._mac(b'shared-login', parts[0].encode('ascii')))
+            if not hmac.compare_digest(mac, parts[1]):
+                return None
+            state = json.loads(_un64(parts[0]))
+        except Exception as exc:
+            log_swallowed_failure(
+                logger, event="shared_login_flow", stage="state_cookie_language", exc=exc)
+            return None
+        if not isinstance(state, dict):
+            return None
+        exp = state.get('exp')
+        if type(exp) is not int or exp <= int(self.clock()):
+            return None
+        lang = state.get('lang')
+        return lang if lang in LOGIN_LANGS else None
+
+    def _failure_language(self, request):
+        """Language order: valid state cookie, then browser, then Korean."""
+        lang = self._state_cookie_lang(request)
+        if lang is not None:
+            return lang, True
+        lang = _browser_language(request)
+        if lang is not None:
+            return lang, True
+        return 'ko', False
+
     async def start_login(self, request, *, provider: str | None = None):
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        data = _encoded({'state': state, 'verifier': verifier, 'exp': int(self.clock()) + 600})
+        payload = {'state': state, 'verifier': verifier, 'exp': int(self.clock()) + 600}
+        query_params = getattr(request, 'query_params', None)
+        read = query_params.get if hasattr(query_params, 'get') else (lambda name: None)
+        requested_lang = read('lang')
+        if requested_lang in LOGIN_LANGS:
+            payload['lang'] = requested_lang
+        data = _encoded(payload)
         cookie = data + '.' + _b64(self._mac(b'shared-login', data.encode('ascii')))
-        request_query = getattr(request, 'query_params', None)
-        requested_return = oauth_return_target(
-            request_query.get('return_to') if hasattr(request_query, 'get') else None)
+        requested_return = oauth_return_target(read('return_to'))
         request_cookies = getattr(request, 'cookies', None)
         existing_return = (request_cookies.get(LOGIN_RETURN_COOKIE)
                            if hasattr(request_cookies, 'get') else None)
@@ -472,13 +581,10 @@ class SharedLoginFlow(ComparisonFlow):
             'code_challenge': _b64(hashlib.sha256(verifier.encode('ascii')).digest()),
             'code_challenge_method': 'S256',
         }
-        query_params = getattr(request, 'query_params', None)
-        read = query_params.get if hasattr(query_params, 'get') else (lambda name: None)
         requested_provider = read('provider') if provider is None else provider
         if requested_provider == 'google':
             params['provider'] = 'google'
         # Chat 에서 직접 고른 언어만 넘긴다. 고르지 않았거나 허용 값 밖이면 예전 주소 그대로다.
-        requested_lang = read('lang')
         if requested_lang in LOGIN_LANGS:
             params['lang'] = requested_lang
         query = urlencode(params)
@@ -523,113 +629,120 @@ class SharedLoginFlow(ComparisonFlow):
             last_mark = now
 
         try:
-            states, codes = request.query_params.getlist('state'), request.query_params.getlist('code')
-            if len(states) != 1 or len(codes) != 1 or not codes[0]:
-                raise ValueError('invalid_flow')
-            raw_cookie = request.cookies.get(STATE_COOKIE, '')
-            if not raw_cookie:
-                # #6922: the browser carries no state for this host — the login
-                # was started on another host, more than 10 minutes ago, or
-                # with cookies blocked. The journal names that apart from a
-                # forged cookie and from an expired or foreign state below.
-                raise ValueError('state_cookie_missing')
-            parts = raw_cookie.split('.')
-            if len(parts) != 2:
-                raise ValueError('invalid_cookie')
-            mac = _b64(self._mac(b'shared-login', parts[0].encode('ascii')))
-            if not hmac.compare_digest(mac, parts[1]):
-                raise ValueError('invalid_cookie')
-            state = json.loads(_un64(parts[0]))
-            if (type(state.get('exp')) is not int
-                    or not isinstance(state.get('state'), str)
-                    or not isinstance(state.get('verifier'), str)):
-                raise ValueError('invalid_state')
-            if state['exp'] <= int(self.clock()):
-                raise ValueError('state_expired')
-            if not hmac.compare_digest(state['state'], states[0]):
-                raise ValueError('state_mismatch')
+            with measure('login_validate_flow'):
+                states, codes = request.query_params.getlist('state'), request.query_params.getlist('code')
+                if len(states) != 1 or len(codes) != 1 or not codes[0]:
+                    raise ValueError('invalid_flow')
+                raw_cookie = request.cookies.get(STATE_COOKIE, '')
+                if not raw_cookie:
+                    # #6922: the browser carries no state for this host — the login
+                    # was started on another host, more than 10 minutes ago, or
+                    # with cookies blocked. The journal names that apart from a
+                    # forged cookie and from an expired or foreign state below.
+                    raise ValueError('state_cookie_missing')
+                parts = raw_cookie.split('.')
+                if len(parts) != 2:
+                    raise ValueError('invalid_cookie')
+                mac = _b64(self._mac(b'shared-login', parts[0].encode('ascii')))
+                if not hmac.compare_digest(mac, parts[1]):
+                    raise ValueError('invalid_cookie')
+                state = json.loads(_un64(parts[0]))
+                if (type(state.get('exp')) is not int
+                        or not isinstance(state.get('state'), str)
+                        or not isinstance(state.get('verifier'), str)):
+                    raise ValueError('invalid_state')
+                if state['exp'] <= int(self.clock()):
+                    raise ValueError('state_expired')
+                if not hmac.compare_digest(state['state'], states[0]):
+                    raise ValueError('state_mismatch')
             mark('validate_flow')
             stage = 'client_assertion'
-            assertion = await self._assertion(int(self.clock()))
+            with measure('login_client_assertion'):
+                assertion = await self._assertion(int(self.clock()))
             mark('client_assertion')
             stage = 'exchange'
-            tokens = await _await(self.exchange(TOKEN_URL, {
-                'client_id': self.client_id,
-                'client_assertion_type': 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
-                'client_assertion': assertion,
-                'grant_type': 'authorization_code', 'code': codes[0],
-                'redirect_uri': self.callback_for(request), 'code_verifier': state['verifier'],
-            }))
-            if not isinstance(tokens, dict):
-                raise ValueError('invalid_exchange')
-            access, refresh = tokens.get('access_token'), tokens.get('refresh_token')
-            if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh:
-                raise ValueError('invalid_exchange')
+            with measure('login_token_exchange'):
+                tokens = await _await(self.exchange(TOKEN_URL, {
+                    'client_id': self.client_id,
+                    'client_assertion_type': 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+                    'client_assertion': assertion,
+                    'grant_type': 'authorization_code', 'code': codes[0],
+                    'redirect_uri': self.callback_for(request), 'code_verifier': state['verifier'],
+                }))
+                if not isinstance(tokens, dict):
+                    raise ValueError('invalid_exchange')
+                access, refresh = tokens.get('access_token'), tokens.get('refresh_token')
+                if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh:
+                    raise ValueError('invalid_exchange')
             mark('exchange')
             stage = 'resolve_account'
-            user = await _await(self.resolve_account(request, access))
-            if not isinstance(user, str) or not user:
-                raise ValueError('unknown_account')
+            with measure('login_account_resolve'):
+                user = await _await(self.resolve_account(request, access))
+                if not isinstance(user, str) or not user:
+                    raise ValueError('unknown_account')
             mark('resolve_account')
             if self.provision_profile is not None:
                 stage = 'provision_profile'
-                await _await(self.provision_profile(request, user, access, tokens))
+                with measure('login_profile_provision'):
+                    await _await(self.provision_profile(request, user, access, tokens))
                 mark('provision_profile')
             stage = 'issue_session'
             from .auth_validation_cache import _state_for_request
             state_obj = _state_for_request(request)
-            if state_obj is not None:
-                shared_flush_ok = True
-                try:
-                    from .shared_session_revoke import flush_pending
-                    shared_flush_ok = await flush_pending(request, user) is True
-                except Exception as exc:
-                    log_swallowed_failure(
-                        logger, event="shared_login_flow",
-                        stage="finish_shared_session_revoke_flush", exc=exc)
-                    shared_flush_ok = False
-                if not shared_flush_ok:
-                    raise ValueError('session_revocation_pending_failed')
-            response = await _await(self.issue_session(request, user, access, refresh))
-            if not isinstance(response, RedirectResponse):
-                raise ValueError('invalid_session_response')
-            response.headers.update(headers)
+            with measure('login_session_issue'):
+                if state_obj is not None:
+                    shared_flush_ok = True
+                    try:
+                        from .shared_session_revoke import flush_pending
+                        shared_flush_ok = await flush_pending(request, user) is True
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            logger, event="shared_login_flow",
+                            stage="finish_shared_session_revoke_flush", exc=exc)
+                        shared_flush_ok = False
+                    if not shared_flush_ok:
+                        raise ValueError('session_revocation_pending_failed')
+                response = await _await(self.issue_session(request, user, access, refresh))
+                if not isinstance(response, RedirectResponse):
+                    raise ValueError('invalid_session_response')
+                response.headers.update(headers)
             mark('issue_session')
-            # #7078 B: register the newly issued padiem-auth session in the
-            # shared cache so local verification maps the subject and permits a
-            # post-password-change fresh login without upstream calls.
-            try:
-                from .auth_validation_cache import _state_for_request, cache_for_request
-                from .config import session_local_verify_enabled
-                state_obj = _state_for_request(request)
-                if session_local_verify_enabled(getattr(state_obj, 'settings', None)):
-                    cache = cache_for_request(request)
-                    verifier = getattr(getattr(self, 'auth', None), 'verifier', None)
-                    if cache is not None and callable(getattr(cache, 'record_allowed_session', None)) and callable(getattr(verifier, 'verify', None)):
-                        claims = await _await(verifier.verify(access))
-                        if isinstance(claims, dict):
-                            exp = claims.get('expiresAt')
-                            await cache.record_allowed_session(
-                                session_id=claims.get('sessionId') or '',
-                                user_id=user,
-                                account_id=claims.get('accountId'),
-                                valid_until=(float(exp) + 60.0) if isinstance(exp, (int, float)) else None,
-                            )
-            except Exception as exc:
-                log_swallowed_failure(
-                    logger, event="shared_login_flow",
-                    stage="finish_record_allowed_session", exc=exc)
-            # Same retry point for a failed external AI credential revocation.
-            # Its failure never revives a session or external credential, so it
-            # stays logged and non-blocking.
-            if state_obj is not None:
+            with measure('login_after_issue'):
+                # #7078 B: register the newly issued padiem-auth session in the
+                # shared cache so local verification maps the subject and permits a
+                # post-password-change fresh login without upstream calls.
                 try:
-                    from .external_token_revoke import flush_pending as flush_external_tokens
-                    await flush_external_tokens(request, user)
+                    from .auth_validation_cache import _state_for_request, cache_for_request
+                    from .config import session_local_verify_enabled
+                    state_obj = _state_for_request(request)
+                    if session_local_verify_enabled(getattr(state_obj, 'settings', None)):
+                        cache = cache_for_request(request)
+                        verifier = getattr(getattr(self, 'auth', None), 'verifier', None)
+                        if cache is not None and callable(getattr(cache, 'record_allowed_session', None)) and callable(getattr(verifier, 'verify', None)):
+                            claims = await verified_access_claims(request, verifier, access)
+                            if isinstance(claims, dict):
+                                exp = claims.get('expiresAt')
+                                await cache.record_allowed_session(
+                                    session_id=claims.get('sessionId') or '',
+                                    user_id=user,
+                                    account_id=claims.get('accountId'),
+                                    valid_until=(float(exp) + 60.0) if isinstance(exp, (int, float)) else None,
+                                )
                 except Exception as exc:
                     log_swallowed_failure(
                         logger, event="shared_login_flow",
-                        stage="finish_external_token_revoke_flush", exc=exc)
+                        stage="finish_record_allowed_session", exc=exc)
+                # Same retry point for a failed external AI credential revocation.
+                # Its failure never revives a session or external credential, so it
+                # stays logged and non-blocking.
+                if state_obj is not None:
+                    try:
+                        from .external_token_revoke import flush_pending as flush_external_tokens
+                        await flush_external_tokens(request, user)
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            logger, event="shared_login_flow",
+                            stage="finish_external_token_revoke_flush", exc=exc)
             # This module's logger has no handler in the host, so log records never
             # reach the journal. Both stage lines below use print (flush=True);
             # they are the lines ops reads, in the same shape.
@@ -646,20 +759,32 @@ class SharedLoginFlow(ComparisonFlow):
             print(f'shared_login_timing outcome=failed stage={stage} total_ms='
                   f'{int((time.monotonic() - started) * 1000)} request_id={request_id}'
                   f'{" " + " ".join(detail_fields) if detail_fields else ""}', flush=True)
+            language, include_language = self._failure_language(request)
             if ((stage == 'validate_flow' and code in _FLOW_RESTART_CODES)
                     or (stage == 'exchange' and code in _EXCHANGE_RESTART_CODES)):
-                response = _restart_login_response(code, headers, request)
+                response = _restart_login_response(
+                    code, headers, request, language=language,
+                    include_language=include_language)
             else:
                 # #7699: a browser is on this URL. Answer with the retry page,
                 # not raw JSON; the 503 itself stays retryable.
-                response = _retry_later_response(request, headers, stage, code)
+                response = _retry_later_response(
+                    request, headers, stage, code, language=language,
+                    include_language=include_language)
         response.delete_cookie(STATE_COOKIE, path='/', secure=True, httponly=True, samesite='lax')
         return response
 
     async def refresh(self, request):
-        """The authority owns rotation and the 30-second concurrent-use grace."""
+        """The authority owns rotation and the 30-second concurrent-use grace.
+
+        Once the authority answered, the old refresh credential is spent. A
+        temporary failure after that answers 503 WITH the renewed one, and never
+        with an access cookie: it opens nothing until a later renewal has passed
+        the account and revocation checks below. An unconfirmed credential-change
+        revocation keeps the renewed credential back, so the login ends.
+        """
         headers = {'cache-control': 'no-store', 'referrer-policy': 'no-referrer'}
-        stage = 'refresh_exchange'
+        stage, renewed = 'refresh_exchange', None
         try:
             if not self.origin_allowed(request):
                 return JSONResponse({'error': 'invalid_origin'}, status_code=403, headers=headers)
@@ -674,8 +799,9 @@ class SharedLoginFlow(ComparisonFlow):
             }))
             access, refresh = tokens.get('access_token'), tokens.get('refresh_token')
             if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh:
-                raise ValueError('invalid_exchange')
-            stage = 'refresh_account'
+                # A broken answer is not the authority refusing the credential.
+                raise ValueError('exchange_invalid_response')
+            stage, renewed = 'refresh_account', refresh
             user = await _await(self.resolve_account(request, access))
             if not isinstance(user, str) or not user:
                 raise ValueError('unknown_account')
@@ -685,6 +811,7 @@ class SharedLoginFlow(ComparisonFlow):
             state_obj = _state_for_request(request)
             local_mode = session_local_verify_enabled(getattr(state_obj, 'settings', None))
             had_pending = False
+            renewed = None  # held back until no revocation is pending
             if state_obj is not None:
                 shared_flush_ok = True
                 try:
@@ -709,6 +836,7 @@ class SharedLoginFlow(ComparisonFlow):
                         stage="refresh_record_auth_revocation", exc=exc)
                 response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
                 return clear_shared_cookies(response)
+            renewed = refresh
             # Same retry point for a failed external AI credential revocation.
             # Its failure never revives a session or external credential, so it
             # stays logged and non-blocking.
@@ -728,7 +856,7 @@ class SharedLoginFlow(ComparisonFlow):
                     cache = cache_for_request(request)
                     verifier = getattr(getattr(self, 'auth', None), 'verifier', None)
                     if cache is not None and callable(getattr(cache, 'record_allowed_session', None)) and callable(getattr(verifier, 'verify', None)):
-                        claims = await _await(verifier.verify(access))
+                        claims = await verified_access_claims(request, verifier, access)
                         if isinstance(claims, dict):
                             exp = claims.get('expiresAt')
                             await cache.record_allowed_session(
@@ -768,7 +896,11 @@ class SharedLoginFlow(ComparisonFlow):
             if code is not None:
                 response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
                 return clear_shared_cookies(response)
-            return JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
+            response = JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
+            if renewed is not None and (
+                    stage == 'refresh_issue' or _refresh_failure_is_temporary(exc)):
+                _set_refresh_cookie(response, renewed)
+            return response
 
     async def logout(self, request):
         headers = {'cache-control': 'no-store'}

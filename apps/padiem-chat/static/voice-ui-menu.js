@@ -73,6 +73,10 @@
   function isTtsActive() {
     return currentMode === "live" && ttsOn === true && sessionValid();
   }
+  // #4816: M3 and the M4 call both answer with a voice; only M2 is silent.
+  function isAnswerSpeechActive() {
+    return currentMode === "live" && (ttsOn || callOn) && sessionValid();
+  }
   function isCallActive() { return currentMode === "live" && callOn === true; }
 
   function stopAnswerSpeech() {
@@ -137,7 +141,15 @@
     const current = key();
     const c = controller;
     if (!c) return;
-    if (c.getState().accountKey !== current) {
+    const before = c.getState();
+    const signedOut = composerStatus().authenticated !== true;
+    if (before.accountKey === "" && current !== "") {
+      // #261223: the first microphone press proves the identity after the mode
+      // was chosen. That is the same account becoming known, so the chosen mode
+      // stays; a turn that was already ended stays ended.
+      c.setAccountKey(current);
+      if (!before.cancelled && !before.invalidated) c.setMode(before.mode);
+    } else if (before.accountKey !== current || (signedOut && currentMode === "live")) {
       c.setAccountKey(current);
       c.setMode("basic");
       // The controller returns to basic on an identity change; the module state
@@ -205,7 +217,9 @@
     if (!liveAPI || typeof liveAPI.create !== "function") return "wiring";
     const status = composerStatus();
     if (status.authKnown !== true || status.authenticated !== true) return "signin";
-    if (!key()) return "wiring";
+    // #261223: voice identity is proved when the microphone is pressed, so
+    // before that proof the icon follows the microphone's own readiness.
+    if (!key() && status.availability !== "ready") return "wiring";
     return "";
   }
 
@@ -277,16 +291,14 @@
 
   function placeMenu() {
     if (!menu || !menuOpen) return;
-    // Anchored to the waveform control that owns it, not to the send button.
+    // Above the composer card and inside its edges, so the picker never leaves
+    // the card or covers the PC status beside the input.
     const rect = waveform.getBoundingClientRect();
-    const top = rect.bottom + 6;
-    const left = Math.max(4, Math.min(rect.left, doc.documentElement.clientWidth - menu.offsetWidth - 8));
+    const card = form.getBoundingClientRect();
+    const left = Math.max(4, card.left, Math.min(rect.left, card.right - menu.offsetWidth));
+    const above = card.top - menu.offsetHeight - 6;
     menu.style.left = left + "px";
-    menu.style.top = top + "px";
-    const bottom = top + menu.offsetHeight;
-    if (bottom > doc.documentElement.clientHeight - 4 && rect.top - menu.offsetHeight - 6 >= 4) {
-      menu.style.top = (rect.top - menu.offsetHeight - 6) + "px";
-    }
+    menu.style.top = (above >= 4 ? above : rect.bottom + 6) + "px";
   }
 
   function focusMenuItem(index) {
@@ -351,6 +363,7 @@
     outstandingKey = "";
     busySeen = false;
     if (m !== "tts") stopAnswerSpeech();
+    else if (callOn) stopAnswerSpeech();
     if (m === "text") { currentMode = "live"; ttsOn = false; callOn = false; c.setMode("live"); }
     else if (m === "tts") { currentMode = "live"; ttsOn = true; callOn = false; c.setMode("live"); }
     else if (m === "call") { currentMode = "live"; ttsOn = false; callOn = true; c.setMode("live"); }
@@ -469,6 +482,7 @@
 
   win.addEventListener("padiem:auth-state", syncIdentityAndState);
   win.addEventListener("padiem:voice-identity", syncIdentityAndState);
+  win.addEventListener("padiem:voice-availability", syncIdentityAndState);
   win.addEventListener("padiem:localechange", syncIdentityAndState);
   // No composer-input listener is needed any more: which icons exist and what
   // they can do no longer depends on the text in the box (Owner 2026-10-31).
@@ -528,6 +542,7 @@
     setCallMode: function (on) { callOn = on === true; renderItems(); },
     isTtsActive: isTtsActive,
     isCallActive: isCallActive,
+    isAnswerSpeechActive: isAnswerSpeechActive,
     // #4816: one session boundary for 종료 · 음소거 · 취소; account changes and
     // mode switches use it too. Voice mode stays available afterwards.
     endTurn: endTurn,

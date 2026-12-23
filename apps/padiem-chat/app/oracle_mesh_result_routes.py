@@ -12,6 +12,7 @@ from padiem_ai_core.pc_detached_page import (
     PAGE_COMMAND_TEXT, DetachedPageError, parse_detached_output_page,
 )
 
+from .chat_attachment_pc_result import is_chat_save_part, settle_attachment_result
 from .auth_routes import current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import (
@@ -378,6 +379,8 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     messages = bundle["messages"]
     if session_messages is not None:
         messages = session_messages
+    if is_chat_save_part(dispatch):
+        messages = []
     appended = False
     # #5015: a run that may hold more than one PC tool call stores each
     # command's own result beside the others and never seals the run row, so
@@ -500,6 +503,8 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     )
     if command_scope is not None and outcome != "failed" and receipt.status_code == 200:
         await _close_connector_run(history_store, dispatch, summary)
+    if command_scope is not None and receipt.status_code == 200:
+        await settle_attachment_result(history_store, dispatch, outcome=outcome, output=command_output)
     return receipt
 
 

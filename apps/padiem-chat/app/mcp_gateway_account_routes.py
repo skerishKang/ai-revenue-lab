@@ -9,7 +9,7 @@ from starlette.responses import JSONResponse
 
 from .auth_routes import current_user_id
 from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
-from .mcp_connector_address import request_connector
+from .mcp_connector_address import configured_connector, request_connector
 from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, request_resource, served_path
 from .same_origin_guard import expected_browser_origin
 from .swallowed_failure_log import log_swallowed_failure
@@ -124,7 +124,11 @@ async def mcp_tokens_get(request):
     if not owner:
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
-        return _response({"ok": True, "tokens": await _store(request).list_tokens(user_id=owner)})
+        body = {"ok": True, "tokens": await _store(request).list_tokens(user_id=owner)}
+        connector = configured_connector(request)
+        if connector is not None:
+            body["recommended_endpoint"] = connector.resource
+        return _response(body)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="mcp_gateway_account_routes",

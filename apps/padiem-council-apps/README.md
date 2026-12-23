@@ -31,11 +31,22 @@ PADIEM 의원3종(축사·인사말 / SNS 홍보 / 회의정리·활동집)을 C
   저장 계약. 이 앱은 새 테이블·마이그레이션·D1·R2를 만들지 않는다.
 - **인증**: 세션 쿠키(`credentials: "include"`)와 `GET /api/auth/status`.
   인증 확인이 실패하면 도구를 열지 않는다(fail-closed). 인증 검증을
-  우회하지 않는다. 미로그인 방문자는 이 화면에서 로그인한다 — 기존
-  `POST /api/auth/password/login` 자격 계약과 (`서버가 허용할 때`) Google
-  링크를 쓰며, PADIEM Chat 홈페이지로 이동시키지 않는다(#5942). Google
-  왕복이 끝난 뒤의 복귀 지점은 이 Worker가 서명된 상태값의 허용 목록으로만
-  정한다(`app/auth.py` `OAUTH_RETURN_TARGETS`).
+  우회하지 않는다. 이 화면에는 비밀번호 칸이 없다(#10280). 로그인하지 않은
+  방문자가 '로그인'이나 도구를 고르면 고른 도구를 저장소에 적어 두고 같은
+  탭으로 공통 로그인 `/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F` 로
+  바로 이동한다. 서버의 `return_to` 허용 목록은 이 앱 주소 하나만 정확히
+  받으므로 조각(`#/sns` 등)을 붙이지 않는다. 로그인이 끝나면 이 화면으로
+  돌아오고, 기억해 둔 도구가 바로 열린다. 서버가 로그인 상태를 답하지 못한
+  상태(`unavailable`)에서는 이동하지 않고 창에
+  '로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.' 를 보이며 로그인
+  단추를 숨긴다 — 다시 누르면 상태를 한 번 더 확인한다. 쓰는 중 세션이 끝나면
+  이동하지 않고 창을 띄운다: '로그인'은 공통 로그인을 새 탭으로 열고
+  (`target="_blank" rel="noopener"`), 원래 탭이 다시 보이거나 초점을 받으면
+  상태를 한 번 확인한다. 같은 계정이면 창을 닫고 쓰던 그대로 이어 쓰며(도구를
+  다시 만들거나 화면을 옮기지 않는다), 다른 계정이면 이어 쓰지 않고 저장
+  요청을 내지 않은 채 복사·새로고침을 안내한다. 계정 구분에는
+  `/api/auth/status` 응답의 `user.email`(없으면 `user.name`)을 쓴다. 로그아웃과
+  '내 계정' 메뉴는 그대로다.
 
 ## Chat/Claw 운영 변경 없음
 
@@ -66,8 +77,8 @@ PADIEM 의원3종(축사·인사말 / SNS 홍보 / 회의정리·활동집)을 C
   가드(Origin 검증)에 걸려 동작하지 않는다. 별도 도메인 제품은 자체
   Worker 라우트 경유 또는 B62 service binding/auth bridge 구현이
   선행되어야 하며, 그 전까지 독립 도메인의 인증·API는 **미연결** 상태다
-  (로컬 단독 실행에서는 앱 안 로그인 폼만 뜨고, 백엔드가 없어 인증 확인과
-  제출은 실패한다 — fail-closed 상태가 그대로 보장된다). 이번 PR 범위에서
+  (로컬 단독 실행에서는 백엔드가 없어 인증 확인이 실패한 채로 남고, 공통
+  로그인 주소로도 옮겨 가지 않는다 — fail-closed 상태가 그대로 보장된다). 이번 PR 범위에서
   Worker 분리·배포는 하지 않는다.
 - **Business 번호**: 신규 Business 번호는 임의로 확정하지 않았다.
   `BUSINESS_REGISTRY.md` 등록 절차가 필요한 미확정 항목이다.
@@ -203,7 +214,7 @@ PADIEM 의원3종(축사·인사말 / SNS 홍보 / 회의정리·활동집)을 C
 | Google 로그인 | 반지름 10 · 650 · `0 14px` | 알약 999px · 600 · `9px 16px`, 높이 45.6px |
 | 사진 구성 상자 | 반지름 10 · padding 12 | 반지름 14 · `clamp(14px,1.8vw,20px)` |
 
-- 실패 시에도 열리지 않는 게이트 확인: 로그아웃에서 `#councilAuthPanel` 표시 + `.council-form` **1개**(로그인 폼)만 존재, 도구 3종 빌더 미첨부. 자격증명 제출은 `POST /api/auth/password/login` 하나만 호출하고, 서버가 세션을 확인하지 않으면 패널이 열린 채 실패 문구를 띄우고 빌더는 계속 0개. Google 링크는 `return_to=%2Fapps%2Fcouncil%2F` 유지.
+- 실패 시에도 열리지 않는 게이트 확인: 로그아웃에서 `#councilAuthPanel` 표시 + `.council-form` **1개**(로그인 폼)만 존재, 도구 3종 빌더 미첨부. 자격증명 제출은 `POST /api/auth/password/login` 하나만 호출하고, 서버가 세션을 확인하지 않으면 패널이 열린 채 실패 문구를 띄우고 빌더는 계속 0개. Google 링크는 `return_to=%2Fapps%2Fcouncil%2F` 유지. (이 기록은 2026-10-29 시점이다 — #10280에서 앱 안 로그인 폼과 Google 링크를 없애고 공통 로그인 `/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F` 로 바로 이동한다.)
 - 데이터 핸들링 A/B(main vs 이 브랜치, 6케이스): speech/sns/meeting@kr, speech@fr, meeting@us, 그리고 로그아웃 로그인 시도 — `/api/chat`·`/api/projects/p1/files` 요청 본문과 렌더 결과가 **전 케이스 동등**. kr은 `country` 필드 없음, fr/us는 두 요청 모두 코드 수록.
 - 32셀(전후 × 320/390/768/1440 × 4화면) 가로 넘침 0·가림 0.
 - 계약 테스트 6건 신규(`test_6065_s4_auth_archive.py`), 변형 12종 검출. 84 passed.
@@ -253,7 +264,7 @@ deployed SHA `9430f3993`, cloud version `302b33f6-0c28-4b22-a16a-f2d1c7acdea8`):
 - 화면 근거(운영 재촬영): `docs/6065/s5-live-home-1440.png`, `s5-live-home-390.png`,
   `s5-live-tooltap-1440.png`, `s5-live-tooltap-390.png` — stroke 표장·아이콘 열(22×2 규칙선)·알약형
   동작·패널 표면이 운영에서 실제로 렌더되고, 390에서 한글이 단어 경계로 줄바꿈한다. 로그아웃에서 카드
-  `열기`를 눌러도 `.council-form`은 **1개(로그인 폼)** 그대로 — fail-closed 게이트가 운영에서 유지된다.
+  `열기`를 눌러도 `.council-form`은 **1개(로그인 폼)** 그대로 — fail-closed 게이트가 운영에서 유지된다. (2026-10-29 시점 기록 — #10280 이후 로그인 폼은 없다: 로그인 전에는 도구를 만들지 않고 공통 로그인으로 이동한다.)
 
 readback이 거짓말하는 다섯 가지 경우를 각각 막았고, 변형 테스트로 확인했다:
 

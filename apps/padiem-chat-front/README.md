@@ -13,8 +13,8 @@
 | `ORCHESTRATION_TIMEOUT_MS` | 60000 | 답변 생성 경로(버퍼형 JSON) |
 | `APPS_AI_TIMEOUT_MS` | 65000 | `POST /api/apps/ai` |
 | `AUTH_CALLBACK_TIMEOUT_MS` | 30000 | `GET /auth/shared/callback` |
-| `AUTH_WRITE_TIMEOUT_MS` | 30000 | `/api/auth/*` 쓰기(로그인 등) — OAuth 교환·JWKS 검증·정체성 RPC 를 기다린다 |
-| `TUS_UPLOAD_TIMEOUT_MS` | 180000 | tus 업로드(PATCH/POST) |
+| `AUTH_WRITE_TIMEOUT_MS` | 30000 | `/api/auth/*` 쓰기(로그인 등)와 `/auth/shared/refresh` — OAuth 교환·JWKS 검증·정체성 RPC 를 기다린다 |
+| `TUS_UPLOAD_TIMEOUT_MS` | 180000 | 파일 올리기(PATCH/POST) — 프로젝트·대화 첨부·엑셀 원본 tus, 문서 변환 파일 |
 | `MCP_TIMEOUT_MS` | 180000 | `POST /api/mcp` |
 
 `AUTH_WRITE_TIMEOUT_MS` 는 로그인 쓰기가 정체성 RPC 지연(`resolve_or_create_product_link`, 3일간 52건이 5초 초과)으로 잘리는 문제(#504, 쿠키 없는 504)를 막기 위해 신설했다. #6957 의 효과가 측정되면 이 값을 재조정한다.

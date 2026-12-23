@@ -222,6 +222,16 @@ def test_refusal_log_rejects_raw_or_injected_identifiers(identity_modules, caplo
     assert run not in caplog.text
 
 
+def test_refusal_log_keeps_the_dotted_step_failure_code(identity_modules, caplog):
+    legacy, _ = identity_modules
+    with caplog.at_level("WARNING", logger="worker"):
+        legacy._log_orchestration_refusal(
+            b"{}", "agent_step_failed.model_response_not_json",
+        )
+    assert ("dispatch_id=none trace_id=none "
+            "code=agent_step_failed.model_response_not_json") in caplog.text
+
+
 @pytest.mark.parametrize("denied", [False, True], ids=["unavailable", "denied"])
 def test_real_admission_refusal_is_logged_before_core(identity_modules, caplog, denied):
     from types import SimpleNamespace

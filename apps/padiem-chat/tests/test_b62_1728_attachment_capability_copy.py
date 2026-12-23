@@ -83,6 +83,8 @@ def test_locale_derives_attachment_copy_without_clobbering_runtime_state():
     ):
         assert facts[key] is True
     assert facts["title_assignment"] is False
+    # #10292: the hover hint repeats the accessible name of the attach button.
+    assert facts["aria_label_matches_tooltip"] is True
     assert facts["forbidden_tokens"] == []
 
 

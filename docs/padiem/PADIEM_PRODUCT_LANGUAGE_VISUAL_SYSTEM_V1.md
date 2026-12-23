@@ -127,7 +127,7 @@ Preferred behavior:
 
 - explicit KR/EN selector;
 - preserve explicit language in the URL (`?lang=ko|en`) so reloads and shared links remain deterministic;
-- do not use localStorage/sessionStorage for locale preference under the current browser-persistence privacy contract;
+- remember only the explicitly selected language in one browser-local value (`localStorage`, key `padiem.chat.locale`); URL `?lang=` stays first for that page and is not remembered; no cookies or account storage; unavailable storage keeps the existing behavior (2026-12-22, #10265 revised the earlier no-localStorage rule);
 - a future trusted account preference may become the cross-product persistence authority after a separate approval;
 - no IP-based forced language;
 - no separate Claw language setting;

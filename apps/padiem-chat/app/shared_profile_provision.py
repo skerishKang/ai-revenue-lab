@@ -7,6 +7,7 @@ import time
 
 from .history import HistoryConflict
 from .journal_host import ensure_journal_visible
+from .shared_login_access_claims import verified_access_claims
 from .shared_login_timing import record_login_timing
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -99,7 +100,7 @@ async def provision_shared_profile(request, user_id, access_token, tokens, *, ve
         raise ValueError('invalid_profile_response')
     verify_started = time.perf_counter()
     try:
-        verified = await verifier.verify(access_token)
+        verified = await verified_access_claims(request, verifier, access_token)
     finally:
         record_login_timing('profile_token_verify', (time.perf_counter() - verify_started) * 1000)
     account_id = verified.get('accountId') if isinstance(verified, dict) else None

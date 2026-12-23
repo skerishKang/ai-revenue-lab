@@ -28,16 +28,15 @@ INDEX_HTML = STATIC_DIR / "index.html"
 #: The exact endpoint set the shared contract layer may touch. This is the
 #: shipped util contract: the public chat lane, the project-file store and
 #: the session status probe. Anything else is a second authority.
-#: #5942 adds the EXISTING password credential route, so a signed-out visitor
-#: signs in inside this page instead of being sent to the Chat home; it is the
-#: same server-owned session contract, not a new login system.
+#: #10280: the in-app password form is gone. Logging in happens on the shared
+#: login page (a plain link the browser follows, not a fetch), so the only auth
+#: fetch left is the status probe and logout.
 ALLOWED_ENDPOINTS = {
     "/api/chat",
     "/api/projects",
     "/api/projects/",
     "/api/pc/",
     "/api/auth/status",
-    "/api/auth/password/login",
     "/api/auth/logout",
     # 2026-11-05: the account's stored AI tier (#5222) — the same row Chat
     # reads and writes; this app sends the restored tier instead of "free".
@@ -49,7 +48,6 @@ FORBIDDEN_MARKERS = (
     '"/api/claw',
     '"/api/util',
     '"/api/council',
-    '"/auth/',
     '"calendar_turn_id',
     '"timezone',
 )
@@ -106,6 +104,9 @@ def test_the_browser_module_keeps_the_util_payload_and_declares_the_util_scope()
         assert scope in code_only, scope
     for marker in FORBIDDEN_MARKERS:
         assert marker not in code_only, marker
+    # #10280: the one /auth/ literal in code is the shared login entry (same tab).
+    assert code_only.count('"/auth/') == 1, "only the shared-login start URL may name /auth/"
+    assert '"/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F"' in code_only
 
 
 def test_the_browser_module_keeps_the_session_cookie_contract() -> None:

@@ -152,6 +152,9 @@ let activeRequestCancelReason = null;
 let activeRequestArticle = null;
 let activeRequestController = null;
 let conversationEpoch = 0;
+// submitPrompt invalidates an older conversation open; its counter lives in the
+// entry module's scope, outside the sliced function.
+let newestOpen = 0;
 let selectedAttachments = [];
 let activeProject = null;
 

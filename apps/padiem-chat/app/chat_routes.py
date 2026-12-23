@@ -1657,8 +1657,9 @@ async def api_chat(request: Request) -> JSONResponse:
                     result["project_id"] = effective_project_id
         from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=result["answer"], conversation_id=saved_id)  # #7297 공통 실행 기록 투영
         return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
-
     latest_user_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+    from .chat_attachment_pc_save import maybe_pc_save_response
+    if (pc_save := await maybe_pc_save_response(request, store=store, uid=uid, raw=raw, user_text=latest_user_text, attachments=attachments if custom is None else None, conversation_id=conversation_id, history_use=history_use)) is not None: return pc_save
     identity_question = is_padiem_identity_question(latest_user_text)
 
     async def _drive_preflight() -> tuple[str | None, tuple[dict[str, str], ...]]:

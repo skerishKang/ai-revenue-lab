@@ -185,7 +185,7 @@ const emit=(name,detail)=>{for(const handler of listeners[name]||[])handler({det
 
 def test_opening_an_early_history_row_preserves_the_verified_claw_lane():
     result = run_node(PRELUDE + function("openSavedConversation") + """
-let authViewEpoch=1,authState={authenticated:true},inFlight=false;
+let newestOpen=0,authViewEpoch=1,authState={authenticated:true},inFlight=false;
 const labels=deferred(),id='chat_'+'b'.repeat(32),clawConversationIds=new Set();
 let clawConversationLabelsRead={epoch:1,promise:labels.promise};
 const fetch=async()=>({ok:true,json:async()=>({conversation:{id,messages:[]}})});

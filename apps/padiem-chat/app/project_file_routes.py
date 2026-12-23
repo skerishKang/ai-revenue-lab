@@ -15,10 +15,8 @@ from padiem_ai_core.document_normalization import (
     MAX_BINARY_DOCUMENT_BYTES,
     normalize_document_name,
 )
-from padiem_ai_core.document_parser_boundary import (
-    parse_binary_document_via_authority_async,
-    production_worker_runtime,
-)
+from padiem_ai_core.document_parser_boundary import production_worker_runtime
+from .document_read_threads import parse_document_off_loop
 from .documents import DocumentValidationError, validate_document_fields
 from .purge_marker import release_stale_marker, unmark_after_failure
 from .history import HistoryStore, validate_project_id
@@ -111,7 +109,7 @@ async def save_binary_project_file(
 
         parse_name = legacy_hwp_parse_name(name, media_type, source)
         hwp_mislabeled = parse_name != name
-        parsed = await parse_binary_document_via_authority_async(
+        parsed = await parse_document_off_loop(
             name=parse_name, media_type=media_type, payload=source,
         )
         record_name = normalize_document_name(name) if hwp_mislabeled else parsed.name

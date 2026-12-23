@@ -1,0 +1,46 @@
+"""Say why a PC job did not run, when the reason is not a permission.
+
+The Engine sends the closed reason code beside the outcome and Chat looks the
+sentence up here, so a model's own wording is never shown as the reason.
+"""
+from __future__ import annotations
+
+PC_WORK_FAILURE_ANSWERS = {
+    "path_not_found": "그 경로를 찾지 못했어요. 파일이나 폴더의 이름과 위치를 확인해 주세요.",
+    "parent_missing": "저장할 폴더를 찾지 못했어요. 폴더 이름과 위치를 확인해 주세요.",
+    "arguments_invalid": "파일 이름이나 위치가 올바르지 않아 실행하지 못했어요. 파일 이름과 위치를 다시 알려 주세요.",
+    "search_invalid": "찾을 말이 올바르지 않아 검색하지 못했어요. 찾을 이름이나 내용을 다시 알려 주세요.",
+    "root_unavailable": "연결된 PC의 폴더 정보를 읽지 못했어요. PC 연결을 확인해 주세요.",
+    "browser_unconfigured": "서버의 PC 브라우저 연결이 설정되어 있지 않아 실행하지 못했어요.",
+    "change_incomplete": "PC 작업이 요청대로 끝나지 않았어요. 파일 상태를 확인해 주세요.",
+    "result_unverified": "PC 작업의 결과를 확인하지 못했어요. 실제로 됐는지 파일을 확인해 주세요.",
+    "step_invalid": "PC에서 할 작업을 정하지 못해 실행하지 못했어요. 원하는 작업을 다시 알려 주세요.",
+}
+
+_STAGE_REASONS = {
+    "pc_path_not_found": "path_not_found",
+    "pc_file_not_found": "path_not_found",
+    "pc_write_parent_missing": "parent_missing",
+    "pc_file_arguments_invalid": "arguments_invalid",
+    "pc_chunk_arguments_invalid": "arguments_invalid",
+    "pc_files_call_invalid": "arguments_invalid",
+    "pc_files_search_invalid": "search_invalid",
+    "pc_files_root_unavailable": "root_unavailable",
+    "pc_browser_unconfigured": "browser_unconfigured",
+}
+
+
+def pc_work_failure_reason(*stages: object) -> str | None:
+    """The first known reason among the closed stage codes, or None."""
+    for stage in stages:
+        reason = _STAGE_REASONS.get(stage) if isinstance(stage, str) else None
+        if reason is not None:
+            return reason
+    return None
+
+
+def pc_work_failure_answer(reason: object) -> str | None:
+    return PC_WORK_FAILURE_ANSWERS.get(reason) if isinstance(reason, str) else None
+
+
+__all__ = ["PC_WORK_FAILURE_ANSWERS", "pc_work_failure_answer", "pc_work_failure_reason"]

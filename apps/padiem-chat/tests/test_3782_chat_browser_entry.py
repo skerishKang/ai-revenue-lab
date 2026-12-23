@@ -28,6 +28,14 @@ def test_browser_plan_is_closed_and_model_cannot_widen_it():
 def test_browser_coarse_tool_stages_multi_command_run_and_preserves_provenance(monkeypatch):
     request, b14, bridge, store = entry._wire(monkeypatch)
     text = "example.com 열어서 제목 알려 줘"
+
+    async def browser_command_done(*, user_id, run_id):
+        # The answer stands only on a browser command this run really finished.
+        return {"dispatches": [{"state": "done", "kind": "command", "exit_code": 0,
+                                "tool_request_ref": "pc_browser:" + run_id}]}
+
+    store.get_oracle_mesh_run_open_state = browser_command_done
+    store.get_oracle_mesh_run_correlation = browser_command_done
     assert entry._run(request, text, selected_tool="browser") == ("ok", entry.CONVERSATION)
     sent = bridge.requests[0]
     assert sent["tool_arguments"] == {"browser": {"device_id": entry.DEVICE}}

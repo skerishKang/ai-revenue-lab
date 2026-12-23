@@ -159,6 +159,9 @@ _HOLD_POLICY_MODULES = {
     # (including the administrator exact model), so the synthetic Plus route
     # would erase the contract under test.
     "test_5015_orchestration_tier_model.py",
+    # 예약 실행이 주인의 등급별 실제 등록부 라우트(plus 포함)를 모델 서버 요청에
+    # 싣는지 보는 시험: 합성 Plus 라우트가 그 등급만 바꿔치기하면 안 된다.
+    "test_cron_owner_grade_261222.py",
 }
 
 
@@ -334,6 +337,10 @@ def pytest_configure(config):
         "markers",
         "allow_network: 외부 네트워크 접속을 허용하는 시험",
     )
+    # #261223: 시험 모듈을 모으기 전에 한 번, 시험용 정적 서버가 연결을 이어 쓰게 한다.
+    from _support import static_http_keep_alive
+
+    static_http_keep_alive.install()
 
 
 @pytest.fixture(autouse=True)

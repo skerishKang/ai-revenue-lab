@@ -196,6 +196,10 @@ def add_answer(page):
           article.className = 'assistant-message';
           article.innerHTML = body;
           document.getElementById('messageList').appendChild(article);
+          for (const state of ['streaming', 'completed']) {
+            article.dataset.lifecycle = state;
+            article.dispatchEvent(new CustomEvent('padiem:message-lifecycle', {bubbles: true, detail: {state}}));
+          }
         }""",
         ANSWER_HTML,
     )
@@ -277,8 +281,11 @@ def test_account_change_drops_an_already_scheduled_answer_speak(browser):
           article.className = 'assistant-message';
           article.innerHTML = body;
           document.getElementById('messageList').appendChild(article);
-          // Let the MutationObserver run: this is what schedules the auto-speak.
-          await Promise.resolve();
+          for (const state of ['streaming', 'completed']) {
+            article.dataset.lifecycle = state;
+            article.dispatchEvent(new CustomEvent('padiem:message-lifecycle', {bubbles: true, detail: {state}}));
+          }
+          // The end of the answer has just scheduled the auto-speak.
           window.dispatchEvent(new CustomEvent('padiem:auth-state', {
             detail: {authenticated: false}
           }));
@@ -314,15 +321,17 @@ def test_account_change_resets_the_live_voice_mode(browser):
 def test_an_answer_arriving_after_the_call_ended_is_not_spoken(browser):
     page = open_page(browser)
     select_mode(page, "call")
+    # #4816: the call answers with a voice while it is open.
     add_answer(page)
     page.wait_for_timeout(80)
+    assert spoken(page) == ["실제로 생성된 답변입니다."]
     page.evaluate("() => document.getElementById('voiceCallEnd').click()")
     page.wait_for_timeout(60)
 
     # Ending M4 returns to the text conversation; a late answer stays silent.
     add_answer(page)
     page.wait_for_timeout(200)
-    assert spoken(page) == []
+    assert spoken(page) == ["실제로 생성된 답변입니다."]
     assert page.evaluate("() => window.PadiemVoiceMenu.isTtsActive()") is False
     page.close()
 

@@ -7,8 +7,8 @@ ISSUE=#5573
 CODE_SIGNING=NONE (대표 결정: 무서명으로 진행)
 AGENT_INSTALL_OPTION=-install (measured on the tagged Windows agent, 2026-10-28)
 AGENT_FOLDER=%ProgramFiles%\PADIEM
-CONNECT_EXE_SHA256=53330e2bbce4a17819ab81f0b7f7be6cd6f3ccce9ccec96b556c4b5d6febbc98
-CONNECT_EXE_BYTES=63488
+CONNECT_EXE_SHA256=b1dffed59dc059fd435ecc58131417486c835a223be8b2da5d5fa91698ee4380
+CONNECT_EXE_BYTES=64000
 BUILD=scripts/pc_pairing/build-connect-exe.ps1
 ```
 
@@ -63,6 +63,8 @@ exe                   →  관리자 권한 요청 (거절하면 아무것도 �
                      →  다시 실행했을 때 PC의 도우미가 기록보다 더 새 버전이고 도우미·문서 해석기·목록 파일이 모두 멀쩡하면
                         교체를 건너뛰고 "이미 더 새 버전이 있어 그대로 두었습니다"를 남긴다(연결·예약 작업은 그대로 한다).
                         버전을 읽을 수 없거나 파일이 깨졌거나 짝이 맞지 않으면 지금처럼 새로 설치한다
+                     →  도우미만 새로 놓고 문서 해석기·목록 파일이 폴더에 남으면, 앞 기록의 해시가 그 파일과 정확히 같고
+                        파일 권한도 설치기의 것일 때만 그 해시를 새 기록에 이어 적는다. 아니면 적지 않는다(디스크에서 잰 값을 믿지 않는다)
 서버                  →  관찰된 이름에서 tag와 드라이버를 읽고 링크를 active로 만든다
 ```
 
@@ -154,7 +156,7 @@ Worker로 돌고, 코드와 함께 가는 바이트만이 반드시 서비스된
 
 ```text
 CONNECT_EXE_REPRODUCIBLE=1   # 두 번의 빌드가 같은 바이트
-CONNECT_EXE_SEED=c5b44336fb7753973f58f69b8bb1d39dc63c0fffc88f398f1eef811939d52102
+CONNECT_EXE_SEED=80d92ff9dcd2d8f453070c5c2d0365bf54855f618df6f64080725d7a5873ddaf
 ```
 
 `SEED`는 `PadiemPcConnect.cs`·`app.manifest`·`win32_reproducible.py` 세 파일의 해시에서

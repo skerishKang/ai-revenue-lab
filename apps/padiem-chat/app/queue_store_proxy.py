@@ -630,6 +630,14 @@ def _expect_output_offset(receipt, end):
         raise QueueUnavailable("output upload offset mismatch")
 
 
+#: Row helpers that the conversation modules (chat_failed_turn and others) call on the
+#: store they are given. The conversation tables live in the store underneath, so these
+#: names go there. PC tables stay behind the statement guard on that store.
+_CONVERSATION_ROW_HELPERS = frozenset({
+    "_all", "_first", "_run", "_put_full_message", "_history_message_limit",
+})
+
+
 class QueueForwardingHistoryStore:
     """The Chat store surface, with the dispatch names answered by the queue.
 
@@ -799,6 +807,8 @@ class QueueForwardingHistoryStore:
         return await self._client.call("search_pc_output", **arguments)
 
     def __getattr__(self, name: str) -> Any:
+        if name in _CONVERSATION_ROW_HELPERS:
+            return getattr(self._inner, name)
         if name.startswith("_"):
             raise AttributeError(name)
         if name in QUEUE_DISPATCH_METHODS:

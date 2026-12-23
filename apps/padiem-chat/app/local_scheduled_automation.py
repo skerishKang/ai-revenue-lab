@@ -52,9 +52,6 @@ from kagent.claw_automation_trigger import (
 )
 
 from . import sqlite_settings, tier_order_runtime
-from .central_model_policy_d1 import D1CentralModelPolicyStore
-from .central_model_route_d1 import D1CentralModelRouteStore
-from .central_model_route_runtime import resolve_claw_tier_model_from_stores
 from .claw_automation_due_workspace_discovery import (
     _MAX_DISCOVERY_PAGE_SIZE,
     _MAX_WORKSPACES_PER_PASS,
@@ -68,6 +65,12 @@ from .claw_automation_terminal_outcome_bridge import (
     finalize_interrupted_scheduled_run,
 )
 from .claw_automation_owner_resolution import ClawAutomationOwnerResolver
+from .claw_automation_run_grade import (
+    REFUSAL_GRADE_UNREADABLE,
+    REFUSAL_NOT_APPROVED,
+    OwnerRunGradeRefusal,
+    build_run_grade_authority,
+)
 from .claw_automation_scheduled_execution import compose_scheduled_automation_execution
 from .claw_automation_store import D1ClawAutomationStore
 from .claw_push_subscriptions import D1ClawPushSubscriptionStore
@@ -127,6 +130,8 @@ _REASON_ALREADY_EXISTS = "occurrence_already_exists"
 _REASON_NOT_DUE = "not_due_at_observed_minute"
 _REASON_UNASSIGNED_SKIP = "unassigned_due_skipped"
 _REASON_BUDGET_DEFERRED = "budget_deferred"
+#: A PENDING row older than a later occurrence of the same rule: ended as skipped.
+_REASON_STALE_SKIPPED = "stale_run_skipped"
 
 #: The instant the timer's runner (`run-cron.sh`) started the tick, as UTC
 #: ISO-8601 seconds. Absent or malformed falls back to the tick-time wall clock.
@@ -415,9 +420,6 @@ def _tick_budget(env: Mapping[str, Any]) -> Callable[[], bool] | None:
 _ABANDONED_RUNS_CHECKED = False
 #: One process reads the model server's stored grade order once.
 _STARTUP_TIER_ORDER_READY = False
-#: The grade the scheduled route resolves — unchanged from before the stored
-#: order existed (the rule owner's own grade is not consulted here).
-_TICK_GRADE = "plus"
 
 
 def _tier_order_source(env: Mapping[str, Any]) -> Any | None:
@@ -716,37 +718,23 @@ def _push_delivery_parts(
     return store, sender, origin.strip().rstrip("/") + "/"
 
 
-async def _central_route_model_id(db: Any) -> tuple[bool, str | None]:
-    try:
-        route_store = D1CentralModelRouteStore(db)
-        policy_store = D1CentralModelPolicyStore(db)
-    except Exception as exc:
-        log_swallowed_failure(
-            _LOG, event="local_scheduled_automation",
-            stage="central_route_stores", exc=exc,
-        )
-        return False, None
-    try:
-        resolution = await resolve_claw_tier_model_from_stores(
-            route_store, policy_store, "plus",
-        )
-    except Exception as exc:
-        log_swallowed_failure(
-            _LOG, event="local_scheduled_automation",
-            stage="central_route_resolve", exc=exc,
-        )
-        return False, None
-    if not resolution.ok:
-        return False, None
-    model_id = resolution.model_id if resolution.source == "central" else None
-    if model_id is None and tier_order_runtime.cached_primary(_TICK_GRADE) is not None:
-        # The stored grade order read at process start replaces the registry
-        # order here exactly as it does for the Chat server (#10261): the
-        # grade's first stored model is the execution model, and the model
-        # server continues the stored order behind it. With no stored order
-        # this stays None, the behaviour before the order existed.
-        model_id = resolution.model_id
-    return True, model_id
+class _RefusingRunGrade:
+    """등급 판정자를 만들지 못했을 때: 아무 예약도 시작하지 않고 이유만 남긴다.
+
+    등급을 모르는 채로 어느 등급으로든 실행하지 않는다(등급을 높여 실행하는 일도
+    없다). 이 판정자도 틱이 실패한 규칙의 이유를 그 규칙에만 붙이도록 같은
+    ``refusals`` 와 같은 거절 응답을 돌려준다.
+    """
+
+    def __init__(self, reason: str = REFUSAL_GRADE_UNREADABLE) -> None:
+        self._reason = reason
+        self.refusals: dict[str, str] = {}
+
+    async def __call__(self, *, run: Any, owner: Any) -> OwnerRunGradeRefusal:
+        run_id = getattr(run, "run_id", None)
+        if isinstance(run_id, str) and run_id:
+            self.refusals[run_id] = self._reason
+        return OwnerRunGradeRefusal(self._reason)
 
 
 def _resolve_workspace_owner_reason(
@@ -791,6 +779,7 @@ async def _summarize_receipt(
     skipped_reasons: Counter[str],
     owner_recorder: _RecordingOwnerResolver,
     identity_recorder: _RecordingIdentityAuthority,
+    grade_recorder: Any | None = None,
 ) -> tuple[int, int, int, int, Counter[str]]:
     reasons = Counter(skipped_reasons)
     executed = 0
@@ -836,7 +825,19 @@ async def _summarize_receipt(
                 executed += 1
             else:
                 failed += 1
+        grade_refused = set(
+            getattr(execution, "grade_refused_run_ids", ()) or ()
+        )
+        grade_reasons = getattr(grade_recorder, "refusals", {}) or {}
         for run_id in getattr(execution, "failed_before_dispatch_run_ids", ()) or ():
+            if run_id in grade_refused:
+                # The owner was resolved; the run was refused because that owner's
+                # current grade could not be granted. Its own reason is counted
+                # here and never borrows another rule's owner failure.
+                reason = grade_reasons.get(run_id)
+                reasons[reason if isinstance(reason, str) else REFUSAL_GRADE_UNREADABLE] += 1
+                skipped += 1
+                continue
             # The reason belongs to THIS run's rule: one rule without an owner
             # reference must never relabel another rule's failed verification.
             row = await _maybe_await(store.get_run(run_id, workspace_id))
@@ -850,6 +851,16 @@ async def _summarize_receipt(
                     owner_recorder.pop_failure(_OWNER_VERIFICATION_FAILED)
                 ] += 1
             skipped += 1
+        # Rows ended without a dispatch: an unapproved owner is not retried, and a
+        # missed occurrence older than a later run of the same rule is skipped.
+        for run_id in getattr(execution, "membership_refused_run_ids", ()) or ():
+            if run_id in set(getattr(execution, "terminal_run_ids", ()) or ()):
+                reasons[REFUSAL_NOT_APPROVED] += 1
+                skipped += 1
+        for run_id in getattr(execution, "stale_skipped_run_ids", ()) or ():
+            if run_id in set(getattr(execution, "terminal_run_ids", ()) or ()):
+                reasons[_REASON_STALE_SKIPPED] += 1
+                skipped += 1
 
     deferred = 0
     for execution in getattr(receipt, "executions", ()) or ():
@@ -948,10 +959,17 @@ async def run_scheduled_automation_tick(
                 )
 
         await _read_tier_order_once(env)
-        route_ok, central_route_model_id = await _central_route_model_id(db)
-        if not route_ok:
-            _log_reasons(Counter({"central_route_unavailable": len(pending)}))
-            return LocalAutomationOutcome.not_configured("central_route_unavailable")
+        # 등급은 예약을 만들 때가 아니라 실행 직전에, 그 예약 주인의 지금 회원
+        # 정보로 정한다(웹 질문과 같은 판정 함수). 판정자를 만들지 못하면 어느
+        # 예약도 시작하지 않고 이유만 남긴다.
+        try:
+            run_grade: Any = build_run_grade_authority(env, db)
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="local_scheduled_automation",
+                stage="run_grade_authority", exc=exc,
+            )
+            run_grade = _RefusingRunGrade()
 
         identity_recorder = _RecordingIdentityAuthority(resolved_identity)
         base_resolver = ClawAutomationOwnerResolver(
@@ -979,7 +997,7 @@ async def run_scheduled_automation_tick(
             push_store=push_store,
             push_sender=push_sender,
             push_scope=push_scope,
-            central_route_model_id=central_route_model_id,
+            run_grade=run_grade,
             now=observed_at,
             budget=_tick_budget(env),
         )
@@ -990,6 +1008,7 @@ async def run_scheduled_automation_tick(
             skipped_reasons,
             owner_recorder,
             identity_recorder,
+            grade_recorder=run_grade,
         )
         _log_reasons(_with_not_due(reasons, not_due_count))
         return LocalAutomationOutcome(

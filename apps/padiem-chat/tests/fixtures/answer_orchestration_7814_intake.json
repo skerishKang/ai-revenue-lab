@@ -171,6 +171,7 @@
         "pc_context_ms",
         "grounding_ms",
         "engine_ms",
+        "save_ms",
         "total_ms"
       ]
     },
@@ -278,6 +279,7 @@
         "pc_context_ms",
         "grounding_ms",
         "engine_ms",
+        "save_ms",
         "first_token_ms",
         "total_ms"
       ]
@@ -324,6 +326,7 @@
         "pc_context_ms",
         "grounding_ms",
         "engine_ms",
+        "save_ms",
         "total_ms"
       ]
     },
@@ -374,6 +377,7 @@
         "pc_context_ms",
         "grounding_ms",
         "engine_ms",
+        "save_ms",
         "total_ms"
       ]
     },
