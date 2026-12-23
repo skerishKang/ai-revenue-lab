@@ -669,7 +669,7 @@
       const result = flow && typeof flow.refresh === "function"
         ? await flow.refresh()
         : await request(PAIRINGS, { method: "GET", headers });
-      if (version !== readVersion || (watching && watching !== poll)) return;
+      if (version !== readVersion || (watching && watching !== poll) || result.code === "pc_pairing_aborted") return;
       if (!result.ok || result.body?.ok === false) {
         view.list.replaceChildren();
         say(false, messageFor(result, t), result.code || undefined);

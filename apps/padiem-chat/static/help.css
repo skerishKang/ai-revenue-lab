@@ -99,6 +99,7 @@
 .chat-help-lede { margin: 0 0 22px; color: var(--muted, var(--help-fallback-muted)); }
 
 .chat-help-policy {
+  margin: 22px 0 0;
   padding: 18px clamp(14px, 3vw, 22px);
   border: 1px solid var(--help-navy-line-soft);
   border-radius: var(--radius-md, 16px);

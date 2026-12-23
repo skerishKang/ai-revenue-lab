@@ -153,9 +153,13 @@
       return "ready";
     }
 
+    // #10292: before sign-in the reason is the login itself, even while no
+    // recognizer is wired yet, so the status text and the voice picker beside
+    // the microphone say the same sign-in words. A signed-in session without a
+    // wired recognizer keeps the "not connected yet" answer.
     function availabilityReason() {
-      if (typeof factory !== "function") return "wiring";
-      return "signin";
+      if (state.authKnown !== true || state.authenticated !== true) return "signin";
+      return "wiring";
     }
 
     function isReady() {
@@ -194,9 +198,10 @@
       const copyKey = active ? STATUS_KEYS.MIC_STOP : STATUS_KEYS.MIC_START;
       button.setAttribute("aria-label", text(copyKey));
       // Owner 2026-10-20: the hint uses the shared PADIEM chip tooltip.
-      button.setAttribute("data-padiem-tooltip", text("voice-mic"));
+      // #10292: the hover hint says the same words as the accessible name.
+      button.setAttribute("data-padiem-tooltip", text(copyKey));
       button.setAttribute("data-locale-aria-label", copyKey);
-      button.setAttribute("data-locale-title", "voice-mic");
+      button.setAttribute("data-locale-title", copyKey);
       if (nodes.label) nodes.label.textContent = text("voice-mic");
       if (nodes.status) {
         const key = currentStatusKey();

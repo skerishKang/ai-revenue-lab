@@ -53,9 +53,9 @@ EVIDENCE = {
     "내 PC 파일을 읽어 줘": "apps/padiem-chat/tests/test_chat_pc_drive.py",
     "이 파일 저장해 줘": "apps/padiem-chat/tests/test_6044_chat_pc_write_scope.py",
     "내 PC 화면 보여줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
-    "지금 화면 캡처해 줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
+    "내 PC 화면 캡처해 줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
     "내 컴퓨터 화면 스크린샷 찍어줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
-    "PC 화면 봐줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
+    "내 PC 화면 봐줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
     "example.com 열어서 제목 알려 줘": "apps/padiem-chat/tests/test_3782_browser_live_intent.py",
     "브라우저 페이지 캡처해 줘": "apps/padiem-chat/tests/test_3782_browser_live_intent.py",
     "이 사진을 설명해줘": "apps/padiem-chat/tests/test_attachments.py",
@@ -208,12 +208,16 @@ def test_the_page_carries_only_local_theme_script_no_network_and_no_shout():
     scanned = HELP + "\n" + media_pages
     found_urls = set(re.findall(r"https?://[^\s\"'<>]+", scanned))
     api_url = "https://chat.padiem.net/api/mcp"
+    primary_api_url = "https://mcp.padiem.net/api/mcp"
     allowed_product_urls = {
         api_url,
+        primary_api_url,
         "https://chat.padiem.net/",
         "https://bookai.padiem.net/",
     }
-    assert api_url in set(re.findall(r"https?://[^\s\"'<>]+", HELP))
+    help_urls = set(re.findall(r"https?://[^\s\"'<>]+", HELP))
+    assert api_url in help_urls
+    assert primary_api_url in help_urls
     unexpected = {
         url
         for url in found_urls
@@ -256,8 +260,9 @@ def test_the_external_ai_section_matches_the_consent_screen():
     assert section, "the guide must explain how to connect an external AI"
     body = section.group(0)
     consent = sheets.consent_html()
-    # The consent page keys resolve through locale-pc-connect.js; the guide must
-    # match the Korean text a person actually sees on that screen.
+    # The consent page keys resolve through locale-pc-connect.js; the static
+    # fallback wording ("외부 AI 연결 승인" / "승인하고 연결") differs from the
+    # text a person actually sees, so the guide must match the locale values.
     from _support import claw_static
 
     for key in ("mcp-oauth-title", "mcp-oauth-approve", "mcp-oauth-scope-pc"):
@@ -265,6 +270,7 @@ def test_the_external_ai_section_matches_the_consent_screen():
         assert phrase, key
         assert f'data-locale-key="{key}"' in consent, key
         assert phrase in body, phrase
+    assert "https://mcp.padiem.net/api/mcp" in body
     assert "https://chat.padiem.net/api/mcp" in body
     assert "폐기" in body
 
@@ -289,7 +295,7 @@ def test_account_deletion_help_explains_replay_record_retention():
         r'<section class="chat-help-section" id="account".*?</section>', HELP, re.S)
     assert section, "the guide must keep its account section"
     body = section.group(0)
-    assert "탈퇴 기록에는 해시와 시각만 1년 남습니다." in body
+    assert "탈퇴 기록에는 해시(원래 내용을 되돌릴 수 없게 한 줄로 바꾼 값)와 시각만 1년 남아요." in body
     assert "명령 중복 실행 방지 기록은 계정 식별 정보를 제거한 뒤 남습니다." in body
 
 

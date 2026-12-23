@@ -30,11 +30,59 @@
     return String(card.dataset.serviceMark || "");
   }
 
-  // Every tile and detail page speaks only the shared four-state vocabulary.
-  // The card's own dataset is the state owner; this map translates it and
-  // never copies a raw sentence (no “workspace”, no long server prose).
+  function isComputerCard(card) {
+    return Boolean(card) && (card.dataset.connector === "computer"
+      || card.id === "connectorComputerCard");
+  }
+
+  // The computer card has ONE judgement: the pairing list snapshot, classified
+  // by the shared state module and worded by the shared display table — the
+  // same value the PC list rows and the card's own status line read. The tile
+  // and the page head must show that word; they never re-derive a PC verdict
+  // from the connector status words (those belong to the other services).
+  function computerVerdict(card) {
+    const flow = window.PadiemPcConnectFlow;
+    const shared = window.PadiemComputerConnectionState;
+    if (flow && typeof flow.current === "function" && shared
+        && typeof shared.classifyPairing === "function") {
+      let snapshot = null;
+      try { snapshot = flow.current(); } catch (_error) { snapshot = null; }
+      if (snapshot && typeof snapshot === "object" && snapshot.endpointMissing !== true) {
+        return shared.classifyPairing(snapshot);
+      }
+    }
+    // Pages without the connect flow keep the legacy card words.
+    const raw = String((card && card.dataset.connectorStatus) || "").toLowerCase();
+    const legacy = {
+      connected: "ready", disconnected: "none", not_connected: "none",
+      connecting: "checking", loading: "checking", preparing: "checking",
+      failed: "check_failed", unavailable: "check_failed", unverified: "checking",
+      "": "checking",
+    };
+    const mapped = legacy[raw] || raw;
+    return mapped === "guest" ? "checking" : mapped;
+  }
+
+  function computerLabel(card) {
+    const state = computerVerdict(card);
+    const display = window.PadiemPcConnectionDisplay;
+    if (display && typeof display.of === "function") return display.of(state).label;
+    return state;
+  }
+
+  // Every other tile and detail page speaks only the shared four-state
+  // vocabulary. The card's own dataset is the state owner for the connector
+  // services; this map translates it and never copies a raw sentence.
   function stateOf(card) {
     if (card.querySelector(".capability-soon")) return "soon";
+    if (isComputerCard(card)) {
+      const keys = {
+        ready: "connected", preparing: "checking", offline: "offline",
+        paused: "paused", none: "disconnected", check_failed: "failed",
+        checking: "checking",
+      };
+      return keys[computerVerdict(card)] || "checking";
+    }
     const raw = String(card.dataset.connectorStatus || "").toLowerCase();
     if (raw === "connected") return "connected";
     if (raw === "not_connected" || raw === "disconnected") return "disconnected";
@@ -46,6 +94,7 @@
   }
 
   function statusText(card) {
+    if (isComputerCard(card)) return computerLabel(card);
     const state = stateOf(card);
     if (state === "soon") return "곧 지원돼요";
     if (state === "unverified") {
@@ -133,20 +182,10 @@
   function syncDetailStatus(card) {
     const status = byId("connectorDetailStatus");
     if (!status) return;
-    // One row of truth: the shared vocabulary, plus how many PCs are linked
-    // when at least one is (the page head reads “● 3대 연결됨”).
-    // Only the server's active rows count as connected; paused rows are
-    // named beside them instead of being folded into the connected number.
-    const active = card.querySelectorAll('.pc-pairing-link .pc-pairing-state[data-state="active"]').length;
-    const paused = card.querySelectorAll('.pc-pairing-link .pc-pairing-state[data-state="paused"]').length;
-    const vocab = window.PadiemConnectorVocabulary;
-    if (active > 0 && vocab) {
-      const ko = !String(document.documentElement.lang || "ko").toLowerCase().startsWith("en");
-      let line = ko ? "● " + active + "대 연결됨" : "● " + active + " connected";
-      if (paused > 0) line += ko ? " · " + paused + "대 멈춤" : " · " + paused + " paused";
-      if (status.textContent !== line) status.textContent = line;
-      return;
-    }
+    // One word for this page: the computer card shows the shared PC verdict
+    // word (the same word as its list rows and status line); every other
+    // connector page shows its shared connector vocabulary word. There is no
+    // second PC count line that could disagree with the rows below it.
     const text = statusText(card);
     if (status.textContent !== text) status.textContent = text;
   }
@@ -243,6 +282,15 @@
   const start = () => {
     const host = byId(VIEW_ID) || document.body;
     observer.observe(host, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "data-connector-status", "data-connector-display"] });
+    // The shared words follow the screen language: repaint the one status
+    // line and the tiles when the document language switches.
+    new MutationObserver(() => {
+      makeTiles();
+      if (detailed.card) {
+        syncDetailStatus(detailed.card);
+        syncDetailRetry(detailed.card);
+      }
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
     makeTiles();
     handleHash();
   };

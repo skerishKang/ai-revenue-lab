@@ -189,6 +189,11 @@
     if (guestLoginHint) {
       guestLoginHint.hidden = !(sessionState === "guest" && deps.authState.model_requires_session === true);
     }
+    // #10292: there is nothing to empty or restore before sign-in, so the
+    // guest's history heading carries no trash entry. A signed-in member keeps
+    // the same toggle as before.
+    const historyTrashToggle = document.getElementById("historyTrashToggleButton");
+    if (historyTrashToggle) historyTrashToggle.hidden = sessionState !== "signed_in";
 
     if (deps.accountContainer) {
       deps.accountContainer.dataset.accountState = sessionState;

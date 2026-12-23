@@ -113,8 +113,8 @@ def test_locale_hints_and_account_actions_are_translatable():
     # "coming soon" hold promise is gone from both locale tables.
     assert "search-conversation-hold" not in ko
     assert "search-conversation-hold" not in en
-    assert "업무·파일" in ko.values()
-    assert "Work & files" in en.values()
+    assert "내 PC로 일하기" in ko.values()
+    assert "Work on my PC" in en.values()
     assert has("app", 'window.addEventListener("padiem:localechange"')
     assert has_any(
         ("app", "dialog"),
