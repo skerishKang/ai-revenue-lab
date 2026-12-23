@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from _support import a2ui_card_routes_261224 as routes  # noqa: E402
 from app.card_guides import declared_card_guide, wants_chart  # noqa: E402
 from padiem_ai_core.dispatch_preinstruction import CHART_CARD_GUIDE, MAIL_CARD_GUIDE  # noqa: E402
 
@@ -79,12 +80,10 @@ def test_the_guide_asks_for_received_numbers_only_and_its_example_is_a_chart():
     assert len(chart["categories"]) == len(chart["series"][0]["values"])
 
 
-@pytest.mark.parametrize("route", ["_chat_route_systems", "_orchestration_route_systems"])
+@pytest.mark.parametrize("route", ["chat_route_systems", "orchestration_route_systems"])
 @pytest.mark.parametrize("question, expected", [("매출 추이를 그래프로", 1), ("표로 비교해줘", 0)])
 def test_both_routes_carry_the_guide_only_for_a_chart_question(monkeypatch, route, question, expected):
-    import test_9655_a2ui_table_card as table_card
-
-    systems = table_card._run_in_thread(
-        lambda: getattr(table_card, route)(monkeypatch, declared=True, question=question))
+    systems = routes.run_in_thread(
+        lambda: getattr(routes, route)(monkeypatch, declared=True, question=question))
     assert systems and all(system.count(MAIL_CARD_GUIDE) == 1 for system in systems)
     assert all(system.count(CHART_CARD_GUIDE) == expected for system in systems)
