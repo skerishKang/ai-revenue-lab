@@ -134,10 +134,13 @@
           throw aborted;
         }
         last = await read(runId, conversationId, signal);
-        if (last.kind !== "pending") return last;
+        // A lost connection or a 5xx says nothing about the run: ask again later.
+        var lost = last.kind === "unavailable" && maxAttempts === null
+          && (!last.status || last.status >= 500);
+        if (last.kind !== "pending" && !lost) return last;
         // The caller keeps its own wording truthful between reads; this cannot
         // end the turn and cannot start another one.
-        if (onPending) onPending(last);
+        if (onPending && !lost) onPending(last);
         if (maxAttempts === null || attempt + 1 < maxAttempts) {
           await sleep(nextDelayMs, signal);
           if (backoff) nextDelayMs = Math.min(10000, Math.ceil(nextDelayMs * 1.5)); // tier-limit-keep: 2 bounded backoff
