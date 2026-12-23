@@ -16,14 +16,21 @@ MAX_RUN_RESULT_SUMMARY_CHARS = 200  # tier-limit-keep: 3 실행 목록에 보이
 #: of its title, because they are what lets the end of its command be recorded.
 _CLEARED_TITLES = ("", CONNECTOR_RUN_TITLE_PREFIX)
 
+#: The same two titles with one more space: the PC queue has not yet emptied what it
+#: keeps about this run (``purged_conversation_pc_records``). The space goes when it has.
+PC_RECORDS_LEFT = " "
+_PENDING_TITLES = tuple(title + PC_RECORDS_LEFT for title in _CLEARED_TITLES)
+
 #: The same test in SQL, for the writers that must not store text in such a run again.
-RUN_TEXT_CLEARED = f"(title='' OR title='{CONNECTOR_RUN_TITLE_PREFIX}')"
+RUN_TEXT_CLEARED = "(" + " OR ".join(
+    f"title='{title}'" for title in (*_CLEARED_TITLES, *_PENDING_TITLES)) + ")"
+PC_RECORDS_PENDING = "(" + " OR ".join(f"title='{title}'" for title in _PENDING_TITLES) + ")"
 
 
 def is_listed_run(row: dict[str, Any]) -> bool:
     """A cleared run has nothing left to show, so it is listed only while it still works."""
 
-    return row.get("title") not in _CLEARED_TITLES or row.get("status") in (
+    return row.get("title") not in (*_CLEARED_TITLES, *_PENDING_TITLES) or row.get("status") in (
         "pending", "running", "waiting_approval")
 
 

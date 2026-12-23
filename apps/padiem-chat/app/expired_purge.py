@@ -500,6 +500,18 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
                 _LOG, event="expired_purge",
                 stage="purge_empty_conversations", exc=exc)
             empty_purged = {}
+        # What the conversations deleted above, or by a member, had a PC do is in the
+        # queue service. A run it could not empty stays marked for the next day.
+        pc_records: dict[str, int] = {}
+        if not dry_run:
+            try:
+                from .purged_conversation_pc_records import run_daily
+
+                pc_records = await run_daily(binding)
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="expired_purge", stage="purged_pc_records", exc=exc)
+                pc_records = {"unreachable": 1}
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -529,6 +541,9 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
         connection.close()
     counts["account_cleanup_done"] = cleanup["done"]
     counts["account_cleanup_pending"] = cleanup["pending"]
+    counts["cleared_pc_runs"] = pc_records.get("cleared", 0)
+    counts["waiting_pc_runs"] = pc_records.get("waiting", 0)
+    counts["pc_queue_unreachable"] = pc_records.get("unreachable", 0)
     counts["deleted_conversations"] = purged["conversations"]
     counts["deleted_messages"] = purged["messages"]
     counts["deleted_r2_keys"] = purged["r2_keys"]

@@ -128,6 +128,7 @@ from app.oracle_mesh_read_return_routes import (
     oracle_mesh_read_poll,
 )
 from pc_account_data_cleanup import QueuePcAccountDataStore
+from pc_run_records_store import RUN_RECORD_METHODS, PcRunRecordsStore
 
 from internal_store import (
     CONTEXT_MARK_METHODS, DESKTOP_TEXT_METHODS, DISPATCH_METHODS, DRIVE_METHODS, INTERNAL_STORE_PATH,
@@ -209,6 +210,8 @@ def store_resolvers():
         table[name] = by_holder("pc_helper_door_store")
     for name in HELPER_JOB_METHODS:
         table[name] = by_holder("pc_helper_job_store")
+    for name in RUN_RECORD_METHODS:
+        table[name] = by_holder("pc_run_records_store")
     for name in DESKTOP_TEXT_METHODS:
         table[name] = by_holder("desktop_text_store")
     return table
@@ -411,6 +414,11 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         database, background_jobs_directory=background_jobs_directory,
         pc_output_store=app.state.pc_output_store,
         helper_report_store=app.state.pc_helper_report_store, device_keys=device_keys,
+    )
+    app.state.pc_run_records_store = PcRunRecordsStore(
+        database, background_jobs_directory=background_jobs_directory,
+        pc_output_store=app.state.pc_output_store,
+        helper_report_store=app.state.pc_helper_report_store,
     )
     app.state.pc_device_pairing_store.direct_migration = direct_migration
     app.state.pc_device_pairing_store.direct_door_origin = (
