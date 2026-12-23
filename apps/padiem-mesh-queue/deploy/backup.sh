@@ -6,6 +6,10 @@
 # half-written page. The copy is opened and checked before the previous one is
 # rotated, so a "backup" that cannot be opened is never allowed to replace a
 # backup that could.
+#
+# The copy is written under a hidden ".partial" name and takes its real name only after
+# the check, so a copy that a full disk or a kill cut short is never counted here and
+# never picked up by the off-site job, which sends the newest queue-*.sqlite.
 set -uo pipefail
 
 DB="${MESH_QUEUE_DB_PATH:-/opt/padiem/mesh-queue/queue.sqlite3}"
@@ -13,10 +17,14 @@ DIR="${MESH_QUEUE_BACKUP_DIR:-/opt/padiem/backups/mesh-queue}"
 KEEP="${MESH_QUEUE_BACKUP_KEEP:-7}"
 STAMP=$(date -u +%Y%m%d-%H%M%S)
 OUT="$DIR/queue-$STAMP.sqlite"
+PART="$DIR/.queue-$STAMP.sqlite.partial"
 
 umask 077
 mkdir -p "$DIR"
-python3 - "$DB" "$OUT" <<'PY'
+# What an earlier run that was killed left behind goes too: one backup runs at a time.
+rm -f "$DIR"/.queue-*.sqlite.partial "$DIR"/.queue-*.sqlite.partial-journal
+trap 'rm -f "$PART" "$PART-journal"' EXIT
+python3 - "$DB" "$PART" <<'PY'
 import sqlite3, sys
 source, target = sys.argv[1], sys.argv[2]
 connection = sqlite3.connect("file:%s?mode=ro" % source, uri=True)
@@ -25,12 +33,12 @@ try:
 finally:
     connection.close()
 PY
-if [ ! -s "$OUT" ]; then
+if [ $? -ne 0 ] || [ ! -s "$PART" ]; then
   echo "MESH_QUEUE_BACKUP=FAILED reason=no-file"; exit 1
 fi
 
-python3 - "$OUT" <<'PY'
-import sqlite3, sys
+python3 - "$PART" "$OUT" <<'PY'
+import os, sqlite3, sys
 check = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
 try:
     if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -40,7 +48,8 @@ try:
                         "pc_pairing_codes", "mesh_device_presence")}
 finally:
     check.close()
-print("MESH_QUEUE_BACKUP=OK file=%s rows=%s" % (sys.argv[1].split("/")[-1], rows))
+os.replace(sys.argv[1], sys.argv[2])
+print("MESH_QUEUE_BACKUP=OK file=%s rows=%s" % (sys.argv[2].split("/")[-1], rows))
 PY
 [ $? -eq 0 ] || exit 1
 
