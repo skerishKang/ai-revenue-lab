@@ -202,7 +202,7 @@ def test_approval_card_shows_save_facts_first_and_approved_retry_message(server)
         approve = page.locator("#mcpGatewayApprovals .mcp-settings-approval button").filter(has_text="승인").first
         approve.click()
         page.wait_for_function(
-            "() => (document.getElementById('mcpGatewayApprovals')?.textContent || '').includes('외부 AI에 다시 저장해 달라고 하세요')",
+            "() => (document.getElementById('mcpGatewayApprovals')?.textContent || '').includes('외부 AI에 같은 작업을 다시 요청해 주세요. 한 번 실행됩니다')",
             timeout=10000)
         assert server.state.posts == [{"decision": "approve", "request_digest": "d" * 64}]
         browser.close()

@@ -21,8 +21,8 @@ def test_pending_write_instruction_uses_real_menu_and_retry_phrase(gateway):
     assert pending["status"] == "confirmation_required"
     text = pending["confirmation_instructions"]
     assert MENU in text
-    assert RETRY in text
-    assert "다시 요청" in text
+    assert "외부 AI에 같은 작업을 다시 요청해 주세요. 한 번 실행됩니다." in text
+    assert "저장" not in text
 
 
 @pytest.mark.asyncio
