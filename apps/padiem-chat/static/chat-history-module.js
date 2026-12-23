@@ -298,11 +298,20 @@
       ? conversation.pending_approval_id : "";
     button.textContent = deps.clawConversationIds.has(conversation.id)
       ? `Claw · ${conversation.title}` : conversation.title;
+    let pendingBadge = null;
     if (pendingApprovalId) {
-      const badge = document.createElement("span");
-      badge.className = "history-approval-badge";
-      badge.textContent = deps.uiT("history-approval-pending");
-      button.appendChild(badge);
+      pendingBadge = document.createElement("span");
+      pendingBadge.className = "history-approval-badge";
+      pendingBadge.textContent = deps.uiT("history-approval-pending");
+      pendingBadge.addEventListener("click", () => {
+        if (window.PadiemMcpApprovalEntry?.open) {
+          window.PadiemMcpApprovalEntry.open(pendingApprovalId);
+        } else {
+          window.dispatchEvent(new CustomEvent("padiem:mcp-approval-focus", {
+            detail: { approval_id: pendingApprovalId },
+          }));
+        }
+      });
     }
     historyButtons.set(conversation.id, { button, title: conversation.title });
     button.addEventListener("click", () => {
@@ -390,7 +399,9 @@
     });
     menu.append(rename, pin, remove);
     actions.append(more, menu);
-    row.append(button, actions);
+    row.append(button);
+    if (pendingBadge) row.append(pendingBadge);
+    row.append(actions);
     return row;
   }
   function stopWatchingMore() {

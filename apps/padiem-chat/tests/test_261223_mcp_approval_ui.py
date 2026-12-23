@@ -247,7 +247,8 @@ def test_waiting_history_row_is_marked_and_opens_the_approval(server):
         summary.click()
         page.wait_for_selector("#historyList details.history-tool-requests .history-item", timeout=10000)
         item = page.locator("#historyList details.history-tool-requests .history-item").first
-        assert "승인 대기" in item.inner_text()
+        badge = page.locator("#historyList details.history-tool-requests .history-approval-badge").first
+        assert "승인 대기" in badge.inner_text()
         item.click()
         page.wait_for_selector("#advancedSettingsView:not([hidden])", timeout=15000)
         page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=10000)
