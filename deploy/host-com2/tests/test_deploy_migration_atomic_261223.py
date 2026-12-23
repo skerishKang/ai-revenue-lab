@@ -58,6 +58,10 @@ class MigrationIsAllOrNothing(DeployHarness):
         self.assertIn("CHAT_MIGRATION_APPLY_FAILED", failed.stdout + failed.stderr)
         self.assertEqual(self._state(), (["id", "k"], False))
 
+        # The pre-deploy copy is named by the second and an existing name stops the run.
+        # An operator's next deploy is minutes later; here it can be the same second.
+        for copy in self.db.parent.glob(self.db.name + ".pre-deploy-*"):
+            copy.rename(copy.with_name("first-run-" + copy.name))
         self._release(CORRECTED)
         deployed = self._run_apply()
         self.assertEqual(deployed.returncode, 0, deployed.stdout + deployed.stderr)
