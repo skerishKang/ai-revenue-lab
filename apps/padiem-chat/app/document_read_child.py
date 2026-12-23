@@ -74,14 +74,21 @@ class _Records(logging.Handler):
         self.kept.append((record.name, record.levelno, record.getMessage()))
 
 
+def _out_of_memory(exc: BaseException | None) -> bool:
+    """메모리가 모자라 생긴 실패인가. 읽는 코드가 파일을 닫다가 다른 예외로 덮기도 한다."""
+    while exc is not None and not isinstance(exc, MemoryError):
+        exc = exc.__cause__ or exc.__context__
+    return exc is not None
+
+
 def _read(module: str, name: str, args: tuple, kwargs: dict[str, Any]) -> tuple[str, Any]:
     try:
         return "value", getattr(importlib.import_module(module), name)(*args, **kwargs)
-    except MemoryError:
-        raise
-    except DocumentNormalizationError as exc:
-        return "refused", (exc.code, exc.safe_message)
     except Exception as exc:
+        if _out_of_memory(exc):
+            raise MemoryError from exc
+        if isinstance(exc, DocumentNormalizationError):
+            return "refused", (exc.code, exc.safe_message)
         # 어디서 났는지는 여기서만 알 수 있다. 예외는 서버에서 다시 난다.
         log_swallowed_failure(_LOG, event="document_read_child", stage="read", exc=exc)
         return "failed", exc.with_traceback(None)
@@ -97,6 +104,13 @@ def _die_first() -> None:
 
 
 def main() -> None:
+    try:
+        _serve()
+    except MemoryError:
+        os._exit(1)  # 남은 메모리로 답을 만들려 하지 않는다. 다음 문서는 새 자식이 읽는다
+
+
+def _serve() -> None:
     answers = sys.stdout.buffer
     sys.stdout = sys.stderr  # 읽는 코드가 무엇을 찍어도 답과 섞이지 않는다
     # 서비스를 멈추는 신호는 자식에게도 온다. 서버가 열린 요청을 마치는 동안 함께 읽고, 서버가

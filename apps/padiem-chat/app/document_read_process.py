@@ -168,7 +168,7 @@ class DocumentRead:
 
     def _lost(self) -> Exception:
         """부르는 곳마다 이미 가진 "읽지 못했다" 답으로 이어지는 실패."""
-        module, name = self._request[:2]
+        module, name = self._request[:2]  # tier-limit-keep: 6 함수의 모듈과 이름을 꺼내는 자리, 사용량 상한 아님
         if name == "parse_binary_document_via_authority":
             return DocumentNormalizationError(
                 "isolated_parser_internal_error", "Document could not be parsed.")

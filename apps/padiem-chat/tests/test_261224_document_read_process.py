@@ -18,7 +18,7 @@ from openpyxl import Workbook
 import padiem_ai_core.document_normalization as core
 from padiem_ai_core.document_parser_boundary import parse_binary_document_via_authority
 
-from app import binary_documents, document_read_process as process
+from app import binary_documents, document_read_child, document_read_process as process
 from app import pc_file_exchange_routes as exchange
 from app.document_read_threads import parse_document_off_loop, read_document_off_loop
 from app.util_excel_routes import XLSX_MEDIA_TYPE
@@ -200,6 +200,30 @@ async def test_a_document_that_runs_out_of_memory_fails_alone(children):
     assert refused.value.code == "isolated_parser_internal_error"
     assert children[0].poll() is not None
     assert "이름" in (await asyncio.wait_for(parse_document_off_loop(**SMALL), WAIT)).text
+
+
+def _covered_by_a_closed_file(**_):
+    archive = io.BytesIO()
+    archive.close()
+    try:
+        raise MemoryError
+    finally:
+        archive.tell()
+
+
+def _covered_by_a_refusal(**_):
+    try:
+        raise MemoryError
+    except Exception as exc:
+        raise core.DocumentNormalizationError("xlsx_invalid", "XLSX could not be parsed safely.") from exc
+
+
+@pytest.mark.parametrize("parser", [_covered_by_a_closed_file, _covered_by_a_refusal])
+def test_running_out_of_memory_is_never_blamed_on_the_document(monkeypatch, parser):
+    """읽는 코드가 다른 예외로 덮어도 자식은 끝난다(그 문서는 "잠시 후 다시"로 실패한다)."""
+    monkeypatch.setattr(core, "read_xlsx_table", parser)
+    with pytest.raises(MemoryError):
+        document_read_child._read(core.__name__, "read_xlsx_table", (), {})
 
 
 async def test_each_caller_gets_the_failure_it_already_answers(children, monkeypatch):

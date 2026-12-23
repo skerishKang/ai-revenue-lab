@@ -1451,7 +1451,7 @@ def _may_hold_formula(chunks: Iterator[bytes]) -> bool:
     try:
         for chunk in chunks:
             if first:
-                declaration = chunk.partition(b"?>")[0] if b"<?xml" in chunk[:8] else b""
+                declaration = chunk.partition(b"?>")[0] if b"<?xml" in chunk[:8] else b""  # tier-limit-keep: 3 XML 선언을 찾는 자리, 사용량 상한 아님
                 if b"\0" in chunk or b"encoding" in declaration and b"utf-8" not in declaration.lower():
                     return True
                 first = False
