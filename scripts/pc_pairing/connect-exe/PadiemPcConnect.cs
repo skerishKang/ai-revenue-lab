@@ -1077,6 +1077,10 @@ namespace Padiem.Connect
         //: release instead of judging the kept pair a second time.
         static bool HelperKeepRefused;
 
+        //: The record that was in the folder once foreign content was cleared from it: the
+        //: only thing that may vouch for a parser and a manifest this install leaves there.
+        static string HelperPriorRecord = "";
+
         internal static string InstallHelperFiles(string directory, string sourceExe,
             string sha256, string userSid, HelperAccounts accounts, string taskPath,
             string deviceId = null, string keepVersion = null, string ticket = null)
@@ -1112,6 +1116,7 @@ namespace Padiem.Connect
                 {
                     return "state_dir_foreign_content";
                 }
+                HelperPriorRecord = ExistingHelperRecord(directory);
                 // The final judgement is made here, on the cleared folder, and it alone
                 // decides. A copy fetched beforehand is not used when the pair is kept.
                 keep = !HelperKeepRefused && keepVersion != null && keepVersion.Length > 0
@@ -1506,18 +1511,53 @@ namespace Padiem.Connect
             return "";
         }
 
+        static byte[] WithCarriedPair(byte[] payload, string directory, string priorRecord,
+            string userSid, HelperAccounts accounts)
+        {
+            // The offered helper was placed and the parser and release manifest stayed. This
+            // program never places those two, so the only trusted digests are the ones the
+            // previous record named. They are carried over only when both files are there,
+            // each still is byte for byte what that record named and each still has its own
+            // descriptor. A digest is never taken from the disk as a new one.
+            string added = "";
+            foreach (string[] entry in new[]
+            {
+                new[] { "parser_sha256", "padiem-document-parser.exe" },
+                new[] { "release_manifest_sha256", "pc-helper-manifest.json" },
+            })
+            {
+                string named = JsonValue(priorRecord, entry[0]).ToLowerInvariant();
+                string path = Path.Combine(directory, entry[1]);
+                if (!IsSha256(named) || !File.Exists(path)
+                    || !HelperSecurityMatches(path, "program", userSid, accounts)
+                    || Sha256Hex(path) != named)
+                {
+                    return payload;
+                }
+                added += ",\"" + entry[0] + "\":\"" + named + "\"";
+            }
+            string json = Encoding.UTF8.GetString(payload).TrimEnd();
+            return new UTF8Encoding(false).GetBytes(
+                json.Substring(0, json.Length - 1) + added + "}\n");
+        }
+
         static void WriteOfferedUserHelperStatus(HelperInstallKit kit, string status, string reason,
             string deviceId, string sha256, string user, string userSid, string release,
             string updateRegistrationError = "")
         {
-            // The offered release's record: its own fields only, never file pair values left
-            // by an earlier record. Written into the folder the install adopted.
+            // The offered release's record: its own fields, and for a finished install the
+            // digests of the parser and manifest that stayed, when the previous record vouches
+            // for them. Written into the folder the install adopted.
             try
             {
                 string directory = kit.Directory;
                 HelperAccounts accounts = kit.Accounts;
                 byte[] payload = UserHelperStatusPayload(status, reason, deviceId, sha256, user,
                     release, updateRegistrationError);
+                if (status == "installed")
+                {
+                    payload = WithCarriedPair(payload, directory, HelperPriorRecord, userSid, accounts);
+                }
                 if (Directory.Exists(directory)
                     && FolderAdoptionRefusal(directory, accounts).Length == 0)
                 {
@@ -2009,6 +2049,7 @@ namespace Padiem.Connect
             string userSid, string lookupReason, HelperInstallKit kit)
         {
             UserHelperKeptNewer = false;
+            HelperPriorRecord = "";
             string reason;
             try
             {
