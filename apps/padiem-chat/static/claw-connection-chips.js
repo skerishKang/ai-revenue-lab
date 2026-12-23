@@ -494,7 +494,16 @@ const invalidate=event=>{
  if(event?.detail?.authenticated===false){guestHint();return;}
  if(home()&&signedIn())void refresh();else guestHint();
 };
-const observer=new MutationObserver(invalidate);
+// Unrelated repaints write the same shell/account attributes again; only a
+// real change of state invalidates an in-flight read (a silent reset would
+// otherwise restart the deadline forever and keep 확인 중… on screen).
+let observedShellState=shell.dataset.state, observedAccountState=owner.dataset.accountState;
+const observer=new MutationObserver(()=>{
+ const nextShell=shell.dataset.state, nextAccount=owner.dataset.accountState;
+ if(nextShell===observedShellState&&nextAccount===observedAccountState)return;
+ observedShellState=nextShell;observedAccountState=nextAccount;
+ invalidate();
+});
 observer.observe(shell,{attributes:true,attributeFilter:["data-state"]});
 observer.observe(owner,{attributes:true,attributeFilter:["data-account-state"]});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&home())void refresh();});

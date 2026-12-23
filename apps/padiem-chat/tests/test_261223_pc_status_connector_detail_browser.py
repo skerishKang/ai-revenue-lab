@@ -268,8 +268,7 @@ def _watch_failure(page):
     }""")
 
 
-def _open_detail(browser, site, lang="ko", pairing_timeout_ms=None, extra_init=None,
-                 chip_timeout_ms=None):
+def _open_detail(browser, site, lang="ko", pairing_timeout_ms=None, extra_init=None):
     ctx = browser.new_context(
         viewport={"width": 1440, "height": 900},
         locale="ko-KR" if lang == "ko" else "en-US",
@@ -279,24 +278,19 @@ def _open_detail(browser, site, lang="ko", pairing_timeout_ms=None, extra_init=N
     if lang == "en":
         page.add_init_script(
             "try { window.localStorage.setItem('padiem.chat.locale', 'en'); } catch (e) {}")
-    if pairing_timeout_ms is not None or chip_timeout_ms is not None:
-        # Shorten only the existing deadlines for this test; the shipped code
-        # keeps the same values (12 s pairing read, 3 s chip read).
-        pairs = []
-        if pairing_timeout_ms is not None:
-            pairs.append(f"ms === 12000 ? {int(pairing_timeout_ms)}")
-        if chip_timeout_ms is not None:
-            pairs.append(f"ms === 3000 ? {int(chip_timeout_ms)}")
+    if pairing_timeout_ms is not None:
+        # Shorten only the flow's 12 s request deadline for this test; the
+        # shipped code keeps the same value.
         page.add_init_script(
             "(() => { const original = window.setTimeout; window.setTimeout = function (fn, ms, ...rest) {"
-            f" return original.call(window, fn, {' : '.join(pairs)} : ms, ...rest); }}; }})();")
+            f" return original.call(window, fn, ms === 12000 ? {int(pairing_timeout_ms)} : ms, ...rest); }}; }})();")
     if extra_init:
         page.add_init_script(extra_init)
     errors: list[str] = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(site, wait_until="domcontentloaded", timeout=30000)
     page.wait_for_function(
-        "() => window.PadiemAuthGate?.authenticated?.() === true", timeout=15000)
+        "() => window.PadiemAuthGate?.authenticated?.() === true", timeout=30000)
     _watch_failure(page)
     page.evaluate("document.getElementById('connectorsNavButton').click()")
     page.wait_for_function(
@@ -362,7 +356,12 @@ def test_failed_connectors_or_github_status_does_not_change_pc_display(browser, 
     try:
         expected = _label("ready", lang)
         assert API.connectors_finished.wait(timeout=8), "connectors/status did not finish"
-        page.wait_for_timeout(2500)
+        page.wait_for_function(
+            "() => { const t = document.querySelector('#connectorComputerCard .connector-tile-status');"
+            " const text = t ? t.textContent.trim() : '';"
+            " return text !== '' && text !== '확인 중…' && text !== 'Checking…'; }",
+            timeout=30000)
+        page.wait_for_timeout(300)
         values = _read(page)
         _assert_both(values, expected, row_state="ready")
         failed_word = _label("check_failed", lang)
@@ -415,7 +414,11 @@ def test_pc_read_failure_shows_failure_above_and_below_then_retry_recovers(brows
     ctx, page, errors = _open_detail(browser, site, lang)
     try:
         failed = _label("check_failed", lang)
-        values = _wait_head(page, failed)
+        _wait_head(page, failed)
+        page.wait_for_function(
+            "() => document.querySelector('#pcPairingSection > .pc-pairing-status')?.dataset.state === 'error'",
+            timeout=30000)
+        values = _read(page)
         assert values["live"] == failed, values
         assert values["rows"] == [], values
         assert values["sectionStatus"] and values["sectionStatus"] != _label("ready", lang), values
@@ -477,7 +480,7 @@ def test_silent_server_is_read_once_more_then_fails_and_retry_recovers(browser, 
         failed = _label("check_failed", lang)
         page.wait_for_function(
             "(expected) => document.getElementById('connectorDetailStatus')?.textContent.trim() === expected",
-            arg=failed, timeout=15000)
+            arg=failed, timeout=30000)
         values = _read(page)
         assert values["live"] == failed, values
         assert values["sectionState"] == "error", values
@@ -517,7 +520,7 @@ def test_first_reads_silent_then_an_answer_never_shows_failure(browser, site, la
     ctx, page, errors = _open_detail(browser, site, lang, pairing_timeout_ms=400)
     try:
         expected = _label("ready", lang)
-        _wait_head(page, expected, timeout=15000)
+        _wait_head(page, expected, timeout=30000)
         page.wait_for_function(
             "() => document.querySelector('#pcPairingSection .pc-pairing-state') !== null",
             timeout=12000)
@@ -627,7 +630,7 @@ def test_chips_three_second_deadline_reads_once_more_then_fails_without_confirme
     # settles on 확인 실패 instead of staying on 확인 중… forever.
     API.connectors_delay = 20.0
     API.github_delay = 20.0
-    ctx, page, errors = _open_detail(browser, site, "ko", chip_timeout_ms=200)
+    ctx, page, errors = _open_detail(browser, site, "ko")
     try:
         page.evaluate("""() => {
           document.querySelector(".app-shell").setAttribute("data-state", "claw");
@@ -644,7 +647,7 @@ def test_chips_three_second_deadline_reads_once_more_then_fails_without_confirme
           return Boolean(drive && github)
             && drive.textContent.includes("확인 실패")
             && github.textContent.includes("확인 실패");
-        }""", timeout=15000)
+        }""", timeout=30000)
         assert API.connectors_calls >= 2, API.connectors_calls
         assert API.github_calls >= 2, API.github_calls
         # Settlement releases the badge text and no extra automatic attempt runs.
