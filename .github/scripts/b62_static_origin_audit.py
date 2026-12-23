@@ -74,6 +74,7 @@ TUTORIAL_HELP_NAVIGATION_URLS = {
         "https://bookai.padiem.net/",
     }),
     "apps/padiem-chat/static/help.html": frozenset({
+        "https://mcp.padiem.net/api/mcp",
         "https://chat.padiem.net/api/mcp",
     }),
 }

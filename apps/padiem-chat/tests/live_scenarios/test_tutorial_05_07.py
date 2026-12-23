@@ -80,4 +80,4 @@ def test_tutorial_external_ai_connect_flow(live_storage_state, live_scenario, li
         assert "외부 AI에 연결하기" in page.locator("body").inner_text()
         return response
 
-    live_scenario.step("open-connection-guide", "로그인하면 승인 화면에서 범위와 PC를 확인해요.", open_guide)
+    live_scenario.step("open-connection-guide", "로그인하면 허락 화면에서 범위와 PC를 확인해요.", open_guide)
