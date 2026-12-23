@@ -483,6 +483,9 @@
               deps.setNote(deps.uiT(deps.authState.status_reachable === false ? "login-unreachable-title" : "login-unavailable-title"), "error");
               return;
             }
+            // The member pressed 로그인. If the retried read says this browser is still
+            // signed in, that press is answered; it is never a request to sign out.
+            if (deps.authState.authenticated) return;
           }
           if (!deps.authState.authenticated) {
             deps.openAuthDialog();
