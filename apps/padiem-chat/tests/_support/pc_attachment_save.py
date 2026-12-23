@@ -48,7 +48,8 @@ class _ResultRequest:
 class PcSave:
     """One owner with two PCs. ``answers`` says which file names the PC finishes at once."""
 
-    def __init__(self, monkeypatch, *, confirm_writes: bool, answers=lambda name: True):
+    def __init__(self, monkeypatch, *, confirm_writes: bool, answers=lambda name: True,
+                 inline: bool = False):
         self.connection = _database()
         self.store = _store(self.connection)
         self.selected = FIRST_PC
@@ -105,7 +106,8 @@ class PcSave:
 
         monkeypatch.setattr(save, "_resolve_chat_owner", owner)
         monkeypatch.setattr(save, "resolve_chat_pc_stream_context", chosen_pc)
-        monkeypatch.setattr(save, "_load_save_attachment", load)
+        if not inline:
+            monkeypatch.setattr(save, "_load_save_attachment", load)
         monkeypatch.setattr(save, "_default_wait_seconds", lambda request: 0.3)
         monkeypatch.setattr(save, "RESULT_POLL_SECONDS", 0.01)
         monkeypatch.setattr(confirm, "resolve_pc_work_context", work_context)

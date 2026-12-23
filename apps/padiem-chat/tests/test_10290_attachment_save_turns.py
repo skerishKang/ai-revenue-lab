@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ import pytest
 from app import chat_attachment_pc_confirm as confirm
 from app.chat_attachment_pc_paths import NEED_NAMES, plan_attachment_paths
 from app.claw_routes import claw_pending_result
+from app.documents import DocumentAttachment, parse_document_item
 from app.pc_command_confirmation import PENDING_PC_COMMAND_MAX_AGE_SECONDS
 
 from _support.multi_tool_result_storage import _pending_request
@@ -154,6 +156,73 @@ def test_a_name_written_for_a_refused_file_does_not_move_to_another(monkeypatch)
     assert told["turn_status"] == "failed"
     assert confirm.ATTACHMENT_SAVE_SEND_KEPT_ONLY in told["answer"]
     assert pc.waiting_cards() == []
+
+
+@pytest.mark.parametrize("name,media_type", [
+    ("report.pdf", "application/pdf"),
+    ("report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+])
+def test_an_inline_document_without_original_bytes_is_not_saved(monkeypatch, name, media_type):
+    pc = PcSave(monkeypatch, confirm_writes=False, inline=True)
+    attachment = DocumentAttachment(
+        name=name, media_type=media_type, text="문서에서 뽑은 글자",
+        byte_size=len("문서에서 뽑은 글자".encode("utf-8")),
+    )
+    told = asyncio.run(pc.ask(SAVE, attachment))
+    assert pc.sent == []
+    assert told["turn_status"] == "failed"
+    assert name in told["answer"]
+    assert "원본을 읽을 수 없어 저장하지 못했" in told["answer"]
+    assert "다시 첨부해" in told["answer"]
+    assert told["failed_attachment_names"] == [name]
+
+
+def test_an_inline_text_file_without_number_is_saved_as_it_is(monkeypatch):
+    pc = PcSave(monkeypatch, confirm_writes=False, inline=True)
+    told = asyncio.run(pc.ask(
+        SAVE, DocumentAttachment(name="notes.txt", media_type="text/plain", text="hello")))
+    assert told["turn_status"] == "complete"
+    assert pc.saved_paths() == ["notes.txt"]
+    assert "Desktop/notes.txt (5바이트)" in told["answer"]
+
+
+def test_an_inline_text_file_keeps_its_original_line_endings_and_bom(monkeypatch):
+    pc = PcSave(monkeypatch, confirm_writes=False, inline=True)
+    raw = "\ufefffirst\r\nsecond\r\n"
+    attachment = parse_document_item({
+        "type": "document", "name": "notes.txt", "media_type": "text/plain", "text": raw,
+    })
+    told = asyncio.run(pc.ask(SAVE, attachment))
+    assert told["turn_status"] == "complete"
+    assert pc.saved_paths() == ["notes.txt"]
+    operation = pc.sent[0]["operation"]
+    assert operation["expected_bytes"] == len(raw.encode("utf-8"))
+    assert operation["expected_sha256"] == hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def test_a_changed_or_truncated_text_file_is_not_saved_as_original(monkeypatch):
+    for attachment in (
+        DocumentAttachment(name="notes.txt", media_type="text/plain", text="앞부분만", byte_size=999),
+        DocumentAttachment(name="notes.txt", media_type="text/plain", text="broken\ufffdtext"),
+    ):
+        pc = PcSave(monkeypatch, confirm_writes=False, inline=True)
+        told = asyncio.run(pc.ask(SAVE, attachment))
+        assert pc.sent == []
+        assert told["turn_status"] == "failed"
+        assert "notes.txt" in told["answer"]
+        assert "원본을 읽을 수 없어 저장하지 못했" in told["answer"]
+
+
+def test_one_inline_document_without_original_does_not_stop_the_other_file(monkeypatch):
+    pc = PcSave(monkeypatch, confirm_writes=False, inline=True)
+    pdf = DocumentAttachment(name="report.pdf", media_type="application/pdf", text="뽑은 글자")
+    txt = DocumentAttachment(name="notes.txt", media_type="text/plain", text="hello")
+    told = asyncio.run(pc.ask(SAVE, txt, pdf))
+    assert pc.saved_paths() == ["notes.txt"]
+    assert "Desktop/notes.txt (5바이트)" in told["answer"]
+    assert "report.pdf" in told["answer"]
+    assert "원본을 읽을 수 없어 저장하지 못했" in told["answer"]
+    assert told["failed_attachment_names"] == ["report.pdf"]
 
 
 def test_a_longest_real_card_fits_the_stored_summary():

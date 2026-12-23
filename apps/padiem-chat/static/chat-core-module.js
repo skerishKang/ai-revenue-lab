@@ -77,7 +77,9 @@
         if (file.size < 1) throw new Error(uiT("empty-document"));
         const raw = await readAsText(file);
         if (typeof raw !== "string") throw new Error(uiT("document-read-failed"));
-        const text = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        // Keep the original line endings and BOM in the wire text: the server
+        // normalizes a copy for the model, while a PC save needs the file itself.
+        const text = raw;
         if (!text.trim()) throw new Error(uiT("empty-document"));
         if (text.includes("\u0000")) throw new Error(uiT("binary-document"));
         return { type: "document", name: file.name || "document.txt", mediaType, text, byteSize: file.size };

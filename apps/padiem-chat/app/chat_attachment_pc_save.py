@@ -27,6 +27,7 @@ from .chat_attachment_pc_result import (
     SAVE_TITLE_PREFIX,
     UNCONFIRMED_NAMES_PREFIX,
     failed_answer,
+    original_unavailable_answer,
     saved_answer,
     settle_attachment_save,
     verified_saved_bytes,
@@ -100,6 +101,32 @@ def _attachment_name(value: Any) -> str:
         return name
 
 
+_TEXT_DOCUMENT_MEDIA = frozenset({
+    "text/plain", "text/markdown", "text/csv", "application/json",
+})
+_TEXT_DOCUMENT_SUFFIXES = (".txt", ".md", ".markdown", ".csv", ".json")
+
+
+def _text_document_is_original(attachment: Any, name: str, text: str) -> bool:
+    """True only for a plain text file whose text still is its own content."""
+    if not name.lower().endswith(_TEXT_DOCUMENT_SUFFIXES):
+        return False
+    media_type = getattr(attachment, "media_type", None)
+    if isinstance(media_type, str) and media_type and media_type != "application/octet-stream":
+        if media_type not in _TEXT_DOCUMENT_MEDIA:
+            return False
+    if getattr(attachment, "truncated", None) is True:
+        return False
+    status = getattr(attachment, "status", None)
+    if isinstance(status, str) and status.lower() == "truncated":
+        return False
+    warnings = getattr(attachment, "warnings", ())
+    if isinstance(warnings, (list, tuple)) and warnings:
+        return False
+    # A replacement character means decoding already lost part of the file.
+    return "\ufffd" not in text
+
+
 def _inline_loaded(attachment: Any) -> dict[str, Any] | None:
     name = _attachment_name(getattr(attachment, "name", None))
     media_type = getattr(attachment, "media_type", None) or "application/octet-stream"
@@ -111,7 +138,25 @@ def _inline_loaded(attachment: Any) -> dict[str, Any] | None:
         }
     text = getattr(attachment, "text", None)
     if isinstance(text, str) and text:
-        data = text.encode("utf-8")
+        # An extracted PDF/DOCX/HWPX/XLSX text is not the original file. Only
+        # text files whose text is the file itself may use the text as bytes.
+        original = getattr(attachment, "original_text", None)
+        source = original if isinstance(original, str) and original else text
+        if not _text_document_is_original(attachment, name, source):
+            return None
+        if not isinstance(original, str) or not original:
+            byte_size = getattr(attachment, "byte_size", None)
+            if (type(byte_size) is int and byte_size > 0
+                    and byte_size != len(source.encode("utf-8"))):
+                return None
+            segments = getattr(attachment, "segments", None)
+            if segments:
+                try:
+                    if len(segments) != 1 or getattr(segments[0], "text", None) != text:
+                        return None
+                except TypeError:
+                    return None
+        data = source.encode("utf-8")
         return {
             "name": name, "media_type": media_type, "body": data,
             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
@@ -305,6 +350,7 @@ async def _queue_entry(
         return None
     loaded = await _load_save_attachment(request, uid, entry["attachment"])
     if loaded is None:
+        entry["unavailable"] = True
         return None
     target, failure = await resolve_attachment_target(
         request, session=session, uid=uid, device_id=device_id, path=entry["path"],
@@ -326,6 +372,7 @@ async def _queue_entry(
 async def _entry_result(
     request: Any, store: Any, *, uid: str, run_id: str, name: str,
     sent: tuple[dict[str, Any], dict[str, Any], str] | None, wait_seconds: float,
+    unavailable: bool = False,
 ) -> dict[str, Any]:
     answer = None
     if sent is not None:
@@ -340,7 +387,9 @@ async def _entry_result(
             await _set_run_status(store, uid, run_id, "running")
             return {"status": "in_progress", "name": name, "run_id": run_id}
     status = "failed" if answer is None else "completed"
-    answer = answer or failed_answer(name)
+    if answer is None:
+        answer = (original_unavailable_answer(name) if unavailable
+                  else failed_answer(name))
     await settle_attachment_save(store, uid=uid, run_id=run_id, answer=answer, status=status)
     return {"status": status, "name": name, "run_id": run_id, "answer": answer}
 
@@ -379,7 +428,8 @@ async def _execute_entries(
             sent.append(None)
     results.extend(await asyncio.gather(*(
         _entry_result(request, store, uid=uid, run_id=run_id, name=entry["name"],
-                      sent=part, wait_seconds=wait_seconds)
+                      sent=part, wait_seconds=wait_seconds,
+                      unavailable=bool(entry.get("load_failed") or entry.get("unavailable")))
         for (run_id, entry), part in zip(staged, sent, strict=True)
     )))
     payload = _turn_payload(request, results)

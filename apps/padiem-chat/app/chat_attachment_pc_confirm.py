@@ -18,7 +18,11 @@ from typing import Any
 
 from . import chat_attachment_pc_save as save
 from .chat_attachment_pc_paths import plan_attachment_paths
-from .chat_attachment_pc_result import ATTACHMENT_SAVE_ANSWER_FAILED, FAILED_NAMES_PREFIX
+from .chat_attachment_pc_result import (
+    ATTACHMENT_SAVE_ANSWER_FAILED,
+    ORIGINAL_UNAVAILABLE_PREFIX,
+    original_unavailable_answer,
+)
 from .chat_pc_drive import PC_WORK_FAILED_CODE, pc_execution_readiness
 from .history_constants import MAX_HISTORY_TITLE_CHARS, PRODUCT_SCOPE_CHAT
 from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS
@@ -129,10 +133,12 @@ async def ask_attachment_save(
     not_kept = [entry["name"] for entry in entries
                 if not entry.get("load_failed") and not entry.get("attachment_id")]
     if unread:
-        notes.append(FAILED_NAMES_PREFIX + ", ".join(unread))
+        notes.append(ORIGINAL_UNAVAILABLE_PREFIX + ", ".join(unread))
     if not_kept:
         notes.append(NOT_KEPT_PREFIX + ", ".join(not_kept))
     if not kept:
+        if unread and not not_kept:
+            return _failed(original_unavailable_answer(", ".join(unread)))
         return _failed("\n".join([ATTACHMENT_SAVE_ANSWER_FAILED, *notes]))
     if notes:
         # "네" plans the paths again from the kept files alone. A name written

@@ -23,6 +23,7 @@ from app.chat_attachment_pc_save import (
     maybe_pc_save_response,
     run_chat_attachment_pc_save,
 )
+from app.chat_pc_turn_state import orchestration_turn_status
 from app.pc_dispatch_wait_window import pc_wait_text
 from app.model_first import pc_tools_for_context
 from app.orchestration_bridge import (
@@ -468,6 +469,57 @@ def test_approval_resume_keeps_the_stored_product_tier():
         outcome="approved",
     ))
     assert client.resume_request["agent"]["model_policy"]["product_tier"] == "pro"
+
+
+@pytest.mark.parametrize("outcome,reason,turn", [
+    ("failed", "path_not_found", "failed"),
+    ("needs_info", None, "needs_confirmation"),
+    ("completed", None, "complete"),
+])
+def test_resume_response_keeps_pc_outcome_through_chat_projection(outcome, reason, turn):
+    class Client:
+        async def resume_orchestration(self, request):
+            body = {
+                "events": [{
+                    "event_id": "evt_1", "run_id": "run_1", "trace_id": "tr_1",
+                    "app_id": "padiem-chat", "kind": "run_completed",
+                    "sequence": 1, "message": "done", "metadata": {},
+                }],
+                "execution": {"answer": "resumed", "route": {}, "metadata": {
+                    "trace_id": "tr_1", "app_id": "padiem-chat",
+                    "agent_id": "auto", "status": "completed",
+                }},
+                "approval_pause": None, "continuation_ref": None,
+                "pc_outcome": outcome,
+            }
+            if reason is not None:
+                body["pc_failure_reason"] = reason
+            return body
+
+    class Store:
+        async def load_active(self, *, user_id, continuation_ref):
+            return OrchestrationSnapshot(
+                continuation_ref=continuation_ref, user_id=user_id,
+                pause_id="pause_resume", engine_request={"agent": {}},
+                user_text="PC에 저장해줘", conversation_id=CONVERSATION,
+                expires_at="2099-01-01T00:00:00+00:00", state="active",
+            )
+
+        async def record_decision(self, **fields):
+            return None
+
+        async def set_state(self, **fields):
+            return None
+
+    bridge = B62EngineOrchestrationBridge(client=Client(), store=Store())
+    result = asyncio.run(bridge.resume(
+        user_id=OWNER, continuation_ref="cont_12345678", pause_id="pause_resume",
+        outcome="approved",
+    ))
+    assert result.orchestration["pc_outcome"] == outcome
+    if reason is not None:
+        assert result.orchestration["pc_failure_reason"] == reason
+    assert orchestration_turn_status(result.orchestration, result.answer) == turn
 
 
 def test_attachment_intent_classification_and_path_choice():

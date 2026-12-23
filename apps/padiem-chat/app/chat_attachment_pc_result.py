@@ -16,6 +16,10 @@ from .swallowed_failure_log import log_swallowed_failure
 _LOG = logging.getLogger(__name__)
 
 ATTACHMENT_SAVE_ANSWER_FAILED = "PC에 저장하지 못했어요. 다시 시도해 주세요."
+ORIGINAL_UNAVAILABLE_PREFIX = "원본을 읽을 수 없어 저장하지 못한 첨부: "
+ATTACHMENT_SAVE_ORIGINAL_UNAVAILABLE = (
+    "원본을 읽을 수 없어 저장하지 못했어요. 파일을 다시 첨부해 요청해 주세요."
+)
 FAILED_NAMES_PREFIX = "저장하지 못한 첨부: "
 SAVE_TITLE_PREFIX = "PC 파일 저장: "
 UNCONFIRMED_NAMES_PREFIX = "PC에서 저장 결과를 받지 못한 첨부: "
@@ -27,6 +31,10 @@ def saved_answer(target_path: Any, size: int) -> str:
 
 def failed_answer(name: str) -> str:
     return ATTACHMENT_SAVE_ANSWER_FAILED + "\n" + FAILED_NAMES_PREFIX + name
+
+
+def original_unavailable_answer(name: str) -> str:
+    return ATTACHMENT_SAVE_ORIGINAL_UNAVAILABLE + "\n" + ORIGINAL_UNAVAILABLE_PREFIX + name
 
 
 def saved_message_id(run_id: str) -> str:
@@ -147,11 +155,14 @@ def run_result_reader(store: Any) -> Any:
 
 __all__ = [
     "ATTACHMENT_SAVE_ANSWER_FAILED",
+    "ATTACHMENT_SAVE_ORIGINAL_UNAVAILABLE",
     "FAILED_NAMES_PREFIX",
+    "ORIGINAL_UNAVAILABLE_PREFIX",
     "SAVE_TITLE_PREFIX",
     "UNCONFIRMED_NAMES_PREFIX",
     "failed_answer",
     "is_chat_save_part",
+    "original_unavailable_answer",
     "run_result_reader",
     "saved_answer",
     "saved_message_id",
