@@ -949,8 +949,8 @@
     }
     if (event.key === "Escape" && shell.classList.contains("sidebar-open")) sidebar.closeSidebar();
   });
-  window.addEventListener("padiem:localechange", () => {
-    authModule().applyAuthState(authState);
+  window.addEventListener("padiem:localechange", (event) => {
+    if (!(event && event.detail && event.detail.replay)) authModule().applyAuthState(authState);
     androidHandoffModule().renderAndroidHandoff();
     navModuleInstance.setNavActive();
     if (projectsReady) projectModule.renderProjects();

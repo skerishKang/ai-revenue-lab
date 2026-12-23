@@ -65,7 +65,13 @@
   }
 
   // URL ?lang= for this page, then the language button's remembered choice.
+  let initialLocaleCache = null;
   function preferredLocale() {
+    if (initialLocaleCache !== null) {
+      const value = initialLocaleCache;
+      initialLocaleCache = null;
+      return value;
+    }
     return getUrlLocale() || readStoredLocale();
   }
 
@@ -411,10 +417,19 @@
     return locale;
   }
 
+  function initialPcStarterCopy(locale) {
+    if (locale !== "en") return;
+    const line = document.querySelector("#pcConnectStarter [data-pc-connect-state]");
+    if (line && line.textContent.trim() === "확인 중…") {
+      line.textContent = text("claw-home-computer-setup", locale);
+    }
+  }
+
   function init() {
     installConfirmLocalization();
     chosenLocale = preferredLocale();
     apply(chosenLocale || "ko", false);
+    initialPcStarterCopy(chosenLocale);
     syncBinaryAttachmentSupport();
     document.getElementById("languagePicker")?.addEventListener("click", (event) => {
       const button = event.target.closest("[data-locale-value]");
@@ -452,5 +467,32 @@
   };
 
   window.addEventListener("padiem:capabilitychange", syncLoginButtonFromCapability);
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true }); else init();
+  let initialized = false;
+  let earlyApplied = false;
+  function boot() {
+    if (initialized) return;
+    initialized = true;
+    init();
+  }
+  initialLocaleCache = preferredLocale();
+  if (initialLocaleCache === "en" && document.body && document.body.firstElementChild) {
+    earlyApplied = true;
+    boot();
+  } else if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
+  } else {
+    boot();
+  }
+  let replayed = false;
+  function replayLocalizedParts() {
+    if (replayed || !earlyApplied || !document.body) return;
+    replayed = true;
+    window.dispatchEvent(new CustomEvent("padiem:localechange", {
+      detail: { lang: getCurrent(), replay: true }
+    }));
+  }
+  if (earlyApplied) {
+    if (document.readyState === "complete") replayLocalizedParts();
+    else window.addEventListener("load", replayLocalizedParts, { once: true });
+  }
 })();
