@@ -300,10 +300,13 @@
       ? `Claw · ${conversation.title}` : conversation.title;
     let pendingBadge = null;
     if (pendingApprovalId) {
-      pendingBadge = document.createElement("span");
+      pendingBadge = document.createElement("button");
+      pendingBadge.type = "button";
       pendingBadge.className = "history-approval-badge";
       pendingBadge.textContent = deps.uiT("history-approval-pending");
-      pendingBadge.addEventListener("click", () => {
+      pendingBadge.setAttribute("aria-label", deps.uiT("history-approval-pending"));
+      pendingBadge.addEventListener("click", (event) => {
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
         if (window.PadiemMcpApprovalEntry?.open) {
           window.PadiemMcpApprovalEntry.open(pendingApprovalId);
         } else {
@@ -314,16 +317,7 @@
       });
     }
     historyButtons.set(conversation.id, { button, title: conversation.title });
-    button.addEventListener("click", () => {
-      if (!pendingApprovalId) {
-        deps.openSavedConversation(conversation.id);
-        return;
-      }
-      if (window.PadiemMcpApprovalEntry?.open) window.PadiemMcpApprovalEntry.open(pendingApprovalId);
-      else window.dispatchEvent(new CustomEvent("padiem:mcp-approval-focus", {
-        detail: { approval_id: pendingApprovalId },
-      }));
-    });
+    button.addEventListener("click", () => deps.openSavedConversation(conversation.id));
     const actions = document.createElement("details");
     actions.className = "history-actions";
     const more = document.createElement("summary");

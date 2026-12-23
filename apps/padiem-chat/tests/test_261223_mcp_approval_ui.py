@@ -249,7 +249,71 @@ def test_waiting_history_row_is_marked_and_opens_the_approval(server):
         item = page.locator("#historyList details.history-tool-requests .history-item").first
         badge = page.locator("#historyList details.history-tool-requests .history-approval-badge").first
         assert "승인 대기" in badge.inner_text()
+        assert badge.evaluate("(node) => node.tagName") == "BUTTON"
         item.click()
+        page.wait_for_timeout(600)
+        assert page.locator("#advancedSettingsView").is_hidden()
+        badge.click()
         page.wait_for_selector("#advancedSettingsView:not([hidden])", timeout=15000)
         page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=10000)
+        browser.close()
+
+
+CONTRAST_JS = r"""() => {
+  const parse = (s) => {
+    const m = String(s || "").match(/rgba?\(([^)]+)\)/);
+    if (!m) return null;
+    const p = m[1].split(/[,\s\/]+/).filter(Boolean).map(Number);
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+  };
+  const over = (top, bottom) => ({
+    r: top.r * top.a + bottom.r * (1 - top.a),
+    g: top.g * top.a + bottom.g * (1 - top.a),
+    b: top.b * top.a + bottom.b * (1 - top.a), a: 1,
+  });
+  const background = (el) => {
+    const layers = [];
+    let node = el;
+    while (node) {
+      const c = parse(getComputedStyle(node).backgroundColor);
+      if (c && c.a > 0) layers.push(c);
+      node = node.parentElement;
+    }
+    let result = { r: 255, g: 255, b: 255, a: 1 };
+    for (const layer of layers.reverse()) result = over(layer, result);
+    return result;
+  };
+  const lum = (c) => {
+    const f = (v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  };
+  const badge = document.querySelector("#historyList details.history-tool-requests .history-approval-badge");
+  if (!badge) return null;
+  const fg = parse(getComputedStyle(badge).color);
+  const bg = background(badge);
+  const composed = fg.a < 1 ? over(fg, bg) : fg;
+  const l1 = lum(composed), l2 = lum(bg);
+  return { ratio: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
+    color: getComputedStyle(badge).color };
+}"""
+
+
+def test_pending_badge_keeps_aa_contrast_in_every_theme(server):
+    row = {"id": "chat_" + "e" * 32, "title": "외부 AI PC 작업: 외부 AI 도구 요청: 저장",
+           "pinned": False, "created_at": "2026-12-23T09:00:00Z",
+           "updated_at": "2026-12-23T09:00:00Z", "pending_approval_id": APPROVAL_ID}
+    server.state = _State(pending_count=1, pending_id=APPROVAL_ID, tool_rows=[row], has_tool=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        for theme in ("light", "dark", "padiem-glass", "cinematic", "padiem-home"):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("https://**/*", lambda route: route.abort())
+            page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html?theme={theme}",
+                      wait_until="load", timeout=45000)
+            page.wait_for_selector("#historyList details.history-tool-requests", timeout=15000)
+            page.locator("#historyList details.history-tool-requests > summary").click()
+            page.wait_for_selector("#historyList .history-approval-badge", timeout=10000)
+            measured = page.evaluate(CONTRAST_JS)
+            assert measured and measured["ratio"] >= 4.5, (theme, measured)
+            page.close()
         browser.close()
