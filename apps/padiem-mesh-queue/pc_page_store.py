@@ -98,7 +98,9 @@ class PcPageStore:
             "INSERT OR IGNORE INTO oracle_mesh_page_result(dispatch_id, frame_base64, stored_at) "
             "SELECT d.dispatch_id, ?, ? FROM oracle_mesh_dispatch AS d "
             "JOIN queue_background_dispatch AS b ON b.dispatch_id=d.dispatch_id "
-            "WHERE d.dispatch_id=? AND d.kind='command' AND d.read_only=1 "
+            # A PC may answer after its account was deleted: that answer is not kept.
+            "WHERE d.dispatch_id=? AND d.user_id NOT LIKE 'deleted:%' "
+            "AND d.kind='command' AND d.read_only=1 "
             "AND json_extract(b.job_operation_json,'$.op')='output_page'"
         ).bind(frame_base64, stored_at, dispatch_id).run()
         kept = await self.db.prepare(
