@@ -449,7 +449,12 @@ async def _resolve_connector_scope_now(
     first = await strict_crosscheck() if require_strict else await _run()
     if first.ready or first.status != _PC_SCOPE_NOT_ESTABLISHED:
         return first
-    strict = first if require_strict else await strict_crosscheck()
+    # #261223: with both switches off `_run()` is already the strict
+    # cross-check, so repeating it for the identical verdict only re-read the
+    # same three answers inside one request.
+    already_strict = require_strict or not (
+        pc_scope_tenant_only_enabled() or account_key_mode_enabled())
+    strict = first if already_strict else await strict_crosscheck()
     if strict.ready or strict.status != _PC_SCOPE_NOT_ESTABLISHED:
         return strict
     retried = await _ensure_scope_then_retry(

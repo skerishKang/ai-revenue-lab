@@ -1,6 +1,7 @@
 """Engine proof, owner and target verification."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -324,9 +325,21 @@ async def _engine_pc_files_target(
     identity = getattr(request.app.state, "control_plane_identity_authority", None)
     if not callable(getattr(identity, "resolve_connector_owner_scope", None)):
         return None, _error(503, "oracle_mesh_unconfigured")
-    kind, linked = await _pc_files_directory_target(
-        request, user_id=user_id, selected_device_id=selected_device_id,
+    # #261223: the owner's linked PCs come from the pairing store and the
+    # connector scope from the identity authority. Neither read uses the
+    # other's answer, so they are issued together; the refusal order below is
+    # unchanged. Both answers (or failures) are awaited before anything is
+    # judged, so a failed leg never leaves work behind.
+    directory_result, scope_result = await asyncio.gather(
+        _pc_files_directory_target(
+            request, user_id=user_id, selected_device_id=selected_device_id,
+        ),
+        mode_connector_read(identity, "owner_scope", session_id=session.session_id),
+        return_exceptions=True,
     )
+    if isinstance(directory_result, BaseException):
+        raise directory_result
+    kind, linked = directory_result
     if kind == _DIRECTORY_LOOKUP_FAILED:
         return None, _error(503, "oracle_mesh_device_directory_unavailable")
 
@@ -338,16 +351,14 @@ async def _engine_pc_files_target(
             allowed=kind == "link",
         )
 
-    try:
-        scope = await mode_connector_read(
-            identity, "owner_scope", session_id=session.session_id,
-        )
-    except Exception as exc:
+    if isinstance(scope_result, BaseException):
         emit_stage_event(
             stage="mesh.files_owner_scope", outcome="error", duration_ms=0,
-            code=getattr(exc, "code", None),
+            code=getattr(scope_result, "code", None),
         )
         scope = await paired_scope()
+    else:
+        scope = scope_result
     account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
     workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
     if (

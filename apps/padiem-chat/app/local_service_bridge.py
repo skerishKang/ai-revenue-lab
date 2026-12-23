@@ -32,6 +32,7 @@ import logging
 import re
 import time
 import uuid
+import weakref
 from typing import Any, Callable
 
 import httpx
@@ -192,13 +193,23 @@ def _colo_of(response: Any) -> str:
     return colo if re.fullmatch(r"[A-Za-z]{3}\Z", colo) else "none"
 
 
-def _connection_reused(response: Any, previous: int | None) -> tuple[str, int | None]:
-    """Whether this response reused a pooled TLS connection, and its marker.
+def _connection_reused(response: Any, seen: Any) -> tuple[str, Any]:
+    """Whether this response reused a pooled TLS connection, and what to compare next.
 
     httpcore exposes the underlying stream; a reused connection hands back the
     same ``SSLObject``. When the runtime does not expose it (Cloudflare's Python
     runtime, an injected transport), the answer is ``unknown`` rather than a
     guess — the metric must never invent a fact.
+
+    ``seen`` is what this client has already opened. A ``WeakSet`` of the live
+    pooled connections answers from every connection this process still holds,
+    so a connection that is already there reads as a reuse even when other
+    pooled connections answered in between (reads that travel together hand
+    out two pooled connections in turn; the one-connection comparison called
+    every second call a new one). The set holds the connections themselves
+    weakly and drops them when the pool lets them go, so a freed connection's
+    id can never be mistaken for a live one. A single marker (an id or
+    ``None``) keeps the older one-connection comparison.
     """
     try:
         stream = (response.extensions or {}).get("network_stream")
@@ -207,13 +218,20 @@ def _connection_reused(response: Any, previous: int | None) -> tuple[str, int | 
         log_swallowed_failure(
             _LOG, event="local_service_bridge",
             stage="_connection_reused", exc=exc)
-        return "unknown", previous
+        return "unknown", seen
     if ssl_object is None:
-        return "unknown", previous
-    marker = id(ssl_object)
-    if previous is None:
-        return "first", marker
-    return ("true" if marker == previous else "false"), marker
+        return "unknown", seen
+    if seen is None:
+        return "first", id(ssl_object)
+    if isinstance(seen, int):
+        return ("true" if id(ssl_object) == seen else "false"), id(ssl_object)
+    if not isinstance(seen, weakref.WeakSet):
+        return "unknown", seen
+    if ssl_object in seen:
+        return "true", seen
+    first = not len(seen)
+    seen.add(ssl_object)
+    return ("first" if first else "false"), seen
 
 
 class HttpRpcBinding:
@@ -236,7 +254,7 @@ class HttpRpcBinding:
     _warm_stopped = False
     # Class-level default: subclasses that bypass __init__ (the loopback COM2
     # port binding) must not trip the attribute guard in ``__getattr__``.
-    _ssl_marker: int | None = None
+    _ssl_marker: Any = None
 
     def __init__(
         self,
@@ -268,7 +286,8 @@ class HttpRpcBinding:
         self._warm_timer: asyncio.TimerHandle | None = None
         self._warm_task: asyncio.Task[Any] | None = None
         self._warm_stopped = False
-        self._ssl_marker: int | None = None
+        # Every pooled connection this client still holds.
+        self._ssl_marker: weakref.WeakSet[Any] = weakref.WeakSet()
         self._arm_warmer()
 
     def arm_warmer(self) -> None:
