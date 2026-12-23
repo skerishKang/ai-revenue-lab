@@ -19,6 +19,8 @@ const dependency = fs.readFileSync(
   path.join(__dirname, "..", "static", "pc-install-deadline.js"), "utf8");
 const displayDependency = fs.readFileSync(
   path.join(__dirname, "..", "static", "pc-connection-display.js"), "utf8");
+const retryDependency = fs.readFileSync(
+  path.join(__dirname, "..", "static", "pc-connect-retry.js"), "utf8");
 
 class El {
   constructor(tag, className, text) {
@@ -226,6 +228,7 @@ function makeDom(responses, options = {}) {
   vm.createContext(sandbox);
   vm.runInContext(dependency, sandbox);
   vm.runInContext(displayDependency, sandbox);
+  vm.runInContext(retryDependency, sandbox);
   vm.runInContext(script, sandbox);
   return { body, chip, starter, managerToggle, calls, downloads, store, events, sandbox,
     window: windowObj, blobs: globalThis.blobs, advance, clock };

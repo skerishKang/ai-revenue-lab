@@ -590,6 +590,13 @@
       const shared = await readSharedPairings(options);
       if (request !== sequence) return;
       if (shared) {
+        if (shared.pending) {
+          // The pairing read is still in flight (or was stopped by the page
+          // itself): it is not a legacy page, so never fall back to the
+          // broker directory and never publish a failure for it.
+          panel.removeAttribute("aria-busy");
+          return;
+        }
         if (shared.login) {
           selectedId = null;
           setStatus("login");
@@ -725,7 +732,10 @@
         if (window.PadiemAuthGate?.authenticated?.() === false) return { login: true };
         return { failed: true };
       }
-      return null;
+      // A read that has not settled (idle/checking) or one the page stopped
+      // itself is still "checking": the pairing flow exists, so no legacy
+      // directory read is started for it.
+      return { pending: true };
     }
 
     function applyPairingDirectory(payload, options = {}) {

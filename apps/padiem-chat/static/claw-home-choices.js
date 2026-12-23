@@ -493,7 +493,36 @@
   }
   // The Connectors PC status follows the SAME pairings event as the first
   // screen; a late directory response cannot overwrite a verified pairing.
-  window.addEventListener("padiem:pc-pairing-state", () => {
+  // The pairing list is redrawn only by its own loader. After a read that did
+  // not settle (a failure, or a read the page stopped itself), the next
+  // settled snapshot must reach that list too: ask the card's own reload once
+  // per distinct snapshot, never on the ordinary first answer.
+  let pcListNeedsSync = false;
+  let pcListSyncedSignature = "";
+  window.addEventListener("padiem:pc-pairing-state", (event) => {
+    const detail = event && event.detail;
+    if (!detail || detail.read !== "ok") {
+      pcListNeedsSync = true;
+      pcListSyncedSignature = "";
+    } else if (pcListNeedsSync) {
+      const section = document.getElementById("pcPairingSection");
+      const links = Array.isArray(detail.links) ? detail.links : [];
+      const shown = links.filter((link) => link && link.state !== "revoked" && link.state !== "replaced").length;
+      const rows = section ? section.querySelectorAll(".pc-pairing-link").length : shown;
+      const line = section ? section.querySelector(".pc-pairing-status") : null;
+      const failed = Boolean(line && line.dataset && line.dataset.state === "error");
+      const signature = JSON.stringify([
+        shown,
+        links.map((link) => [link && link.link_id, link && link.state, link && link.connection_state]),
+        Array.isArray(detail.codes) ? detail.codes : [],
+      ]);
+      if ((rows !== shown || failed) && signature !== pcListSyncedSignature) {
+        pcListSyncedSignature = signature;
+        if (typeof window.padiemPcPairing?.reload === "function") window.padiemPcPairing.reload();
+      } else if (rows === shown && !failed) {
+        pcListNeedsSync = false;
+      }
+    }
     pcReadExpired = false;
     if (pcReadTimer !== null) { clearTimeout(pcReadTimer); pcReadTimer = null; }
     refreshComputerConnectionState();

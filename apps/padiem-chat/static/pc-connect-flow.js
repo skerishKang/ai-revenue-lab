@@ -145,7 +145,11 @@
 
   async function request(url, options) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    let ownDeadline = false;
+    const timer = setTimeout(() => {
+      ownDeadline = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
     try {
       let response = await fetch(url, {
         credentials: "same-origin",
@@ -200,6 +204,13 @@
         ...(url === INSTALL_FILE ? deadlineApi().downloadInfo(response.headers) : {}),
       };
     } catch (networkError) {
+      // A deadline that passes without an answer is told apart from a request
+      // the page stopped (it left, or another read took over) so the deadline
+      // faces the failure rule and the stopped read is never a failure.
+      const retry = window.PadiemPcConnectRetry;
+      const failureCode = retry?.failure(ownDeadline, controller.signal.aborted,
+        networkError?.name);
+      if (failureCode) return retry.failureResult(failureCode);
       return { ok: false, code: null, status: 0, body: null, text: "" };
     } finally {
       clearTimeout(timer);
@@ -348,10 +359,26 @@
     const run = (async () => {
       // A person opened or pressed something: the server may read the PC for this list. The install poll
       // below only watches for a change and is shown what is stored.
-      const result = await request(PAIRINGS, options.poll ? { method: "GET" } : {
+      const ask = () => request(PAIRINGS, options.poll ? { method: "GET" } : {
         method: "GET", headers: { Accept: "application/json", "X-Padiem-Look": "1" } });
+      const pollCurrent = () => !(options.poll && options.poll !== state.polling);
+      let result = await ask();
       if (generation !== pairingsGeneration) return result;
-      if (options.poll && options.poll !== state.polling) return result;
+      if (!pollCurrent()) return result;
+      const retry = window.PadiemPcConnectRetry;
+      if (retry?.needsReRead(result, state)) {
+        // The deadline passed and nothing was ever confirmed: one automatic
+        // re-read, still 확인 중… while it runs.
+        state.read = "checking";
+        publish();
+        result = await ask();
+        if (generation !== pairingsGeneration) return result;
+        if (!pollCurrent()) return result;
+      }
+      const settled = retry?.settle(result, {
+        state, publish, install: install === activeInstall ? install : null,
+      });
+      if (settled) return settled.result;
       // Any settled server answer (including a refusal or a failed read) moves
       // the display out of "확인 중…" into the vocabulary's settled line.
       state.everRead = true;
@@ -931,9 +958,12 @@
       state.links = [];
       state.codes = [];
       state.selectedDeviceId = null;
-      state.read = "unavailable";
+      // The next read has not settled yet: show 확인 중… while it is in
+      // flight, never the failure word for a request that has not answered.
+      state.read = "checking";
       state.everRead = false;
       state.endpointMissing = false;
+      publish();
       if (activeInstall?.helperTicket || view.parts?.install.disabled) closeModal();
       else forgetInstall();
       void readPairings();
