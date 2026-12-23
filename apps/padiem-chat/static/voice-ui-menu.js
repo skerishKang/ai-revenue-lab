@@ -137,7 +137,15 @@
     const current = key();
     const c = controller;
     if (!c) return;
-    if (c.getState().accountKey !== current) {
+    const before = c.getState();
+    const signedOut = composerStatus().authenticated !== true;
+    if (before.accountKey === "" && current !== "") {
+      // #261223: the first microphone press proves the identity after the mode
+      // was chosen. That is the same account becoming known, so the chosen mode
+      // stays; a turn that was already ended stays ended.
+      c.setAccountKey(current);
+      if (!before.cancelled && !before.invalidated) c.setMode(before.mode);
+    } else if (before.accountKey !== current || (signedOut && currentMode === "live")) {
       c.setAccountKey(current);
       c.setMode("basic");
       // The controller returns to basic on an identity change; the module state

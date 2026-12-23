@@ -161,6 +161,28 @@ def test_memory_list_loads_with_progress_when_settings_opens(browser, site):
         context.close()
 
 
+def test_memory_list_reloads_on_every_open_without_dialog_toggle_events(browser, site):
+    no_toggle = "window.addEventListener('toggle', (e) => e.stopImmediatePropagation(), true);"
+    context, page, errors = _open(browser, site, "free", init_script=no_toggle)
+    try:
+        page.wait_for_timeout(1500)
+        assert site.count("/api/claw/memory") == 0
+        for opened in (1, 2):
+            page.evaluate("document.getElementById('settingsButton').click()")
+            _wait_count(site, "/api/claw/memory", opened)
+            page.wait_for_function(
+                "() => document.getElementById('clawApprovedList')?.innerText?.includes('기억 테스트')",
+                timeout=5000)
+            page.evaluate("document.getElementById('settingsCloseButton').click()")
+            page.wait_for_function("() => !document.getElementById('settingsDialog').open", timeout=3000)
+        page.evaluate("document.getElementById('modeByokSettingsLink').click()")
+        assert page.evaluate("document.getElementById('settingsDialog').open") is True
+        _wait_count(site, "/api/claw/memory", 3)
+        assert not errors, errors
+    finally:
+        context.close()
+
+
 def test_guest_settings_never_requests_memory_or_voice_identity(browser, site):
     context, page, errors = _open(browser, site, "guest")
     try:

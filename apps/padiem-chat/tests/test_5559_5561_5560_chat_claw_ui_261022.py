@@ -239,7 +239,8 @@ def test_the_icon_state_no_longer_depends_on_the_input() -> None:
     The old gates (trimmed input, open IME composition, request in flight) only
     ever decided which face the shared slot wore. With the waveform owning its
     own control they are gone, and availability is decided by the account plus
-    the server-attested voice identity, exactly as before.
+    the microphone's own readiness. #261223: the voice identity is proved when
+    the microphone is pressed, so the first-screen icon does not wait for it.
     """
     menu = sheet("voice-ui-menu.js")
     assert 'String(input.value || "").trim() === ""' not in menu
@@ -247,7 +248,7 @@ def test_the_icon_state_no_longer_depends_on_the_input() -> None:
     assert "let composing" not in menu
     assert "function voiceReason()" in menu
     assert "status.authKnown !== true || status.authenticated !== true" in menu
-    assert 'if (!key()) return "wiring";' in menu
+    assert 'if (status.availability !== "ready") return "wiring";' in menu
     assert "isVoiceAvailable: voiceAvailable" in menu
     assert "isVoicePrimaryAction" not in menu
 

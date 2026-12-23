@@ -18,12 +18,10 @@
       const clawApprovedList = document.getElementById("clawApprovedList");
       const clawApprovedEmpty = document.getElementById("clawApprovedEmpty");
       const settingsDialog = document.getElementById("settingsDialog");
-      const settingsButton = document.getElementById("settingsButton");
       // #261223: the saved-memory list lives inside the Settings dialog.
       // A page that has no Settings dialog is the standalone module harness,
       // where the panel itself is the screen; there the owner gate still loads it.
-      const memoryScreenOpen = () => !settingsDialog
-        || settingsDialog.open === true || settingsDialog.hasAttribute("open");
+      const memoryScreenOpen = () => !settingsDialog || settingsDialog.open === true;
 
       let approvedMemoryInFlight = false;
 
@@ -361,14 +359,8 @@
         if (show && memoryScreenOpen()) loadApprovedMemoryList();
       }
 
-      let openedMemoryLoad = false;
       function loadOpenedMemoryScreen() {
-        if (deps.authState.authenticated !== true) return;
-        if (!memoryScreenOpen()) { openedMemoryLoad = false; return; }
-        if (openedMemoryLoad) return;
-        openedMemoryLoad = true;
-        syncApprovedMemoryVisibility();
-        if (!openedMemoryLoad) loadApprovedMemoryList();
+        if (deps.authState.authenticated === true) loadApprovedMemoryList();
       }
 
       // R5 A2 (rule (b)): registered from app.js at the original listener block.
@@ -376,15 +368,10 @@
         if (clawApprovedRefresh) {
           clawApprovedRefresh.addEventListener("click", () => loadApprovedMemoryList());
         }
-        // #261223: read the saved-memory list when its screen is opened,
-        // never on the first screen behind the closed Settings dialog.
-        if (settingsButton) settingsButton.addEventListener("click", loadOpenedMemoryScreen);
-        if (settingsDialog) {
-          settingsDialog.addEventListener("toggle", () => {
-            if (settingsDialog.open) loadOpenedMemoryScreen();
-            else openedMemoryLoad = false;
-          });
-        }
+        // #261223: read the saved-memory list every time Settings opens, never
+        // on the first screen. The opener announces it, because older browsers
+        // fire no toggle event on a dialog.
+        window.addEventListener("padiem:settings-open", loadOpenedMemoryScreen);
       }
 
       // R5 A2 (rule (b)): exposes the window contract at the original app.js line.

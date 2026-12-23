@@ -92,6 +92,7 @@
     if (dialog && !dialog.open) {
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
+      window.dispatchEvent(new CustomEvent("padiem:settings-open"));
     }
     const section = document.getElementById("byokSettingsSection");
     if (section) section.scrollIntoView({ block: "start" });

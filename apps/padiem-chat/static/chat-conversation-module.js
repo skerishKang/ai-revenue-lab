@@ -94,7 +94,7 @@
   function attachmentCopy() {
     return deps.attachmentCapabilities.copy(document.documentElement.lang);
   }
-  function showComposerInlineHint(key) {
+  function showComposerInlineHint(key, progress = false) {
     if (!composerInlineHint) return;
     if (composerInlineHintTimer !== null) window.clearTimeout(composerInlineHintTimer);
     composerInlineHintTimer = null;
@@ -104,7 +104,10 @@
       return;
     }
     composerInlineHint.textContent = deps.uiT(key);
+    composerInlineHint.dataset.tone = progress ? "progress" : "notice";
     composerInlineHint.hidden = false;
+    // #261223: progress stays until its owner clears it; a notice leaves by itself.
+    if (progress) return;
     composerInlineHintTimer = window.setTimeout(() => {
       composerInlineHint.hidden = true;
       composerInlineHint.textContent = "";

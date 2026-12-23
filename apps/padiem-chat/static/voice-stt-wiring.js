@@ -572,7 +572,7 @@
     function announceProgress(key) {
       try {
         if (typeof win.CustomEvent === "function" && typeof win.dispatchEvent === "function") {
-          win.dispatchEvent(new win.CustomEvent("padiem:composer-hint", { detail: { key } }));
+          win.dispatchEvent(new win.CustomEvent("padiem:composer-hint", { detail: { key, progress: true } }));
         }
       } catch (_) { /* presentation only */ }
     }
