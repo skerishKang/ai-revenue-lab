@@ -22,7 +22,10 @@ from typing import Iterable
 STAGES = ('auth', 'edge', 'identity', 'p01', 'b14', 'queue',
           'sqlite_wait', 'sqlite_execute',
           'connector_google_state', 'connector_calendar_state',
-          'connector_grant_state')
+          'connector_grant_state',
+          'login_validate_flow', 'login_client_assertion', 'login_token_exchange',
+          'login_account_resolve', 'login_profile_provision', 'login_session_issue',
+          'login_after_issue')
 APP_ROOT = Path(__file__).resolve().parents[2] / 'apps' / 'padiem-chat' / 'app'
 
 
