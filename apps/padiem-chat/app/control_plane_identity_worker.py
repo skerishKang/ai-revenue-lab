@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-import hashlib
 import inspect
 import os
 import re
@@ -33,7 +32,7 @@ from .connector_account_shadow import AccountConnectorReadClient, AccountConnect
 from .connector_account_subject import remember_connector_session
 from .identity_cache_metrics import record_rpc
 from . import worker_cache_generation as generation
-from .request_telemetry import current_request_id, current_request_values, is_safe_request_id
+from .request_telemetry import current_request_id, is_safe_request_id
 from .request_timing import timed_async
 
 
@@ -597,27 +596,10 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
         return self._session_from_wire(wire)
 
     async def resolve_auth_session(self, *, session_id: str) -> AuthSessionSnapshot:
-        # One request reads one canonical session once: the session guard and
-        # the calendar-session resolution read the same session in the same
-        # request, so the answer is kept for the rest of that request only
-        # (#10034 holder). The key is a digest of the session id and the value
-        # lives no longer than the request; a refusal is never kept, so a
-        # refused session is asked again on the next call.
-        values = current_request_values()
-        key = None
-        if values is not None:
-            key = ("identity_auth_session",
-                   hashlib.sha256(session_id.encode("utf-8")).hexdigest())
-            seen = values.get(key)
-            if isinstance(seen, AuthSessionSnapshot):
-                return seen
         wire = _closed_session(
             await self._rpc("resolve_auth_session", {"session_id": session_id}, "session")
         )
-        snapshot = self._session_from_wire(wire)
-        if values is not None and key is not None:
-            values[key] = snapshot
-        return snapshot
+        return self._session_from_wire(wire)
 
     async def revoke_auth_session(self, *, product_id: str, session_id: str) -> AuthSessionSnapshot:
         """Revoke exactly one canonical auth session in the Control Plane (#5225).

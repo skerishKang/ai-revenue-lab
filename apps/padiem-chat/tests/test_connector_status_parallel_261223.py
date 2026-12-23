@@ -362,16 +362,51 @@ async def test_one_external_company_read_that_never_answers_does_not_drop_the_ot
 
 
 @pytest.mark.asyncio
-async def test_the_canonical_session_is_read_once_in_one_request():
-    member, settings, app, identity, _oauth, shadow, history, _engine = _one_member_app()
+async def test_the_canonical_session_is_read_through_the_operating_cache_once():
+    """The host's own per-login cache answers the second read of one request.
+
+    The session guard and the calendar-session resolution read the same
+    canonical session inside one request. The host already keeps that answer
+    in ``identity_call_cache.CachedIdentityAuthority`` (and drops it on logout),
+    so one request pays the authority once and no request-local copy is added.
+    """
+    from app.identity_call_cache import CachedIdentityAuthority
+
+    member = _member("once")
+    identity = _IdentityBinding(
+        session_id=member["session_id"],
+        subject_id=member["subject_id"],
+        workspace_ref=member["workspace_ref"],
+    )
+    oauth = _OAuthBinding(
+        rows_by_workspace={member["workspace_ref"]: [
+            _row("gmail", "connected"), _row("google-drive", "connected"),
+        ]},
+        calendar_by_workspace={member["workspace_ref"]: _row("google-calendar", "connected")},
+    )
+    shadow = _ShadowStore(
+        subject_by_user={member["user_id"]: member["subject_id"]},
+        session_by_user={member["user_id"]: member["session_id"]},
+    )
+    history = _HistoryStore()
+    settings = _settings()
+    app = create_app(settings, history_store=history)
+    app.state.control_plane_identity_authority = CachedIdentityAuthority(
+        CloudflareControlPlaneIdentityAuthority(identity)
+    )
+    app.state.identity_shadow_store = shadow
+    app.state.google_oauth_workspace_truth = CloudflareGoogleOAuthWorkspaceTruth(oauth)
+    app.state.calendar_read_state_engine_client = _EngineClient()
+
     async with _signed_in(settings, app, member) as client:
         response = await client.get(STATUS_PATH)
+        second = await client.get(STATUS_PATH)
 
-    assert response.status_code == 200
+    assert response.status_code == 200 and second.status_code == 200
     assert identity.calls["resolve_auth_session"] == 1
-    assert identity.calls["resolve_connector_workspace"] == 1
-    assert shadow.calls == [member["user_id"]]
-    assert history.calls == [member["user_id"]]
+    assert identity.calls["resolve_connector_workspace"] == 2
+    assert shadow.calls == [member["user_id"], member["user_id"]]
+    assert history.calls == [member["user_id"], member["user_id"]]
 
 
 @pytest.mark.asyncio
