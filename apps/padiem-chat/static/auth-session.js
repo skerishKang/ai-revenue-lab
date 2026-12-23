@@ -57,16 +57,8 @@
     });
     if (session && Object.keys(next).every((key) => session[key] === next[key])) return session;
     session = next;
-    const ready = data.ready === true;
-    const sessionState = typeof data.session_state === "string" ? data.session_state : "";
-    const statusReachable = data.status_reachable !== false;
     window.dispatchEvent(new CustomEvent("padiem:auth-state", {
-      detail: Object.freeze({
-        authenticated, generation, ready, session_state: sessionState,
-        status_reachable: statusReachable,
-        definitive_guest: ready && data.authenticated !== true
-          && sessionState === "guest" && statusReachable,
-      }),
+      detail: Object.freeze({ authenticated, generation }),
     }));
     return session;
   }
@@ -94,6 +86,8 @@
     bootClosed = false;
   }
   async function readAuthStatus(options) {
+    // #10306: last는 이미 받은 마지막 답만 돌려준다(없으면 null). 요청은 만들지 않는다.
+    if (options && options.last) return statusCache ? statusCache.answer : null;
     const fresh = !!(options && options.fresh);
     if (!fresh && statusInflight) return statusInflight;
     if (!fresh && statusCache && Date.now() - statusCache.at < STATUS_READ_TTL_MS) return statusCache.answer;

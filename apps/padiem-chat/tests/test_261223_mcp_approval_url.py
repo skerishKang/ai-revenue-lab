@@ -135,7 +135,7 @@ def test_entry_route_sends_signed_in_user_to_the_approval_screen():
     client.cookies.set(SESSION_COOKIE, token)
     reply = client.get("/approval/" + APPROVAL_ID)
     assert reply.status_code == 302
-    assert reply.headers["location"] == "/?approval_id=" + APPROVAL_ID
+    assert reply.headers["location"] == "/?approval_id=" + APPROVAL_ID + "&approval_entry=1"
 
 
 def test_entry_route_ignores_invalid_approval_ids():

@@ -75,7 +75,7 @@ async def api_conversations(request: Request) -> JSONResponse:
         return JSONResponse({"conversations": trashed, "next_cursor": next_cursor})
     page_fn = getattr(store, "list_conversations_page", None)
     if callable(page_fn) and any(name in params for name in ("limit", "cursor", "kind")):
-        return await _conversation_page(request, store, page_fn, uid, params)
+        return await _conversation_page(store, page_fn, uid, params, request)
     try:
         conversations = await store.list_conversations(uid, product_scope=PRODUCT_SCOPE_CHAT)
     except Exception as exc:
@@ -90,7 +90,7 @@ def _invalid(code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=400)
 
 
-async def _conversation_page(request, store, page_fn, uid: str, params) -> JSONResponse:
+async def _conversation_page(store, page_fn, uid: str, params, request=None) -> JSONResponse:
     """최근 대화 한 페이지(``limit``, ``cursor``, ``kind``).
 
     첫 화면은 일반 대화(``kind=chat``)의 첫 20개만 받고, 외부 AI 작업은 묶음을 펼칠 때

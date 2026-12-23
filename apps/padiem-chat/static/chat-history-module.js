@@ -393,9 +393,8 @@
     });
     menu.append(rename, pin, remove);
     actions.append(more, menu);
-    row.append(button);
-    if (pendingBadge) row.append(pendingBadge);
-    row.append(actions);
+    row.append(button, actions);
+    if (pendingBadge) button.after(pendingBadge);
     return row;
   }
   function stopWatchingMore() {

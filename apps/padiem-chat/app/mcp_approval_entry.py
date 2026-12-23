@@ -21,8 +21,12 @@ _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 
 
 def approval_screen_target(approval_id: str) -> str:
-    """The Chat screen address; only the approval id travels in the query."""
-    return "/?" + APPROVAL_SCREEN_PARAM + "=" + approval_id
+    """The Chat screen address: the approval id and the mark that it came from here.
+
+    The mark is always present, so the screen never sends the browser back to
+    this address again.
+    """
+    return "/?" + APPROVAL_SCREEN_PARAM + "=" + approval_id + "&approval_entry=1"
 
 
 async def mcp_approval_entry(request):
@@ -38,7 +42,7 @@ async def mcp_approval_entry(request):
         response = RedirectResponse("/auth/shared/start", status_code=302, headers=_NO_STORE)
         set_login_return_cookie(response, MCP_APPROVAL_ENTRY_PREFIX + approval_id)
         return response
-    return RedirectResponse(target + "&approval_entry=1", status_code=302, headers=_NO_STORE)
+    return RedirectResponse(target, status_code=302, headers=_NO_STORE)
 
 
 __all__ = [

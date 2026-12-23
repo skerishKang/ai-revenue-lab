@@ -19,7 +19,7 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
 def conversation_id_for_approval(user_id: str, approval: dict) -> str:
     """The connector conversation id derived from account, token and UTC day."""
-    day = str(approval.get("created_at") or "")[:10]
+    day = str(approval.get("created_at") or "")[:10]  # tier-limit-keep: 3 정해진 형식의 자리, 사용량 상한 아님
     token_id = approval.get("token_id")
     if (not isinstance(user_id, str) or not user_id
             or not isinstance(token_id, str) or not token_id
@@ -28,7 +28,7 @@ def conversation_id_for_approval(user_id: str, approval: dict) -> str:
     digest = hashlib.sha256(
         ("chat-pc-drive-conversation:" + user_id + ":" + token_id + ":" + day).encode("utf-8")
     ).hexdigest()
-    return "chat_" + digest[:32]
+    return "chat_" + digest[:32]  # tier-limit-keep: 3 정해진 형식의 자리, 사용량 상한 아님
 
 
 def approval_conversation_index(user_id: str, approvals) -> dict[str, str]:

@@ -688,18 +688,23 @@
       else paint();
     });
     root.addEventListener("padiem:localechange", paint);
-    root.addEventListener("padiem:auth-state", (event) => {
+    root.addEventListener("padiem:auth-state", async (event) => {
       const detail = event && event.detail ? event.detail : {};
       const authenticated = detail.authenticated === true;
       const auth = root.PadiemAuthSession?.get?.();
       const owner = auth && typeof auth.ownerKey === "string" ? auth.ownerKey : "";
-      const answeredGuest = detail.ready === true && !authenticated;
-      const signedOut = state.authAuthenticated === true && answeredGuest;
+      const leftAccount = state.authAuthenticated === true && !authenticated;
       const switched = Boolean(state.authOwner && owner && state.authOwner !== owner);
       state.authAuthenticated = authenticated;
       state.authOwner = owner;
       reset();
-      if (signedOut || switched) clearApprovalsNotice();
+      if (switched) { clearApprovalsNotice(); return; }
+      if (!leftAccount) return;
+      // The event only says "not signed in"; the last status answer already
+      // held tells a real sign-out from a failed read, without a new request.
+      const answer = await root.PadiemAuthStatusRead?.read?.({ last: true });
+      const status = answer && answer.ok === true ? answer.data : null;
+      if (status && status.ready === true && status.authenticated !== true) clearApprovalsNotice();
     });
     paint();
   }

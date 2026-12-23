@@ -4,9 +4,7 @@
   "use strict";
   const APPROVAL_ID = /^mcpa_[0-9a-f]{32}$/;
   const ENTRY_PARAM = "approval_id";
-  const REDIRECT_KEY = "padiem.mcpApprovalEntry.redirected";
   let pendingApprovalId = "";
-  let redirectFallback = "";
 
   function readApprovalId() {
     const parts = String((root.location && root.location.search) || "").replace(/^\?/, "").split("&");
@@ -14,8 +12,10 @@
     const value = part.slice(ENTRY_PARAM.length + 1);
     return APPROVAL_ID.test(value) ? value : "";
   }
-  function hasEntryFallback() {
-    return String((root.location && root.location.search) || "").split("&").includes("approval_entry=1");
+  // The entry address always sends the browser back with this mark, so a screen
+  // that carries it has already been through /approval/ and never goes again.
+  function cameFromEntry() {
+    return String((root.location && root.location.search) || "").replace(/^\?/, "").split("&").includes("approval_entry=1");
   }
   function stripApprovalParam() {
     if (!root.history || typeof root.history.replaceState !== "function") return;
@@ -46,47 +46,46 @@
     openApproval(id);
     stripApprovalParam();
   }
-  function redirectedId() {
-    try {
-      return root.sessionStorage?.getItem?.(REDIRECT_KEY) || redirectFallback;
-    } catch (_) {
-      return redirectFallback;
-    }
-  }
-  function markRedirect(id) {
-    redirectFallback = id;
-    try { root.sessionStorage?.setItem?.(REDIRECT_KEY, id); } catch (_) {}
-  }
-  function clearRedirect() {
-    redirectFallback = "";
-    try { root.sessionStorage?.removeItem?.(REDIRECT_KEY); } catch (_) {}
-  }
   function showEntryStatus(key) {
     const status = root.document.getElementById("mcpApprovalEntryStatus");
     if (!status) return;
     status.textContent = root.__padiemLocale?.text?.(key) || "";
     status.hidden = false;
   }
-  function onAuthState(event) {
+  function hideEntryStatus() {
+    const status = root.document.getElementById("mcpApprovalEntryStatus");
+    if (status) status.hidden = true;
+  }
+  // The last status answer already held by the shared read; never a new request.
+  async function confirmedGuest() {
+    const answer = await root.PadiemAuthStatusRead?.read?.({ last: true });
+    const data = answer && answer.ok === true ? answer.data : null;
+    return Boolean(data && data.ready === true && data.authenticated !== true
+      && data.session_state === "guest");
+  }
+  let authTurn = 0;
+  async function onAuthState(event) {
+    const turn = ++authTurn;
     const detail = event && event.detail ? event.detail : {};
-    if (detail.authenticated === true) { clearRedirect(); consumeEntry(); return; }
-    if (!pendingApprovalId || hasEntryFallback()) return;
-    const definitiveGuest = detail.definitive_guest === true
-      || (detail.ready === true && detail.session_state === "guest"
-          && detail.status_reachable !== false);
-    if (!definitiveGuest) {
+    if (detail.authenticated === true) {
+      if (pendingApprovalId) hideEntryStatus();
+      consumeEntry();
+      return;
+    }
+    if (!pendingApprovalId) return;
+    const guest = await confirmedGuest();
+    if (turn !== authTurn || !pendingApprovalId) return;
+    if (!guest) {
       showEntryStatus("mcp-approval-login-unconfirmed");
       return;
     }
     const path = String((root.location && root.location.pathname) || "/");
     if (path !== "/" && path !== "/index.html") return;
-    const id = readApprovalId();
-    if (!id || redirectedId() === id) {
-      pendingApprovalId = "";
+    if (cameFromEntry()) {
       showEntryStatus("mcp-approval-login-needed");
       return;
     }
-    markRedirect(id);
+    const id = pendingApprovalId;
     pendingApprovalId = "";
     if (typeof root.location.replace === "function") root.location.replace("/approval/" + id);
   }
@@ -134,7 +133,8 @@
       root.addEventListener("padiem:auth-state", onAuthState);
       const session = root.PadiemAuthSession && typeof root.PadiemAuthSession.get === "function"
         ? root.PadiemAuthSession.get() : null;
-      if (session && session.authenticated === true) consumeEntry();
+      // The first answer can arrive before this script listens.
+      if (session) void onAuthState({ detail: { authenticated: session.authenticated === true } });
     }
   }
   root.PadiemMcpApprovalEntry = { open: openApproval, openFor: openApproval, setPending };

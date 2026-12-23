@@ -50,11 +50,13 @@ ids.mcpGatewayExpiry = new Element("select");
 ids.mcpGatewayExpiry.value = "90";
 const events = [];
 let owner = "owner-a";
+let lastAnswer = null;
 const window = {
   document: { readyState: "complete", documentElement: { lang: "ko" },
     getElementById: (id) => ids[id] || null, createElement: (tag) => new Element(tag) },
   location: { origin: "https://chat.example.invalid" },
   __padiemLocale: { text: (key, vars) => key + (vars && vars.count !== undefined ? ":" + vars.count : "") },
+  PadiemAuthStatusRead: { read: async () => lastAnswer },
   PadiemAuthSession: { get: () => ({ authenticated: Boolean(owner), ownerKey: owner }) },
   addEventListener(name, fn) { (window.listeners[name] ||= []).push(fn); },
   listeners: {},
@@ -77,13 +79,17 @@ vm.createContext(window);
 vm.runInNewContext(source, window, { filename: "mcp-gateway-settings.js" });
 const settle = async () => { for (let i = 0; i < 12; i += 1) await new Promise((r) => setImmediate(r)); };
 const fire = async (name, detail) => { window.dispatchEvent({ type: name, detail }); await settle(); };
+const fireAuth = async (data) => {
+  lastAnswer = { ok: true, status: 200, data };
+  await fire("padiem:auth-state", { authenticated: data.authenticated, generation: 1 });
+};
 const noticeEvents = () => events.map((detail) => ({ count: detail.count, clear: detail.clear === true }));
 (async () => {
   window.addEventListener("padiem:mcp-approvals-changed", (event) => events.push(event.detail));
   const out = {};
   await settle();
   out.boot = noticeEvents();
-  await fire("padiem:auth-state", { authenticated: true, ready: true });
+  await fireAuth({ authenticated: true, ready: true });
   out.auth = noticeEvents();
   await fire("padiem:localechange", {});
   out.locale = noticeEvents();
@@ -96,10 +102,10 @@ const noticeEvents = () => events.map((detail) => ({ count: detail.count, clear:
   approve.click();
   await settle();
   out.decide = noticeEvents();
-  await fire("padiem:auth-state", { authenticated: false, ready: true, session_state: "guest" });
+  await fireAuth({ authenticated: false, ready: true, session_state: "guest" });
   out.logout = noticeEvents();
   owner = "owner-b";
-  await fire("padiem:auth-state", { authenticated: true, ready: true });
+  await fireAuth({ authenticated: true, ready: true });
   out.switch = noticeEvents();
   console.log(JSON.stringify(out));
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -26,10 +26,10 @@ function makeElement(tag) {
     querySelector() { return null; }, querySelectorAll() { return []; },
   };
 }
-function context(search, seeded) {
+function context(search, answer) {
   const events = {};
   const moves = [];
-  const storage = new Map(seeded || []);
+  const reads = [];
   const nodes = new Map();
   for (const id of ["advancedSettingsView", "settingsAdvancedOpen", "mcpApprovalEntryStatus",
     "mcpApprovalNotice", "mcpApprovalNoticeOpen"]) nodes.set(id, makeElement("div"));
@@ -43,7 +43,7 @@ function context(search, seeded) {
   };
   const window = {
     document, location,
-    sessionStorage: { getItem: (k) => storage.get(k) || null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    PadiemAuthStatusRead: { read: async (options) => { reads.push(options); return answer; } },
     history: { replaceState() {} },
     __padiemLocale: { text: (key) => key },
     addEventListener(name, fn) { (events[name] ||= []).push(fn); },
@@ -52,37 +52,37 @@ function context(search, seeded) {
   window.window = window;
   vm.createContext(window);
   vm.runInContext(source, window, { filename: "mcp-approval-entry.js" });
-  return { moves, events, nodes, fire(detail) {
-    const event = { type: "padiem:auth-state", detail };
+  return { moves, events, nodes, reads, async fire() {
+    const event = { type: "padiem:auth-state", detail: { authenticated: false, generation: 1 } };
     (events["padiem:auth-state"] || []).forEach((fn) => fn(event));
+    await new Promise((resolve) => setImmediate(resolve));
   }};
 }
 
-function run(detail, times = 1) {
-  const app = context("?approval_id=" + process.argv[2]);
-  for (let i = 0; i < times; i += 1) app.fire(detail);
-  return { moves: app.moves.length, url: app.moves[0] || "",
+async function run(answer) {
+  const app = context("?approval_id=" + process.argv[2], answer);
+  await app.fire();
+  return { reads: app.reads, moves: app.moves.length, url: app.moves[0] || "",
     status: app.nodes.get("mcpApprovalEntryStatus").textContent,
     hidden: app.nodes.get("mcpApprovalEntryStatus").hidden };
 }
-function runGuest(detail) {
-  const first = context("?approval_id=" + process.argv[2]);
-  first.fire(detail);
-  const second = context("?approval_id=" + process.argv[2],
-    [["padiem.mcpApprovalEntry.redirected", process.argv[2]]]);
-  second.fire(detail);
-  return { moves: first.moves.length + second.moves.length, url: first.moves[0] || "",
+async function runGuest(answer) {
+  const first = context("?approval_id=" + process.argv[2], answer);
+  await first.fire();
+  const second = context("?approval_id=" + process.argv[2] + "&approval_entry=1", answer);
+  await second.fire();
+  return { reads: first.reads.concat(second.reads), moves: first.moves.length + second.moves.length, url: first.moves[0] || "",
     status: second.nodes.get("mcpApprovalEntryStatus").textContent,
     hidden: second.nodes.get("mcpApprovalEntryStatus").hidden };
 }
-const failure = { authenticated: false, ready: false, status_reachable: false };
-console.log(JSON.stringify({
-  http503: run({ ...failure, session_state: "unavailable" }),
-  http401: run({ ...failure, session_state: "" }),
-  network: run({ ...failure, session_state: "unreachable" }),
-  cookie_guest: runGuest({ authenticated: false, ready: true, status_reachable: true,
-    session_state: "guest" }),
-}));
+(async () => console.log(JSON.stringify({
+  http503: await run({ ok: false, status: 503,
+    data: { authenticated: false, ready: false, session_state: "unavailable" } }),
+  http401: await run(null),
+  network: await run(null),
+  cookie_guest: await runGuest({ ok: true, status: 200,
+    data: { authenticated: false, ready: true, session_state: "guest" } }),
+})))();
 '''
 
 
@@ -94,6 +94,8 @@ def test_only_a_confirmed_guest_moves_and_only_once():
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     result = json.loads(completed.stdout.strip().splitlines()[-1])
+    for name in result:
+        assert all(options == {"last": True} for options in result[name]["reads"]), (name, result[name])
     for name in ("http503", "http401", "network"):
         assert result[name]["moves"] == 0, (name, result[name])
         assert result[name]["status"] == "mcp-approval-login-unconfirmed", (name, result[name])
