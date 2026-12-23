@@ -205,7 +205,9 @@
     if (!liveAPI || typeof liveAPI.create !== "function") return "wiring";
     const status = composerStatus();
     if (status.authKnown !== true || status.authenticated !== true) return "signin";
-    if (!key()) return "wiring";
+    // #261223: voice identity is proved when the microphone is pressed, so
+    // the first-screen icon follows the already-known auth + STT readiness.
+    if (status.availability !== "ready") return "wiring";
     return "";
   }
 
@@ -469,6 +471,7 @@
 
   win.addEventListener("padiem:auth-state", syncIdentityAndState);
   win.addEventListener("padiem:voice-identity", syncIdentityAndState);
+  win.addEventListener("padiem:voice-availability", syncIdentityAndState);
   win.addEventListener("padiem:localechange", syncIdentityAndState);
   // No composer-input listener is needed any more: which icons exist and what
   // they can do no longer depends on the text in the box (Owner 2026-10-31).

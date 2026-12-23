@@ -96,9 +96,15 @@
   }
   function showComposerInlineHint(key) {
     if (!composerInlineHint) return;
+    if (composerInlineHintTimer !== null) window.clearTimeout(composerInlineHintTimer);
+    composerInlineHintTimer = null;
+    if (!key) {
+      composerInlineHint.hidden = true;
+      composerInlineHint.textContent = "";
+      return;
+    }
     composerInlineHint.textContent = deps.uiT(key);
     composerInlineHint.hidden = false;
-    if (composerInlineHintTimer !== null) window.clearTimeout(composerInlineHintTimer);
     composerInlineHintTimer = window.setTimeout(() => {
       composerInlineHint.hidden = true;
       composerInlineHint.textContent = "";

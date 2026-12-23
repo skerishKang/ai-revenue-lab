@@ -31,6 +31,8 @@
   let data;
   let selection;
   let fetchGeneration = 0;
+  let loadedKey = "";
+  let optionsRead = null;
   let saveQueue = Promise.resolve();
   let customActive = custom();
 
@@ -322,33 +324,57 @@
     notice.hidden = !deepNotice && !lengthNotice;
   }
 
-  async function refresh({ preserveDraft = false } = {}) {
-    const ticket = ++fetchGeneration;
+  async function refresh({ preserveDraft = false, force = false } = {}) {
     const cid = currentId(), tier = currentTier();
+    const key = tier + "|" + (cid || "");
     if (custom() || window.PadiemAuthSession?.get?.()?.authenticated !== true) {
       data = selection = null;
+      loadedKey = "";
       display();
       return;
     }
-    await saveQueue;
-    try {
-      const response = await fetch(url(tier, cid), { credentials: "same-origin", cache: "no-store" });
-      if (!response.ok) throw new Error("conversation_options_unavailable");
-      const next = await response.json();
-      if (ticket !== fetchGeneration || currentTier() !== tier || currentId() !== cid) return;
-      data = next;
-      const draftPolicy = selectedPolicy();
-      const matches = draftPolicy && selection?.basis === draftPolicy.basis;
-      // #9814 후속: 같은 계정·같은 권한 재확인에서는 저장 안 한 선택(생각
-      // 깊이·등급 선택)을 지우지 않는다. 저장 중인 PUT은 위 saveQueue 대기로
-      // 끝난 뒤라, 서버가 돌려준 선택으로 덮을 필요가 없다.
-      selection = preserveDraft && matches && selection?.tier === tier ? selection : next.selection;
-      display();
-    } catch {
-      if (ticket !== fetchGeneration) return;
-      data = selection = null;
-      display();
+    // #261223: the same owner-scoped address on one screen load shares one
+    // answer. A conversation reset announces the same (tier, no-id) pair that
+    // boot already answered, so do not open a second read for it; a new
+    // conversation id still reads its own options.
+    if (!force && data && selection && loadedKey === key) {
+      if (preserveDraft) display();
+      return;
     }
+    if (!force && optionsRead && optionsRead.key === key) {
+      await optionsRead.promise;
+      return;
+    }
+    const ticket = ++fetchGeneration;
+    const run = (async () => {
+      await saveQueue;
+      if (ticket !== fetchGeneration) return;
+      try {
+        const response = await fetch(url(tier, cid), { credentials: "same-origin", cache: "no-store" });
+        if (!response.ok) throw new Error("conversation_options_unavailable");
+        const next = await response.json();
+        if (ticket !== fetchGeneration || currentTier() !== tier || currentId() !== cid) return;
+        data = next;
+        loadedKey = key;
+        const draftPolicy = selectedPolicy();
+        const matches = draftPolicy && selection?.basis === draftPolicy.basis;
+        // #9814 후속: 같은 계정·같은 권한 재확인에서는 저장 안 한 선택(생각
+        // 깊이·등급 선택)을 지우지 않는다. 저장 중인 PUT은 위 saveQueue 대기로
+        // 끝난 뒤라, 서버가 돌려준 선택으로 덮을 필요가 없다.
+        selection = preserveDraft && matches && selection?.tier === tier ? selection : next.selection;
+        display();
+      } catch {
+        if (ticket !== fetchGeneration) return;
+        data = selection = null;
+        loadedKey = "";
+        display();
+      }
+    })();
+    const shared = run.finally(() => {
+      if (optionsRead && optionsRead.promise === shared) optionsRead = null;
+    });
+    optionsRead = { key, promise: shared };
+    return shared;
   }
 
   function persist(cid, chosen) {
@@ -418,7 +444,8 @@
     change({ input_chars: length.validity.valid && Number.isSafeInteger(length.valueAsNumber) ? length.valueAsNumber : null });
   });
   window.addEventListener("padiem:conversation-state", () => {
-    data = selection = null;
+    const key = currentTier() + "|" + (currentId() || "");
+    if (!data || !selection || loadedKey !== key) data = selection = null;
     error.hidden = true;
     display();
     void refresh();
@@ -442,11 +469,12 @@
   window.addEventListener("padiem:auth-state", () => {
     const nextIdentity = authSnapshot();
     if (authIdentity !== null && nextIdentity === authIdentity) {
-      void refresh({ preserveDraft: true });
+      void refresh({ preserveDraft: true, force: true });
       return;
     }
     authIdentity = nextIdentity;
     data = selection = null;
+    loadedKey = "";
     error.hidden = true;
     display();
     void refresh();
@@ -454,8 +482,9 @@
   window.addEventListener("padiem:tierchange", () => {
     authIdentity = authSnapshot();
     data = selection = null;
+    loadedKey = "";
     display();
-    void refresh();
+    void refresh({ force: true });
   });
   window.addEventListener("padiem:capabilitychange", () => {
     placeByokSection();
@@ -463,7 +492,7 @@
     customActive = custom();
     void refresh({ preserveDraft: true });
   });
-  window.addEventListener("focus", () => void refresh({ preserveDraft: true }));
+  window.addEventListener("focus", () => void refresh({ preserveDraft: true, force: true }));
   window.addEventListener("padiem:gradechange", syncGradeBanner);
   window.addEventListener("padiem:admin-presence", syncGradeBanner);
   window.addEventListener("padiem:localechange", syncGradeBanner);
@@ -509,7 +538,7 @@
       persist(cid, draft);
     },
     afterTurn() {
-      void refresh({ preserveDraft: true });
+      void refresh({ preserveDraft: true, force: true });
     },
     preparePanel() {
       // The options can load before the panel exists. Mount the existing

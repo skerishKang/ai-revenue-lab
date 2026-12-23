@@ -407,7 +407,12 @@ def test_composer_tracks_an_identity_key_for_account_switch():
 
 
 def test_4979_voice_idle_event_identity_and_mic_start():
-    """No timer while idle; refresh on auth/focus and before microphone access."""
+    """No timer while idle; first identity read happens when the microphone is used.
+
+    #261223: first screen does not prove voice identity. The auth/focus events
+    before the first microphone use ask for nothing; the microphone run proves
+    identity once, and after that a session/focus refresh still follows.
+    """
     out = _node(r"""
         const v = require('./static/voice-stt-wiring.js');
         const listeners = {};
@@ -416,7 +421,7 @@ def test_4979_voice_idle_event_identity_and_mic_start():
           removeEventListener:(n)=>delete listeners[n], querySelector:()=>null };
         const win = {
           document:doc, MediaRecorder:function(){}, setTimeout, clearTimeout,
-          navigator:{mediaDevices:{getUserMedia:()=>{micOpens++;return Promise.reject(new Error('unexpected'));}}},
+          navigator:{mediaDevices:{getUserMedia:()=>{micOpens++;return new Promise(()=>{});}}},
           addEventListener:(n,fn)=>(listeners[n]=fn),
           removeEventListener:(n)=>delete listeners[n],
           dispatchEvent:()=>{}, CustomEvent:function(n,p){this.type=n;this.detail=p.detail},
@@ -433,21 +438,23 @@ def test_4979_voice_idle_event_identity_and_mic_start():
           listeners['padiem:account-changed']();
           await new Promise(r=>setTimeout(r,5));
           const eventHits=hits;
-          id='';
-          const errors=[];
-          registered({onError:(e)=>errors.push(e)},{generation:1,sessionToken:'test'});
-          await new Promise(r=>setTimeout(r,5));
-          console.log(JSON.stringify({idle,eventHits,hits,micOpens,errors,identity:wiring.getIdentityKey()}));
+          registered({}, {generation:1,sessionToken:'test'});
+          await new Promise(r=>setTimeout(r,10));
+          const afterMic={hits, identity:wiring.getIdentityKey()};
+          id='owner-b';
+          listeners['padiem:account-changed']();
+          await new Promise(r=>setTimeout(r,10));
+          const afterEvent={hits, identity:wiring.getIdentityKey()};
+          console.log(JSON.stringify({idle,eventHits,afterMic,afterEvent,micOpens}));
           wiring.destroy();
         },25);
     """)
     result = json.loads(out)
-    assert result["idle"] == 1
-    assert result["eventHits"] == 2
-    assert result["hits"] == 3
-    assert result["micOpens"] == 0
-    assert result["identity"] == ""
-    assert result["errors"]
+    assert result["idle"] == 0
+    assert result["eventHits"] == 0
+    assert result["afterMic"] == {"hits": 1, "identity": "owner-a"}
+    assert result["afterEvent"] == {"hits": 2, "identity": "owner-b"}
+    assert result["micOpens"] == 1
 
 
 def test_4979_voice_wiring_has_no_identity_interval():
