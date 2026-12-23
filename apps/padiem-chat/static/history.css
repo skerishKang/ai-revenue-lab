@@ -586,18 +586,6 @@ html body .app-shell .sidebar .history-row.history-skeleton {
 .history-tool-requests[open] .history-tool-requests-summary::before {
   transform: rotate(90deg);
 }
-.history-approval-badge {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 6px;
-  padding: 1px 6px;
-  border: 1px solid var(--surface-border, var(--line));
-  border-radius: var(--radius-pill, 999px);
-  color: var(--accent-strong, var(--text));
-  font-size: 11px;
-  font-weight: 650;
-  white-space: nowrap;
-}
 
 .history-actions-menu .history-menu-action {
   display: flex;
