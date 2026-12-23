@@ -4,7 +4,9 @@
   "use strict";
   const APPROVAL_ID = /^mcpa_[0-9a-f]{32}$/;
   const ENTRY_PARAM = "approval_id";
+  const REDIRECT_KEY = "padiem.mcpApprovalEntry.redirected";
   let pendingApprovalId = "";
+  let redirectFallback = "";
 
   function readApprovalId() {
     const parts = String((root.location && root.location.search) || "").replace(/^\?/, "").split("&");
@@ -44,15 +46,49 @@
     openApproval(id);
     stripApprovalParam();
   }
-  function onAuthState(event) {
-    const authenticated = event && event.detail && event.detail.authenticated === true;
-    if (authenticated) { consumeEntry(); return; }
-    if (!pendingApprovalId || hasEntryFallback()) return;
-    const path = String((root.location && root.location.pathname) || "/");
-    if (path === "/" || path === "/index.html") {
-      pendingApprovalId = "";
-      if (typeof root.location.replace === "function") root.location.replace("/approval/" + readApprovalId());
+  function redirectedId() {
+    try {
+      return root.sessionStorage?.getItem?.(REDIRECT_KEY) || redirectFallback;
+    } catch (_) {
+      return redirectFallback;
     }
+  }
+  function markRedirect(id) {
+    redirectFallback = id;
+    try { root.sessionStorage?.setItem?.(REDIRECT_KEY, id); } catch (_) {}
+  }
+  function clearRedirect() {
+    redirectFallback = "";
+    try { root.sessionStorage?.removeItem?.(REDIRECT_KEY); } catch (_) {}
+  }
+  function showEntryStatus(key) {
+    const status = root.document.getElementById("mcpApprovalEntryStatus");
+    if (!status) return;
+    status.textContent = root.__padiemLocale?.text?.(key) || "";
+    status.hidden = false;
+  }
+  function onAuthState(event) {
+    const detail = event && event.detail ? event.detail : {};
+    if (detail.authenticated === true) { clearRedirect(); consumeEntry(); return; }
+    if (!pendingApprovalId || hasEntryFallback()) return;
+    const definitiveGuest = detail.definitive_guest === true
+      || (detail.ready === true && detail.session_state === "guest"
+          && detail.status_reachable !== false);
+    if (!definitiveGuest) {
+      showEntryStatus("mcp-approval-login-unconfirmed");
+      return;
+    }
+    const path = String((root.location && root.location.pathname) || "/");
+    if (path !== "/" && path !== "/index.html") return;
+    const id = readApprovalId();
+    if (!id || redirectedId() === id) {
+      pendingApprovalId = "";
+      showEntryStatus("mcp-approval-login-needed");
+      return;
+    }
+    markRedirect(id);
+    pendingApprovalId = "";
+    if (typeof root.location.replace === "function") root.location.replace("/approval/" + id);
   }
   let pendingCount = 0;
   let firstApprovalId = "";

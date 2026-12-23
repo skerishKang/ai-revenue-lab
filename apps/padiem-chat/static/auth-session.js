@@ -57,8 +57,16 @@
     });
     if (session && Object.keys(next).every((key) => session[key] === next[key])) return session;
     session = next;
+    const ready = data.ready === true;
+    const sessionState = typeof data.session_state === "string" ? data.session_state : "";
+    const statusReachable = data.status_reachable !== false;
     window.dispatchEvent(new CustomEvent("padiem:auth-state", {
-      detail: Object.freeze({ authenticated, generation }),
+      detail: Object.freeze({
+        authenticated, generation, ready, session_state: sessionState,
+        status_reachable: statusReachable,
+        definitive_guest: ready && data.authenticated !== true
+          && sessionState === "guest" && statusReachable,
+      }),
     }));
     return session;
   }

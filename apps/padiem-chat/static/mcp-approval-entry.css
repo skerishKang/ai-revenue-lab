@@ -12,3 +12,23 @@
   flex: 0 0 auto;
   cursor: pointer;
 }
+
+.mcp-approval-entry-status {
+  position: fixed;
+  top: 64px;
+  right: 20px;
+  z-index: 18;
+  max-width: min(360px, calc(100vw - 32px));
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mcp-approval-entry-status[hidden] { display: none; }
+@media (max-width: 920px) {
+  .mcp-approval-entry-status { top: 64px; left: 12px; right: 12px; max-width: none; }
+}
