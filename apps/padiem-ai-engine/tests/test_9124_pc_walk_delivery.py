@@ -7,6 +7,7 @@ import json
 import pytest
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_handler, pc_file_result, pc_file_search
 from app.pc_gateway_action import PcGatewayAction
 
 
@@ -65,7 +66,8 @@ def test_content_search_projects_empty_progress_page_and_cancels(monkeypatch):
         "status": "running", "truncation_reason": "scan_page_limit", "search_id": SESSION,
         "has_more": True, "next_cursor": CURSOR, "continuation_allowed": True,
     })
-    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", cb)
     handler = driver._make_pc_search_handler(
         tool_id=tool, search_mode="content", service=None, request_factory=None, secret="",
     )
@@ -98,7 +100,8 @@ def test_a_stopped_name_search_hands_back_its_resume_cursor(monkeypatch):
         "ok": True, "status": "cancellation_requested",
         "search_id": resume, "next_cursor": resume, "continuation_allowed": True,
     })
-    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", cb)
     handler = driver._make_pc_search_handler(
         tool_id=tool, search_mode="name", service=None, request_factory=None, secret="",
     )
@@ -134,7 +137,8 @@ def test_list_keeps_cursor_and_final_total_in_the_gateway_response(monkeypatch):
     args = {"path": "docs", "depth": 4}
     row = {"Name": "note.txt", "Length": 12, "relative_path": "a\\b\\c\\note.txt", "depth": 4}
     cb = _Callback({"ok": True, "offset": 200, "has_more": True, "next_cursor": CURSOR, "items": [row]})
-    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", cb)
     handler = driver._make_pc_file_handler(
         tool_id=tool, op="list", service=None, request_factory=None, secret="",
     )
@@ -175,7 +179,8 @@ def _name_page(**extra):
 def test_a_name_search_that_left_folders_out_says_so_in_its_answer(monkeypatch):
     tool = driver.PC_SEARCH_FILES_TOOL_ID
     cb = _Callback(_name_page(skipped_folders=2))
-    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", cb)
     handler = driver._make_pc_search_handler(
         tool_id=tool, search_mode="name", service=None, request_factory=None, secret="",
     )
@@ -196,7 +201,8 @@ def test_a_name_search_that_left_folders_out_says_so_in_its_answer(monkeypatch):
 def test_a_stopped_search_that_left_folders_out_still_says_so(monkeypatch):
     tool = driver.PC_SEARCH_FILES_TOOL_ID
     cb = _Callback(_name_page(status="cancelled", skipped_folders=1, truncation_reason="cancelled"))
-    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", cb)
     handler = driver._make_pc_search_handler(
         tool_id=tool, search_mode="name", service=None, request_factory=None, secret="",
     )
@@ -213,7 +219,8 @@ def test_a_deep_listing_page_that_left_folders_out_says_so(monkeypatch):
     row = {"Name": "note.txt", "Length": 12, "relative_path": "a\b\note.txt", "depth": 4}
     cb = _Callback({"ok": True, "offset": 3, "has_more": False, "next_cursor": None, "truncated": False,
                     "skipped_folders": 1, "items": [row]})
-    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", cb)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", cb)
     handler = driver._make_pc_file_handler(
         tool_id=tool, op="list", service=None, request_factory=None, secret="",
     )

@@ -3,6 +3,7 @@
 import pytest
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_transport
 from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
 from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS, limits_for_admin
 from padiem_ai_core.pc_gateway import parse_pc_gateway
@@ -16,7 +17,7 @@ def _gateway(**fields):
 @pytest.mark.parametrize("admin,expected", [(True, None), (False, 21.0)])
 def test_first_response_budget_with_fake_clock(monkeypatch, admin, expected):
     clock = {"now": 0.0}
-    monkeypatch.setattr(driver.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(pc_file_transport.time, "monotonic", lambda: clock["now"])
     scope = PC_QUERY_RUN_SCOPE.set({"unbounded_wait": admin})
     try:
         budget = driver._pc_files_wait_seconds()

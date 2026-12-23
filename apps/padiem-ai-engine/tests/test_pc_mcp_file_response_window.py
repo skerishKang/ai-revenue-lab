@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_chunk, pc_file_handler, pc_file_result, pc_file_search
 from app import pc_mcp_response
 
 
@@ -85,7 +86,10 @@ async def test_admin_receives_the_original_job_even_when_a_status_fetch_blocks(
 
     monkeypatch.setattr(loop, "time", lambda: now[0])
     monkeypatch.setattr(asyncio, "sleep", no_delay)
-    monkeypatch.setattr(driver, "_signed_files_call", call)
+    monkeypatch.setattr(pc_file_chunk, "_signed_files_call", call)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", call)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", call)
     owner = driver._PC_QUERY_OWNER.set(("subject", RUN, "padiem-chat", "device"))
     scope = driver.PC_QUERY_RUN_SCOPE.set({"unbounded_wait": True})
     try:

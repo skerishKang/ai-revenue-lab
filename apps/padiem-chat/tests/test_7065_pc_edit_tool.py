@@ -285,19 +285,20 @@ def _engine_module():
     namespace are pure functions, so this test reads them from the Engine file
     and runs them in their own namespace instead.
     """
-    path = ROOT.parent / "padiem-ai-engine" / "app" / "claw_pc_query_step_driver.py"
-    source = path.read_text(encoding="utf-8")
+    engine_app = ROOT.parent / "padiem-ai-engine" / "app"
+    source = (engine_app / "pc_file_result.py").read_text(encoding="utf-8")
+    constants_source = (engine_app / "pc_file_common.py").read_text(encoding="utf-8")
     namespace: dict = {"base64": base64, "json": json, "re": re,
                        "ToolHandlerError": _ToolHandlerError}
     import ast
 
-    module = ast.parse(source)
-    for node in module.body:
-        if isinstance(node, ast.Assign) and node.targets[0].id in (
-                "PC_WRITE_ACCOUNT_PREFIX", "PC_WRITE_REASONS"):
-            namespace[node.targets[0].id] = eval(
-                compile(ast.Expression(node.value), "<engine>", "eval"),
-                {"frozenset": frozenset})
+    for module_source in (ast.parse(constants_source), ast.parse(source)):
+        for node in module_source.body:
+            if isinstance(node, ast.Assign) and node.targets[0].id in (
+                    "PC_WRITE_ACCOUNT_PREFIX", "PC_WRITE_REASONS"):
+                namespace[node.targets[0].id] = eval(
+                    compile(ast.Expression(node.value), "<engine>", "eval"),
+                    {"frozenset": frozenset})
     for name in ("def _pc_write_result", "def _pc_write_account"):
         start = source.index(name)
         end = source.index(chr(10) + "def ", start + 1)

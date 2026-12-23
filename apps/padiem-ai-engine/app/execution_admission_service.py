@@ -475,8 +475,8 @@ class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestration
             # Subject is trusted Control Plane admission, run id belongs to its
             # admission-bound logical request. Neither comes from model arguments.
             from app.claw_desktop_step_driver import CLAW_APP_ID, _ENGINE_DESKTOP_OWNER
-            from app.claw_pc_query_step_driver import CHAT_APP_ID, _PC_QUERY_OWNER
-            from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
+            from app.pc_file_transport import _PC_QUERY_OWNER
+            from kagent.pc_query_adapter import CHAT_APP_ID, PC_QUERY_RUN_SCOPE
             desktop_owner = None
             pc_query_owner = None
             if binding.app_id in (CLAW_APP_ID, CHAT_APP_ID) and binding.subject_id is not None:
