@@ -26,6 +26,13 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
+_tests_dir = str(Path(__file__).resolve().parent)
+if _tests_dir not in _sys.path:
+    _sys.path.insert(0, _tests_dir)
+from _support.static_http_keep_alive import install as _install_static_http_keep_alive
+
+_install_static_http_keep_alive()
+
 import httpx
 import pytest
 from starlette import testclient as starlette_testclient
