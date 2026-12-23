@@ -105,6 +105,14 @@ LAYOUT = """() => {
            overflow: document.documentElement.scrollWidth > window.innerWidth };
 }"""
 
+# The card stays inside the answer column, with nothing pushed past its right edge.
+FITS = """() => {
+  const card = Array.from(document.querySelectorAll(".a2ui-surface")).at(-1).getBoundingClientRect();
+  const column = Array.from(document.querySelectorAll(".assistant-content")).at(-1).getBoundingClientRect();
+  return card.right <= column.right + 1 && card.right <= window.innerWidth
+    && document.documentElement.scrollWidth <= window.innerWidth;
+}"""
+
 LONG = ["서울특별시 강남구 테헤란로 본점 온라인 및 오프라인 통합 판매 채널", "부산 해운대점",
         "Verylongsinglewordwithoutanyspaceinsideitatallreally"]
 DRAWN = {
@@ -178,7 +186,7 @@ def test_data_that_cannot_be_drawn_is_shown_as_table_or_text(browser, site, widt
             text = shown.inner_text()
             assert reason in text and value in text, (name, text[:200])
             assert chat.page.locator(".rich-code-block").count() == 0, name
-            assert not chat.page.evaluate("document.documentElement.scrollWidth > window.innerWidth"), name
+            assert chat.page.evaluate(FITS), name
 
 
 def test_model_text_is_never_markup_and_values_are_shown_as_received(browser, site):
@@ -204,6 +212,15 @@ def test_two_lines_differ_by_shape_and_dash_and_a_missing_value_breaks_the_line(
           .map((node) => node.getAttribute("d"))).size""")
         assert marks == 2
         assert "값 없음" in chat.page.evaluate(LAYOUT)["texts"]
+
+
+def test_the_open_table_fits_a_phone_screen(browser, site):
+    with voice_page(browser, site, width=390) as chat:
+        ask(chat, fenced(chart_card("line", MONTHS, one(SALES) + one(COSTS, "비용"))))
+        chat.page.locator(".a2ui-chart summary").click()
+        chat.page.wait_for_timeout(200)
+        assert chat.page.locator(".a2ui-chart table").is_visible()
+        assert chat.page.evaluate(FITS)
 
 
 def test_the_numbers_open_as_a_table_and_copy_csv_and_txt_carry_them(browser, site):
