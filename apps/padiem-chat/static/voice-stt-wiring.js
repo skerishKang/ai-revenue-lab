@@ -400,6 +400,7 @@
               return;
             }
             stream = opened;
+            handle.hold(held);
             try {
               const Ctor = win.AudioContext || win.webkitAudioContext;
               audioContext = new Ctor();
@@ -428,7 +429,13 @@
         );
       }
 
+      let held = false;
       const handle = {
+        hold: function (on) {
+          held = on === true;
+          const tracks = stream ? stream.getTracks() : [];
+          for (let index = 0; index < tracks.length; index += 1) tracks[index].enabled = !held;
+        },
         stop: function (reason) {
           if (closing) return;
           closing = true;
@@ -583,6 +590,7 @@
         let stopped = false;
         let pending = true;
         let inner = null;
+        let held = false;
         const settle = function () {
           if (!pending) return;
           pending = false;
@@ -611,13 +619,17 @@
           if (stopped) {
             try { inner.stop(); } catch (_) {}
             inner = null;
-          }
+          } else if (held && typeof inner.hold === "function") inner.hold(true);
         }).catch(function () {
           if (stopped) return;
           settle();
           try { if (typeof callbacks.onError === "function") callbacks.onError("not-allowed"); } catch (_) {}
         });
         return {
+          hold: function (on) {
+            held = on === true;
+            if (inner && typeof inner.hold === "function") inner.hold(held);
+          },
           stop: function (reason) {
             stopped = true;
             if (pending) announceProgress("");

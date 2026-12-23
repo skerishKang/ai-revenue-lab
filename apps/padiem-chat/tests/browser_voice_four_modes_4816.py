@@ -273,6 +273,10 @@ def test_voice_four_modes():
             '<p>\\uc544\\ub514\\uc744 \\ub54c\\uc774\\ub958\\uc774\\ub294\\ubc88\\uc6d0.</p>' +
             '</div></div>';
           main.appendChild(article);
+          for (const state of ['streaming', 'completed']) {
+            article.dataset.lifecycle = state;
+            article.dispatchEvent(new CustomEvent('padiem:message-lifecycle', {bubbles: true, detail: {state}}));
+          }
         }""")
         page.wait_for_timeout(120)
         checks["m3_tts_spoke_once"] = page.evaluate("""() =>
