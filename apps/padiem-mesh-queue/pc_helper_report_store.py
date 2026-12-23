@@ -399,6 +399,12 @@ class PcHelperReportStore:
                 if kept is None:
                     await self._forget(dispatch_id)
 
+    async def forget(self, dispatch_ids):
+        """Drop what these ended jobs reported."""
+        for dispatch_id in dispatch_ids:
+            async with self._turn(dispatch_id):
+                await self._forget(dispatch_id)
+
     async def delete_account(self, user_id):
         """Remove what one account's jobs reported; its dispatch rows are erased after this."""
         # Admission is blocked for this owner. Include turns that were already

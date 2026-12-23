@@ -38,6 +38,10 @@ def _decoded_part(data):
     return raw
 
 
+#: In a run's index folder: the run's conversation was deleted for good.
+_FORGOTTEN = "forgotten"
+
+
 class PcOutputStore:
     def __init__(self, directory, *, history_store=None):
         self.directory = Path(directory)
@@ -78,11 +82,41 @@ class PcOutputStore:
         account_hash = self._assert_account_active(user_id)
         scope_hash = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         account_index = self.index_directory / account_hash
-        account_index.mkdir(parents=True, exist_ok=True, mode=0o700)
-        marker = account_index / (scope_hash + ".scope")
-        if not marker.exists():
-            marker.touch(mode=0o600, exist_ok=False)
+        run = self._run_index(account_hash, json.loads(owner)[2])
+        if (run / _FORGOTTEN).exists():
+            raise ValueError("this run's output has been deleted")
+        run.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # The scope is a hash of four ids: this second marker is how a run finds its scopes.
+        for marker in (account_index / (scope_hash + ".scope"), run / scope_hash):
+            if not marker.exists():
+                marker.touch(mode=0o600, exist_ok=False)
         return scope_hash
+
+    def _run_index(self, account_hash, run_id):
+        return self.index_directory / account_hash / "runs" / hashlib.sha256(
+            run_id.encode("utf-8")).hexdigest()
+
+    def forget_runs(self, user_id, run_ids):
+        """Remove the uploads and outputs of these runs; a late upload is refused after it.
+
+        An output stored before runs were indexed is not found here. It leaves with the
+        store's own retention, as it always has.
+        """
+        account_hash = self._account_hash(user_id)
+        with self._account_guard(user_id):
+            for run_id in run_ids:
+                run = self._run_index(account_hash, run_id)
+                run.mkdir(parents=True, exist_ok=True, mode=0o700)
+                (run / _FORGOTTEN).touch(mode=0o600, exist_ok=True)
+                for marker in list(run.iterdir()):
+                    if not _ID.fullmatch(marker.name):
+                        continue
+                    uploads = self.directory / "uploads" / marker.name
+                    if uploads.exists():
+                        shutil.rmtree(uploads)
+                    self.store.delete_owner_hash(marker.name)
+                    (self.index_directory / account_hash / (marker.name + ".scope")).unlink(missing_ok=True)
+                    marker.unlink()
 
     def _directory(self, owner, *, user_id, cleanup=True):
         scope_hash = self._index_owner(user_id, owner)

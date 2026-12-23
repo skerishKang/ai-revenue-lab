@@ -22,6 +22,7 @@ from .history import PRODUCT_SCOPE_CHAT
 from .project_files import original_object_missing, project_file_trash_expired
 from .purge_marker import release_stale_marker, unmark_after_failure
 from .swallowed_failure_log import log_swallowed_failure
+from .purged_conversation_pc_records import clear_after_delete
 
 _LOG = logging.getLogger(__name__)
 
@@ -394,4 +395,5 @@ async def project_permanent_delete(request: Request) -> JSONResponse:
                 unmark, uid, project_id, purging_at=marked_at,
                 event="project_routes", stage="project_purge_unmark")
         return _unavailable()
-    return JSONResponse({"purged": True, "project_id": project_id})
+    return JSONResponse({"purged": True, "project_id": project_id},
+                        background=clear_after_delete(store, uid))

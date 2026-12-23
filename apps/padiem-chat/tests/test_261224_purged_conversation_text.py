@@ -116,9 +116,10 @@ def snapshot(db, *run_ids):
 
 def assert_cleared(db, tag="1"):
     assert texts(db) == []
-    for run_id in ("run_linked_" + tag, "run_chat_" + tag):
+    # A run that names its conversation stays marked until the PC queue let go too.
+    for run_id, title in (("run_linked_" + tag, " "), ("run_chat_" + tag, "")):
         row = run_row(db, run_id)
-        assert (row["title"], row["result_summary"], row["artifact_filename"]) == ("", None, None)
+        assert (row["title"], row["result_summary"], row["artifact_filename"]) == (title, None, None)
     row = run_row(db, "run_linked_" + tag)
     assert row["status"] == "completed" and row["artifact_document_id"] == "doc_" + tag
     assert row["conversation_id"] and row["workspace_id"] == "ws1"
@@ -171,7 +172,7 @@ async def test_empty_conversation_purge_clears_its_run(history, db):
     db.execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
     db.execute("UPDATE conversations SET deleted_at=? WHERE id=?", (LONG_AGO, cid))
     assert (await purge_empty_conversations(SqliteD1(db)))["conversations"] == 1
-    assert run_row(db, "run_linked_1")["title"] == ""
+    assert run_row(db, "run_linked_1")["title"] == " "
 
 
 async def test_trash_keeps_the_text_and_restore_shows_it_again(history, db):
@@ -201,7 +202,7 @@ async def test_other_conversations_and_other_members_are_untouched(history, db):
     before = snapshot(db, *others)
     assert await member_delete(history, db, cid)
     assert snapshot(db, *others) == before
-    assert run_row(db, "run_linked_1")["title"] == ""
+    assert run_row(db, "run_linked_1")["title"] == " "
     # Two of the owner's conversations hold the same turn, so its Chat runs wait
     # for the second one.
     assert run_row(db, "run_chat_1")["title"] != ""
@@ -262,5 +263,5 @@ async def test_a_run_still_working_ends_without_storing_text_again(history, db):
     assert [run_row(db, run)["status"] for run in ("run_a", "run_b", "run_c", "run_d")] == [
         "completed", "failed", "completed", "completed"]
     assert texts(db) == []
-    assert run_row(db, "run_d")["title"] == CONNECTOR_RUN_TITLE_PREFIX
+    assert run_row(db, "run_d")["title"] == CONNECTOR_RUN_TITLE_PREFIX + " "
     assert await history.list_recent_claw_runs(OWNER) == []

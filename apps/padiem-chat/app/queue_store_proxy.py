@@ -803,6 +803,11 @@ class QueueForwardingHistoryStore:
         # The name the Chat server asks for; the queue answers it as read_search_cursor.
         return await self._client.call("read_search_cursor", **arguments)
 
+    async def clear_purged_pc_records(self, *, user_id):
+        # What this owner's permanently deleted conversations had a PC do.
+        from .purged_conversation_pc_records import clear_purged_pc_records
+        return await clear_purged_pc_records(self._inner.db, self._client, user_id=user_id)
+
     async def search_pc_output(self, **arguments):
         return await self._client.call("search_pc_output", **arguments)
 

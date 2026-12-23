@@ -24,18 +24,20 @@ from datetime import datetime, timedelta
 from typing import Any, Iterable
 
 from .history_constants import CONNECTOR_RUN_TITLE_PREFIX, MAX_HISTORY_TITLE_CHARS
+from .history_run_summary import PC_RECORDS_LEFT
 
 _CLEARED_TITLE = (
     f"CASE WHEN substr(title,1,{len(CONNECTOR_RUN_TITLE_PREFIX)})='{CONNECTOR_RUN_TITLE_PREFIX}' "
     f"THEN '{CONNECTOR_RUN_TITLE_PREFIX}' ELSE '' END"
 )
 _CLEAR_RUN = (
-    f"UPDATE claw_run_history SET title={_CLEARED_TITLE}, result_summary=NULL, "
-    "artifact_filename=NULL WHERE user_id=? "
+    "UPDATE claw_run_history SET title=%s, result_summary=NULL, artifact_filename=NULL WHERE user_id=? "
 )
 
 _LINKED = (
-    ("claw_run_history", _CLEAR_RUN + "AND conversation_id=?"),
+    # The PC queue is another service: the run stays marked until it has let go too.
+    ("claw_run_history",
+     _CLEAR_RUN % f"{_CLEARED_TITLE} || '{PC_RECORDS_LEFT}'" + "AND conversation_id=?"),
     # The stored fingerprint no longer matches, so an open approval cannot be used.
     ("claw_approval_handoff",
      "UPDATE claw_approval_handoff SET trusted_request_json='{}' "
@@ -162,7 +164,7 @@ async def leftover_text_statements(
         unlinked = await _unlinked_run_ids(binding, user_id, conversation_id)
         if unlinked:
             statements.append((
-                _CLEAR_RUN + "AND conversation_id IS NULL AND id IN (SELECT value FROM json_each(?))" + gone,
+                _CLEAR_RUN % _CLEARED_TITLE + "AND conversation_id IS NULL AND id IN (SELECT value FROM json_each(?))" + gone,
                 (user_id, json.dumps(unlinked), conversation_id),
             ))
     return statements

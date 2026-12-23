@@ -23,6 +23,7 @@ from .history_conversation_page import (
     TOOL_PEEK_ROWS,
 )
 from .swallowed_failure_log import log_swallowed_failure
+from .purged_conversation_pc_records import clear_after_delete
 
 _LOG = logging.getLogger(__name__)
 
@@ -400,4 +401,5 @@ async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
             unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT, purging_at=marked_at,
             event="conversation_routes", stage="conversation_permanent_delete_unmark_not_purged")
         return _trash_unavailable()
-    return JSONResponse({"purged": True, "conversation_id": cid})
+    return JSONResponse({"purged": True, "conversation_id": cid},
+                        background=clear_after_delete(store, uid))
