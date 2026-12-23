@@ -171,3 +171,27 @@ def test_entry_address_explains_expired_other_account_and_finished(server):
                 assert server.state.posts == []
             finally:
                 browser.close()
+
+
+def test_approval_card_shows_save_facts_first_and_approved_retry_message(server):
+    with sync_playwright() as pw:
+        browser, page = _visit(pw, server, "?approval_id=" + APPROVAL_ID)
+        page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=10000)
+        card = page.locator("#mcpGatewayApprovals .mcp-settings-approval").first
+        text = card.inner_text()
+        for value in ("초안.txt", "C:/업무", "덮어쓰기", "바이트", "남음", "승인", "거절"):
+            assert value in text, (value, text)
+        fields = page.locator("#mcpGatewayApprovals .mcp-settings-approval .mcp-settings-field")
+        first = [fields.nth(i).inner_text() for i in range(5)]
+        assert "초안.txt" in first[0]
+        assert "C:/업무" in first[1]
+        assert "덮어쓰기" in first[2]
+        assert "바이트" in first[3]
+        assert "남음" in first[4]
+        approve = page.locator("#mcpGatewayApprovals .mcp-settings-approval button").filter(has_text="승인").first
+        approve.click()
+        page.wait_for_function(
+            "() => (document.getElementById('mcpGatewayApprovals')?.textContent || '').includes('외부 AI에 다시 저장해 달라고 하세요')",
+            timeout=10000)
+        assert server.state.posts == [{"decision": "approve", "request_digest": "d" * 64}]
+        browser.close()

@@ -317,6 +317,56 @@
     state.status = "mcp-settings-revoked";
     paint();
   }
+  function utf8Bytes(value) {
+    let bytes = 0;
+    for (const character of String(value)) {
+      const code = character.codePointAt(0);
+      bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+    }
+    return bytes;
+  }
+  function approvalSaveFacts(approval) {
+    const args = approval.arguments || {};
+    if (!["pc_write", "pc_write_attachment", "pc_edit", "pc_move"].includes(approval.tool_name)) return null;
+    const path = approval.tool_name === "pc_move"
+      ? (args.destination || args.destination_path || args.path)
+      : args.path;
+    if (typeof path !== "string" || !path) return null;
+    const normalized = path.replace(/\\/g, "/");
+    const cut = normalized.lastIndexOf("/");
+    const fileName = cut >= 0 ? normalized.slice(cut + 1) : normalized;
+    const folder = cut > 0 ? normalized.slice(0, cut) : copy("mcp-settings-folder-current");
+    let modeKey = "mcp-settings-write-overwrite";
+    if (args.mode === "append") modeKey = "mcp-settings-write-append";
+    else if (args.overwrite === false) modeKey = "mcp-settings-write-new";
+    else if (args.mode === "overwrite" || args.overwrite === true) modeKey = "mcp-settings-write-overwrite";
+    let size = null;
+    if (typeof args.content === "string") size = utf8Bytes(args.content);
+    else if (typeof args.new_text === "string") size = utf8Bytes(args.new_text);
+    else if (Number.isInteger(approval.attachment_size)) size = approval.attachment_size;
+    else if (Number.isInteger(args.size_bytes)) size = args.size_bytes;
+    return {
+      fileName: fileName || approval.attachment_name || copy("mcp-settings-size-unknown"),
+      folder,
+      mode: copy(modeKey),
+      size: size === null ? copy("mcp-settings-size-unknown") : copy("mcp-settings-size-bytes", { count: size }),
+      remaining: approvalRemaining(approval.expires_at),
+    };
+  }
+  function approvalRemaining(expiresAt) {
+    const expires = Date.parse(expiresAt);
+    if (!Number.isFinite(expires)) return copy("mcp-settings-remaining-unknown");
+    const milliseconds = expires - Date.now();
+    if (milliseconds <= 0) return copy("mcp-settings-expired");
+    const totalMinutes = Math.floor(milliseconds / 60000);
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const minutes = totalMinutes % 60;
+    if (days > 0) return copy("mcp-settings-remaining-days", { days, hours });
+    if (hours > 0) return copy("mcp-settings-remaining-hours", { hours, minutes });
+    if (minutes > 0) return copy("mcp-settings-remaining-minutes", { minutes });
+    return copy("mcp-settings-remaining-under-minute");
+  }
   function paintApprovals() {
     nodes.approvals.replaceChildren();
     const block = nodes.approvalsblock;
@@ -331,6 +381,20 @@
     for (const approval of state.approvals) {
       const item = element("li", "mcp-settings-card mcp-settings-approval");
       item.dataset.approvalId = approval.id;
+      const facts = approvalSaveFacts(approval);
+      if (facts) {
+        field(item, "mcp-settings-file-name", facts.fileName);
+        field(item, "mcp-settings-folder", facts.folder);
+        field(item, "mcp-settings-write-mode", facts.mode);
+        field(item, "mcp-settings-size", facts.size);
+        field(item, "mcp-settings-remaining", facts.remaining);
+      }
+      if (approval.status === "pending") {
+        const actions = element("div", "mcp-settings-actions");
+        actions.append(actionButton("mcp-settings-approve", () => { void decide(approval, "approve"); }),
+          actionButton("mcp-settings-deny", () => { void decide(approval, "deny"); }));
+        item.append(actions);
+      }
       field(item, "mcp-settings-connection", approval.token_name);
       field(item, "mcp-settings-device", pcName(approval.device_id));
       field(item, "mcp-settings-tool", approval.tool_name);
@@ -345,12 +409,7 @@
       details.open = true;
       details.append(element("summary", "", copy("mcp-settings-exact-request")), element("pre", "", JSON.stringify(args, null, 2)));
       item.append(details);
-      if (approval.status === "pending") {
-        const actions = element("div", "mcp-settings-actions");
-        actions.append(actionButton("mcp-settings-approve", () => { void decide(approval, "approve"); }),
-          actionButton("mcp-settings-deny", () => { void decide(approval, "deny"); }));
-        item.append(actions);
-      } else item.append(element("p", "", copy(approval.status === "approved" ? "mcp-settings-approved" : "mcp-settings-denied")));
+      if (approval.status !== "pending") item.append(element("p", "", copy(approval.status === "approved" ? "mcp-settings-approved" : "mcp-settings-denied")));
       nodes.approvals.append(item);
       if (approval.id === state.focusApprovalId) focused = item;
     }
