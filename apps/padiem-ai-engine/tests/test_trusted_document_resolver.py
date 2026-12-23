@@ -132,8 +132,12 @@ CORE_TESTS = REPO_ROOT / "packages" / "padiem-ai-core" / "tests"
 # was introduced or retuned: the entry count and the archive-wide uncompressed
 # total stay unenforced (#5573), and the 1000x ratio and the 32MiB per-member
 # ceiling are untouched.
+# Re-pinned for #10328: the flat XLSX text read opens a workbook a second time only
+# when a worksheet holds a formula; without one both reads give the same cells. The
+# extracted text, refusals, archive gates and bounds are unchanged, and no parser,
+# process, network, filesystem, OCR, provider or Production authority was added.
 PINNED_SHA256 = {
-    CORE_PACKAGE / "document_normalization.py": "ece27191c4666c73fa33cc77d1831594b4d5e4a1162d8425c4be43b698005316",
+    CORE_PACKAGE / "document_normalization.py": "a3eed653ff440282b78db4195cea09f037f7855ca99a98073656011d9ed842cf",
     CORE_PACKAGE / "document_semantics.py": "336eb0b93605833f30e70ac866f9e22cb2f47f39ea5c5ac0d81a7028ca2bc043",
     CORE_TESTS / "test_document_semantics.py": "c350dc331d52a3507d23d2fdb370cd41607c468255bdf2bf4d11486885272494",
     CORE_TESTS / "test_document_normalization.py": "881a3ea5ba15584f6365922302e164d2f7e7f1e75b3e50df7a1822187e0a9d5e",
