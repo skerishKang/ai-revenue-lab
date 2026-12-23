@@ -306,6 +306,17 @@ def _finish_failure_code(error, stage):
     return code
 
 
+async def _credential_changed_since(request, user, started_at):
+    """Whether a credential change ended this user's logins while this ran.
+
+    The authority's answer may predate a revocation that has since finished in
+    another request or worker. A host without the shared store answers False.
+    """
+    from .auth_validation_cache import cache_for_request
+    changed = getattr(cache_for_request(request), 'credential_changed_since', None)
+    return callable(changed) and await changed(user, started_at)
+
+
 def _set_refresh_cookie(response, refresh):
     response.set_cookie(REFRESH_COOKIE, refresh, secure=True, httponly=True,
                         samesite='lax', path=REFRESH_PATH, max_age=REFRESH_SECONDS)
@@ -620,6 +631,7 @@ class SharedLoginFlow(ComparisonFlow):
         # stage is slow decides whether this is a host problem or an authority
         # problem, so each one is measured; only names and milliseconds are logged.
         started = last_mark = time.monotonic()
+        login_started_at = time.time()
         marks = []
 
         def mark(name):
@@ -700,9 +712,14 @@ class SharedLoginFlow(ComparisonFlow):
                             logger, event="shared_login_flow",
                             stage="finish_shared_session_revoke_flush", exc=exc)
                         shared_flush_ok = False
-                    if not shared_flush_ok:
+                    # A retry that ended the logins ended this new one too: it
+                    # would drop out at its first renewal, so ask again now.
+                    if not shared_flush_ok or await _credential_changed_since(
+                            request, user, login_started_at):
                         raise ValueError('session_revocation_pending_failed')
                 response = await _await(self.issue_session(request, user, access, refresh))
+                if await _credential_changed_since(request, user, login_started_at):
+                    raise ValueError('session_revocation_pending_failed')
                 if not isinstance(response, RedirectResponse):
                     raise ValueError('invalid_session_response')
                 response.headers.update(headers)
@@ -726,6 +743,7 @@ class SharedLoginFlow(ComparisonFlow):
                                     session_id=claims.get('sessionId') or '',
                                     user_id=user,
                                     account_id=claims.get('accountId'),
+                                    started_at=login_started_at,
                                     valid_until=(float(exp) + 60.0) if isinstance(exp, (int, float)) else None,
                                 )
                 except Exception as exc:
@@ -781,10 +799,15 @@ class SharedLoginFlow(ComparisonFlow):
         temporary failure after that answers 503 WITH the renewed one, and never
         with an access cookie: it opens nothing until a later renewal has passed
         the account and revocation checks below. An unconfirmed credential-change
-        revocation keeps the renewed credential back, so the login ends.
+        revocation keeps the renewed credential back, so the login ends. So does
+        one that finished, in any worker, after this renewal began.
         """
         headers = {'cache-control': 'no-store', 'referrer-policy': 'no-referrer'}
-        stage, renewed = 'refresh_exchange', None
+        stage, renewed, started_at = 'refresh_exchange', None, time.time()
+
+        def ended():
+            return clear_shared_cookies(JSONResponse(
+                {'error': 'authentication_expired'}, status_code=401, headers=headers))
         try:
             if not self.origin_allowed(request):
                 return JSONResponse({'error': 'invalid_origin'}, status_code=403, headers=headers)
@@ -806,7 +829,7 @@ class SharedLoginFlow(ComparisonFlow):
             if not isinstance(user, str) or not user:
                 raise ValueError('unknown_account')
             # #7078: keep retrying a pending credential-change revocation.
-            from .auth_validation_cache import _state_for_request
+            from .auth_validation_cache import _state_for_request, cache_for_request
             from .config import session_local_verify_enabled
             state_obj = _state_for_request(request)
             local_mode = session_local_verify_enabled(getattr(state_obj, 'settings', None))
@@ -816,7 +839,8 @@ class SharedLoginFlow(ComparisonFlow):
                 shared_flush_ok = True
                 try:
                     from .shared_session_revoke import flush_pending, has_pending
-                    if local_mode:
+                    # Elsewhere the shared store tells below that a retry ended it.
+                    if local_mode or cache_for_request(request) is None:
                         had_pending = await has_pending(request, user)
                     shared_flush_ok = await flush_pending(request, user) is True
                 except Exception as exc:
@@ -826,16 +850,16 @@ class SharedLoginFlow(ComparisonFlow):
                     shared_flush_ok = False
                 if not shared_flush_ok:
                     return JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
-            if local_mode and had_pending:
+            if had_pending:
                 try:
                     from .auth_validation_cache import record_auth_revocation
-                    await record_auth_revocation(request, user_ids=(user,))
+                    if local_mode:
+                        await record_auth_revocation(request, user_ids=(user,))
                 except Exception as exc:
                     log_swallowed_failure(
                         logger, event="shared_login_flow",
                         stage="refresh_record_auth_revocation", exc=exc)
-                response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
-                return clear_shared_cookies(response)
+                return ended()
             renewed = refresh
             # Same retry point for a failed external AI credential revocation.
             # Its failure never revives a session or external credential, so it
@@ -849,6 +873,8 @@ class SharedLoginFlow(ComparisonFlow):
                         logger, event="shared_login_flow",
                         stage="refresh_external_token_revoke_flush", exc=exc)
             stage = 'refresh_issue'
+            if await _credential_changed_since(request, user, started_at):
+                return ended()
             response = issue_shared_cookies(JSONResponse({'ok': True}, headers=headers), access, refresh)
             if local_mode:
                 try:
@@ -863,6 +889,7 @@ class SharedLoginFlow(ComparisonFlow):
                                 session_id=claims.get('sessionId') or '',
                                 user_id=user,
                                 account_id=claims.get('accountId'),
+                                started_at=started_at,
                                 valid_until=(float(exp) + 60.0) if isinstance(exp, (int, float)) else None,
                             )
                 except Exception as exc:
@@ -878,6 +905,9 @@ class SharedLoginFlow(ComparisonFlow):
                     await attach_chat_default_session(
                         response, request, user_id=user, access=access, verifier=verifier,
                     )
+            # Last, so a change that finishes after this ends all of the above.
+            if await _credential_changed_since(request, user, started_at):
+                return ended()
             return response
         except Exception as exc:
             # #6679: a stale shared-session cookie must not wedge the browser.
@@ -894,8 +924,7 @@ class SharedLoginFlow(ComparisonFlow):
                 'rejected' if code is not None else 'unavailable',
                 stage, detail), flush=True)
             if code is not None:
-                response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
-                return clear_shared_cookies(response)
+                return ended()
             response = JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
             if renewed is not None and (
                     stage == 'refresh_issue' or _refresh_failure_is_temporary(exc)):

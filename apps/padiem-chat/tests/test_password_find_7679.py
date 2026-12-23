@@ -298,8 +298,23 @@ def test_without_local_verification_the_canonical_sessions_are_revoked_strictly(
     authority = Authority()
     app.state.control_plane_identity_authority = authority
     assert finish(app, token, epoch).status_code == 200
-    assert [call["product_user_id"] for call in authority.calls] == [user_id]
+    # Once before the password moves, once after it.
+    assert [call["product_user_id"] for call in authority.calls] == [user_id, user_id]
     assert verify_password(PASSWORD, credential_of(db).password_hash)
+
+
+def test_a_login_under_way_can_tell_that_the_password_was_changed():
+    from app.auth_validation_cache import SqliteAuthValidationCache
+
+    app, db, mail, _ = build_find()
+    user_id, epoch = live(db)
+    cache = app.state.auth_validation_cache = SqliteAuthValidationCache(db)
+    ask(app, epoch)
+    started = cache.clock()
+    assert asyncio.run(cache.credential_changed_since(user_id, started)) is False
+    assert finish(app, mail.token(), epoch).status_code == 200
+    assert asyncio.run(cache.credential_changed_since(user_id, started)) is True
+    assert asyncio.run(cache.credential_changed_since(user_id, cache.clock())) is False
 
 
 def test_the_token_never_reaches_storage_logs_or_answers(caplog):
