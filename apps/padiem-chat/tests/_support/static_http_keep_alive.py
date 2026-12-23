@@ -156,8 +156,17 @@ def install() -> None:
         self._padiem_body_expected = 0
         self._padiem_body_read = 0
         self._padiem_body_chunked = False
+        self.raw_requestline = b""
         try:
             return original_handle_one_request(self)
+        except ConnectionError:
+            # A browser may reset an idle reused connection after the test
+            # server already answered. That is not a request-handling error;
+            # keep the same exception for errors raised while replying.
+            if self.raw_requestline:
+                raise
+            self.close_connection = True
+            return None
         finally:
             if _body_unread(self):
                 self.close_connection = True
