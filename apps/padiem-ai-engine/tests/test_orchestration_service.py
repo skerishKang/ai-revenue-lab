@@ -1126,6 +1126,7 @@ async def test_cancel_legacy_store_without_atomic_capability_returns_503() -> No
 async def test_pc_stream_progress_is_dispatch_and_status_backed(monkeypatch):
     import app.orchestration_service as module
     import app.claw_pc_query_step_driver as driver
+    from app import pc_file_handler, pc_file_result
     from padiem_ai_core.orchestration_events import OrchestrationEvent, OrchestrationEventKind
     from padiem_ai_engine_client.orchestration_stream import decode_orchestration_ndjson
 
@@ -1142,7 +1143,8 @@ async def test_pc_stream_progress_is_dispatch_and_status_backed(monkeypatch):
         if kw["mode"] == "result":
             row.update(output='{"ok":true,"entries":[]}', termination="exited", exit_code=0)
         return {"dispatch": row}
-    monkeypatch.setattr(driver, "_signed_files_call", files)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", files)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", files)
     original_sleep = asyncio.sleep
     async def fast_poll(_):
         await original_sleep(0)

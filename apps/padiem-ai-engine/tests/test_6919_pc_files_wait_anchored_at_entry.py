@@ -14,6 +14,7 @@ import time
 import types
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_handler, pc_file_result, pc_file_transport
 from app.claw_pc_query_step_driver import (
     PC_FILES_WAIT_SECONDS,
     PC_LIST_FILES_TOOL_ID,
@@ -69,9 +70,10 @@ def _install(monkeypatch, clock: _Clock, *, kind: str, dispatch_cost: float, pol
     async def no_sleep(_seconds: float) -> None:
         return None
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
-    monkeypatch.setattr(driver, "time", types.SimpleNamespace(monotonic=clock.monotonic, time=time.time))
+    monkeypatch.setattr(pc_file_handler, "time", types.SimpleNamespace(monotonic=clock.monotonic, time=time.time))
     return modes
 
 
@@ -92,7 +94,8 @@ def test_a_slow_dispatch_spends_the_first_wait_too(monkeypatch, op, tool_id, pat
     clock = _Clock()
     modes = _install(monkeypatch, clock, kind="read" if op == "read" else "command",
                      dispatch_cost=6.0, poll_cost=1.0)
-    monkeypatch.setattr(driver, "_pc_files_wait_seconds", lambda: 5.0)
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 5.0)
+    monkeypatch.setattr(pc_file_handler, "_pc_files_wait_seconds", lambda: 5.0)
 
     result = asyncio.run(_handler(op, tool_id)({"path": path}))
 
@@ -108,7 +111,8 @@ def test_a_fast_dispatch_still_polls_through_the_remaining_budget(monkeypatch):
     # and the one that reaches the deadline is the last.
     clock = _Clock()
     modes = _install(monkeypatch, clock, kind="command", dispatch_cost=1.0, poll_cost=1.0)
-    monkeypatch.setattr(driver, "_pc_files_wait_seconds", lambda: 5.0)
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 5.0)
+    monkeypatch.setattr(pc_file_handler, "_pc_files_wait_seconds", lambda: 5.0)
 
     result = asyncio.run(_handler("list", PC_LIST_FILES_TOOL_ID)({"path": "."}))
 
@@ -158,10 +162,12 @@ def test_status_poll_interval_grows_and_caps_at_five_seconds(monkeypatch):
                              "kind": "command", "state": "pending",
                              "termination": "no_exit_code", "exit_code": None}}
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     monkeypatch.setattr(asyncio, "sleep", recording_sleep)
-    monkeypatch.setattr(driver, "time", types.SimpleNamespace(monotonic=clock.monotonic, time=time.time))
-    monkeypatch.setattr(driver, "_pc_files_wait_seconds", lambda: 21.0)
+    monkeypatch.setattr(pc_file_handler, "time", types.SimpleNamespace(monotonic=clock.monotonic, time=time.time))
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 21.0)
+    monkeypatch.setattr(pc_file_handler, "_pc_files_wait_seconds", lambda: 21.0)
 
     result = asyncio.run(_handler("list", PC_LIST_FILES_TOOL_ID)({"path": "."}))
 

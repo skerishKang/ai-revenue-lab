@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 
 from app import claw_pc_query_step_driver as driver_module
+from app import pc_file_handler, pc_file_result
 from app.claw_pc_query_step_driver import (
     PC_READ_FILE_TOOL_ID, _PC_QUERY_OWNER, _make_pc_file_handler,
     build_live_pc_query_driver,
@@ -227,7 +228,8 @@ def test_whole_read_result_missing_falls_back_to_first_chunk(monkeypatch):
         return {"output": "first range", "size_bytes": BIG_SIZE,
                 "next_offset": 65_536, "eof": False, "unit": "bytes"}
 
-    monkeypatch.setattr(driver_module, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     handler = _make_pc_file_handler(
         tool_id=PC_READ_FILE_TOOL_ID, op="read", service=object(),
         request_factory=lambda *a, **k: None, secret="s" * 40,

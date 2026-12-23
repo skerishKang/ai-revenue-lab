@@ -322,7 +322,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             })
             state["browser_device_id"] = row["device_id"]
             call_owner = (*owner[:3], row["device_id"])
-            from app.claw_pc_query_step_driver import _pc_progress_emitter
+            from app.pc_file_transport import _pc_progress_emitter
             emit = _pc_progress_emitter(owner, dispatch_id, "command")
             emit("accepted")
             stage = "command_status"

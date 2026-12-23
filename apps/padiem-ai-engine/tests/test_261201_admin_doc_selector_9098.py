@@ -8,6 +8,7 @@ from padiem_ai_core.pc_chunk_result import pc_chunk_projection, valid_chunk_sele
 from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS
 from padiem_ai_core.tool_runtime import ToolHandlerError
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_chunk
 from tests.test_6460_pc_chunk_read import _install_wire, _chunk_handler, SUBJECT, RUN_ID, PRODUCT, DEVICE
 
 
@@ -57,7 +58,7 @@ def test_admin_pdf_response_is_still_physically_ten_pages():
 async def test_engine_admits_large_verified_admin_and_projects_signed_result(monkeypatch):
     outgoing = []
     _install_wire(monkeypatch, [_pdf_page()], captured=outgoing)
-    original_call = driver._signed_files_call
+    original_call = pc_file_chunk._signed_files_call
 
     async def verified_call(**kwargs):
         reply = await original_call(**kwargs)
@@ -65,7 +66,7 @@ async def test_engine_admits_large_verified_admin_and_projects_signed_result(mon
             reply["dispatch"]["read_unbounded"] = True
         return reply
 
-    monkeypatch.setattr(driver, "_signed_files_call", verified_call)
+    monkeypatch.setattr(pc_file_chunk, "_signed_files_call", verified_call)
     token = driver.PC_QUERY_RUN_SCOPE.set({"unbounded_wait": True})
     try:
         result = await _chunk_handler()(

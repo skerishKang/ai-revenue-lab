@@ -20,9 +20,10 @@ def guarded(name, *args, **kwargs):
 if sys.argv[1] == 'blocked':
     builtins.__import__ = guarded
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_result
 _project_pc_file_result = driver._project_pc_file_result
 if sys.argv[2] == 'small-cap':
-    driver.PC_FILES_READ_MAX_BYTES = 2
+    pc_file_result.PC_FILES_READ_MAX_BYTES = 2
 final = json.load(sys.stdin)
 async def main():
     try:

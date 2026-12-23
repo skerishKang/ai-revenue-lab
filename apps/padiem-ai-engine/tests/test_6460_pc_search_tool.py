@@ -12,6 +12,7 @@ import json
 import pytest
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_result, pc_file_search, pc_file_transport
 from app.claw_pc_query_step_driver import (
     CLAW_APP_ID,
     PC_LIST_FILES_TOOL_ID,
@@ -92,7 +93,8 @@ def _install_wire(monkeypatch, output: str, *, state="done", captured=None):
             }}
         raise AssertionError("unexpected mode " + str(mode))
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
 
 
@@ -475,7 +477,8 @@ def test_the_search_status_poll_interval_grows_and_caps_at_five_seconds(monkeypa
             }}
         raise AssertionError("unexpected mode " + str(mode))
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     monkeypatch.setattr(asyncio, "sleep", recording_sleep)
 
     result = asyncio.run(_handler(PC_SEARCH_FILES_TOOL_ID, "name")({"query": "견적"}))
@@ -514,9 +517,11 @@ async def test_search_hands_back_running_after_wait_budget(monkeypatch):
                                  "kind": "command", "state": "pending"}}
         raise AssertionError("must hand back before a result read")
 
-    monkeypatch.setattr(driver, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(driver, "_pc_files_wait_seconds", lambda: 5.0)
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 5.0)
+    monkeypatch.setattr(pc_file_search, "_pc_files_wait_seconds", lambda: 5.0)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
 
     result = await _handler(PC_SEARCH_FILES_TOOL_ID, "name")({"query": "release"})
@@ -553,9 +558,11 @@ async def test_resumed_search_waits_again_then_completes(monkeypatch):
                                  "termination": "exited", "exit_code": 0}}
         raise AssertionError("resume stages no dispatch")
 
-    monkeypatch.setattr(driver, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(driver, "_pc_files_wait_seconds", lambda: 5.0)
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_search, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 5.0)
+    monkeypatch.setattr(pc_file_search, "_pc_files_wait_seconds", lambda: 5.0)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
 
     result = await _handler(PC_SEARCH_FILES_TOOL_ID, "name")({"job_id": "dsp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
