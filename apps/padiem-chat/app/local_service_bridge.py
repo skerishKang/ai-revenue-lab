@@ -193,6 +193,12 @@ def _colo_of(response: Any) -> str:
     return colo if re.fullmatch(r"[A-Za-z]{3}\Z", colo) else "none"
 
 
+class _LiveConnections(weakref.WeakSet):
+    """The pooled connections one client still holds, and whether it ever had one."""
+
+    opened = False
+
+
 def _connection_reused(response: Any, seen: Any) -> tuple[str, Any]:
     """Whether this response reused a pooled TLS connection, and what to compare next.
 
@@ -201,14 +207,11 @@ def _connection_reused(response: Any, seen: Any) -> tuple[str, Any]:
     runtime, an injected transport), the answer is ``unknown`` rather than a
     guess — the metric must never invent a fact.
 
-    ``seen`` is what this client has already opened. A ``WeakSet`` of the live
-    pooled connections answers from every connection this process still holds,
-    so a connection that is already there reads as a reuse even when other
-    pooled connections answered in between (reads that travel together hand
-    out two pooled connections in turn; the one-connection comparison called
-    every second call a new one). The set holds the connections themselves
-    weakly and drops them when the pool lets them go, so a freed connection's
-    id can never be mistaken for a live one. A single marker (an id or
+    ``seen`` holds every connection this client still has, so a pooled one reads
+    as a reuse even when another answered in between. The references are weak:
+    a dropped connection leaves the set, and its reused id is never mistaken
+    for a live one. ``first`` is only the client's very first connection; one
+    opened after the pool emptied is ``false``. A single marker (an id or
     ``None``) keeps the older one-connection comparison.
     """
     try:
@@ -225,12 +228,15 @@ def _connection_reused(response: Any, seen: Any) -> tuple[str, Any]:
         return "first", id(ssl_object)
     if isinstance(seen, int):
         return ("true" if id(ssl_object) == seen else "false"), id(ssl_object)
-    if not isinstance(seen, weakref.WeakSet):
+    try:
+        if ssl_object in seen:
+            return "true", seen
+        seen.add(ssl_object)
+    except TypeError:
+        # A stream object that cannot be held weakly: no fact, and the RPC
+        # that already answered must not fail over its own log line.
         return "unknown", seen
-    if ssl_object in seen:
-        return "true", seen
-    first = not len(seen)
-    seen.add(ssl_object)
+    first, seen.opened = not seen.opened, True
     return ("first" if first else "false"), seen
 
 
@@ -287,7 +293,7 @@ class HttpRpcBinding:
         self._warm_task: asyncio.Task[Any] | None = None
         self._warm_stopped = False
         # Every pooled connection this client still holds.
-        self._ssl_marker: weakref.WeakSet[Any] = weakref.WeakSet()
+        self._ssl_marker = _LiveConnections()
         self._arm_warmer()
 
     def arm_warmer(self) -> None:

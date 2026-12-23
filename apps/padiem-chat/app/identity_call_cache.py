@@ -94,7 +94,7 @@ def _scope_of_key(key: str) -> str:
     """키 접두사 → 세대 번호 범위."""
 
     prefix = key.split(":", 1)[0]
-    if prefix in ("ownerscope", "ownercontext"):
+    if prefix == "ownerscope":
         return generation.IDENTITY_OWNER_SCOPE
     if prefix == "productuser":
         return generation.IDENTITY_SUBJECT_MAPPING
@@ -110,8 +110,12 @@ class CachedIdentityAuthority:
     shared with the SQLite session cache) are the per-request reads; they
     repeat inside one request and, for the Engine PC-files poll, once per
     poll. The revoke/delete/membership calls and the schema helpers delegate
-    untouched. Session revocation therefore lands immediately on revocation
-    events rather than at window expiry.
+    untouched, and so does ``ensure_connector_context_for_product_user``
+    (#261223): its ok is the authority's judgement of the account at that
+    moment, and the PC repair paths ask only after the authority has just said
+    the scope is missing, so a remembered ok would skip the repair. Session
+    revocation therefore lands immediately on revocation events rather than at
+    window expiry.
     """
 
     def __init__(self, inner: Any, *, ttl_seconds: int = 60,
@@ -182,7 +186,7 @@ class CachedIdentityAuthority:
         self._epoch += 1
         self._inflight.clear()
         for key in [k for k, (_, _, user_ref, _) in self._entries.items()
-                    if k.startswith(("ownerscope:", "ownercontext:")) and user_ref == user_id]:
+                    if k.startswith("ownerscope:") and user_ref == user_id]:
             self._entries.pop(key, None)
         if share:
             self._share_invalidation((generation.IDENTITY_OWNER_SCOPE,))
@@ -217,8 +221,7 @@ class CachedIdentityAuthority:
     async def _get_or_load(self, key: str, user_ref: str, loader,
                            ttl: float | None = None, ref_of=None) -> Any:
         methods = {'authsession': 'resolve_current_auth_session', 'authsess': 'resolve_auth_session',
-                   'ownerscope': 'resolve_connector_owner_scope', 'productuser': 'resolve_product_user_for_subject',
-                   'ownercontext': 'ensure_connector_context_for_product_user'}
+                   'ownerscope': 'resolve_connector_owner_scope', 'productuser': 'resolve_product_user_for_subject'}
         now = self._clock()
         current = await self._current_generation(key)
         entry = self._entries.get(key)
@@ -352,33 +355,6 @@ class CachedIdentityAuthority:
             if isinstance(account_ref, str) and account_ref and entry is not None:
                 self._entries[key] = (entry[0], scope, account_ref, entry[3])
         return scope
-
-    async def ensure_connector_context_for_product_user(self, *, product_user_id: str) -> None:
-        """Remember the authority's ok answer for one owner, inside the owner window.
-
-        The ensure RPC is idempotent: the authority judges the account and
-        creates the connector context row only when it is absent. Nothing
-        deleted that row, so an ok answer stays true, and callers were asking
-        again at every presence window. Only an ok answer is kept: a refusal
-        or a failure propagates and is never stored, so the next call asks
-        again. The entry lives under the same owner-scope window and the same
-        invalidation as the owner-scope read: disconnect, withdrawal, owner or
-        pairing change (`invalidate_owner_scope_of_user`) and logout, account
-        deletion or credential change (`invalidate_user`) drop it at once, and
-        the generation fence drops it in other workers too.
-        """
-        if not isinstance(product_user_id, str) or not product_user_id:
-            raise ValueError("invalid_connector_context_owner")
-        key = "ownercontext:" + _hash_key(product_user_id)
-
-        async def loader() -> Any:
-            await self._inner.ensure_connector_context_for_product_user(
-                product_user_id=product_user_id)
-            return {"ok": True}
-
-        await self._get_or_load(
-            key, product_user_id, loader, ttl=_owner_scope_ttl_seconds(),
-        )
 
     async def deactivate_product_link(
         self, *, product_id: str, product_user_id: str,

@@ -162,12 +162,24 @@ async def _engine_pc_files_owner(
         return uid, bridged.auth_session, None
     if not callable(getattr(identity, "resolve_current_auth_session", None)):
         return None, None, _error(503, "claw_engine_identity_unavailable")
-    try:
-        session = await identity.resolve_current_auth_session(
-            product_id="b62", product_user_id=uid,
-        )
-    except Exception:
-        return None, None, _error(401, "canonical_session_required")
+    # The product identity here is b62; the connector owner scope is the shared
+    # B54 canonical session (#5088), so the same bridge the Claw signed lane
+    # uses is read too instead of handing the b62 session to the owner scope.
+    from padiem_control_plane.b54_identity_bridge import (
+        resolve_current_b54_canonical_session as resolve_b54_session,
+    )
+    # #261223: both reads need only the uid, so they travel together. The b62
+    # verdict is still judged first, and a cancelled read is raised, not refused.
+    session, bridged = await asyncio.gather(
+        identity.resolve_current_auth_session(product_id="b62", product_user_id=uid),
+        resolve_b54_session(identity, uid),
+        return_exceptions=True,
+    )
+    for answer in (session, bridged):
+        if isinstance(answer, Exception):
+            return None, None, _error(401, "canonical_session_required")
+        if isinstance(answer, BaseException):
+            raise answer
     from datetime import datetime as _dt
     from datetime import timezone as _tz
     if (
@@ -177,17 +189,6 @@ async def _engine_pc_files_owner(
         or not session.is_active(now=_dt.now(_tz.utc))
         or not session.tenant_id
     ):
-        return None, None, _error(401, "canonical_session_required")
-    # The product identity above is b62; the connector owner scope is the
-    # shared B54 canonical session (#5088). Resolve the same bridge the Claw
-    # signed lane uses instead of handing the b62 product session to the
-    # owner-scope lookup.
-    from padiem_control_plane.b54_identity_bridge import (
-        resolve_current_b54_canonical_session as resolve_b54_session,
-    )
-    try:
-        bridged = await resolve_b54_session(identity, uid)
-    except Exception:
         return None, None, _error(401, "canonical_session_required")
     if (
         bridged is None
@@ -329,7 +330,8 @@ async def _engine_pc_files_target(
     # connector scope from the identity authority. Neither read uses the
     # other's answer, so they are issued together; the refusal order below is
     # unchanged. Both answers (or failures) are awaited before anything is
-    # judged, so a failed leg never leaves work behind.
+    # judged, so a failed leg never leaves work behind. A cancelled leg is not
+    # a failure: it is raised, never turned into the paired-scope fallback.
     directory_result, scope_result = await asyncio.gather(
         _pc_files_directory_target(
             request, user_id=user_id, selected_device_id=selected_device_id,
@@ -342,6 +344,8 @@ async def _engine_pc_files_target(
     kind, linked = directory_result
     if kind == _DIRECTORY_LOOKUP_FAILED:
         return None, _error(503, "oracle_mesh_device_directory_unavailable")
+    if isinstance(scope_result, BaseException) and not isinstance(scope_result, Exception):
+        raise scope_result
 
     async def paired_scope():
         return await _paired_scope_without_subject(
@@ -351,7 +355,7 @@ async def _engine_pc_files_target(
             allowed=kind == "link",
         )
 
-    if isinstance(scope_result, BaseException):
+    if isinstance(scope_result, Exception):
         emit_stage_event(
             stage="mesh.files_owner_scope", outcome="error", duration_ms=0,
             code=getattr(scope_result, "code", None),
