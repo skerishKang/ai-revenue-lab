@@ -168,4 +168,5 @@ def test_password_reset_calls_the_shared_revoke(monkeypatch):
     token = _token_from_mail(delivery)
     response = confirm_reset(app, token)
     assert response.status_code == 200
-    assert calls == [ids["member"]]
+    # Once before the password moves, once after it.
+    assert calls == [ids["member"], ids["member"]]

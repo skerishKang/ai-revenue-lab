@@ -241,10 +241,11 @@
                   <div id="opsPcRollout" hidden>
                     <h4>도우미 단계적 배포</h4>
                     <p id="opsPcRolloutSummary" class="caption-note"></p>
-                    <p class="caption-note">내부 PC는 관리 PC 목록을 사용합니다. 새 버전을 올리기 전에 현재 안정 버전을 기준으로 등록하세요. 최소 지원 버전은 모든 PC에 적용됩니다.</p>
+                    <p id="opsPcRolloutCandidate" class="caption-note" hidden></p>
+                    <button class="ops-reload" id="opsPcRolloutAdopt" type="button" data-admin-write="1" hidden>후보 채택</button>
+                    <p class="caption-note">새 후보는 채택하기 전에는 어떤 PC에도 주지 않습니다. 내부 PC는 관리 PC 목록을 사용합니다. 최소 지원 버전은 모든 PC에 적용됩니다.</p>
                     <label for="opsPcRolloutPercent">일부 배포 비율 (%)</label>
                     <input id="opsPcRolloutPercent" type="number" min="1" max="99" step="1" size="3" data-admin-write="1">
-                    <button class="ops-reload" id="opsPcRolloutInitialize" type="button" data-admin-write="1">기준 버전 등록</button>
                     <button class="ops-reload" id="opsPcRolloutSave" type="button" data-admin-write="1">비율 저장</button>
                     <button class="ops-reload" id="opsPcRolloutNext" type="button" data-admin-write="1">다음 단계로</button>
                     <button class="ops-reload" id="opsPcRolloutPause" type="button" data-admin-write="1">멈춤</button>

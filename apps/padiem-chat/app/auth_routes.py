@@ -1150,6 +1150,28 @@ async def _revoke_credential_change_credentials(
         return False
 
 
+async def end_logins_made_during_credential_change(
+    request: Request, user_id: str, *, shared: bool = True
+) -> None:
+    """End, once the new password is stored, what the old one could still open.
+
+    The sessions end before the password moves, so a login with the old password
+    in between, or one already under way, outlives that first pass. The order
+    matters: the authority first, then the note other workers compare with, then
+    the Chat sessions attached until that note. The password is already saved, so
+    a failure is logged and the pending row retries it. ``shared`` is False where
+    padiem-auth itself holds the account closed for the whole change.
+    """
+    from .shared_session_revoke import record_credential_change, revoke_after_credential_change
+
+    ended = await (
+        revoke_after_credential_change if shared else record_credential_change
+    )(request, user_id)
+    failure = await _revoke_all_canonical_sessions(request, user_id=user_id, strict=False)
+    if not ended or failure is not None:
+        _LOG.warning("credential_change_second_pass outcome=incomplete")
+
+
 async def _flush_pending_revocations_before_login(request: Request, user_id: str) -> bool:
     """Retry pending credential-change revocations before issuing a login session.
 
@@ -1564,6 +1586,7 @@ async def password_change(request: Request) -> JSONResponse:
         log_swallowed_failure(
             _LOG, event="auth_routes", stage="password_change_update_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
+    await end_logins_made_during_credential_change(request, user_id)
 
     response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
@@ -1752,6 +1775,7 @@ async def password_reset_confirm(request: Request) -> JSONResponse:
             _LOG, event="auth_routes",
             stage="password_reset_confirm_update_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
+    await end_logins_made_during_credential_change(request, user_id)
     try:
         redeemed = await service.redeem(raw_token=raw_token)
     except PasswordResetError as exc:

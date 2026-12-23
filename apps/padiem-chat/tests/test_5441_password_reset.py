@@ -270,7 +270,8 @@ def test_the_confirm_ends_every_canonical_session_of_the_account():
 
     confirm_reset(app, raw_token)
 
-    assert authority.revoked_all == [("b62", ids["member"])]
+    # Once before the password moves, once after it.
+    assert authority.revoked_all == [("b62", ids["member"])] * 2
 
 
 def test_the_confirm_keeps_the_old_password_when_the_session_revocation_fails():

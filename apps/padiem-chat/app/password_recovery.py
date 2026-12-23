@@ -352,6 +352,9 @@ async def _complete_reset(request, db, pepper: str, payload: dict, row: dict) ->
     ])
     if _batch_returned_row(results, 0) is None:
         return _invalid()
+    from .auth_routes import end_logins_made_during_credential_change
+
+    await end_logins_made_during_credential_change(request, user_id, shared=False)
     return _answer({"ok": True, "product_user_id": user_id, "account_id": row["account_id"],
                     "credential_epoch": row["credential_epoch"]})
 

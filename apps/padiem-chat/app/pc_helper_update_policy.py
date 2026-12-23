@@ -60,10 +60,11 @@ async def load_update_view(state, *, device_id: str, now: datetime):
     try:
         selected = await device_offer(state, manifest, device_id=device_id)
     except Exception:
+        selected = None
+    if selected is None:
+        # No offer must not advertise an unadopted release, or bypass the
+        # global minimum security boundary.
         view = update_view(row, manifest, device_id=device_id, now=now)
-        # Loss of rollout state must not advertise an unapproved release, or
-        # bypass the global minimum security boundary.
-        if not view["update_required"]:
-            view.update(update_available=False, latest_version=None)
+        view.update(update_available=False, latest_version=None)
         return view
     return update_view(row, selected, device_id=device_id, now=now)

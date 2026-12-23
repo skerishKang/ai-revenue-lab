@@ -13,7 +13,7 @@
 | `ORCHESTRATION_TIMEOUT_MS` | 60000 | 답변 생성 경로(버퍼형 JSON) |
 | `APPS_AI_TIMEOUT_MS` | 65000 | `POST /api/apps/ai` |
 | `AUTH_CALLBACK_TIMEOUT_MS` | 30000 | `GET /auth/shared/callback` |
-| `AUTH_WRITE_TIMEOUT_MS` | 30000 | `/api/auth/*` 쓰기(로그인 등) — OAuth 교환·JWKS 검증·정체성 RPC 를 기다린다 |
+| `AUTH_WRITE_TIMEOUT_MS` | 30000 | `/api/auth/*` 쓰기(로그인 등)와 `/auth/shared/refresh` — OAuth 교환·JWKS 검증·정체성 RPC 를 기다린다 |
 | `TUS_UPLOAD_TIMEOUT_MS` | 180000 | 파일 올리기(PATCH/POST) — 프로젝트·대화 첨부·엑셀 원본 tus, 문서 변환 파일 |
 | `MCP_TIMEOUT_MS` | 180000 | `POST /api/mcp` |
 

@@ -38,7 +38,7 @@ from .history_ids import (
     validate_conversation_id,
 )
 from .history_rows import _changed_rows, _run_history_public
-from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS
+from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, RUN_TEXT_CLEARED, is_listed_run
 from .history_text import (
     _bounded_text,
     _confirmation_card_cutoff,
@@ -452,8 +452,8 @@ class RunStore(StoreCore):
             else:
                 persisted_workspace = workspace_id
             await self._run(
-                "UPDATE claw_run_history SET channel=?, action=?, title=?, status=?, updated_at=?, "
-                "result_summary=?, artifact_document_id=?, artifact_filename=?, artifact_media_type=?, "
+                f"UPDATE claw_run_history SET channel=?, action=?, title=CASE WHEN {RUN_TEXT_CLEARED} THEN title ELSE ? END, status=?, updated_at=?, "
+                f"result_summary=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END, artifact_document_id=?, artifact_filename=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END, artifact_media_type=?, "
                 "conversation_id=?, workspace_id=? "
                 "WHERE run_id=? AND user_id=?",
                 channel, action, title, status, now,
@@ -506,7 +506,7 @@ class RunStore(StoreCore):
             columns + "WHERE " + " AND ".join(conditions) + " ORDER BY created_at DESC LIMIT ?",
             *values, bounded,
         )
-        return [_run_history_public(row) for row in rows]
+        return [_run_history_public(row) for row in rows if is_listed_run(row)]
 
     async def list_claw_thread_runs(
         self, user_id: str, conversation_ids: list[str],
@@ -549,9 +549,9 @@ class RunStore(StoreCore):
         summary = result_summary[:MAX_RUN_RESULT_SUMMARY_CHARS] if result_summary else None
         result = await self._run(
             "UPDATE claw_run_history SET status=?, updated_at=?, "
-            "result_summary=CASE WHEN ? IS NULL THEN result_summary ELSE ? END, "
+            f"result_summary=CASE WHEN ? IS NULL OR {RUN_TEXT_CLEARED} THEN result_summary ELSE ? END, "
             "artifact_document_id=CASE WHEN ? IS NULL THEN artifact_document_id ELSE ? END, "
-            "artifact_filename=CASE WHEN ? IS NULL THEN artifact_filename ELSE ? END, "
+            f"artifact_filename=CASE WHEN ? IS NULL OR {RUN_TEXT_CLEARED} THEN artifact_filename ELSE ? END, "
             "artifact_media_type=CASE WHEN ? IS NULL THEN artifact_media_type ELSE ? END "
             "WHERE run_id=? AND user_id=? AND status<>'completed' "
             "AND status<>? "

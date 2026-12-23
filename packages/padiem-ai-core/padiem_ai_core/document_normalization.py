@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import stat
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -125,6 +126,9 @@ _LOCAL_HEADER_SIGNATURE = b"PK\x03\x04"
 #: user's own encrypted document.
 _OLE_COMPOUND_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _ENCRYPTED_PACKAGE_MARKER = "EncryptedPackage".encode("utf-16-le")
+
+#: The start of a worksheet formula tag: ``<f>``, ``<f t=``, ``<f/>`` or ``<x:f>``.
+_FORMULA_TAG_BYTES = re.compile(rb"[<:]f[\s/>]")
 
 TEXT_DOCUMENT_MEDIA: dict[str, frozenset[str]] = {
     "text/plain": frozenset({".txt"}),
@@ -1435,6 +1439,38 @@ def _cell_text(value: Any) -> str:
     return str(value)
 
 
+def _may_hold_formula(chunks: Iterator[bytes]) -> bool:
+    """False only when a worksheet part certainly has no formula (``<f>``) element.
+
+    A wrong True costs one more read; a wrong False would lose a formula. So the
+    three bytes every such tag needs are looked for, with or without a namespace
+    prefix, and a part that is not plainly UTF-8 is not judged by its bytes.
+    """
+    tail = b""
+    first = True
+    try:
+        for chunk in chunks:
+            if first:
+                declaration = chunk.partition(b"?>")[0] if b"<?xml" in chunk[:8] else b""  # tier-limit-keep: 3 XML 선언을 찾는 자리, 사용량 상한 아님
+                if b"\0" in chunk or b"encoding" in declaration and b"utf-8" not in declaration.lower():
+                    return True
+                first = False
+            if _FORMULA_TAG_BYTES.search(tail + chunk):
+                return True
+            tail = chunk[-2:]
+        return False
+    finally:
+        chunks.close()
+
+
+def _sheets_with_formulas(archive_file: BinaryIO, sheets: list[Any]) -> list[bool]:
+    with ZipFile(archive_file) as archive:
+        return [
+            _may_hold_formula(_ooxml_member_chunks(archive, archive.getinfo(sheet._worksheet_path)))
+            for sheet in sheets
+        ]
+
+
 def _extract_xlsx_text(payload: bytes | BinaryIO) -> str:
     validate_ooxml_archive(payload)
     try:
@@ -1449,18 +1485,22 @@ def _extract_xlsx_text(payload: bytes | BinaryIO) -> str:
             # it reads the bounded, stored, sanitized copy instead. The second read
             # keeps formula text next to the cached value of the same cell, so the
             # model can see both what the formula means and what it currently shows.
+            # Reading is the slow part, so only a sheet that holds a formula is read
+            # twice: without one, both reads give the same cells.
             values_workbook = load_workbook(
                 safe_payload,
                 read_only=True,
                 data_only=True,
                 keep_links=False,
             )
-            formulas_workbook = load_workbook(
-                safe_payload,
-                read_only=True,
-                data_only=False,
-                keep_links=False,
-            )
+            with_formulas = _sheets_with_formulas(safe_payload, values_workbook.worksheets)
+            if any(with_formulas):
+                formulas_workbook = load_workbook(
+                    safe_payload,
+                    read_only=True,
+                    data_only=False,
+                    keep_links=False,
+                )
         except Exception as exc:
             if values_workbook is not None:
                 values_workbook.close()
@@ -1469,12 +1509,13 @@ def _extract_xlsx_text(payload: bytes | BinaryIO) -> str:
             if len(values_workbook.sheetnames) < 1:
                 raise DocumentNormalizationError("xlsx_no_sheets", "XLSX contains no worksheets.")
             parts: list[str] = []
-            for value_sheet, formula_sheet in zip(
-                values_workbook.worksheets, formulas_workbook.worksheets
-            ):
-                for value_row, formula_row in zip(
-                    value_sheet.iter_rows(), formula_sheet.iter_rows()
-                ):
+            for index, value_sheet in enumerate(values_workbook.worksheets):
+                value_rows = value_sheet.iter_rows()
+                if with_formulas[index]:
+                    rows = zip(value_rows, formulas_workbook.worksheets[index].iter_rows())
+                else:
+                    rows = ((row, row) for row in value_rows)
+                for value_row, formula_row in rows:
                     for value_cell, formula_cell in zip(value_row, formula_row):
                         value = _cell_text(value_cell.value)
                         formula = formula_cell.value
@@ -1491,7 +1532,8 @@ def _extract_xlsx_text(payload: bytes | BinaryIO) -> str:
                 raise DocumentNormalizationError("xlsx_empty", "XLSX contains no readable values.")
             return text
         finally:
-            formulas_workbook.close()
+            if formulas_workbook is not None:
+                formulas_workbook.close()
             values_workbook.close()
 
 

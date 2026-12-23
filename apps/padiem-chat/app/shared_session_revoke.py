@@ -24,6 +24,7 @@ from typing import Any
 
 import httpx
 
+from .auth_validation_cache import cache_for_request
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -194,9 +195,30 @@ async def _remember_pending(request: Any, user_id: str) -> None:
         _journal("pending_write_failed", user_id=user_id)
 
 
+async def record_credential_change(request: Any, user_id: str) -> bool:
+    """Tell every worker that this user's logins were just ended. Never raises.
+
+    A login or renewal already under way in another request holds an answer the
+    authority gave before the revocation; it compares its own start with this.
+    A host without the shared store has nothing to compare and returns True.
+    """
+    record = getattr(cache_for_request(request), "record_credential_change", None)
+    if not callable(record):
+        return True
+    try:
+        await record(user_id)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="shared_session_revoke", stage="record_credential_change", exc=exc)
+        return False
+    return True
+
+
 async def revoke_after_credential_change(request: Any, user_id: str) -> bool:
     """Best-effort revocation. Never raises; leaves a durable retry on failure."""
     ok, _, code = await _attempt(request, user_id)
+    if ok:
+        ok = await record_credential_change(request, user_id)
     if ok:
         await _clear_pending(request, user_id)
         return True
@@ -224,7 +246,8 @@ async def flush_pending(request: Any, user_id: str) -> bool:
     if row is None:
         return True
     ok, _, _ = await _attempt(request, user_id)
-    if ok:
+    # Noted before the row goes, so no worker sees neither of the two.
+    if ok and await record_credential_change(request, user_id):
         await _clear_pending(request, user_id)
         _journal("recovered", user_id=user_id)
         return True
@@ -258,5 +281,6 @@ __all__ = [
     "AUTH_SESSION_REVOKE_URL",
     "flush_pending",
     "has_pending",
+    "record_credential_change",
     "revoke_after_credential_change",
 ]

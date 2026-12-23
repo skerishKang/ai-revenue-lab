@@ -31,7 +31,7 @@ def test_voice_labels_come_from_the_locale_catalogue():
         "voice-mode-text": "문자로 답변",
         "voice-mode-tts": "문자 + 음성 함께",
         "voice-mode-call": "음성 통화",
-        "voice-speech-unavailable": "음성 재생 불가",
+        "voice-speech-unavailable": "소리로 읽지 못했습니다. 답은 글로 볼 수 있습니다.",
         "voice-call-listening": "듣는 중",
         "voice-call-transcribing": "바꾸는 중",
         "voice-call-final": "받아쓰기 결과",
@@ -273,6 +273,10 @@ def test_voice_four_modes():
             '<p>\\uc544\\ub514\\uc744 \\ub54c\\uc774\\ub958\\uc774\\ub294\\ubc88\\uc6d0.</p>' +
             '</div></div>';
           main.appendChild(article);
+          for (const state of ['streaming', 'completed']) {
+            article.dataset.lifecycle = state;
+            article.dispatchEvent(new CustomEvent('padiem:message-lifecycle', {bubbles: true, detail: {state}}));
+          }
         }""")
         page.wait_for_timeout(120)
         checks["m3_tts_spoke_once"] = page.evaluate("""() =>

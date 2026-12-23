@@ -42,11 +42,18 @@
         });
       }
 
+      // Every status re-read (returning to the tab, the session renewal) makes a new user
+      // object, so one account is told from another by its email, never by the object.
+      function runOwner() {
+        const user = deps.authState.authenticated === true ? deps.authState.user : null;
+        return user ? (typeof user.email === "string" && user.email ? user.email : user) : null;
+      }
+
       // Each file of one save request is its own run. Every one of them is followed to its
       // end, and what already ended stays on the screen beside the later results.
       async function waitForPcRunGroup(article, handle, runs, outboundMessages, signal, product) {
         const conversationId = handle.conversation_id;
-        const owner = deps.authState.user;
+        const owner = runOwner();
         const lines = typeof handle.pc_settled_answer === "string" ? [handle.pc_settled_answer] : [];
         let failed = handle.pc_settled_failed === true;
         for (const run of runs) {
@@ -54,7 +61,7 @@
           await waitForAcceptedPcRun(article, {
             run_id: run.run_id, conversation_id: conversationId, collect: (ended) => { result = ended; },
           }, outboundMessages, signal, product);
-          if (signal.aborted || !article.isConnected || deps.authState.user !== owner
+          if (signal.aborted || !article.isConnected || runOwner() !== owner
               || deps.conversationState.getConversationId?.(product) !== conversationId) return;
           const told = typeof result?.answer === "string" && result.answer_source === "pc_command_result";
           if (result?.status !== "completed" || !told) failed = true;
@@ -80,7 +87,7 @@
 
       async function waitForAcceptedPcRun(article, handle, outboundMessages, signal, product) {
         const { run_id: runId, conversation_id: conversationId } = handle;
-        const owner = deps.authState.user;
+        const owner = runOwner();
         if (!runId || !conversationId) return;
         const runs = Array.isArray(handle.pc_pending_runs)
           ? handle.pc_pending_runs.filter((run) => typeof run?.run_id === "string" && run.run_id) : [];
@@ -98,7 +105,7 @@
         // the guard compares that product's own conversation id.
         for (;;) {
           if (signal.aborted || !article.isConnected || deps.authState.authenticated !== true
-              || deps.authState.user !== owner
+              || runOwner() !== owner
               || deps.conversationState.getConversationId?.(product) !== conversationId) return;
           await new Promise((resolve) => {
             if (signal.aborted) { resolve(); return; }
@@ -115,13 +122,22 @@
             if (!settled) signal.addEventListener?.("abort", onAbort, { once: true });
           });
           pollDelayMs = Math.min(10000, Math.ceil(pollDelayMs * 1.5)); // tier-limit-keep: 2 bounded backoff
-          if (signal.aborted || !article.isConnected || deps.authState.user !== owner
+          if (signal.aborted || !article.isConnected || runOwner() !== owner
               || deps.conversationState.getConversationId?.(product) !== conversationId) return;
-          const response = await fetch(
-            "/api/claw/runs/" + encodeURIComponent(runId) + "/pending-result",
-            { headers: { Accept: "application/json" }, cache: "no-store", signal }
-          );
+          // The run keeps going on the PC while one read is lost, so a dropped connection
+          // or a server that answers 5xx is asked again after the same growing pause.
+          let response;
+          try {
+            response = await fetch(
+              "/api/claw/runs/" + encodeURIComponent(runId) + "/pending-result",
+              { headers: { Accept: "application/json" }, cache: "no-store", signal }
+            );
+          } catch (error) {
+            if (signal.aborted || error?.name === "AbortError") throw error;
+            continue;
+          }
           if (!response.ok) {
+            if (response.status >= 500) continue;
             if (response.status === 404 && notFoundRounds < MAX_NOT_FOUND_ROUNDS) {
               notFoundRounds += 1;
               continue;
@@ -132,7 +148,7 @@
           const data = await response.json();
           const result = data?.result;
           if (!result || result.run_id !== runId || result.conversation_id !== conversationId) return;
-          if (deps.authState.user !== owner || deps.conversationState.getConversationId?.(product) !== conversationId
+          if (runOwner() !== owner || deps.conversationState.getConversationId?.(product) !== conversationId
               || !article.isConnected || signal.aborted) return;
           showQueueLine(article, runId, result.status === "pending" || result.status === "running"
             ? result.queue : null);
@@ -251,17 +267,30 @@
           && run.session?.conversation_id === conversationId) || null;
       }
 
+      // The runs this tab is already reading for a reopened conversation.
+      const resumedPcRuns = new Set();
+
       async function resumeUnfinishedPcRun(conversationId) {
         if (!conversationId || !pcResultRecovery) return;
         const unfinished = await deps.findUnfinishedPcRun(conversationId);
         if (!unfinished || resolvedPcRuns.has(unfinished.run_id)) return;
+        // The member may be reading or writing in another conversation by now. This
+        // wait then keeps quiet: no note, and never a jump back to its conversation.
+        const stillOpen = () => {
+          const current = window.PadiemChatConversationState?.getConversationId?.();
+          return current === undefined || current === conversationId;
+        };
         const showWait = () => {
+          if (!stillOpen()) return;
           const elapsed = deps.pcWaitElapsed(unfinished.created_at);
           deps.setNote(elapsed
             ? deps.uiT("pc-elapsed-note", { elapsed })
             : deps.uiT("pc-processing-note"), "status");
         };
         showWait();
+        // Reopening the conversation joins the wait that is already running.
+        if (resumedPcRuns.has(unfinished.run_id)) return;
+        resumedPcRuns.add(unfinished.run_id);
         let result;
         try {
           result = await pcResultRecovery.waitForResult({
@@ -270,6 +299,8 @@
         } catch (_) {
           // The read was cancelled or the tab moved on; the run keeps running.
           return;
+        } finally {
+          resumedPcRuns.delete(unfinished.run_id);
         }
         if (result.kind === "pending") return;
         // This tab will not read that run again. A completed answer lands in the
@@ -277,6 +308,8 @@
         // is still happening, because the client cannot see its outcome and is not
         // the one that decides what a finished PC run said.
         resolvedPcRuns.add(unfinished.run_id);
+        // The answer is stored: opening that conversation later shows it.
+        if (!stillOpen()) return;
         deps.setNote(deps.idleNote());
         if (result.kind === "completed" && result.conversationId === conversationId) {
           await deps.openSavedConversation(conversationId);

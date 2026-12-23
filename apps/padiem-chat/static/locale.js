@@ -467,7 +467,7 @@
 
   window.__padiemLocale = {
     VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale, getChosen: () => chosenLocale,
-    text: (key, variables = null) => text(key, getCurrent(), variables),
+    text: (key, variables = null, lang = getCurrent()) => text(key, lang, variables),
     errorMessage, isNetworkErrorMessage,
     localizeExisting: () => localizeExistingDynamicControls(getCurrent())
   };

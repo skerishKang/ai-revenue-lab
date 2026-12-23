@@ -13,6 +13,7 @@ from app.pc_helper_version_routes import (
     admin_ops_pc_versions, pc_helper_version,
 )
 from padiem_ai_core.pc_helper_ready import HelperReadyError, validate_helper_ready
+from _support.pc_rollout_row import record_candidate
 from _support.ops_audit_helpers import OTHER, OWNER, SETTINGS, database, payload, request
 
 URL = "https://downloads.example.test/pc-helper/0.3.0-rc1/padiem-user-helper.exe"
@@ -33,9 +34,10 @@ def configure(state, *, url=URL, sha=SHA):
     state.pc_pairing_user_helper_sha256 = sha
 
 
-def test_public_manifest_uses_actual_helper_settings_not_installer():
+def test_public_manifest_uses_the_recorded_release_not_installer():
     app = create_app(settings=SETTINGS, history_store=object())
     configure(app.state)
+    record_candidate(app.state)
     with TestClient(app) as client:
         answer = client.get(HELPER_VERSION_PATH)
         assert answer.status_code == 200

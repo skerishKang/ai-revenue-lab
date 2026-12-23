@@ -33,6 +33,7 @@ from padiem_ai_core.document_normalization import (
 from .auth_routes import auth_ready, current_user_id
 from .binary_documents import guidance_for_reason_code
 from .bounded_request_body import RequestBodyTooLarge, open_bounded_spooled_request
+from .document_read_threads import read_document_off_loop
 from .feature_usage import record_for_request, util_feature
 from .member_grade_access import (
     member_grade_unavailable_response,
@@ -201,7 +202,8 @@ async def util_excel_review(request: Request) -> JSONResponse:
     try:
         for index in (range(limits.excel_review_sheets) if limits.excel_review_sheets is not None else count()):
             try:
-                table = read_xlsx_table(
+                table = await read_document_off_loop(
+                    read_xlsx_table,
                     name=upload_name,
                     media_type=XLSX_MEDIA_TYPE,
                     payload=payload,

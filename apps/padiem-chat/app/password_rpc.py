@@ -229,6 +229,11 @@ async def _verify_credentials(request: Request, store, payload: dict) -> JSONRes
         log_swallowed_failure(
             _LOG, event="password_rpc", stage="reset_password_failures", exc=exc)
         return _error(503, "auth_storage_error", "로그인 정보를 갱신하지 못했습니다.")
+    # Retry a pending credential-change revocation now, before padiem-auth creates
+    # the new session: retried later it would end that new session as well.
+    from .shared_session_revoke import flush_pending
+    if not await flush_pending(request, credential.user.id):
+        return _error(503, "auth_storage_error", "이전 로그인 정보를 정리하지 못했습니다.")
     return JSONResponse(_credential_answer(credential.user.id, credential))
 
 

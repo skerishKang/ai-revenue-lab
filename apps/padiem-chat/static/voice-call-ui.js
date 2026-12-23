@@ -18,6 +18,7 @@
   let listObserver = null;
   let historySignature = "";
   let pageHideBound = false;
+  let answerSpeaking = false;
 
   function composerCtrl() {
     return composerAPI && composerAPI.getController ? composerAPI.getController() : null;
@@ -41,6 +42,7 @@
     final: "voice-call-final",
     stopped: "voice-call-stopped",
     error: "voice-call-error",
+    speaking: "voice-call-speaking",
     idle: "voice-call-idle",
   });
   function voiceLabel(state) {
@@ -146,7 +148,7 @@
     if (!stateChip) return;
     const c = composerCtrl();
     const st = c && c.getStatus ? c.getStatus() : {};
-    stateChip.textContent = voiceLabel(st.voiceState || "idle");
+    stateChip.textContent = voiceLabel(answerSpeaking ? "speaking" : st.voiceState || "idle");
     if (interimEl) interimEl.textContent = st.interim || "";
   }
 
@@ -277,6 +279,11 @@
     if (menuAPI && typeof menuAPI.setCallMode === "function") menuAPI.setCallMode(false);
     if (win.PadiemVoiceMenu && typeof win.PadiemVoiceMenu.closeMenu === "function") win.PadiemVoiceMenu.closeMenu();
   }
+
+  win.addEventListener("padiem:answer-speech", function (event) {
+    answerSpeaking = !!(event.detail && event.detail.speaking === true);
+    refreshChip();
+  });
 
   win.PadiemVoiceCall = {show: show, hide: hide};
 })(window, document);

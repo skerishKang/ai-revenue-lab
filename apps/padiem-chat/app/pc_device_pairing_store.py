@@ -119,6 +119,15 @@ class PcPairingError(RuntimeError):
     """Bounded store/refusal reason. Never carries a code, node or path value."""
 
 
+class PcAccountNotUnique(PcPairingError):
+    """The address names no single account. Says what to do, never which address."""
+
+    code = "pc_pairing_target_not_unique"
+
+    def __init__(self) -> None:
+        super().__init__("계정이 하나로 정해지지 않습니다. 계정 id로 지정해 주세요.")
+
+
 class PcPairingStore(Protocol):
     """The pairing surface the routes and (from PR-2) the dispatch lane read."""
 
@@ -1789,16 +1798,20 @@ class D1PcPairingStore:
         the same D1 binding holds, and an id is tried before an email so no rule
         about what an address "looks like" decides the outcome. The caller cannot
         name an account that does not exist: a link written against a made-up id
-        would be a PC nobody can use.
+        would be a PC nobody can use. An address that does not name exactly one
+        account is refused, and the id is asked for.
         """
         value = target.strip() if isinstance(target, str) else ""
         if not value or len(value) > 320:
             raise PcPairingError("adopt target invalid")
         row = await self._first("SELECT id FROM users WHERE id=? LIMIT 1", value)
         if not isinstance(row, dict) or not row.get("id"):
-            row = await self._first(
-                "SELECT id FROM users WHERE lower(email)=lower(?) LIMIT 1", value,
+            rows = await self._all(
+                "SELECT id FROM users WHERE lower(email)=lower(?) LIMIT 2", value,
             )
+            if len(rows) > 1:  # tier-limit-keep: 6 계정이 하나인지 가리는 비교, 사용량 상한 아님
+                raise PcAccountNotUnique()
+            row = rows[0] if rows else None
         if not isinstance(row, dict) or not row.get("id"):
             return None
         return _user_id(row["id"])
@@ -1860,18 +1873,19 @@ class D1PcPairingStore:
         # Compare-and-set: a stale operator cannot reopen a paused release.
         data = json.dumps(plan, sort_keys=True, separators=(",", ":"))
         stamp = _stamp(now)
+        # The statement itself says who won: two equal writes in one millisecond
+        # would both match a row read back afterwards.
         if revision == 0:
-            await self._run(
+            written = await self._first(
                 "INSERT INTO pc_helper_rollout (singleton, revision, plan_json, updated_at) "
-                "VALUES (1,1,?,?) ON CONFLICT(singleton) DO NOTHING", data, stamp,
+                "VALUES (1,1,?,?) ON CONFLICT(singleton) DO NOTHING RETURNING revision", data, stamp,
             )
         else:
-            await self._run(
+            written = await self._first(
                 "UPDATE pc_helper_rollout SET revision=revision+1, plan_json=?, updated_at=? "
-                "WHERE singleton=1 AND revision=?", data, stamp, revision,
+                "WHERE singleton=1 AND revision=? RETURNING revision", data, stamp, revision,
             )
-        row = await self.load_helper_rollout()
-        return row == {"revision": revision + 1, "plan": plan, "updated_at": stamp}
+        return written is not None
 
     async def managed_owner_for_device(self, *, device_id: str) -> list[dict[str, Any]]:
         """Read-only: at most two current managed links; ambiguity refuses."""

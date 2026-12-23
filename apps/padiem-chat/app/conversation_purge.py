@@ -27,6 +27,7 @@ from .chat_attachment_links import (
     released_object_keys,
 )
 from .history_store_core import _original_key_message_id
+from .purged_conversation_text import leftover_text_statements
 
 DEFAULT_RETENTION_DAYS = 30
 DEFAULT_BATCH = 100
@@ -186,8 +187,8 @@ async def purge_deleted_conversations(
     use_claims = await _has_purging_column(binding)
 
     listed_sql = (
-        "SELECT id, purging_at FROM conversations "
-        if use_claims else "SELECT id FROM conversations "
+        "SELECT id, user_id, purging_at FROM conversations "
+        if use_claims else "SELECT id, user_id FROM conversations "
     )
     listed = await binding.prepare(
         listed_sql + "WHERE deleted_at IS NOT NULL AND deleted_at < ? "
@@ -250,6 +251,8 @@ async def purge_deleted_conversations(
             if delete_full_keys is not None:
                 attachment_rows.extend(attachment_row_delete_statements(released))
         try:
+            leftover = await leftover_text_statements(
+                binding, row.get("user_id"), [conversation_id])
             outcome = await binding.batch([
                 binding.prepare(
                     "DELETE FROM messages WHERE conversation_id=? AND EXISTS ("
@@ -258,7 +261,7 @@ async def purge_deleted_conversations(
                 binding.prepare(
                     "DELETE FROM conversations WHERE id=? AND " + marker
                 ).bind(conversation_id, *marker_values),
-                *(binding.prepare(sql).bind(*values) for sql, values in attachment_rows),
+                *(binding.prepare(sql).bind(*values) for sql, values in (*attachment_rows, *leftover)),
             ])
         except Exception:
             if use_claims:
@@ -292,7 +295,7 @@ async def purge_empty_conversations(
     if not await _has_marker_column(binding):
         return result
     listed = await binding.prepare(
-        "SELECT c.id FROM conversations c WHERE c.deleted_at IS NOT NULL AND "
+        "SELECT c.* FROM conversations c WHERE c.deleted_at IS NOT NULL AND "
         "NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id) "
         "ORDER BY c.deleted_at ASC LIMIT ?"
     ).bind(int(batch_size)).run()
@@ -303,6 +306,7 @@ async def purge_empty_conversations(
         if dry_run:
             result["conversations"] += 1
             continue
+        leftover = await leftover_text_statements(binding, row.get("user_id"), [conversation_id])
         outcome = await binding.batch([
             binding.prepare(
                 "DELETE FROM messages WHERE conversation_id=? AND EXISTS ("
@@ -313,6 +317,7 @@ async def purge_empty_conversations(
                 "DELETE FROM conversations WHERE id=? AND deleted_at IS NOT NULL AND "
                 "NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id)"
             ).bind(conversation_id),
+            *(binding.prepare(sql).bind(*values) for sql, values in leftover),
         ])
         result["conversations"] += _changes(outcome[1])
     return result

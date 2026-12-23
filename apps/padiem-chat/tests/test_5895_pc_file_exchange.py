@@ -510,6 +510,8 @@ def test_a_reference_read_internal_failure_is_503_not_unreadable(monkeypatch):
         raise RuntimeError("parser dependency failed")
 
     monkeypatch.setattr(normalization, "extract_docx_text", broken)
+    # The reader process has its own copy of the parser; read here, where it is broken.
+    monkeypatch.setattr("app.document_read_process.readable_by_name", lambda _function: False)
     dispatch = "dsp_" + "e" * 32
     state, _captured, _link, _ = _state(monkeypatch)
     _finished(state, dispatch_id=dispatch, kind="read",
