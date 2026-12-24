@@ -654,11 +654,19 @@ def pc_move_file_tool_spec() -> ToolSpec:
         required=["path", "destination"])
 
 
+#: What a delete does, in words that hold whichever way the PC takes it: the PC helper sends the file to
+#: the Recycle Bin or refuses, the server's own command copies it to a backup first or refuses. Which one
+#: runs is a switch of the queue and the Chat host that this side is never told; the result names it.
+PC_DELETE_WAY_BACK = (
+    "The file can be brought back: it goes to that PC user's Recycle Bin, or a backup copy is kept and its "
+    "location is reported. When neither is possible nothing is deleted and the reason is reported. Tell the user "
+    "only the way back that the result names.")
+
+
 def pc_delete_file_tool_spec() -> ToolSpec:
     return _pc_file_tool_spec(tool_id=PC_DELETE_FILE_TOOL_ID,
         title="Delete a file on the verified PC",
-        description=("Delete one file inside the approved scope on the verified owner "
-                     "PC after copying it to a backup location"),
+        description="Delete one file inside the approved scope on the verified owner PC. " + PC_DELETE_WAY_BACK,
         scope=PC_DELETE_FILE_SCOPE,
         properties={"path": _pc_path_property()},
         required=["path"])
@@ -1265,6 +1273,7 @@ __all__ = [
     "PC_DELETE_FILE_CANONICAL_TOOL_ID",
     "PC_DELETE_FILE_SCOPE",
     "PC_DELETE_FILE_TOOL_ID",
+    "PC_DELETE_WAY_BACK",
     "PC_DRIVES_CANONICAL_TOOL_ID",
     "PC_DRIVES_TOOL_ID",
     "PC_FILE_TOOL_ARGUMENT_KEYS",
