@@ -86,6 +86,7 @@ def _claw_general_sse(
     conversation_id: str | None = None,
     sources: tuple[dict[str, str], ...] = (),
     pending_run_id: str | None = None,
+    save_notice: dict[str, str] | None = None,
 ) -> Response:
     """Bounded terminal SSE, optionally preceded by real *post-execution* history.
 
@@ -114,6 +115,7 @@ def _claw_general_sse(
         terminal["conversation_id"] = conversation_id
     if sources:
         terminal["sources"] = list(sources)
+    terminal.update(save_notice or {})
     frames += _sse_frame("delta", {"delta": answer}) + _sse_frame("done", terminal)
     return Response(
         frames,

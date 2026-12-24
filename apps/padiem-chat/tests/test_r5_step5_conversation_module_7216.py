@@ -450,6 +450,7 @@ ctx.window.window = ctx.window;
 ctx.window.PadiemChatLifecycle = ctx.PadiemChatLifecycle;
 vm.createContext(ctx);
 const source = fs.readFileSync(process.argv[2], "utf8");
+vm.runInContext(fs.readFileSync(process.argv[2].replace("chat-conversation-module.js", "answer-notice.js"), "utf8"), ctx);
 vm.runInContext(source, ctx, { filename: "chat-conversation-module.js" });
 const INTERNAL = ["attachmentCopy", "showComposerInlineHint", "updateComposer", "showConversation",
   "addUserMessage", "renderAnswer", "renderStreamError", "clearAttachment",

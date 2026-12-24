@@ -253,6 +253,7 @@ def finalize_skill_response(response, selected):
 
 def live_skill_response(
     adapter, run, args, completed, unverified_terminal, sources, selected,
+    save_notice=None,
 ):
     """Keep the original verified live callbacks and decorate only response."""
     from .claw_live_events import live_claw_sse
@@ -260,6 +261,7 @@ def live_skill_response(
     response = live_claw_sse(
         adapter, run, args,
         on_completed=completed,
+        save_notice=save_notice,
         on_terminal_without_answer=unverified_terminal,
         sources=sources,
     )

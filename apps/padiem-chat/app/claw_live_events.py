@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from typing import Any, Awaitable, Callable
 
@@ -21,6 +22,9 @@ from padiem_ai_core.orchestration_events import OrchestrationEvent
 
 from .claw_general_contract import _MODEL_HOLD_ERROR_CODES, _MODEL_HOLD_USER_MESSAGE
 from .dispatch_quota import _clear_reservation, _refund_active_reservation
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _ALLOWED_FIELDS = (
     "event_id", "run_id", "trace_id", "app_id",
@@ -75,6 +79,7 @@ def live_claw_sse(
     adapter: Any, run: Any, dispatch_args: dict[str, Any],
     *,
     on_completed: Callable[[str], Awaitable[str | None]] | None = None,
+    save_notice: Callable[[bool], dict[str, str]] | None = None,
     on_terminal_without_answer: Callable[[str], Awaitable[None]] | None = None,
     sources: tuple[dict[str, str], ...] = (),
 ) -> StreamingResponse:
@@ -268,14 +273,21 @@ def live_claw_sse(
                 # route owns the callback; this SSE relay never mints threads
                 # or stores a failed/approval-paused result.
                 saved_conversation_id = None
+                save_failed = False
                 if on_completed is not None:
                     try:
                         saved_conversation_id = await on_completed(payload.answer)
-                    except Exception:
+                    except Exception as exc:
                         # A successful P01 execution cannot become a retryable
                         # error solely because the optional D1 history failed.
+                        # The reader is told that this answer was not saved.
                         saved_conversation_id = None
+                        save_failed = True
+                        log_swallowed_failure(
+                            _LOG, event="claw_live_events", stage="on_completed", exc=exc)
                 terminal = {"done": True}
+                if save_notice is not None:
+                    terminal.update(save_notice(save_failed))
                 if isinstance(saved_conversation_id, str) and saved_conversation_id:
                     terminal["conversation_id"] = saved_conversation_id
                 if sources:

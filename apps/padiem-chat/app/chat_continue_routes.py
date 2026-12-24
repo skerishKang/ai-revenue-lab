@@ -48,6 +48,7 @@ from .pc_dispatch_wait_window import request_language
 from .usage_gate import UsageGate
 from padiem_ai_core.conversation_bounds import conversation_turn_scope
 
+from .answer_save_truth import answer_cut_short, answer_not_saved, keep_cut_answer
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -192,7 +193,15 @@ async def _api_chat_continue_body(request: Request):
                             break
                     if not finished:
                         raise RuntimeError("continuation stream ended without done")
+                    if answer_cut_short(event):
+                        # 이어 쓴 글도 길이 한도에서 멈췄다: 늘어난 일부 답으로 남긴다.
+                        yield _public_sse("done", {
+                            "done": True,
+                            **await keep_cut_answer(save_guard, "".join(parts), existing_sources),
+                        })
+                        return
                     answer = strip_turn_status_footer("".join(parts))
+                    payload: dict[str, Any] = {"done": True}
                     try:
                         saved = await save_guard.success(
                             answer, assistant_sources=existing_sources)
@@ -202,9 +211,9 @@ async def _api_chat_continue_body(request: Request):
                             {"error": {"code": "conversation_not_found", "message": "대화를 찾을 수 없습니다."}},
                         )
                         return
-                    except Exception:
+                    except Exception as exc:
                         saved = None
-                    payload: dict[str, Any] = {"done": True}
+                        payload.update(answer_not_saved(request, exc, stage="continued_answer"))
                     if saved is not None:
                         payload["conversation_id"] = saved
                     yield _public_sse("done", payload)

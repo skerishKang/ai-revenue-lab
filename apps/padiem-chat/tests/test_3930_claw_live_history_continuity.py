@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import test_b54_claw_general_p01_routing as base
 from _support.live_sse_relay import HEADERS, SUBJECT, _streaming_adapter
+from app.chat_failed_turn import SAVE_FAILED_NOTICE_TEXTS
 from test_4072_claw_general_history_projection import _ClawThreadStore, owner_client
 
 
@@ -84,7 +85,7 @@ def test_live_history_write_failure_does_not_erase_completed_answer_or_mint_thre
     response = _live(store)
     assert response.status_code == 200
     assert "event: delta" in response.text
-    assert _done_payload(response) == {"done": True}
+    assert _done_payload(response) == {"done": True, "save_notice": SAVE_FAILED_NOTICE_TEXTS["ko"]}
     assert len(store.calls) == 1
     assert store.calls[0]["conversation_id"] is None
 
