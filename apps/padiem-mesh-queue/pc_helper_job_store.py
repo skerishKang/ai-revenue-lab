@@ -46,6 +46,10 @@ dispatch row cannot say: which PC link may take the job, and how many times it d
   add the changes, under a switch of their own; a change is a write row, so it is taken once and keeps
   the console line.
 
+* A helper that says it waits (``wait``) and finds no job is held until one is assigned to
+  its PC, see pc_helper_waiting. The signature, the time, the nonce and the budget were checked when
+  it asked, and its key and link are looked at once more before a held request is given a job.
+
 Audit lines (standard output, like the door): ``pc_helper_job action=<take|assign> result=...``
 with the internal reason, the PC's last six characters, a short source digest and the attempt
 number. Never a key, a signature, a nonce, a token or a command body.
@@ -53,6 +57,7 @@ number. Never a key, a signature, a nonce, a token or a command body.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -61,6 +66,9 @@ from app.claw_pc_browser_command import browser_step_op
 from app.history import _changed_rows, _now_iso
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_FAIR_ORDER_SQL
 from app.mcp_device_selection import device_id6
+from app.held_request import STOP_LOOK
+from app.stop_notice import server_stopping
+from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
 from padiem_ai_core.pc_file_op_wire import LEVEL_FILE, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
 
@@ -133,6 +141,20 @@ _LIVE_LINK = """
               AND l.paused_at IS NULL AND l.device_keys_disabled=0)
 """
 
+#: What a held request is checked against once more: its link is live and its key is still the one.
+_STILL_ITS_KEY = """
+    SELECT 1 FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
+    WHERE l.link_id=? AND k.current_sha256=? AND l.state='active'
+      AND l.paused_at IS NULL AND l.device_keys_disabled=0
+"""
+
+#: The links with a job waiting on the PC whose dispatch just ended: its console line may be free.
+_WAITING_ON_SAME_PC = """
+    SELECT DISTINCT h.link_id FROM queue_helper_jobs AS h
+    JOIN oracle_mesh_dispatch AS ended ON ended.node_ref=h.mesh_node_id
+    WHERE ended.dispatch_id=? AND h.state='assigned'
+"""
+
 _SWEEP = f"""
     UPDATE queue_helper_jobs SET state='ended'
     WHERE state IN ('assigned', 'leased') AND (
@@ -190,6 +212,8 @@ class PcHelperJobStore:
         #: the console released and another command for the same PC may run beside it. Set only
         #: while the helper commands switch is on; off, the one-command-per-console rule stands.
         self.release_console = False
+        #: The helpers held at this door until a job is assigned to their PC.
+        self.waiting = WaitingHelpers()
         self.cancel_fields = None
 
     def present(self, link_id, *, browser=False, files=0) -> bool:
@@ -304,9 +328,10 @@ class PcHelperJobStore:
         return "no_live_link" if not row["live_link"] else "refused"
 
     async def take_pc_helper_job(self, *, node, body_sha256, device_proof, cancel_opt_in=False,
-                                 browser_opt_in=False, files_opt_in=False, files_level=1):
+                                 browser_opt_in=False, files_opt_in=False, files_level=1,
+                                 wait=0):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
-        if (type(cancel_opt_in) is not bool or type(browser_opt_in) is not bool
+        if type(wait) is not int or wait < 0 or (type(cancel_opt_in) is not bool or type(browser_opt_in) is not bool
                 or type(files_opt_in) is not bool or type(files_level) is not int or files_level < 1):
             return {"outcome": "unknown"}
         # #105: a helper runs browser steps only with the confirmed stop read before the send.
@@ -315,22 +340,75 @@ class PcHelperJobStore:
         # #9124 files: a helper reads files itself only with the stop read, like a browser step.
         files = self._files_said(files_level) if (
             files_opt_in and cancel_opt_in and self.cancel_fields is not None) else 0
+        held = None
+
+        def taken(job, epoch):
+            if cancel_opt_in and self.cancel_fields is not None:
+                job.update(self.cancel_fields(job["dispatch_id"]))
+            return {"outcome": "taken", "job": job, "server_time": epoch}
 
         async def take(link_id, epoch):
+            nonlocal held
             self._note_asked(link_id, epoch, browser=browser, files=files)
+            if wait:
+                # Before the first look, so an assignment right after it is not missed.
+                held = (link_id, self.waiting.enter(link_id))
             job = await self._take(link_id)
             if job is None:
                 reply = {"outcome": "empty", "server_time": epoch}
                 return reply, "empty", "none_waiting", " attempt=none"
-            if cancel_opt_in and self.cancel_fields is not None:
-                job.update(self.cancel_fields(job["dispatch_id"]))
-            reply = {"outcome": "taken", "job": job, "server_time": epoch}
-            return reply, "taken", "leased", " attempt=%d" % job["attempt"]
+            return taken(job, epoch), "taken", "leased", " attempt=%d" % job["attempt"]
 
-        return await self.door.guarded(
-            kind="take", head="pc_helper_job action=take",
-            authorize=self.door.device_keys.authorize_take, per_window=TAKES_PER_WINDOW,
-            node=node, body_sha256=body_sha256, device_proof=device_proof, work=take)
+        try:
+            reply = await self.door.guarded(
+                kind="take", head="pc_helper_job action=take",
+                authorize=self.door.device_keys.authorize_take, per_window=TAKES_PER_WINDOW,
+                node=node, body_sha256=body_sha256, device_proof=device_proof, work=take)
+            if held is None or reply["outcome"] != "empty":
+                return reply
+            job = await self._held(*held, node, device_proof["public"], min(wait, HOLD_SECONDS))
+            if type(job) is not dict:
+                return ({"outcome": "unknown"} if job is None else
+                        {**reply, "server_time": self._epoch_now(), **({"ask_again": True} if job else {})})
+            self.door._audit("taken", "leased_waiting", node, device_proof["source_sha256"],
+                             head="pc_helper_job action=take", tail=" attempt=%d" % job["attempt"])
+            return taken(job, self._epoch_now())
+        finally:
+            if held is not None:
+                self.waiting.leave(*held)
+
+    def _epoch_now(self) -> int:
+        return int(self.door._now().timestamp())
+
+    async def _held(self, link_id, waiting, node, public, seconds):
+        """Wait for a job. The job; True: ask again now; False: ask later; None: not this key's any more."""
+        clock = asyncio.get_running_loop().time
+        asked = clock()
+        while (left := asked + seconds - clock()) > 0:
+            # Between looks at a flag in memory: was this server told to stop?
+            woken = not server_stopping() and await waiting.wake_within(min(left, STOP_LOOK))
+            if waiting.replaced or server_stopping():
+                return False
+            if not woken or await self.db.prepare(
+                    "SELECT 1 FROM queue_helper_jobs WHERE link_id=? AND state='assigned'"
+            ).bind(link_id).first() is None:
+                continue
+            fingerprint = hashlib.sha256(bytes.fromhex(public)).hexdigest()
+            if await self.db.prepare(_STILL_ITS_KEY).bind(link_id, fingerprint).first() is None:
+                return None
+            if clock() - asked > fresh_seconds(TAKES_PER_WINDOW):
+                return True
+            job = await self._take(link_id)
+            if job is not None:
+                return job
+        return True
+
+    async def wake_same_pc(self, dispatch_id) -> None:
+        """A dispatch ended: a helper waiting for the same PC's console line may take its job now."""
+        if not len(self.waiting):
+            return
+        for row in await self.db.prepare(_WAITING_ON_SAME_PC).bind(dispatch_id).all():
+            self.waiting.wake(row["link_id"])
 
     async def _take(self, link_id):
         # The rules an executor's poll applies first: a write whose lease ran out is settled,

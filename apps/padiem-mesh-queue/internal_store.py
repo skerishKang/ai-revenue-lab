@@ -24,6 +24,8 @@ from typing import Any, Callable
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from app.held_request import CallerGone, answer_while_connected
+
 INTERNAL_STORE_PATH = "/internal/store"
 QUEUE_SERVICE_SECRET_HEADER = "X-Padiem-Queue-Secret"
 # 2026-11-02 한도 감사 "바로 바꿔도 되는 것" 2번: 21MB PC 출력 = 21파트 → 3파트.
@@ -396,8 +398,13 @@ def make_internal_handler(*, state: Any, service_secret: str,
         _release_transaction(state, facts)
         try:
             result = method(**arguments)
-            if hasattr(result, "__await__"):
+            if name == "take_pc_helper_job" and arguments.get("wait"):
+                # #9124: this one call may wait for a job; nothing is claimed for a caller who left.
+                result = await answer_while_connected(request, result, watch_stop=False)
+            elif hasattr(result, "__await__"):
                 result = await result
+        except CallerGone:
+            return _error(499, "queue_caller_gone")
         except Exception as exc:
             # The arguments are never echoed: they can name a customer's path, and neither
             # is the exception's own text. The class name, from a fixed list, is enough to

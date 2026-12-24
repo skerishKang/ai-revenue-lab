@@ -22,9 +22,8 @@ Object.assign(SCENARIOS, {
       "*강조* 문장과 3*4 계산, 3 * 4 곱셈, * 홀로 별표와 *짝없는 별표",
       "- 목록 항목",
     ].join(NL);
+    // #10344 1: "근거 기록:" 줄은 본문에서 빼 확인할 곳으로 옮기고, 본문은 빈 줄 없이 시작한다.
     const oldCleaned = [
-      "1. 근거 기록: 기록.txt 예전 활동집",
-      "",
       "강조 문장과 3*4 계산, 3 * 4 곱셈, * 홀로 별표와 *짝없는 별표",
       "· 목록 항목",
     ].join(NL);
@@ -109,9 +108,8 @@ Object.assign(SCENARIOS, {
       "",
       "고친 곳: 2",
     ].join(NL);
+    // #10344 1: 같은 이유로 "근거 기록:" 줄은 대조 요청 글에서도 빠진다.
     const cleanedDraft = [
-      "1. 근거 기록: 기록.txt 활동집 초안",
-      "",
       "강조 문장과 3*4 계산, 3 * 4 곱셈, 3*4*5 계산, * 홀로 별표",
       "· 첫째 목록",
       "· 둘째 목록",
@@ -623,5 +621,60 @@ Object.assign(SCENARIOS, {
     };
     authStatusQueue = null; authStatusOutcome = null;
     return { blocked, still, proceeded, loginAttempts: loginAttempts.length, alerts, pageErrors };
+  },
+});
+
+
+// #10344 (2026-12-24): 활동집 근거·확인 글 분리, 요청 글의 지어낸 문장 줄이기,
+// SNS 날짜·장소 줄, 기간 안내. Pure builders and the split helper only; the
+// screen behaviour lives in the Playwright module.
+Object.assign(SCENARIOS, {
+  async round_1224_pure() {
+    const s = spawnSession();
+    const api = s.ctx.window.PadiemCouncilApps;
+    const m = api.meeting;
+    const contents = ["[기록: 가온동 준비 회의.txt]\n회의 일시: 2026-12-10T14:00\n본문"];
+    const NL = String.fromCharCode(10);
+    const cases = {
+      marker: ["본문 한 문단입니다.", "", "[확인할 곳]", "1장: 가온동 준비 회의.txt — 행사 일시 확인", "2장: 가온동 경로당 간담회.txt — 난방비 기한 확인"].join(NL),
+      bareLine: ["1장. 준비", "", "행사는 12월 27일 오후 2시로 했다.", "근거 기록: 가온동 준비 회의.txt, 가온동 경로당 간담회.txt", "마무리 인사."].join(NL),
+      lineEnd: ["행사는 2층 강당에서 열기로 했다 (근거: 가온동 준비 회의.txt).", "다음 간담회는 1월 초로 했다."].join(NL),
+      duplicate: ["A 문단 (근거: 가온동 준비 회의.txt).", "근거 기록: 가온동 준비 회의.txt"].join(NL),
+      keepOther: ["회의 일시(2026-12-10 오후 2시)는 그대로 둔다 (확인 필요 없음).", "(근거 없음) 표시도 남긴다."].join(NL),
+      plain: ["그냥 본문.", "두 번째 줄."].join(NL),
+      partial: ["본문 한 줄.", "", "[확"].join(NL),
+      oldLine: ["1장 본문.", "근거: 가온동 준비 회의.txt, 가온동 경로당 간담회.txt", "근거: 지방자치법 제28조"].join(NL),
+      innerParen: ["장소는 강당이다 (근거: 가온동 준비 회의 (2).txt)."].join(NL),
+      bareMark: ["본문 한 줄.", "", "확인할 곳:", "1장: 가온동 준비 회의.txt — 날짜"].join(NL),
+      markInSentence: ["확인할 곳: 주차장 두 곳을 다음 회의에서 정한다."].join(NL),
+      partialFull: ["본문 한 줄.", "", "[확인할 곳]", "1장: 가온동 준비 회의.txt — 날짜"].join(NL),
+    };
+    const out = {
+      bookPrompt: m.buildBookPrompt(contents),
+      factPrompt: m.buildBookFactCheckPrompt(contents, "초안 본문"),
+      sns: {},
+      split: {},
+    };
+    const formOf = (fields) => toForm(fields);
+    out.speech = api.speech.buildPrompt(formOf({ event: "가온동 행사" }));
+    out.blogPhoto = api.sns.buildPrompt(formOf({ event: "가온동 행사", content: "내용" }), "blog", [{ name: "secret-name.jpg" }]);
+    for (const platform of ["blog", "facebook", "instagram"]) {
+      out.sns[platform] = {
+        with: api.sns.buildPrompt(formOf({ event: "가온동 행사", whenwhere: "2026-12-27 오후 2시, 주민센터", content: "내용" }), platform, []),
+        without: api.sns.buildPrompt(formOf({ event: "가온동 행사", whenwhere: "", content: "내용" }), platform, []),
+      };
+    }
+    for (const [key, text] of Object.entries(cases)) {
+      const r = m.splitBookDraft(text);
+      out.split[key] = { body: r.body, notes: r.notes };
+    }
+    const first = { body: "첫 초안", notes: ["첫 확인 글"] };
+    const plain = (r) => ({ body: r.body, notes: r.notes, count: r.count });
+    out.merge = {
+      countBeforeMark: plain(m.mergeBookCheck(first, ["고친 본문.", "", "고친 곳: 3", "", "[확인할 곳]", "1장: 기록.txt — 날짜"].join(NL))),
+      noNotes: plain(m.mergeBookCheck(first, ["고친 본문.", "", "고친 곳: 0"].join(NL))),
+      empty: plain(m.mergeBookCheck(first, "고친 곳: 2")),
+    };
+    return out;
   },
 });

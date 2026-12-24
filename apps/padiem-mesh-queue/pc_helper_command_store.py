@@ -196,7 +196,10 @@ class PcHelperCommandStore:
                 dispatch_id=row["dispatch_id"], roots=op_roots(file_op), write=change)
         else:
             answer = await assign(dispatch_id=row["dispatch_id"])
-        return None if answer.get("outcome") == "assigned" else "assignment_refused"
+        if answer.get("outcome") != "assigned":
+            return "assignment_refused"
+        self.jobs.waiting.wake(link["link_id"])
+        return None
 
     async def _link_refusal(self, owner_and_pc) -> str:
         link = await self.db.prepare(_LINK_REFUSAL).bind(*owner_and_pc).first()
