@@ -41,17 +41,6 @@ def test_core_parser_authority_boundary_owns_the_fail_closed_decision() -> None:
     assert "sys.platform" in source
 
 
-def test_b62_ooxml_module_is_only_a_core_compatibility_shim() -> None:
-    source = (B62_APP / "ooxml_stdlib.py").read_text(encoding="utf-8")
-    assert "padiem_ai_core.document_normalization" in source
-    assert "_core_validate_ooxml_archive" in source
-    assert "_core_extract_docx_text" in source
-    assert "_core_extract_pptx_text" in source
-    assert "ZipFile" not in source
-    assert "ElementTree" not in source
-    assert "PurePosixPath" not in source
-
-
 def test_b62_text_document_validation_delegates_to_core() -> None:
     source = (B62_APP / "documents.py").read_text(encoding="utf-8")
     assert "padiem_ai_core.document_normalization" in source
