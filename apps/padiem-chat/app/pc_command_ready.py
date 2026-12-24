@@ -50,6 +50,15 @@ def unknown_command_ready() -> dict[str, Any]:
             "last_user_session_failure_at": None}
 
 
+def helper_working_ready() -> dict[str, Any]:
+    """A PC whose own helper keeps asking for work: that request is the readiness report.
+
+    The helper runs in the signed-in user's session and takes its own jobs, so nothing the
+    old path would observe (its pipe, its task) can say more than the request itself.
+    """
+    return {**unknown_command_ready(), "command_ready": READY}
+
+
 def _received(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
@@ -118,5 +127,5 @@ async def load_command_ready(store: Any, *, device_id: str, now: datetime) -> di
 __all__ = [
     "HELPER_READY_MAX_AGE_SECONDS", "NOT_READY", "READY", "REASON_HELPER_MISSING",
     "REASON_HELPER_STOPPED", "REASON_NO_USER_SESSION", "UNKNOWN",
-    "command_ready_view", "load_command_ready", "unknown_command_ready",
+    "command_ready_view", "helper_working_ready", "load_command_ready", "unknown_command_ready",
 ]

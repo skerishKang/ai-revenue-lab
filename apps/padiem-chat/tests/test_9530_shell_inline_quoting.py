@@ -34,7 +34,7 @@ CLAIM = {"dispatch_id": "fixture-9530"}
 
 sys.path.insert(0, str(REPO / "apps" / "korean-ai-code-agent" / "src"))
 from kagent.local_agent_meshcentral_command_port import _wrap  # noqa: E402
-from kagent.local_agent_shell_streams import read_system_shell_streams  # noqa: E402
+from padiem_ai_core.pc_result_text import read_system_shell_streams  # noqa: E402
 
 BASH = "\n".join([
     r"printf '%s' 'a\nb'",

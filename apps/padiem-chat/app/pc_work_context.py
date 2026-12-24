@@ -761,33 +761,6 @@ def _link_devices(
     return devices
 
 
-def _receipt_instant(value: Any) -> datetime | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-
-
-def _freshness_reference(
-    receipt: Mapping[str, Any], *, requested: datetime, read_at: datetime,
-) -> datetime:
-    """The clock the freshness rule measures this receipt against.
-
-    The request's start is earlier than the read: the queue calls in between take
-    seconds, and a beat that landed in that gap is newer than the start. Measured
-    against the start it reads as a negative age, which the rule refuses. Such a
-    receipt is measured against its own time, but only when it was written before
-    this read. A receipt newer than the read itself stays a refusal.
-    """
-    observed = _receipt_instant(receipt.get("received_at", receipt.get("observed_at")))
-    if observed is not None and requested < observed <= read_at:
-        return observed
-    return requested
-
-
 async def _mesh_presence_probe(
     request: Any, *, device_id: str, now: datetime,
 ) -> tuple[bool | None, Any, str]:
@@ -811,9 +784,9 @@ async def _mesh_presence_probe(
         return None, None, LOAD_FAILED
     if not isinstance(receipt, Mapping) or receipt.get("device_id") != device_id:
         return None, receipt, LOAD_OK
-    from .mesh_presence_rule import presence_online
+    from .mesh_presence_rule import freshness_reference, presence_online
 
-    reference = _freshness_reference(receipt, requested=now, read_at=datetime.now(timezone.utc))
+    reference = freshness_reference(receipt, requested=now, read_at=datetime.now(timezone.utc))
     return presence_online(receipt, device_id=device_id, now=reference), receipt, LOAD_OK
 
 

@@ -133,7 +133,7 @@ def test_short_and_long_bash_run_in_the_same_login_environment(tmp_path):
     (home / ".bash_profile").write_text("export PROFILE_MARK=loaded\n", encoding="utf-8")
     sys.path.insert(0, str(REPO / "apps/korean-ai-code-agent/src"))
     from kagent.local_agent_meshcentral_command_port import _wrap
-    from kagent.local_agent_shell_streams import read_system_shell_streams
+    from padiem_ai_core.pc_result_text import read_system_shell_streams
 
     wrapped = build_pc_shell_command(
         {"command": probe, "cwd": str(tmp_path), "shell": "bash"})
