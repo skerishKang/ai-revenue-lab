@@ -43,6 +43,7 @@ guard, the product/tenant separation and the admin-role lookup are untouched.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import time
@@ -261,21 +262,42 @@ def prewarm_local_token_verifier(verifier: Any = None) -> None:
         threading.Thread(target=_retry, daemon=True, name="local-verify-jwks-prewarm").start()
 
 
+async def _renew_keys(verifier: Any) -> None:
+    """Refresh the JWKS keys while the event loop keeps serving other requests."""
+    renew = getattr(verifier, "keys_async", None)
+    if callable(renew):
+        await renew(True)
+    else:
+        # A host install that predates keys_async keeps its own locked refresh.
+        await asyncio.to_thread(verifier._keys, True)
+
+
+async def _renew_keys_ahead(verifier: Any) -> None:
+    """Renew keys that are about to expire; a failure keeps the still-valid keys."""
+    start = getattr(verifier, "refresh_in_background", None)
+    if not callable(start):
+        try:
+            await _renew_keys(verifier)
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="session_revocation_guard",
+                stage="verify_access_token_locally_refresh_ahead", exc=exc)
+        return
+    started = start()
+    if started is not None:
+        started.add_done_callback(lambda done: print(
+            "local_verify outcome=%s" % (
+                "jwks_unavailable" if done.exception() else verifier.last_refresh_reason),
+            flush=True))
+
+
 async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dict[str, Any] | None, str]:
     """Verify a padiem-auth ES256 access token without blocking on remote JWKS."""
     from cryptography.exceptions import InvalidSignature
     from .auth_shadow_verify import (
         _cached_kids,
         _decode_header_kid,
-        _schedule_jwks_refresh,
-        _short_fetch,
     )
-
-    try:
-        verify_mod = load_padiem_auth_verify_module()
-        _default_jwks_fetch = getattr(verify_mod, "_fetch", None)
-    except Exception:
-        _default_jwks_fetch = None
 
     try:
         verifier = get_local_token_verifier(state)
@@ -301,8 +323,6 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
                 stage="verify_access_token_locally_verify", exc=exc)
             return None, "unavailable"
 
-    fetcher = getattr(inner, "fetcher", None)
-    is_remote_fetcher = fetcher is _default_jwks_fetch or fetcher is _short_fetch
     clock = getattr(inner, "clock", time.time)
     now = clock() if callable(clock) else time.time()
 
@@ -315,11 +335,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
     kids = _cached_kids(inner)
     if kids is None:
         # #7078 B: a cold/expired JWKS cache is not a reason to refuse the
-        # request. Refresh once here, under the verifier's single-flight lock
-        # (bounded by the 3 s fetcher timeout); a failed refresh falls back to
-        # the last good keys for up to STALE_KEY_MAX_SECONDS.
+        # request. Wait here for the one refresh that every such request
+        # shares; requests that do not need it are not held up.
         try:
-            inner._keys(True)
+            await _renew_keys(inner)
         except Exception:
             print("local_verify outcome=jwks_unavailable", flush=True)
             return None, "unavailable"
@@ -330,15 +349,9 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
     else:
         until = getattr(inner, "until", 0)
         if isinstance(until, (int, float)) and until - now <= 60:
-            # Refresh ahead on the request that would otherwise go cold; a
-            # failure keeps the still-valid keys instead of a 503.
-            try:
-                inner._keys(True)
-            except Exception as exc:
-                log_swallowed_failure(
-                    _LOG, event="session_revocation_guard",
-                    stage="verify_access_token_locally_refresh_ahead", exc=exc)
-            print("local_verify outcome=%s" % _reason("jwks_stale_used"), flush=True)
+            # The keys are still valid: answer with them now and renew them on
+            # the side, so nobody waits when they expire.
+            await _renew_keys_ahead(inner)
 
     kid = _decode_header_kid(raw_access)
     if kid is None:
@@ -347,7 +360,7 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
         # Key rotation: one bounded refresh (single-flight, 5 s cooldown for a
         # burst). If the new kid is still absent the token is simply invalid.
         try:
-            inner._keys(True)
+            await _renew_keys(inner)
         except Exception:
             print("local_verify outcome=jwks_unavailable", flush=True)
             return None, "unavailable"
@@ -356,7 +369,8 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
             return None, "invalid_token"
 
     try:
-        verified = inner.verify(raw_access)
+        verify = getattr(inner, "verify_async", None) or inner.verify
+        verified = verify(raw_access)
         if inspect.isawaitable(verified):
             verified = await verified
         if not isinstance(verified, dict):

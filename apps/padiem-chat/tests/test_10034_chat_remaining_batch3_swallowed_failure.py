@@ -97,6 +97,7 @@ def _patch_retention_runtime(monkeypatch, tmp_path, client, counts):
         return counts
 
     monkeypatch.setattr(connector_retention, "purge_under_lock", purge)
+    monkeypatch.setattr(connector_retention, "clear_purged_pc_records", _quiet)
 
 
 _RETENTION_CALL_ENV = {

@@ -100,8 +100,12 @@ def _account(output: bytes) -> dict:
 def _powershell(command: str, base: Path) -> dict:
     script = base / "legacy-run.ps1"
     script.write_bytes(BOM + command.encode("utf-8"))
+    # Started below a PowerShell 7 (as the CI runner's steps are), this process hands on that shell's
+    # module folders. Windows PowerShell then finds the newer Utility module first, cannot use it and has
+    # no Get-FileHash. A PC's own shell starts without them, so it is started without them here.
+    env = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
     run = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-                         capture_output=True, timeout=120)
+                         capture_output=True, timeout=120, env=env)
     return _account(run.stdout)
 
 

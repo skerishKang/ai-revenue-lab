@@ -62,6 +62,11 @@ _HELPER_ATTEMPT = (
     "WHERE helper.dispatch_id=oracle_mesh_dispatch.dispatch_id "
     "AND helper.nonce_sha256=oracle_mesh_dispatch.nonce_sha256)"
 )
+#: A job on the helper's own way: waiting for its helper, or held by the helper's attempt.
+_DIRECT_JOB = (
+    "EXISTS (SELECT 1 FROM queue_helper_jobs AS helper WHERE helper.dispatch_id=d.dispatch_id "
+    "AND (helper.state='assigned' OR helper.nonce_sha256=d.nonce_sha256))"
+)
 _COLUMNS = ("next_seq", "stdout_bytes", "stderr_bytes", "last_kind", "last_sha256",
             "final_json", "refused", "attempt", "first_at", "last_at")
 
@@ -370,11 +375,37 @@ class PcHelperReportStore:
                 return None
             committed = job["stdout_bytes"]
             count = min(length, committed - offset)
-            piece = await asyncio.to_thread(self._read, self._path(dispatch_id, "stdout"), offset, count)
-            if piece is None:
+            return await self._stdout_frame(dispatch_id, offset, count, committed)
+
+    async def _stdout_frame(self, dispatch_id, offset, count, committed):
+        """One reply frame of the reported stdout, or None when its file is not whole."""
+        piece = await asyncio.to_thread(self._read, self._path(dispatch_id, "stdout"), offset, count)
+        if piece is None:
+            return None
+        frame = PART_PREFIX + b"%d:%d:" % (offset, committed) + base64.b64encode(piece)
+        return base64.b64encode(frame).decode("ascii")
+
+    async def direct_job_page(self, *, dispatch_id, offset, length):
+        """The page of a job the PC helper runs, or None for a job the executor runs.
+
+        The caller has checked the owner, the page and that the job is a running detached shell.
+        The answer is the PC's own page rule for its job folder: output that is not there (none
+        yet, or taken off the disk) counts as zero bytes, an offset past the end has no frame,
+        and stderr joins only the finished result.
+        """
+        async with self._turn(dispatch_id):
+            job = await self.db.prepare(
+                "SELECT COALESCE(i.stdout_bytes,0) AS stdout_bytes FROM oracle_mesh_dispatch AS d "
+                "LEFT JOIN queue_helper_report_inbox AS i ON i.dispatch_id=d.dispatch_id "
+                "WHERE d.dispatch_id=? AND " + _DIRECT_JOB
+            ).bind(dispatch_id).first()
+            if job is None:
                 return None
-            frame = PART_PREFIX + b"%d:%d:" % (offset, committed) + base64.b64encode(piece)
-            return base64.b64encode(frame).decode("ascii")
+            committed = job["stdout_bytes"]
+            if offset > committed:
+                return {"frame": None}
+            count = min(length, committed - offset)
+            return {"frame": await self._stdout_frame(dispatch_id, offset, count, committed)}
 
     async def prune(self, *, force=False):
         """Drop inboxes whose result is recorded, and ones nobody wrote to for a day."""

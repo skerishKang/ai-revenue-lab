@@ -15,11 +15,11 @@ import pytest
 
 QUEUE = Path(__file__).resolve().parents[1]
 for _path in (QUEUE, QUEUE.with_name("padiem-chat"), QUEUE.parents[1] / "packages" / "padiem-ai-core",
-              Path(__file__).resolve().parent):
+              Path(__file__).resolve().parent / "_support"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from _support.helper_file_rig import FOLDER, NODE, OTHER, Rig, run as _run  # noqa: E402
+from queue_helper_file_rig import FOLDER, NODE, OTHER, Rig, run as _run  # noqa: E402
 
 from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
 from pc_helper_file_jobs import file_read_job  # noqa: E402
@@ -96,7 +96,6 @@ CASES = {
     "helper-never-asked": (dict(command=led(LIST_OP)), {"asked": False}),
     "helper-does-not-run-file-reads": (dict(command=led(LIST_OP)), {"files": False}),
     "helper-asked-a-lease-ago": (dict(command=led(LIST_OP)), {"stale": True}),
-    "link-not-managed": (dict(command=led(LIST_OP)), {"managed": False}),
     "link-paused": (dict(command=led(LIST_OP)), {"paused": True}),
     "link-revoked": (dict(command=led(LIST_OP)), {"state": "revoked"}),
     "link-without-a-key": (dict(command=led(LIST_OP)), {"keys": False}),

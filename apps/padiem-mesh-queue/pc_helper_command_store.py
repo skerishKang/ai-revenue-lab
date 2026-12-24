@@ -12,8 +12,8 @@ the helper's part and comes separately.
 * Which commands. A new user-mode write command whose text is the helper's own pipe request
   (``{"shell": powershell|cmd|bash, "command", "cwd", "timeout_seconds", "distro"}``), run in the
   foreground or as a background shell job, for an account link whose helper asked its jobs door
-  within one claim lease, on a PC an administrator marked managed. Member PCs follow once the
-  managed PCs have been measured (owner decision, #9124); until then the managed mark is the gate. Everything else - a read, a session operation, a large input passed by
+  within one claim lease. The administrator's managed mark is not asked about: it only paces how a
+  new helper version is rolled out (owner decision, 2026-12-21). Everything else - a read, a session operation, a large input passed by
   reference, a SYSTEM command, a PC whose helper is not there - stays with the Mesh executor
   exactly as today. A read may be offered again once its lease is over, and the inbox keeps one
   sequence per job, so until attempts can be told apart there only writes (one attempt, #7562)
@@ -21,6 +21,9 @@ the helper's part and comes separately.
 * Assignment runs inside the savepoint that stages the command, so no executor poll can claim it
   in between, and it is #9533's own conditional INSERT. Any failure leaves the command with the
   executor.
+* A command that stays with the executor leaves one line on standard output, ``pc_helper_offer
+  result=old_path kind=<what it is> reason=<which condition>``: never a command, an address, a
+  path or an id. A refused assignment also has the job table's own audit line.
 * Renewal. A report the inbox accepted for the attempt that holds the claim moves that claim on
   by one lease, through the same renew the executor's renew route uses.
 * Result. Once the inbox holds a whole final for the attempt that holds the claim, the finals
@@ -29,6 +32,7 @@ the helper's part and comes separately.
   route like any other result: a result still has exactly one way in. A job handed out is not
   handed out again within one lease, so a result the route keeps refusing is asked about once a
   lease, not every round.
+* File reads and changes (#9124 files), each only while its own switch is on: see pc_helper_file_jobs.
 * Browser steps (#105), only while MESH_QUEUE_PC_HELPER_BROWSER=on as well, on top of the
   commands and the public stop read. A step is handed over only when it is byte for byte one
   the server's browser builder made (``browser_step_op``), so the verified-bundle preamble
@@ -49,7 +53,7 @@ import json
 from padiem_ai_core.pc_file_op_wire import op_level, op_roots
 from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 
-from app.claw_pc_browser_command import browser_step_op
+from app.claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS, browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
 from pc_helper_file_jobs import file_read_job, file_write_job
 from pc_helper_job_store import attempt_nonce
@@ -62,7 +66,13 @@ _STREAMS = ("stdout", "stderr")
 _LINK = """
     SELECT l.link_id FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
     WHERE l.user_id=? AND l.mesh_node_id=? AND l.state='active' AND l.paused_at IS NULL
-      AND l.device_keys_disabled=0 AND l.managed_at IS NOT NULL
+      AND l.device_keys_disabled=0
+"""
+
+#: Why there is no such link, for the one line about it only.
+_LINK_REFUSAL = """
+    SELECT l.paused_at, l.device_keys_disabled FROM pc_device_links AS l
+    WHERE l.user_id=? AND l.mesh_node_id=? AND l.state='active'
 """
 
 #: The helper attempt that holds the claim right now, if this dispatch is one.
@@ -112,6 +122,21 @@ def browser_job(arguments, job_operation, background) -> bool:
     return job_operation is None or (op == "browser_act" and job_operation.get("op") == op)
 
 
+def _kind(arguments, job_operation) -> str:
+    """The sort of work a staged command is, in one of this module's own words."""
+    reference = arguments.get("tool_request_ref")
+    if isinstance(reference, str) and reference.startswith("pc_browser:"):
+        op = reference.split(":")[1]
+        return op if op in PC_BROWSER_CLAIMED_OPS else "browser"
+    if file_read_job(arguments, job_operation) is not None:
+        return "file_read"
+    if file_write_job(arguments, job_operation) is not None:
+        return "file_write"
+    if arguments.get("kind") == "command" and arguments.get("user_mode") is True:
+        return "user_command"
+    return "other"
+
+
 class PcHelperCommandStore:
     #: #105: browser steps go to the helper too. Set only while the helper browser switch is on.
     browser = False
@@ -130,30 +155,56 @@ class PcHelperCommandStore:
 
     async def offer(self, row, arguments, job_operation, *, background=False) -> bool:
         """Hand one freshly staged command to its PC's helper when it qualifies; else leave it."""
+        reason = await self._hand_over(row, arguments, job_operation, background)
+        if reason is not None:
+            print("pc_helper_offer result=old_path kind=%s reason=%s" % (
+                _kind(arguments, job_operation), reason), flush=True)
+        return reason is None
+
+    async def _hand_over(self, row, arguments, job_operation, background) -> str | None:
+        """None once the helper has the command, else the condition that kept it here."""
         if row.get("nonce_sha256") is not None:
-            return False
+            return "already_claimed"
         file_op, change = None, False
         if direct_command(arguments, job_operation):
             browser, assign = False, self.jobs.assign_pc_helper_job
-        elif self.browser and browser_job(arguments, job_operation, background):
+        elif browser_job(arguments, job_operation, background):
+            if not self.browser:
+                return "browser_switch_off"
             browser, assign = True, self.jobs.assign_browser_job
-        elif self.files and (file_op := file_read_job(arguments, job_operation)) is not None:
+        elif (file_op := file_read_job(arguments, job_operation)) is not None:
+            if not self.files:
+                return "files_switch_off"
             browser, assign = False, None
-        elif self.file_writes and (file_op := file_write_job(arguments, job_operation)) is not None:
+        elif (file_op := file_write_job(arguments, job_operation)) is not None:
+            if not self.file_writes:
+                return "file_writes_switch_off"
             browser, assign, change = False, None, True
         else:
-            return False
-        link = await self.db.prepare(_LINK).bind(
-            arguments.get("user_id"), arguments.get("node_ref")).first()
-        if link is None or not self.jobs.present(
+            return "not_a_direct_command"
+        owner_and_pc = (arguments.get("user_id"), arguments.get("node_ref"))
+        link = await self.db.prepare(_LINK).bind(*owner_and_pc).first()
+        if link is None:
+            return await self._link_refusal(owner_and_pc)
+        if not self.jobs.present(link["link_id"]):
+            return "helper_not_asking"
+        if not self.jobs.present(
                 link["link_id"], browser=browser, files=op_level(file_op) if file_op else 0):
-            return False
+            return "helper_does_not_run_this"
         if file_op is not None:
             answer = await self.jobs.assign_file_job(
                 dispatch_id=row["dispatch_id"], roots=op_roots(file_op), write=change)
         else:
             answer = await assign(dispatch_id=row["dispatch_id"])
-        return answer.get("outcome") == "assigned"
+        return None if answer.get("outcome") == "assigned" else "assignment_refused"
+
+    async def _link_refusal(self, owner_and_pc) -> str:
+        link = await self.db.prepare(_LINK_REFUSAL).bind(*owner_and_pc).first()
+        if link is None:
+            return "no_active_link"
+        if link["paused_at"] is not None:
+            return "link_paused"
+        return "keys_disabled" if link["device_keys_disabled"] else "no_device_key"
 
     async def renew(self, dispatch_id) -> str | None:
         """Move the current helper attempt's claim on by one lease; None when there is none."""
