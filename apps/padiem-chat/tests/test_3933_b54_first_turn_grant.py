@@ -25,15 +25,11 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
-from starlette.testclient import TestClient
 
-from _support.claw_general_modules import FIRST_TURN_AUTHORITY_IMPORTERS
 from _support.first_turn_grant import (
     app_files_containing,
     attribute_assignments,
@@ -43,13 +39,10 @@ from _support.first_turn_grant import (
     migration_facts,
 )
 
-from app.app_factory import create_app
-from app.auth import SESSION_COOKIE, create_session_token
 from app.claw_first_turn_authority import (
     B54_PRODUCT_ID,
     B54VerifiedCodingContextV1,
     D1FirstTurnGrantStore,
-    FIRST_TURN_ROUTE_SCOPES,
     FirstTurnAuthorityError,
     GRANT_TTL_SECONDS,
     InMemoryFirstTurnGrantStore,
@@ -62,7 +55,7 @@ from app.claw_first_turn_authority import (
     correlation_for,
     reserve_first_turn_grant,
 )
-from app.history import PRODUCT_SCOPE_CHAT, validate_conversation_id
+from app.history import validate_conversation_id
 
 from _support import claw_general_routing as base
 
@@ -598,356 +591,8 @@ class TestInMemoryGrantStoreParity(unittest.TestCase):
         assert fresh.grant_id != context.grant_id
 
 
-class _S1History:
-    """Minimal owner history double: first-turn save mints a server id."""
-
-    def __init__(self):
-        self.saved = []
-        self.threads = {}
-
-    async def get_user(self, user_id):
-        return None
-
-    async def get_conversation(self, user_id, conversation_id, *, product_scope):
-        # #4661: never resolve a Claw thread from another owner or product.
-        if user_id != OWNER or product_scope != PRODUCT_SCOPE_CHAT:
-            return None
-        return self.threads.get(conversation_id)
-
-    async def append_exchange(
-        self, user_id, conversation_id, user_text, answer, project_id=None,
-        *, product_scope,
-    ):
-        # Match the canonical product-scoped HistoryStore contract, do not
-        # silently accept a missing or foreign product tag.
-        if user_id != OWNER or product_scope != PRODUCT_SCOPE_CHAT:
-            raise ValueError("invalid owner-scoped Claw conversation")
-        self.saved.append((user_id, product_scope, conversation_id, user_text, answer))
-        if conversation_id is not None:
-            if conversation_id not in self.threads:
-                raise ValueError("unknown owner conversation")
-            return conversation_id
-        return "chat_" + "9" * 32
-
-
-_DEFAULT_BRIDGE = object()
-
-
-def _bridge(*, subject=SUBJECT, tenant=TENANT):
-    return SimpleNamespace(
-        auth_session=SimpleNamespace(
-            subject=SimpleNamespace(subject_id=subject),
-            tenant_id=tenant,
-        )
-    )
-
-
-@contextmanager
-def _s1_client(*, store, adapter, bridge=_DEFAULT_BRIDGE, flag=True, history=None):
-    settings = base._settings()
-    app = create_app(
-        settings=settings,
-        history_store=history if history is not None else _S1History(),
-        claw_p01_adapter=adapter,
-    )
-    with TestClient(app, base_url="https://chat.example.test") as client:
-        client.cookies.set(
-            SESSION_COOKIE,
-            create_session_token(settings, base.SIGNED_IN_USER_ID, canonical_session_id="session_test_a"),
-            domain="chat.example.test",
-            path="/",
-        )
-        client.app.state.claw_first_turn_grant_enabled = flag
-        if store is not None:
-            client.app.state.claw_first_turn_grant_store = store
-        resolved = _bridge() if bridge is _DEFAULT_BRIDGE else bridge
-        with patch(
-            "app.b54_canonical_session.resolve_current_b54_canonical_session",
-            new=AsyncMock(return_value=resolved),
-        ):
-            yield client
-
-
-def _first_turn_post(client):
-    return client.post(
-        base.GENERAL_ROUTE_PATH,
-        json=base._payload(messages=[{"role": "user", "content": "첫 턴입니다."}]),
-    )
-
-
-def _assert_retryable_engine_error(response):
-    # HTTP 200 here is the retryable application error, not a success.
-    body = response.json()
-    assert body["ok"] is False
-    assert body["error"]["code"] == "engine_execution_failed"
-    assert body["error"]["retryable"] is True
-
-
 class TestFirstTurnGateRoute(unittest.TestCase):
-    def test_flag_off_keeps_historical_first_turn_byte_identical(self):
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        with _s1_client(store=store, adapter=adapter, flag=False) as client:
-            response = _first_turn_post(client)
-        assert response.status_code == 200, response.text
-        adapter.execute.assert_awaited_once()
-        assert store._rows == {}
 
-    def test_flag_on_without_subject_lane_fails_closed(self):
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=False)
-        with _s1_client(store=store, adapter=adapter, flag=True) as client:
-            response = _first_turn_post(client)
-        assert response.status_code == 403
-        assert response.json()["error"]["code"] == "canonical_b54_session_unavailable"
-        adapter.execute.assert_not_awaited()
-        assert store._rows == {}
-
-    def test_flag_on_first_turn_without_tenant_fails_closed_pre_quota(self):
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        with _s1_client(
-            store=store, adapter=adapter, flag=True,
-            bridge=_bridge(tenant=None),
-        ) as client:
-            response = _first_turn_post(client)
-        assert response.status_code == 403
-        assert response.json()["error"]["code"] == "workspace_scope_unavailable"
-        adapter.execute.assert_not_awaited()
-        assert store._rows == {}
-
-    def test_flag_on_without_store_fails_closed(self):
-        adapter = base._make_adapter(subject_lane=True)
-        with _s1_client(store=None, adapter=adapter, flag=True) as client:
-            response = _first_turn_post(client)
-        assert response.status_code == 503
-        assert response.json()["error"]["code"] == "first_turn_grant_unavailable"
-        adapter.execute.assert_not_awaited()
-
-    def test_flag_on_first_turn_reserves_claims_and_completes(self):
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        with _s1_client(store=store, adapter=adapter, flag=True) as client:
-            response = _first_turn_post(client)
-        assert response.status_code == 200, response.text
-        adapter.execute.assert_awaited_once()
-        assert len(store._rows) == 1
-        row = next(iter(store._rows.values()))
-        assert row["state"] == STATE_COMPLETED
-        assert row["user_id"] == OWNER
-        assert row["subject_id"] == SUBJECT
-        assert row["tenant_id"] == TENANT
-        assert row["run_ref"].startswith("run_")
-        assert row["saved_conversation_id"] == "chat_" + "9" * 32
-        # Reserved ref is the server-minted candidate; the stored id is the
-        # history-confirmed authority the client always sees.
-        assert validate_conversation_id(row["conversation_ref"]) is not None
-        assert row["conversation_ref"] != row["saved_conversation_id"]
-        assert '"conversation_id":"chat_' in response.text
-
-    def test_preclaimed_grant_yields_status_only_409_without_redispatch(self):
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        correlation = correlation_for(OWNER, SUBJECT, TENANT, B54_PRODUCT_ID, SCOPE)
-        with patch(
-            "app.claw_first_turn_authority._utcnow", return_value=FIXED_NOW
-        ):
-            preseed = asyncio.run(
-                reserve_first_turn_grant(
-                    _request(store=store), **_inputs()
-                )
-            )
-            assert _claim_now(store, preseed) is True
-            with _s1_client(store=store, adapter=adapter, flag=True) as client:
-                response = _first_turn_post(client)
-        assert response.status_code == 409
-        assert response.json()["error"]["code"] == "first_turn_dispatch_in_progress"
-        adapter.execute.assert_not_awaited()
-
-    def test_ambiguous_dispatch_stays_active_and_replay_gets_409(self):
-        from kagent.p01_adapter import P01AdapterError
-
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        adapter.execute = AsyncMock(
-            side_effect=P01AdapterError("probe_transport_timeout", "…")
-        )
-        with patch(
-            "app.claw_first_turn_authority._utcnow", return_value=FIXED_NOW
-        ):
-            with _s1_client(store=store, adapter=adapter, flag=True) as client:
-                first = _first_turn_post(client)
-                assert first.status_code == 200
-                _assert_retryable_engine_error(first)
-                replay = _first_turn_post(client)
-                assert replay.status_code == 409
-                assert replay.json()["error"]["code"] == "first_turn_dispatch_in_progress"
-        assert adapter.execute.await_count == 1
-        rows = list(store._rows.values())
-        assert len(rows) == 1 and rows[0]["state"] == STATE_ACTIVE
-
-    def test_proven_nondispatch_fails_grant_and_next_turn_proceeds(self):
-        from kagent.p01_adapter import P01AdapterError, P01DispatchClass
-
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        adapter.execute = AsyncMock(
-            side_effect=P01AdapterError(
-                "probe_not_dispatched", "…",
-                dispatch_class=P01DispatchClass.NOT_DISPATCHED,
-            )
-        )
-        with patch(
-            "app.claw_first_turn_authority._utcnow", return_value=FIXED_NOW
-        ):
-            with _s1_client(store=store, adapter=adapter, flag=True) as client:
-                first = _first_turn_post(client)
-                assert first.status_code == 200
-                _assert_retryable_engine_error(first)
-                adapter.execute = AsyncMock(
-                    return_value=base._make_outcome()
-                )
-                client.app.state.claw_p01_adapter = adapter
-                second = _first_turn_post(client)
-                assert second.status_code == 200, second.text
-        assert adapter.execute.await_count == 1
-        states = sorted(row["state"] for row in store._rows.values())
-        assert states == [STATE_COMPLETED, STATE_FAILED]
-
-    def test_revoked_grant_frees_the_key_for_a_fresh_turn(self):
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        with patch(
-            "app.claw_first_turn_authority._utcnow", return_value=FIXED_NOW
-        ):
-            seeded = asyncio.run(
-                reserve_first_turn_grant(_request(store=store), **_inputs())
-            )
-            assert (
-                asyncio.run(
-                    store.settle(
-                        seeded.grant_id, OWNER, STATE_REVOKED, _iso_now(),
-                        from_states=(STATE_RESERVED, STATE_ACTIVE),
-                    )
-                )
-                is not None
-            )
-            with _s1_client(store=store, adapter=adapter, flag=True) as client:
-                response = _first_turn_post(client)
-        assert response.status_code == 200, response.text
-        assert len(store._rows) == 2
-
-    def test_forged_conversation_id_never_reaches_the_gate(self):
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        with _s1_client(store=store, adapter=adapter, flag=True) as client:
-            response = client.post(
-                base.GENERAL_ROUTE_PATH,
-                json=base._payload(
-                    conversation_id="chat_" + "f" * 32,
-                    messages=[{"role": "user", "content": "위조"}],
-                ),
-            )
-        assert response.status_code == 404
-        assert response.json()["error"]["code"] == "conversation_not_found"
-        adapter.execute.assert_not_awaited()
-        assert store._rows == {}
-
-    def test_guest_creates_no_grant_and_never_dispatches(self):
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        settings = base._settings()
-        app = create_app(
-            settings=settings, history_store=_S1History(), claw_p01_adapter=adapter
-        )
-        with TestClient(app, base_url="https://chat.example.test") as client:
-            client.app.state.claw_first_turn_grant_enabled = True
-            client.app.state.claw_first_turn_grant_store = store
-            response = _first_turn_post(client)
-        assert response.status_code == 403
-        adapter.execute.assert_not_awaited()
-        assert store._rows == {}
-
-    def test_continuation_path_is_untouched_by_the_flag(self):
-        history = _S1History()
-        thread = "chat_" + "5" * 32
-        history.threads[thread] = {
-            "id": thread,
-            "project_id": None,
-            "messages": [{"role": "user", "content": "이전"}],
-        }
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        with _s1_client(
-            store=store, adapter=adapter, flag=True, history=history
-        ) as client:
-            response = client.post(
-                base.GENERAL_ROUTE_PATH,
-                json=base._payload(
-                    conversation_id=thread,
-                    messages=[{"role": "user", "content": "이어서"}],
-                ),
-            )
-        assert response.status_code == 200, response.text
-        adapter.execute.assert_awaited_once()
-        assert store._rows == {}
-
-    def test_evidence_422_after_claim_fails_grant_and_next_turn_proceeds(self):
-        from _support.live_sse_relay import HEADERS as LIVE_HEADERS
-        from _support.live_sse_relay import _streaming_adapter
-
-        store = InMemoryFirstTurnGrantStore()
-        adapter = _streaming_adapter()
-        with patch(
-            "app.claw_first_turn_authority._utcnow", return_value=FIXED_NOW
-        ):
-            with _s1_client(store=store, adapter=adapter, flag=True) as client:
-                client.app.state.claw_live_sse_enabled = True
-                denied = client.post(
-                    base.GENERAL_ROUTE_PATH,
-                    json=base._payload(
-                        messages=[{"role": "user", "content": "증거모드"}]
-                    ),
-                    headers={
-                        **LIVE_HEADERS,
-                        "X-Padiem-Claw-Evidence": "one-shot",
-                    },
-                )
-                assert denied.status_code == 422, denied.text
-                rows = list(store._rows.values())
-                assert len(rows) == 1 and rows[0]["state"] == STATE_FAILED
-                adapter.execute = AsyncMock(return_value=base._make_outcome())
-                client.app.state.claw_p01_adapter = adapter
-                retried = _first_turn_post(client)
-                assert retried.status_code == 200, retried.text
-        states = sorted(row["state"] for row in store._rows.values())
-        assert states == [STATE_COMPLETED, STATE_FAILED]
-
-    def test_expired_active_grant_unblocks_next_turn_after_ttl(self):
-        from datetime import timedelta as _timedelta
-
-        from kagent.p01_adapter import P01AdapterError
-
-        store = InMemoryFirstTurnGrantStore()
-        adapter = base._make_adapter(subject_lane=True)
-        adapter.execute = AsyncMock(
-            side_effect=P01AdapterError("probe_transport_timeout", "…")
-        )
-        with patch(
-            "app.claw_first_turn_authority._utcnow", return_value=FIXED_NOW
-        ):
-            with _s1_client(store=store, adapter=adapter, flag=True) as client:
-                first = _first_turn_post(client)
-                assert first.status_code == 200
-                _assert_retryable_engine_error(first)
-        later = FIXED_NOW + _timedelta(seconds=GRANT_TTL_SECONDS + 600)
-        adapter.execute = AsyncMock(return_value=base._make_outcome())
-        with patch("app.claw_first_turn_authority._utcnow", return_value=later):
-            with _s1_client(store=store, adapter=adapter, flag=True) as client:
-                second = _first_turn_post(client)
-                assert second.status_code == 200, second.text
-        states = sorted(row["state"] for row in store._rows.values())
-        assert states == [STATE_COMPLETED, STATE_FAILED]
 
     def test_complete_with_forged_saved_id_fails_grant_instead(self):
         from app.claw_first_turn_authority import complete_first_turn_grant
@@ -971,26 +616,6 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         assert rows[0]["state"] == STATE_FAILED
         assert rows[0]["saved_conversation_id"] is None
 
-    def test_live_sse_and_completed_share_the_same_gate(self):
-        from _support.live_sse_relay import HEADERS as LIVE_HEADERS
-        from _support.live_sse_relay import _streaming_adapter
-
-        store = InMemoryFirstTurnGrantStore()
-        adapter = _streaming_adapter()
-        with _s1_client(store=store, adapter=adapter, flag=True) as client:
-            client.app.state.claw_live_sse_enabled = True
-            response = client.post(
-                base.GENERAL_ROUTE_PATH,
-                json=base._payload(
-                    messages=[{"role": "user", "content": "실시간 첫 턴"}]
-                ),
-                headers=LIVE_HEADERS,
-            )
-        assert response.status_code == 200, response.text
-        assert "event: p01_event" in response.text
-        rows = list(store._rows.values())
-        assert len(rows) == 1 and rows[0]["state"] == STATE_COMPLETED
-
 
 class TestFirstTurnAuthorityBoundaries(unittest.TestCase):
     def test_flag_and_store_default_off_in_factory(self):
@@ -1007,10 +632,10 @@ class TestFirstTurnAuthorityBoundaries(unittest.TestCase):
         assert external_contains(engine, "claw_first_turn") is False
         assert external_contains(adapter, "claw_first_turn") is False
 
-    def test_route_imports_only_the_b54_private_surface(self):
+    def test_no_route_imports_the_authority_now(self):
         # An import boundary, not a prose boundary: #6727 named the module in
         # expired_purge.py's docstring and the old raw-text scan counted it.
-        assert _authority_importers() == sorted(FIRST_TURN_AUTHORITY_IMPORTERS)
+        assert _authority_importers() == []
 
     def test_a_docstring_mention_is_not_an_import(self):
         tree = ast.parse(

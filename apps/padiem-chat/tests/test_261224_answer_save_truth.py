@@ -15,11 +15,21 @@ import json
 
 import pytest
 
-from _support.claw_general_routing import _make_adapter, _make_outcome
-from _support.live_sse_relay import HEADERS as LIVE_HEADERS, _streaming_adapter
 from _support.turn_save import (
-    ANSWER, BrokenStore, PART, QUESTION, ScriptedBridge, ScriptedModel, body, chat_app,
-    claw_body, claw_client, last_sse, open_store, orchestrate, post, saved_turns, sign_in,
+    ANSWER,
+    BrokenStore,
+    PART,
+    QUESTION,
+    ScriptedBridge,
+    ScriptedModel,
+    body,
+    chat_app,
+    last_sse,
+    open_store,
+    orchestrate,
+    post,
+    saved_turns,
+    sign_in,
 )
 from app import chat_continue_routes, chat_routes
 from app.b14_client import ChatRuntimeError, ChatStreamEvent
@@ -183,29 +193,3 @@ def test_a_guest_answer_has_no_save_notice(send, monkeypatch):
     monkeypatch.setattr(chat_routes, "current_user_id", lambda request: None)
     store, _db = open_store(BrokenStore)
     assert "save_notice" not in asyncio.run(send(store, ScriptedModel((ANSWER, "done"))))
-
-
-@pytest.mark.parametrize("language", ["ko", "en"])
-@pytest.mark.parametrize("live", [True, False], ids=["live", "completed"])
-def test_a_claw_answer_that_was_not_saved_says_so(live, language):
-    store, _db = open_store(BrokenStore)
-    adapter = _streaming_adapter() if live else _make_adapter(
-        subject_lane=True, outcome=_make_outcome(answer="검증된 답변"))
-    with claw_client(store, adapter) as client:
-        response = client.post("/api/claw/general", json=claw_body(), headers={
-            "Accept-Language": language, **(LIVE_HEADERS if live else {})})
-    assert "검증된 답변" in response.text
-    name, payload = last_sse(response.text)
-    assert name == "done"
-    assert payload["save_notice"] == NOT_SAVED[language]
-
-
-@pytest.mark.parametrize("live", [True, False], ids=["live", "completed"])
-def test_a_saved_claw_answer_has_no_notice(live):
-    store, _db = open_store()
-    adapter = _streaming_adapter() if live else _make_adapter(
-        subject_lane=True, outcome=_make_outcome(answer="검증된 답변"))
-    with claw_client(store, adapter) as client:
-        response = client.post(
-            "/api/claw/general", json=claw_body(), headers=LIVE_HEADERS if live else {})
-    assert "save_notice" not in last_sse(response.text)[1]

@@ -2626,23 +2626,6 @@
  },
  {
   "type": "Route",
-  "path": "/api/claw/general/capabilities",
-  "methods": [
-   "GET",
-   "HEAD"
-  ],
-  "endpoint": "claw_general_capabilities"
- },
- {
-  "type": "Route",
-  "path": "/api/claw/general",
-  "methods": [
-   "POST"
-  ],
-  "endpoint": "claw_general_execute"
- },
- {
-  "type": "Route",
   "path": "/api/chat/pc/session",
   "methods": [
    "POST"

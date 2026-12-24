@@ -91,60 +91,6 @@ def test_chat_native_read_sse():
         assert "event:" in resp.text
 
 
-def test_claw_native_read():
-    with client_factory() as c:
-        resp = c.post(
-            "/api/claw/general",
-            json={"messages": [{"role": "user", "content": "이번 주 일정 보여줘"}], "tier": "free", "timezone": "Asia/Seoul"},
-        )
-        assert resp.status_code == 200, resp.text
-        assert "data:" in resp.text
-
-
-def test_chat_create_then_claw_cross_readback():
-    with client_factory() as c:
-        created = c.post(
-            "/api/chat",
-            json={
-                "messages": [{"role": "user", "content": "내일 오전 9시 회의 일정 등록해줘"}],
-                "timezone": "Asia/Seoul",
-            },
-        )
-        assert created.status_code == 200, created.text
-        appointments = asyncio.run(_appointments(c.app))
-        assert appointments, appointments
-        assert any(item.title == "회의" for item in appointments)
-
-        read_resp = c.post(
-            "/api/claw/general",
-            json={"messages": [{"role": "user", "content": "이번 주 일정 보여줘"}], "tier": "free", "timezone": "Asia/Seoul"},
-        )
-        assert read_resp.status_code == 200, read_resp.text
-        assert "data:" in read_resp.text
-
-
-def test_claw_create_then_chat_cross_readback():
-    with client_factory() as c:
-        created = c.post(
-            "/api/claw/general",
-            json={
-                "messages": [{"role": "user", "content": "내일 오전 9시 회의 일정 등록해줘"}],
-                "tier": "free",
-                "timezone": "Asia/Seoul",
-            },
-        )
-        assert created.status_code == 200, created.text
-        appointments = asyncio.run(_appointments(c.app))
-        assert any(item.title == "회의" for item in appointments)
-
-        read_resp = c.post(
-            "/api/chat/stream",
-            json={"messages": [{"role": "user", "content": "이번 주 일정 보여줘"}], "timezone": "Asia/Seoul"},
-        )
-        assert read_resp.status_code == 200, read_resp.text
-        assert "text/event-stream" in (read_resp.headers.get("content-type") or "")
-
-
 def test_duplicate_chat_create_replays_one():
     with client_factory() as c:
         payload = {

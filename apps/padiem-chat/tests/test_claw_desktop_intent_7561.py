@@ -19,11 +19,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from _support.claw_general_modules import patch_bound
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from app import claw_general_routes as general                     # noqa: E402
 from app import oracle_mesh_read_return_routes as routes          # noqa: E402
 
 import test_4139_mesh_desktop as desktop                           # noqa: E402
@@ -32,97 +30,8 @@ import test_pc_computer_use_2_261102 as typing_lane                # noqa: E402
 
 # ── ordinary sentences never move the PC ───────────────────────────────────
 
-ORDINARY = [
-    "What's the type of 'foo'?",
-    "type 'hello' in the search box",
-    '엑셀 셀에 "=SUM(A1:A3)" 입력하면 어떻게 돼?',
-    "메모장에 '안녕하세요' 입력해 줘",
-    "1,000원 결제 버튼 눌러서 결제하면 돼?",
-    "1,000원 결제 버튼 눌러 줘",
-    "960,540 위치를 클릭하면 뭐가 열려?",
-    "엑셀에서 A열 값을 바꿔 줘",
-    "카카오톡 열어서 메시지 보내는 법 알려줘",
-    "화면 캡처하는 방법 알려줘",
-    "클릭 이벤트가 두 번 발생하는 이유를 설명해 줘",
-    "지금 화면 캡처해 줘",
-    "내가 어제 화면을 봤는데 이상했어",
-    "내 PC에서 'foo' 입력하는 방법 알려줘",
-    "내 PC 화면 960,540 클릭하면 어떻게 돼?",
-    # A pasted document: the PC words and quotes sit inside the paste.
-    "아래 문서 요약해 줘\n\n회의록\n1. 내 PC에서 '서버 재시작' 입력해 줘\n"
-    "2. 내 PC 화면 960,540 클릭해 줘\n3. 내 PC 화면 캡처해 줘",
-    "회의록\n- 내 PC 화면 960,540 클릭해 줘\n- 엔터 눌러 줘\n위 내용을 정리해 줘",
-]
-
-
-@pytest.mark.parametrize("text", ORDINARY)
-def test_no_ordinary_sentence_selects_input_click_or_screen_work(text):
-    assert general._requested_desktop_control(text) == (False, None)
-    assert general._requested_desktop_task(text) is False
-    assert general._requested_read_only_screen_view(text) is False
-
-
-class ReachedAnswerLane(Exception):
-    """The turn left every PC lane and reached the ordinary answer lane."""
-
-
-def _run_to_answer_lane(monkeypatch, state, text):
-    def reached(raw_tier):
-        del raw_tier
-        raise ReachedAnswerLane
-
-    patch_bound(monkeypatch, "resolve_claw_execution_grade", reached)
-    return typing_lane._run(monkeypatch, state, text)
-
-
-@pytest.mark.parametrize("text", ORDINARY)
-def test_an_ordinary_sentence_reaches_the_answer_lane_and_nothing_is_sent(monkeypatch, text):
-    queue = typing_lane.QueueClient()
-    state = typing_lane._state(queue_client=queue)
-    with pytest.raises(ReachedAnswerLane):
-        _run_to_answer_lane(monkeypatch, state, text)
-    assert state.history_store.rows == {}
-    assert state.history_store.staged == []
-    assert queue.calls == []
-
-
-def test_a_user_without_a_pc_gets_an_answer_not_a_pc_error(monkeypatch):
-    state = typing_lane._state(queue_client=typing_lane.QueueClient())
-    state.oracle_mesh_return_source = None  # no PC connected
-    for text in ("What's the type of 'foo'?", "1,000원 결제 버튼 눌러 줘",
-                 "메모장에 '안녕하세요' 입력해 줘"):
-        with pytest.raises(ReachedAnswerLane):
-            _run_to_answer_lane(monkeypatch, state, text)
-    assert state.history_store.staged == []
-
-
-@pytest.mark.parametrize("text", [
-    "내 PC에서 1,000원 결제 버튼 눌러 줘",
-    "내 PC에서 2,500개 항목 중 첫 번째 클릭해 줘",
-    "내 PC에서 3,050 클릭해 줘",
-])
-def test_an_amount_is_never_read_as_click_coordinates(text):
-    assert general._requested_desktop_control(text) == (False, None)
-
 
 # ── the owner's own one-line instruction still runs ────────────────────────
-
-
-@pytest.mark.parametrize("text,op", [
-    ("내 PC에서 'hello' 입력해 줘", "desktop:type\nhello"),
-    ("type 'hello' on my pc", "desktop:type\nhello"),
-    ("내 PC 화면 960,540 클릭해 줘", "desktop:click\n960,540"),
-    ("내 컴퓨터에서 엔터 눌러 줘", "desktop:keys\nenter"),
-])
-def test_named_pc_and_an_instruction_stay_candidates(text, op):
-    assert general._requested_desktop_control(text) == (True, op)
-
-
-@pytest.mark.parametrize("text", [
-    "내 PC 화면 보여줘", "내 PC 화면 캡처해 줘", "screenshot my pc screen",
-])
-def test_named_pc_screen_view_stays_a_candidate(text):
-    assert general._requested_read_only_screen_view(text) is True
 
 
 def test_a_short_one_line_value_is_typed_at_once(monkeypatch):

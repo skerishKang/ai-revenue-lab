@@ -38,9 +38,3 @@ def stream_js() -> str:
 
 def settings_js() -> str:
     return (_STATIC / "chat-settings-module.js").read_text(encoding="utf-8")
-
-
-def claw_general_routes() -> str:
-    from _support.claw_general_modules import sources
-
-    return sources()

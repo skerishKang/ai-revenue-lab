@@ -1,8 +1,7 @@
 """#3936: a Claw model HOLD must reach the user as a model refusal, not an Engine failure.
 
-`/api/claw/general` refuses a tier with no executable model route (#3566/#3568)
-before dispatch, with quota refunded, and the general route projects that family
-as bounded ``503 tier_unavailable``. The composer previously discarded every
+A tier with no executable model route is refused before dispatch (#3566/#3568),
+with quota refunded, and the server projects that family as bounded ``503 tier_unavailable``. The composer previously discarded every
 Claw error code and rendered the unverified-run state ("this run may already have
 started"), which is a false claim for a refusal that provably never dispatched.
 

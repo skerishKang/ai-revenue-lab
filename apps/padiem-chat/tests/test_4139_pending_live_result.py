@@ -5,25 +5,8 @@ import sqlite3
 from types import SimpleNamespace
 
 from starlette.requests import Request
-from app.claw_general_routes import _claw_general_sse
 from app.claw_routes import claw_pending_result
 from store_seam import attach_dispatch_seam
-
-
-def test_pc_receipt_reports_pending_instead_of_done():
-    response = _claw_general_sse(
-        "PC running", conversation_id="chat_abc",
-        pending_run_id="run_" + "a" * 24,
-    )
-    body = response.body.decode("utf8")
-    assert '"pc_pending":true' in body
-    assert '"run_id":"run_' in body
-    assert '"conversation_id":"chat_abc"' in body
-
-
-def test_normal_sse_never_has_pending_run():
-    response = _claw_general_sse("Completed", conversation_id="chat_abc")
-    assert b"pc_pending" not in response.body
 
 
 def test_pending_result_does_not_call_pc_or_list_all_runs(monkeypatch):
@@ -60,7 +43,6 @@ def test_pending_result_rejects_foreign_run(monkeypatch):
     req.scope["app"]=SimpleNamespace(state=SimpleNamespace(history_store=History()))
     result=asyncio.run(claw_pending_result(req))
     assert result.status_code==404
-
 
 
 def test_oracle_result_uses_its_durable_dispatch_correlation():

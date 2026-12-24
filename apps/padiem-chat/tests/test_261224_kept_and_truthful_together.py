@@ -235,23 +235,6 @@ def test_every_lane_says_when_the_answer_was_not_saved(lane, own_key):
     assert saved_turns(db) == [[("user", QUESTION, "complete"), ("assistant", ANSWER, "complete")]]
 
 
-@pytest.mark.parametrize("kind", ["live", "completed", "own-key"])
-def test_every_claw_lane_says_when_the_answer_was_not_saved(kind, own_key):
-    for store_cls, expected in ((BrokenStore, NOTICE), (D1HistoryStore, None)):
-        store, _db = open_store(store_cls)
-        adapter = _streaming_adapter() if kind == "live" else _make_adapter(
-            subject_lane=True, outcome=_make_outcome(answer=ANSWER))
-        payload = claw_body()
-        if kind == "own-key":
-            payload = {"messages": payload["messages"], **CUSTOM}
-        with claw_client(store, adapter) as client:
-            response = client.post(
-                "/api/claw/general", json=payload, headers=LIVE_HEADERS if kind == "live" else {})
-        name, reply = last_sse(response.text)
-        assert name == "done"
-        assert reply.get("save_notice") == expected
-
-
 def test_a_continued_answer_that_was_not_saved_says_so():
     store, db = open_store(StuckRowStore)
 

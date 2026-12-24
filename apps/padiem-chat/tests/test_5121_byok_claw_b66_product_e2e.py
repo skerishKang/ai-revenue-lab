@@ -1,9 +1,8 @@
-"""#5121 PADIEM Custom (BYOK) Claw and B66 product integration E2E.
+"""#5121 PADIEM Custom (BYOK) Chat and B66 product integration E2E.
 
 One real ASGI app (``create_app``) runs every product entry point:
 
-* Claw ``/api/claw/general`` (SSE), its owner conversation, and the absence of
-  an unscoped Engine run receipt,
+* Chat ``/api/chat`` and its owner conversation,
 * B66 ``/api/b66/quote/interpret`` over a real saved quote skill,
 * B66 ``/api/b66/ai/chat`` with the durable per-turn claim and dialogue save,
 
@@ -40,7 +39,6 @@ from _support.byok_product_e2e import (
     CUSTOM_KEY_SECRET,
     DEFAULT_ANSWER,
     MODEL_ID,
-    ORIGIN,
     OTHER,
     OTHER_KEY,
     OWNER,
@@ -53,7 +51,6 @@ from _support.byok_product_e2e import (
     Statement,
     request,
     settings,
-    sse_events,
 )
 
 SAVED_SKILL_ID_VALUE = "saved-skill-e2e"
@@ -343,66 +340,9 @@ def ai_chat_payload(
     return body
 
 
-def last_provider_messages(recorder: ProviderRecorder, index: int) -> list[dict]:
-    return json.loads(recorder.requests[index].content)["messages"]
-
-
 # ---------------------------------------------------------------------------
 # Claw: real conversation save/restore, no unscoped run receipt, SSE contract
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_claw_byok_saves_restores_and_keeps_the_sse_contract():
-    harness = Harness()
-    await save_key(harness.app, OWNER, CUSTOM_KEY)
-
-    first = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=chat_payload("첫 번째 Claw 질문"),
-    )
-    assert first.status_code == 200, first.text
-    events = sse_events(first.text)
-    assert [name for name, _ in events] == ["delta", "done"]
-    assert events[0][1] == {"delta": DEFAULT_ANSWER}
-    conversation_id = events[1][1]["conversation_id"]
-    assert conversation_id.startswith("chat_")
-    assert CUSTOM_KEY not in first.text
-
-    stored = harness.d1.conversations_with_scope()
-    assert stored == [
-        {"id": conversation_id, "user_id": OWNER, "product_scope": PRODUCT_SCOPE_CHAT}
-    ]
-    assert [row["role"] for row in harness.d1.messages(conversation_id)] == [
-        "user", "assistant",
-    ]
-
-    # The custom lane dispatches no P01 Engine run and resolves no workspace
-    # authority, so the completed-run projection fails closed instead of
-    # fabricating an unscoped Engine receipt.
-    assert harness.d1.claw_runs() == []
-    history = await request(harness.app, "GET", "/api/claw/runs", uid=OWNER)
-    assert history.status_code == 200, history.text
-    assert history.json()["runs"] == []
-
-    second = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=chat_payload("두 번째 Claw 질문", conversation_id=conversation_id),
-    )
-    assert second.status_code == 200, second.text
-    assert sse_events(second.text)[1][1]["conversation_id"] == conversation_id
-
-    # The browser sent only the new turn: prior turns came from the owner store.
-    context = last_provider_messages(harness.recorder, 1)[-1]["content"]
-    assert "동일 소유자의 이전 대화" in context
-    assert "첫 번째 Claw 질문" in context
-    assert DEFAULT_ANSWER in context
-    assert "두 번째 Claw 질문" in context
-    assert [row["role"] for row in harness.d1.messages(conversation_id)] == [
-        "user", "assistant", "user", "assistant",
-    ]
-    assert harness.recorder.authorization(1) == "Bearer " + CUSTOM_KEY
-    harness.assert_no_managed_dispatch()
 
 
 @pytest.mark.asyncio
@@ -455,32 +395,6 @@ async def test_chat_byok_isolates_owner_keys_conversations_and_runs():
     other_convs = await request(harness.app, "GET", "/api/conversations", uid=OTHER)
     assert [row["id"] for row in owner_convs.json()["conversations"]] == [owner_cid]
     assert [row["id"] for row in other_convs.json()["conversations"]] == [other_cid]
-    harness.assert_no_managed_dispatch()
-
-
-@pytest.mark.asyncio
-async def test_claw_byok_never_bypasses_the_tool_or_live_approval_boundary():
-    harness = Harness()
-    await save_key(harness.app, OWNER, CUSTOM_KEY)
-
-    tool = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=chat_payload("내 PC 파일 목록 보여줘"),
-    )
-    assert tool.status_code == 422
-    assert tool.json()["error"]["code"] == "custom_tool_unsupported"
-
-    live = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=chat_payload("안녕하세요"),
-        headers={"X-Padiem-Claw-Live": "p01-events-v1"},
-    )
-    assert live.status_code == 422
-    assert live.json()["error"]["code"] == "custom_live_unsupported"
-
-    assert harness.recorder.requests == []
-    assert harness.d1.conversations_with_scope() == []
-    assert harness.d1.claw_runs() == []
     harness.assert_no_managed_dispatch()
 
 

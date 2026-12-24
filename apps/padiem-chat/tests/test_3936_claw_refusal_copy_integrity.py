@@ -18,20 +18,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
-
-from _support.claw_general_modules import sources as claw_general_sources
 
 APP = Path(__file__).resolve().parents[1] / "app"
-
-# The canonical copy for each code, pinned so the two repaired sentences cannot
-# silently drift apart again. ``canonical_b54_session_unavailable`` is already
-# used with this exact sentence in ``claw_routes.py``; the general lane must not
-# invent a second wording for the same code.
-CANONICAL_COPY = {
-    "canonical_b54_session_unavailable": "인증된 Claw 실행 권한을 확인할 수 없습니다.",
-    "workspace_scope_unavailable": "대화 작업 공간을 확인할 수 없습니다.",
-}
 
 
 def _message_literals(path: Path) -> list[tuple[int, str]]:
@@ -66,16 +54,6 @@ def test_no_refusal_message_ships_corrupted_question_marks():
     )
 
 
-@pytest.mark.parametrize("code,expected", sorted(CANONICAL_COPY.items()))
-def test_bounded_refusal_copy_is_the_canonical_korean_sentence(code, expected):
-    general = claw_general_sources()
-    assert f'"{code}",\n' in general or f'"{code}"' in general, code
-    assert expected in general, (
-        f"{code} must carry the canonical Korean sentence, not corrupted copy"
-    )
-
-
-
 def test_pc_result_waiting_copy_is_readable_korean():
     """#9443: the PC wait notice must never ship as lossy question marks."""
 
@@ -86,11 +64,3 @@ def test_pc_result_waiting_copy_is_readable_korean():
     )
     assert any("가" <= ch <= "힣" for ch in PC_RESULT_WAITING_TEXT)
     assert "?" not in PC_RESULT_WAITING_TEXT
-
-def test_the_two_repaired_sentences_are_real_korean():
-    """A repaired sentence must actually contain Hangul, not ASCII filler."""
-    general = claw_general_sources()
-    for expected in CANONICAL_COPY.values():
-        assert expected in general
-        assert any("가" <= ch <= "힣" for ch in expected), expected
-        assert "?" not in expected

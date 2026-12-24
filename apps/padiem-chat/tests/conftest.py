@@ -226,7 +226,6 @@ def _synthetic_plus_route_for_non_policy_contracts(
         "app.model_policy",
         "app.central_model_route_runtime",
         "app.claw_routes",
-        "app.claw_general_routes",
         "kagent.p01_adapter",
         "kagent.p01_orchestration_client",
     ):
