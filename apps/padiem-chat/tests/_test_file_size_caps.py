@@ -19,7 +19,6 @@ TEST_FILE_CAPS = {
     '.github/tests/test_b62_ci_impact_scope_3989.py': 1292,  # 지금 1192 + 100
     '.github/tests/test_b62_claw_live_config_activation.py': 1967,  # 지금 1867 + 100
     '.github/tests/test_b62_d1_migrate_gate.py': 1137,  # 지금 1037 + 100
-    '.github/tests/test_b66_cgi_final_handoff_smoke.py': 1151,  # 지금 1051 + 100
     'apps/b66-quote-adapter/tests/test_extraction_routing.py': 1118,  # 지금 1018 + 100
     'apps/claw-connect/tests/test_7564_install_lockdown_windows.py': 1201,  # 지금 1101 + 100
     'apps/claw-connect/tests/test_enrollment_contract.py': 1270,  # 지금 1170 + 100
