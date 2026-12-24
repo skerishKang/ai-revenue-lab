@@ -145,6 +145,12 @@
     try {
       const data = JSON.parse(frame.data);
       if (data?.ok === false && data.error) return { ...frame, event: "error" };
+      // A stream that stopped without its end mark is an error on the wire. The
+      // text already on screen stays, marked as not finished, so the turn ends
+      // through the same path as an answer the server cut at its length bound.
+      if (frame.event === "error" && data?.answer_incomplete === true) {
+        return { event: "done", data: JSON.stringify({ ...data, done: true }) };
+      }
     } catch (_) { /* The consumer owns malformed record reporting. */ }
     return frame;
   }
@@ -209,7 +215,7 @@
               const { continuable, conversation_id, turn_status } = data;
               Object.assign(payload, { answer_incomplete: true, continuable, conversation_id, turn_status });
             }
-            return { event: "error", data: JSON.stringify(payload) };
+            return normalizeStreamFrame({ event: "error", data: JSON.stringify(payload) });
           }
           if (data.type === "event") {
             return { event: "orchestration_event", data: JSON.stringify(data.event || {}) };
