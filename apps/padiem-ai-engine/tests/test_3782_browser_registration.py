@@ -128,6 +128,10 @@ def test_sdk_gateway_browser_arguments_match_core(tool_id, args):
     "http://8.8.8.8/", "https://[2606:4700:4700::1111]/", "https://한국.example/",
     "file:///tmp/secret", "http://localhost/", "http://127.0.0.1/",
     "http://169.254.169.254/", "http://[::ffff:127.0.0.1]/", "http://192.168.1.1/",
+    "http://localhost:3000/a?b=c#d", "https://LOCALHOST:8443", "http://127.8.9.1:9082/docs", "http://[::1]:5173/",
+    "http://[0:0:0:0:0:0:0:1]/", "http://[::1%25eth0]/", "http://localhost./", "http://x.localhost/",
+    "http://127.1/", "http://0177.0.0.1/", "http://１２７．０．０．１/", "http://localhost:0/",
+    "http://u:p@localhost/", "http://127.0.0.1\\@example.com/", "http://127.0.0.1\\x/",
     "http://2130706433/", "https://service.internal/", "http://user:pass@example.com/",
     "https://example.com:99999/", "https://example.com/\nsecret",
 ])
