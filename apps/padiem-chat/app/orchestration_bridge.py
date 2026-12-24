@@ -240,6 +240,20 @@ class D1OrchestrationStateStore:
         evidence_ref: str,
         decided_at: str,
     ) -> None:
+        # 승인은 한 번만 잡힌다. 두 번 누르거나 다시 보낸 승인은 여기서 거절된다.
+        claimed = await self._first(
+            "UPDATE orchestration_continuations SET state='resuming', updated_at=? "
+            "WHERE continuation_ref=? AND user_id=? AND state='active' RETURNING continuation_ref",
+            _now_iso(),
+            snapshot.continuation_ref,
+            snapshot.user_id,
+        )
+        if claimed is None:
+            raise B62OrchestrationError(
+                "continuation_not_available",
+                "이 작업은 더 이상 이어갈 수 없습니다.",
+                status_code=409,
+            )
         await self._run(
             "INSERT INTO orchestration_decisions "
             "(decision_id, continuation_ref, user_id, pause_id, outcome, authority_ref, evidence_ref, decided_at, created_at) "
@@ -253,13 +267,6 @@ class D1OrchestrationStateStore:
             evidence_ref,
             decided_at,
             _now_iso(),
-        )
-        await self._run(
-            "UPDATE orchestration_continuations SET state='resuming', updated_at=? "
-            "WHERE continuation_ref=? AND user_id=? AND state='active'",
-            _now_iso(),
-            snapshot.continuation_ref,
-            snapshot.user_id,
         )
 
     async def set_state(
@@ -755,6 +762,7 @@ class B62EngineOrchestrationBridge:
         pause_id: str,
         outcome: str,
         user_credential_resolver: Any = None,
+        pc_run: Any = None,
     ) -> B62OrchestrationResult:
         snapshot = await self._store.load_active(user_id=user_id, continuation_ref=continuation_ref)
         if snapshot.pause_id != pause_id:
@@ -763,6 +771,8 @@ class B62EngineOrchestrationBridge:
                 "확인 요청이 현재 작업과 일치하지 않습니다.",
                 status_code=409,
             )
+        if pc_run is not None:
+            await pc_run.bind(snapshot.engine_request)
         if _parse_aware(snapshot.expires_at) <= datetime.now(timezone.utc):
             await self._store.set_state(user_id=user_id, continuation_ref=continuation_ref, state="expired")
             raise B62OrchestrationError("continuation_expired", "확인 가능한 시간이 지나 작업을 이어갈 수 없습니다.", status_code=409)
@@ -811,11 +821,9 @@ class B62EngineOrchestrationBridge:
                     snapshot.conversation_id,
                     decision_status="denied",
                 )
-            await self._store.set_state(user_id=user_id, continuation_ref=continuation_ref, state="active")
-            raise _engine_error(exc) from exc
+            raise await self._reopened(_engine_error(exc), user_id, continuation_ref, pc_run) from exc
         except LocalEngineTransportError as exc:
-            await self._store.set_state(user_id=user_id, continuation_ref=continuation_ref, state="active")
-            raise _transport_error(exc) from exc
+            raise await self._reopened(_transport_error(exc), user_id, continuation_ref, pc_run) from exc
 
         public = project_public_orchestration(raw)
         next_pause = public.get("approval_pause")
@@ -839,8 +847,20 @@ class B62EngineOrchestrationBridge:
                 if "pc_tools" in snapshot.engine_request else None),
         )
 
-    async def cancel(self, *, user_id: str, continuation_ref: str) -> B62OrchestrationResult:
+    async def _reopened(
+        self, error: B62OrchestrationError, user_id: str, continuation_ref: str, pc_run: Any,
+    ) -> B62OrchestrationError:
+        """다시 승인받을 수 있게 연다. PC로 명령이 나갔을 수 있으면 열지 않는다."""
+        if pc_run is None or await pc_run.may_retry(error.code):
+            await self._store.set_state(user_id=user_id, continuation_ref=continuation_ref, state="active")
+        return error
+
+    async def cancel(
+        self, *, user_id: str, continuation_ref: str, pc_run: Any = None,
+    ) -> B62OrchestrationResult:
         snapshot = await self._store.load_active(user_id=user_id, continuation_ref=continuation_ref)
+        if pc_run is not None:
+            await pc_run.bind(snapshot.engine_request)
         try:
             raw = await self._client.cancel_orchestration_pause(
                 {"continuation_ref": snapshot.continuation_ref, "reason": "user_cancelled"}

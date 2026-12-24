@@ -79,8 +79,6 @@ ONLY = {"네를 두 번": {"sent_to_pc", "counted", "conversations", "says_done_
 TWO_CONVERSATIONS = "작업 길은 PC 일이 오류로 끝나면 같은 질문을 새 대화에 한 번 더 남긴다"
 TRUSTS_THE_ANSWER = "작업 길은 PC 명령이 남아 있는지 보지 않고 엔진의 답만으로 끝났다고 알린다"
 LEFT_AS_FAILED = "작업 길은 PC가 일하는 중에 받는 쪽이 떠나면 새 대화에 실패로 남긴다"
-CARD_YES_PRESSES = "작업 길은 이미 답한 카드의 네를 PC 일을 꼭 하라는 뜻으로 모델에게 넘긴다"
-ASKED_TWICE = "승인 이어 가기는 두 길이 같이 쓰는데, 이미 남은 질문을 한 번 더 저장한다"
 
 #: (상황, 길): (지금 다른 칸, 까닭). 고치면 줄을 지운다. 새 차이를 여기에 더해 통과시키지 않는다.
 STILL_DIFFERENT = {
@@ -90,9 +88,6 @@ STILL_DIFFERENT = {
     ("엔진 오류", "work"): ({"conversations": 2, "saved": ANSWERED + FAILED}, TWO_CONVERSATIONS),
     ("같은 요청을 다시 보냄", "work"): ({"conversations": 2, "saved": QUESTION + FAILED}, TWO_CONVERSATIONS),
     ("받는 쪽이 떠남", "work"): ({"conversations": 2, "saved": QUESTION + FAILED}, LEFT_AS_FAILED),
-    ("네를 두 번", "work"): ({"sent_to_pc": 2}, CARD_YES_PRESSES),
-    ("승인한 뒤", "work"): ({"saved": QUESTION + ANSWERED}, ASKED_TWICE),
-    ("승인한 뒤", "chat"): ({"saved": QUESTION + ANSWERED}, ASKED_TWICE),
 }
 
 CASES = [(situation, lane) for situation in RIGHT for lane in LANES]

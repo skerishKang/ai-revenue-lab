@@ -922,6 +922,10 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             conversation_id=conversation_id, store=store, pc_context=pc_context)
         if command_response is not None:
             return command_response
+    from .chat_pc_front import used_card_answered
+
+    if used_card_answered(request):
+        pc_context, bundle["confirmation_text"] = None, None
     from .chat_connection_guidance import orchestration_connection_guide
 
     guidance_response = await orchestration_connection_guide(
@@ -1916,6 +1920,13 @@ def _resume_skill():
         return SimpleNamespace(id="auto")
 
 async def api_orchestration_resume(request: Request) -> JSONResponse:
+    """승인이나 거절을 받아 멈춘 일을 잇는다. 화면이 떠나도 끝까지 하고 저장한다."""
+    from .pc_resume import finish_even_if_left
+
+    return await finish_even_if_left(_resume_orchestration(request))
+
+
+async def _resume_orchestration(request: Request) -> JSONResponse:
     from .connector_tool_continuation import (
         load_active_connector_tool_pause,
         resume_connector_tool_pause,
@@ -1929,6 +1940,8 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
     if uid is None:
         return _error("unauthorized", "이 기능을 사용하려면 로그인이 필요합니다.", 401)
     is_connector_continuation = False
+    from .pc_resume import ResumedPcRun
+    pc_run = ResumedPcRun(request, getattr(request.app.state, "history_store", None), uid)
     try:
         raw = await _json_body(request)
         continuation_ref, pause_id, outcome = parse_approval_intent(raw)
@@ -1972,9 +1985,16 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
                 pause_id=pause_id,
                 outcome=outcome,
                 user_credential_resolver=user_credential_resolver,
+                pc_run=pc_run,
             )
     except B62OrchestrationError as exc:
+        if exc.code == "continuation_expired":
+            await pc_run.close("timed_out")
+        if pc_run.sent:
+            return _resumed_pc_response(await pc_run.after_error(), pc_run.run_id, "approved")
         return _error(exc.code, exc.user_message, exc.status_code)
+    if result.decision_status == "denied":
+        await pc_run.close("cancelled")
 
     # #4469: resume must keep the same public evidence contract as the
     # original grounded turn, so the sources survive an approval continuation.
@@ -2006,6 +2026,14 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
         prepared = getattr(auto_plan, "prepared", None) if auto_plan is not None else None
         if prepared is not None:
             grounded_evidence = public_grounding_evidence(prepared.evidence)
+
+    if pc_run.run_id is not None and result.decision_status != "denied" \
+            and result.orchestration.get("approval_pause") is None:
+        # 질문과 실행 기록은 멈추기 전에 이미 남았다. 답만 붙이고 그 기록을 닫는다.
+        settled = await pc_run.settle(result, sources=grounded_evidence)
+        return _resumed_pc_response(
+            settled, pc_run.run_id, result.decision_status,
+            orchestration=result.orchestration, evidence=grounded_evidence)
 
     stream_run_id = getattr(result, "stream_run_id", None)
     if stream_run_id is not None:
@@ -2055,6 +2083,22 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
     return JSONResponse(payload)
 
 
+def _resumed_pc_response(
+    outcome: Any, run_id: str | None, decision_status: str | None, *,
+    orchestration: Mapping[str, Any] | None = None, evidence: list[dict[str, Any]] | None = None,
+) -> JSONResponse:
+    """이어 간 PC 일의 답. 끝남, 실패, 확인 필요, 일하는 중을 다른 길과 같은 칸으로 알린다."""
+    answer, saved_id = outcome
+    waiting = outcome.turn_status == "in_progress"
+    payload = _model_first_payload(
+        answer, saved_id, {}, evidence or [], save_notice=getattr(outcome, "save_notice", None),
+        turn_status=outcome.turn_status or "complete", error_code=getattr(outcome, "error_code", None),
+        pc_pending=waiting, run_id=run_id if waiting else None)
+    if orchestration is not None:
+        payload["orchestration"] = dict(orchestration)
+    return JSONResponse({**payload, "decision_status": decision_status})
+
+
 async def api_orchestration_cancel(request: Request) -> JSONResponse:
     from .connector_tool_continuation import (
         cancel_connector_tool_pause,
@@ -2094,7 +2138,11 @@ async def api_orchestration_cancel(request: Request) -> JSONResponse:
         else:
             if bridge is None:
                 return _error("orchestration_unavailable", "작업 진행 상태 기능을 현재 사용할 수 없습니다.", 503)
-            result = await bridge.cancel(user_id=uid, continuation_ref=continuation_ref)
+            from .pc_resume import ResumedPcRun
+
+            pc_run = ResumedPcRun(request, getattr(request.app.state, "history_store", None), uid)
+            result = await bridge.cancel(user_id=uid, continuation_ref=continuation_ref, pc_run=pc_run)
+            await pc_run.close("cancelled")
     except B62OrchestrationError as exc:
         return _error(exc.code, exc.user_message, exc.status_code)
     return JSONResponse(

@@ -19,13 +19,16 @@ from _support.turn_save import (
 from app import chat_pc_drive, chat_routes, claw_routes, orchestration_routes, pc_delegation_routes
 from app import oracle_mesh_read_return_routes as mesh_routes
 from app.claw_local_task_result_projection import result_message_id
-from app.orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationResult
+from app.d1_sqlite import SqliteD1
+from app.orchestration_bridge import B62EngineOrchestrationBridge, D1OrchestrationStateStore
+from padiem_ai_engine_client import PadiemAiEngineClient, PadiemAiEngineClientError
 
 ASK = "내 PC 바탕화면 파일 목록 보여줘"
 LISTED = "바탕화면 파일은 notes.txt 하나입니다."
 RUN = "chat_pcq_" + "a" * 32
 WORKSPACE = "ws-pc-lanes"
-PAUSE = {"approval_pause": {"pause_id": "pause_1"}, "continuation_ref": "cont_12345678"}
+PAUSE = {"approval_pause": {"continuation_id": "pause_1", "expires_at": "2099-01-01T00:00:00+00:00"},
+         "continuation_ref": "cont_12345678"}
 HANG = "hang"
 
 
@@ -59,11 +62,50 @@ class PcModel:
             yield item
 
 
-class PcBridge(B62EngineOrchestrationBridge):
-    """엔진 대역: ``script``대로 답하고, 멈춘 일은 처음 받은 대화로 이어 간다."""
+class ResumeClient:
+    """승인 뒤 엔진 대역. 승인하면 PC로 명령을 내보내고, 엔진처럼 이어 가기를 한 번만 쓴다."""
 
-    def __init__(self, script):
-        super().__init__(client=object(), store=object())
+    def __init__(self):
+        self.error: Exception | None = None
+        self.answer: str | None = LISTED
+        self.next_pause = None
+        self.resumed: list[str] = []
+        self.on_approved = None
+        self.gate: asyncio.Event | None = None
+        self.reached = asyncio.Event()
+
+    async def resume_orchestration(self, request):
+        outcome = request["decision"]["outcome"]
+        self.resumed.append(outcome)
+        if outcome == "denied":
+            raise PadiemAiEngineClientError("denied", code="approval_denied", status=409)
+        if self.on_approved is not None:
+            await self.on_approved(request["session_id"])
+        self.reached.set()
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.error is not None:
+            raise self.error
+        return self._raw("approval_paused" if self.next_pause else "run_completed")
+
+    async def cancel_orchestration_pause(self, _request):
+        return {"status": "cancelled", "events": self._raw("run_cancelled")["events"]}
+
+    def _raw(self, last):
+        return {
+            "events": [{"event_id": f"evt_{at}", "run_id": "run_1", "trace_id": "trace_1",
+                        "app_id": "padiem-chat", "kind": kind, "sequence": at}
+                       for at, kind in enumerate(("run_started", last), start=1)],
+            "execution": {"answer": None if self.next_pause else self.answer},
+            "approval_pause": self.next_pause,
+            **({"continuation_ref": "cont_87654321"} if self.next_pause else {})}
+
+
+class PcBridge(B62EngineOrchestrationBridge):
+    """시작은 ``script``대로 답하는 대역이고, 멈춤 저장과 이어 가기는 실제 코드다."""
+
+    def __init__(self, script, store):
+        super().__init__(client=ResumeClient(), store=store)
         self.script = script
         self.before_answer = None  # PC로 명령이 나가고 결과가 오는 순서
         self.started: list[dict] = []
@@ -79,32 +121,36 @@ class PcBridge(B62EngineOrchestrationBridge):
         if isinstance(self.script, Exception):
             raise self.script
         answer, orchestration = self.script
+        await self._persist_pause(
+            public=orchestration, user_id=asked["user_id"], user_text=asked["user_text"],
+            conversation_id=asked["conversation_id"], engine_request={
+                "session_id": asked["session_id"], "agent_plan": dict(asked["agent_plan"])})
         return SimpleNamespace(
             answer=answer, orchestration=orchestration, user_text=asked["user_text"],
             conversation_id=asked["conversation_id"], decision_status=None)
-
-    async def resume(self, *, user_id, continuation_ref, pause_id, outcome, **_rest):
-        asked = self.started[-1]
-        assert (user_id, continuation_ref, pause_id) == (OWNER, PAUSE["continuation_ref"], "pause_1")
-        return B62OrchestrationResult(
-            {"events": [], "approval_pause": None, "continuation_ref": None},
-            LISTED if outcome == "approved" else None, asked["user_text"], asked["conversation_id"],
-            decision_status=outcome)
 
 
 class PcLanes:
     def __init__(self, monkeypatch, *, script=(LISTED, {}), events=None, wait=None, sends=True, arrives=None):
         """``sends``면 PC로 명령이 나가고, ``arrives``면 엔진이 답하기 전에 결과가 확인된다."""
         self.store, self.db = open_store()
-        self.bridge = PcBridge(script)
+        self.bridge = PcBridge(script, D1OrchestrationStateStore(SqliteD1(self.db)))
+        self.client = self.bridge._client
         self.gate = CountingGate()
         self.model = PcModel(*([events or (tool_call(),)] * 4))
         self.online = True
         self.reachable = True
         arrives = script == (LISTED, {}) if arrives is None else arrives
 
+        async def on_approved(run_id):
+            await self.send_to_pc(run_id)
+            await self.finish_late(run_id)
+
+        self.client.on_approved = on_approved
+        paused = isinstance(script, tuple) and script[0] is None
+
         async def before_answer(run_id):
-            if sends:
+            if sends and not paused:
                 await self.send_to_pc(run_id)
             if arrives:
                 await self.finish_late(run_id)
@@ -219,6 +265,15 @@ class PcLanes:
             "requiresTrustedDecision": True})
         response = await orchestration_routes.api_orchestration_resume(request)
         return response.status_code, json.loads(response.body)
+
+    async def withdraw(self):
+        request = orchestration_request(
+            self.store, self.bridge, {"continuationRef": PAUSE["continuation_ref"]})
+        response = await orchestration_routes.api_orchestration_cancel(request)
+        return response.status_code, json.loads(response.body)
+
+    def sent_commands(self):
+        return self.db.execute("SELECT COUNT(*) AS n FROM oracle_mesh_dispatch").fetchone()["n"]
 
     def saved(self):
         return saved_turns(self.db)

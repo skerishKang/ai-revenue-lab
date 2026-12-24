@@ -2000,6 +2000,20 @@ async def _execute_chat_pc_files_lane(
         if state == "failed":
             await record_for_request(request, PC_NO_RESPONSE)
         return notice_text, staged_conversation_id
+    return await settle_pc_lane_result(
+        request, store=store, uid=uid, lane_run_id=lane_run_id, agent_plan=agent_plan,
+        outcome=outcome, staged_conversation_id=staged_conversation_id)
+
+
+async def settle_pc_lane_result(
+    request: Request, *, store: HistoryStore, uid: str, lane_run_id: str,
+    agent_plan: Mapping[str, Any], outcome: Any, staged_conversation_id: str | None,
+    sources: object = None,
+) -> ChatPCLaneOutcome:
+    """Judge one Engine answer of a staged PC run and store it beside its question.
+
+    A first answer and an answer resumed after an approval end here alike.
+    """
     orchestration_payload = getattr(outcome, "orchestration", None)
     if (
         isinstance(orchestration_payload, Mapping)
@@ -2069,7 +2083,7 @@ async def _execute_chat_pc_files_lane(
     try:
         await _append_lane_answer(
             request, store, uid=uid, run_id=lane_run_id, content=composed,
-            raise_errors=True,
+            raise_errors=True, sources=sources,
         )
     except Exception as exc:
         raise ChatPCDriveError(
