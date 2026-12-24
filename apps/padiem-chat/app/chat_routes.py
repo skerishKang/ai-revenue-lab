@@ -21,7 +21,7 @@ from .journal_host import ensure_journal_visible
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
 from .native_calendar_intent import try_native_calendar_chat
-from .native_calendar_turn import calendar_turn_key, external_calendar_answers, native_calendar_op
+from .native_calendar_turn import external_calendar_answers, native_calendar_op
 from .claw_automation_scheduler_state import automation_schedule_note
 from .native_calendar_adapter import NativeCalendarAdapterError
 from .chat_connector_tools import GOOGLE_CALENDAR_CONNECT_NOTE, connector_connect_text, google_calendar_named, calendar_read_reachable, CALENDAR_READ_TOOL_NAME, CONNECTOR_UNAVAILABLE_NOTE, google_connector_intent, google_connector_turn_for_text, is_connector_tool_name
@@ -903,6 +903,21 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
     timing.mark("usage")
     return None, (latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context)
 
+def _calendar_turn_key(request, raw, uid, conversation_id, messages, latest_user_text, timezone_name) -> str:
+    """일정 등록 열쇠. 같은 열쇠의 등록은 한 번만 남는다.
+
+    화면이 요청마다 정한 번호가 있으면 그 번호로 정한다. 다시 보낼 때는 대화 번호와 앞선 글의
+    수가 달라질 수 있어 넣지 않는다. 번호가 없는 옛 화면은 전과 같다.
+    """
+    client_turn_id = raw.get("calendar_turn_id")
+    if not isinstance(client_turn_id, str):
+        client_turn_id = request.headers.get("X-Padiem-Calendar-Turn-Id")
+    if not isinstance(client_turn_id, str) or not client_turn_id or len(client_turn_id) > 128:
+        client_turn_id = None
+    material = "|" + client_turn_id if client_turn_id is not None else ""
+    place = "turn" if client_turn_id is not None else str(conversation_id or "anon") + "-" + str(len(messages))
+    return "chat-" + str(uid) + "-" + place + "-" + (__import__("hashlib").sha256("|".join((str(latest_user_text), str(timezone_name or ""), material)).encode("utf-8")).hexdigest()[:16])
+
 async def _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id):
     timezone_name = raw.get("timezone") if isinstance(raw.get("timezone"), str) else None
     calendar_store = getattr(request.app.state, "calendar_store", None)
@@ -954,9 +969,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
         return JSONResponse({"error": {"code": "calendar_store_unavailable", "message": "Calendar storage is unavailable"}}, status_code=503), None, None
     if calendar_store is not None and util_scope is None and not native_read_moved_to_connector:
         try:
-            turn_key = calendar_turn_key(
-                raw, request.headers, uid=uid, conversation_id=conversation_id,
-                message_count=len(messages), user_text=latest_user_text, timezone_name=timezone_name)
+            turn_key = _calendar_turn_key(request, raw, uid, conversation_id, messages, latest_user_text, timezone_name)
             native_result = await try_native_calendar_chat(
                 request, calendar_store, uid,
                 messages, timezone_name=timezone_name,
@@ -1676,9 +1689,7 @@ async def api_chat(request: Request) -> JSONResponse:
         return JSONResponse({"error": {"code": "calendar_store_unavailable", "message": "Calendar storage is unavailable"}}, status_code=503)
     if calendar_store is not None and util_scope is None:
         try:
-            turn_key = calendar_turn_key(
-                raw, request.headers, uid=uid, conversation_id=conversation_id,
-                message_count=len(messages), user_text=latest_user_text, timezone_name=timezone_name)
+            turn_key = _calendar_turn_key(request, raw, uid, conversation_id, messages, latest_user_text, timezone_name)
             native_result = await try_native_calendar_chat(request, calendar_store, uid, messages, timezone_name=timezone_name, turn_key=turn_key)
         except NativeCalendarAdapterError as exc:
             return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status_code)

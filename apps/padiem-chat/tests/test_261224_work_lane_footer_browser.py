@@ -62,8 +62,20 @@ def _route(route):
     route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
 
+def _server():
+    """브라우저가 막는 낮은 포트(예: 6667)를 피해서 연다."""
+    refused = []
+    while True:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        if server.server_address[1] > 10080:
+            for item in refused:
+                item.server_close()
+            return server
+        refused.append(server)
+
+
 def test_the_footer_is_never_on_the_screen():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server = _server()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
