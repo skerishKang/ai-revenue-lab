@@ -633,13 +633,22 @@ class DeclaredSizeLyingTests(unittest.TestCase):
 
     @staticmethod
     def traced_peak(action) -> tuple[object, int]:
-        tracemalloc.start()
-        try:
-            value = action()
-            _, peak = tracemalloc.get_traced_memory()
-        finally:
-            tracemalloc.stop()
-        return value, peak
+        """The action's value and the memory it needs: the lower peak of two identical runs.
+
+        The interpreter keeps one table of interned names for the whole process and enlarges it now
+        and then, in one block (3,844,800 bytes on 3.12 at the size this suite reaches). Whichever
+        code interns the next name pays for it, here ``pathlib`` inside ``zipfile``. That happens
+        once and says nothing about the archive; work a lying archive causes is there in both runs.
+        """
+        peaks = []
+        for _ in range(2):
+            tracemalloc.start()
+            try:
+                value = action()
+                peaks.append(tracemalloc.get_traced_memory()[1])
+            finally:
+                tracemalloc.stop()
+        return value, min(peaks)
 
     def test_lying_mimetype_size_cannot_amplify_decompression_work(self) -> None:
         real = b"\x00" * (8 * 1024 * 1024)

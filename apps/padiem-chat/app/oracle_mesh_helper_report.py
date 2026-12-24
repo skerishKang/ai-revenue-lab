@@ -33,8 +33,8 @@ inbox expects, which is where a helper that lost an answer resumes. Sending a se
 again with the same body is how it asks "is the result stored?": the answer says
 `released` once Chat has recorded the result, and only then may the helper drop its copy.
 
-This module only verifies and forwards. The inbox, the order and the bytes live in the
-PC queue (`accept_helper_report`), next to the dispatch rows they belong to.
+This module only verifies and forwards (``pc_helper_result_store`` may store what a final
+completed). The inbox, the order and the bytes live in the PC queue (`accept_helper_report`), next to the dispatch rows they belong to.
 """
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ import binascii
 import hashlib
 import json
 import re
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -54,6 +55,7 @@ from .oracle_mesh_http import _channel_source, _error, _response
 from .pc_device_key_wire import (
     REPORT_NONCE_HEADER, REPORT_PUBLIC_HEADER, REPORT_TIME_HEADER, source_digest, valid_report_proof,
 )
+from .pc_helper_result_store import stored_answer
 
 HELPER_REPORT_PATH = ORACLE_MESH_HELPER_REPORT_PATH
 DISPATCH_HEADER = "X-Padiem-Report-Dispatch"
@@ -233,6 +235,7 @@ def _device_proof(request: Request) -> dict[str, str] | None:
 
 async def oracle_mesh_helper_report(request: Request) -> JSONResponse:
     """Verify one signed report and hand it to the inbox; see the module text."""
+    started = time.monotonic()
     device_keys_on = getattr(request.app.state, "pc_device_keys_enabled", False) is True
     mesh_source = None if device_keys_on else _channel_source(request)
     call = getattr(getattr(request.app.state, "queue_client", None), "call", None)
@@ -263,7 +266,8 @@ async def oracle_mesh_helper_report(request: Request) -> JSONResponse:
                                  device_proof=device_proof)
         except Exception:
             return _error(503, "helper_report_unavailable")
-        return _answer(outcome)
+        # With its switch on, this host stores a finished result itself before it answers.
+        return _answer(await stored_answer(request.app, dispatch_id, outcome, started))
     body_sha256 = hashlib.sha256(raw).hexdigest()
     if not mesh_source.helper_report_proof_matches(dispatch_id, seq, body_sha256, proof):
         return _error(404, "not_found")

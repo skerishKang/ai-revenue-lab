@@ -254,7 +254,7 @@ def test_long_korean_paragraph_survives_snapshot_and_node_parsing_in_full():
 @pytest.mark.parametrize("tool_id,arguments", [
     (BROWSER_OPEN_TOOL_ID, {}),
     (BROWSER_OPEN_TOOL_ID, {"url": None}),
-    (BROWSER_OPEN_TOOL_ID, {"url": "http://127.0.0.1/private"}),
+    (BROWSER_OPEN_TOOL_ID, {"url": "http://192.168.0.1/private"}),
     (BROWSER_ACT_TOOL_ID, {"action": "click"}),
     (BROWSER_ACT_TOOL_ID, {"action": "click", "name": None}),
     (BROWSER_ACT_TOOL_ID, {"action": "click", "text": "  "}),

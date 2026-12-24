@@ -1367,8 +1367,10 @@ def test_one_value_under_two_names_is_refused_at_composition():
 
 def test_a_cancelled_command_reports_no_exit_code_rather_than_an_invented_zero():
     """The killed client never saw a console answer, so nothing may claim one."""
+    from app import oracle_mesh_result_projection as result_projection
     source = inspect.getsource(routes.oracle_mesh_read_result)
     source += inspect.getsource(routes._oracle_mesh_read_result_verify)
+    source += inspect.getsource(result_projection._shaped_result)
     source += inspect.getsource(routes._oracle_mesh_read_result_outcome)
     allowed = source.split('wire.get("termination") not in (', 1)[1].split("):", 1)[0]
     assert '"cancelled"' in allowed
@@ -1377,6 +1379,7 @@ def test_a_cancelled_command_reports_no_exit_code_rather_than_an_invented_zero()
     assert "_oracle_mesh_read_result_verify(request)" in inspect.getsource(
         routes.oracle_mesh_read_result
     )
+    assert "_shaped_result(wire)" in inspect.getsource(routes._oracle_mesh_read_result_verify)
 
 
 def test_a_dollar_node_ref_is_bounded_text() -> None:

@@ -228,6 +228,7 @@ def test_a_sessions_answer_is_not_given_to_a_reader_that_does_not_check_it(pc):
                 "SELECT 1 FROM queue_helper_report_inbox WHERE dispatch_id=? AND final_json IS NOT NULL", (job,)).fetchone(),
                 "the answer in the inbox")
             names = await pc.loop.commands.result_of(job)
+            names.pop("tool_call_ref")
             assert names and await pc.loop.commands.read_helper_result(dispatch_id=job, **names) is None
             await pc.settled(job)
     run(go())

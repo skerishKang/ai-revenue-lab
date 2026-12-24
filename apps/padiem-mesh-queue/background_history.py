@@ -166,9 +166,20 @@ class QueueHistoryStore(D1HistoryStore):
                     "direct_handoff_output=refused kind=%s", type(failed).__name__)
         return key
 
+    async def _final_at(self, dispatch_id):
+        """When a helper's own final of this job came in, for the one line about how long it waited."""
+        if self.helper_reports is None:
+            return None
+        try:
+            return await self.helper_reports.unsettled_final(dispatch_id)
+        except Exception:
+            logging.getLogger(__name__).warning("pc_helper_result=unmeasured")
+            return None
+
     async def finish_oracle_mesh_dispatch(
-        self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None,
+        self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None, stored_by=None,
     ):
+        final_at = await self._final_at(dispatch_id)
         finished = await super().finish_oracle_mesh_dispatch(
             dispatch_id=dispatch_id, outcome=outcome,
             receipt_ref=receipt_ref, original_message_id=original_message_id,
@@ -183,9 +194,14 @@ class QueueHistoryStore(D1HistoryStore):
         if not finished and receipt_ref is None:
             # A page reply is inspected, not consumed, so its row is still pending (see page_expiry).
             finished = await finish_open_page(self, dispatch_id, outcome)
+        if finished and final_at is not None:
+            # How long a finished result waited to be kept, and who kept it. No number of anybody's in it.
+            print("pc_helper_result=settled by=%s ms=%d outcome=%s" % (
+                "chat" if stored_by == "chat" else "executor",
+                (datetime.now(timezone.utc) - final_at) / timedelta(milliseconds=1), outcome), flush=True)
         if finished and self.helper_reports is not None:
             try:
-                await self.helper_reports.settled(dispatch_id)
+                await self.helper_reports.settled(dispatch_id, heard=stored_by == "chat")
             except Exception:
                 # The result is recorded; the once-a-minute cleanup takes the file instead.
                 logging.getLogger(__name__).warning("pc_helper_report_cleanup=deferred")

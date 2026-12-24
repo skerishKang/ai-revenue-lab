@@ -63,3 +63,27 @@ def test_every_lane_sends_the_payload_it_sent_before(case):
 def test_a_helper_job_ends_with_the_word_it_ended_with_before(status, exit_code, ending):
     relayed = _helper_job(status, exit_code)
     assert (relayed and [relayed[1].termination, relayed[1].exit_code]) == ending
+
+
+FILES = json.loads((Path(__file__).resolve().parents[3] / "packages" / "padiem-ai-core" / "tests" / "fixtures"
+                    / "pc_file_result_261224.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("case", FILES["cases"], ids=lambda case: case["name"])
+def test_a_file_the_helper_fetched_is_sent_as_it_was_before(case):
+    stdout, stderr = _bytes(case["stdout"]), base64.b64decode(case["stderr"])
+    job = {"dispatch_id": DISPATCH, "nonce": NONCE, "node_ref": "n", "status": case["status"],
+           "exit_code": case["exit_code"], "kind": case["kind"]}
+    for name, data in (("stdout", stdout), ("stderr", stderr)):
+        job[name + "_b64"] = base64.b64encode(data).decode("ascii")
+        job[name + "_sha256"] = hashlib.sha256(data).hexdigest()
+    dispatch, outcome = completed_helper_job(SimpleNamespace(
+        _helper_results=True, _queue_origin="https://queue.invalid", _trace_read=lambda *args, **facts: None,
+        _post=lambda path, body: (200, {"ok": True, "job": job})))
+    expected = case["expected"]
+    assert (dispatch.kind, outcome.termination, outcome.exit_code, outcome.content_is_image) == (
+        expected["kind"], expected["termination"], expected["exit_code"], expected["image"])
+    assert hashlib.sha256(outcome.body).hexdigest() == expected["body_sha256"]
+    if expected["payload_sha256"] is not None:
+        payload = json.dumps(result_payload(dispatch, outcome), sort_keys=True, separators=(",", ":")).encode()
+        assert hashlib.sha256(payload).hexdigest() == expected["payload_sha256"]

@@ -10,7 +10,7 @@ import inspect
 import json
 import re
 
-from padiem_ai_core.web_runtime import normalize_public_url
+from padiem_ai_core.pc_browser_url import normalize_pc_browser_url
 from .history import PRODUCT_SCOPE_CHAT
 from .workspace_storage import _read_r2_object_bytes
 
@@ -53,7 +53,7 @@ async def load_browser_context(history, principal):
             or not isinstance(data["conversation_id"], str)
             or not _CONVERSATION.fullmatch(data["conversation_id"])):
         return None
-    url = normalize_public_url(data["url"])
+    url = normalize_pc_browser_url(data["url"])
     # Deleting the owning conversation also abandons this browser context.
     if not await _conversation_exists(history, principal["owner_id"], data["conversation_id"]):
         return None
@@ -67,7 +67,7 @@ async def save_browser_context(history, principal, *, url, conversation_id):
     if not isinstance(conversation_id, str) or not _CONVERSATION.fullmatch(conversation_id):
         return False
     data = {"version": 1, "binding": _identity(principal),
-            "url": normalize_public_url(url), "conversation_id": conversation_id}
+            "url": normalize_pc_browser_url(url), "conversation_id": conversation_id}
     result = bucket.put(_key(principal), json.dumps(data, separators=(",", ":")).encode(),
                         httpMetadata={"contentType": "application/json"})
     if inspect.isawaitable(result):

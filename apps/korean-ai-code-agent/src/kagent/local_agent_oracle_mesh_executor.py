@@ -10,6 +10,9 @@ answered by resending the bytes it already holds.
 from __future__ import annotations
 from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
+from padiem_ai_core.pc_file_result import (
+    PC_FILE_BINARY_NOT_SUPPORTED_MARKER, PC_FILE_ERROR_PREFIX, PC_IMAGE_ENVELOPE_PREFIX, read_shape,
+)
 from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
     USER_SESSION_UNAVAILABLE,
@@ -54,7 +57,6 @@ from .local_agent_meshcentral_private_reader import (
     MeshCentralReadRefused,
     MeshCentralReadTimeout,
 )
-from .local_agent_pc_image_transport import image_for_transport, IMAGE_WIRE_PREVIEW_THRESHOLD
 from .local_agent_pc_image_preview import preview_script, preview_bytes
 from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES, refusal_body as _refusal_body,
@@ -285,7 +287,6 @@ MAX_READ_BYTES = _MEMBER_LIMITS.download_max_bytes
 #: Existing PC-file error markers the Engine already maps. A read failure is a
 #: truthful body, not an empty success: the executor reports the marker so the
 #: verified result lane can deliver the same outcome the model lane expects.
-PC_FILE_ERROR_PREFIX = "PADIEM_PC_FILE_ERROR:"
 PC_FILE_TOO_LARGE_MARKER = PC_FILE_ERROR_PREFIX + "too_large"
 #: #5994 D3 후속 — a junction/symlink below the granted root refuses the
 #: whole read before the download starts (the PC-side ReparsePoint walk).
@@ -294,16 +295,6 @@ PC_FILE_READ_FAILED_MARKER = PC_FILE_ERROR_PREFIX + "read_failed"
 PC_FILE_DOWNLOAD_FAILED_MARKER = PC_FILE_ERROR_PREFIX + "download_failed"
 PC_FILE_DOWNLOAD_STALLED_MARKER = PC_FILE_ERROR_PREFIX + "download_stalled"
 PC_FILE_NOT_FOUND_MARKER = PC_FILE_ERROR_PREFIX + "not_found"
-#: #7447: a non-image binary refuses with its own reason instead of the
-#: generic read failure, so the caller can name what happened.
-PC_FILE_BINARY_NOT_SUPPORTED_MARKER = PC_FILE_ERROR_PREFIX + "binary_not_supported"
-#: #7447: the ASCII envelope an image read travels in. The queue output is a
-#: string, so raw image bytes are base64-framed here and the engine side owns
-#: the downscale and the MCP image projection.
-PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
-from .local_agent_oracle_mesh_media import (
-    _IMAGE_MAGIC, _BOM_TEXT_ENCODINGS, _bom_decoded_text, _sniff_image_mime,
-)
 
 #: A request this host refused before the client ran. Same read lane, but a
 #: different event: the PC was never asked, so the wording that surfaces it
@@ -1506,45 +1497,11 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         ``preview`` asks the PC for a small picture where no codec is here. A file the PC helper read
         itself has none: the PC is not asked again over the console for bytes that already arrived.
         """
-        bom_text = _bom_decoded_text(raw)
-        if bom_text is not None:
-            body, encoding = bom_text
-            self._trace_read(dispatch, "read_ok_text", started,
-                             encoding=encoding, bytes=len(body))
-            return OracleMeshExecutionOutcome(
-                termination="exited", exit_code=0, body=body, content_is_image=False,
-            )
-        try:
-            raw.decode("utf-8")
-        except UnicodeDecodeError:
-            # #7447: image bytes ride the text channel as one bounded ASCII
-            # envelope; the engine parses it, downscales and shapes the MCP
-            # image content. Any other binary refuses with its own reason so a
-            # quiet decode never pretends a read succeeded.
-            mime = _sniff_image_mime(raw)
-            if mime is None:
-                self._trace_read(dispatch, "read_failed", started, error="binary_not_supported")
-                return OracleMeshExecutionOutcome(
-                    termination="exited", exit_code=1,
-                    body=PC_FILE_BINARY_NOT_SUPPORTED_MARKER.encode("utf-8"),
-                )
-            wire_bytes, wire_mime = image_for_transport(raw, mime)
-            if len(raw) > IMAGE_WIRE_PREVIEW_THRESHOLD and wire_bytes is raw:
-                # The optional in-process codec is absent: use the already
-                # authorized PC preview path, never send an oversized original
-                # merely because Pillow is not installed in the agent.
-                small = preview(dispatch) if preview is not None else None
-                if small is not None:
-                    wire_bytes, wire_mime = small, "image/jpeg"
-            encoded = base64.b64encode(wire_bytes).decode("ascii")
-            envelope = (PC_IMAGE_ENVELOPE_PREFIX + wire_mime + ":" + encoded).encode("utf-8")
-            self._trace_read(dispatch, "read_ok_image", started, mime=wire_mime,
-                             bytes=len(raw), wire_bytes=len(wire_bytes))
-            return OracleMeshExecutionOutcome(
-                termination="exited", exit_code=0, body=envelope, content_is_image=True,
-            )
+        shape = read_shape(raw, preview=None if preview is None else lambda: preview(dispatch))
+        if shape.phase is not None:
+            self._trace_read(dispatch, shape.phase, started, **shape.facts)
         return OracleMeshExecutionOutcome(
-            termination="exited", exit_code=0, body=raw, content_is_image=False,
+            termination="exited", exit_code=shape.exit_code, body=shape.body, content_is_image=shape.image,
         )
 
     def _read_in_one_roundtrip(
