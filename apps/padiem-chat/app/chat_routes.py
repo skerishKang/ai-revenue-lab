@@ -21,7 +21,7 @@ from .journal_host import ensure_journal_visible
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
 from .native_calendar_intent import try_native_calendar_chat
-from .native_calendar_turn import external_calendar_answers, native_calendar_op
+from .native_calendar_turn import calendar_turn, external_calendar_answers
 from .claw_automation_scheduler_state import automation_schedule_note
 from .native_calendar_adapter import NativeCalendarAdapterError
 from .chat_connector_tools import GOOGLE_CALENDAR_CONNECT_NOTE, connector_connect_text, google_calendar_named, calendar_read_reachable, CALENDAR_READ_TOOL_NAME, CONNECTOR_UNAVAILABLE_NOTE, google_connector_intent, google_connector_turn_for_text, is_connector_tool_name
@@ -922,20 +922,20 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
     timezone_name = raw.get("timezone") if isinstance(raw.get("timezone"), str) else None
     calendar_store = getattr(request.app.state, "calendar_store", None)
     util_scope = declared_util_scope(raw)
+    calendar_ask = calendar_turn(messages, timezone_name=timezone_name, util_scope=util_scope)
     # A connector question belongs to the connector READ tools on this same
     # turn, never to the workspace-native calendar store. Explicit Google
     # naming always qualifies; a broad read intent qualifies only when the
     # named service's grant is connected.
     if browser_project_id is None:
         google_connector_turn = await google_connector_turn_for_text(
-            request, uid=uid, user_text=latest_user_text,
+            request, uid=uid, user_text=calendar_ask.text,
         )
     else:
         # A project turn is never offered a connector tool; keep its existing
         # explicit-Google/native-calendar behavior without broad promotion.
         google_connector_turn = google_connector_intent(latest_user_text)
-    native_plan_op = native_calendar_op(latest_user_text, timezone_name=timezone_name, util_scope=util_scope)
-    needs_native_calendar = native_plan_op != "none"
+    needs_native_calendar = calendar_ask.op != "none"
     # #7088 후속: a granted user's calendar READ ask ("내일 일정 뭐야") is
     # served by the connected Google Calendar (google_connector_turn is
     # grant-gated above), so the native branch steps aside. CREATE asks
@@ -951,7 +951,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
     )
     recommended_connect_note: str | None = None
     native_read_moved_to_connector = external_calendar_answers(
-        latest_user_text, native_plan_op, connector_turn=google_connector_turn,
+        calendar_ask.text, calendar_ask.op, connector_turn=google_connector_turn,
         project_turn=browser_project_id is not None)
     if google_calendar_explicit:
         if await calendar_read_reachable(request, uid=uid):
@@ -967,7 +967,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
             _LOG.info("calendar_branch verdict=google_named_no_grant")
     if needs_native_calendar and calendar_store is None and not native_read_moved_to_connector:
         return JSONResponse({"error": {"code": "calendar_store_unavailable", "message": "Calendar storage is unavailable"}}, status_code=503), None, None
-    if calendar_store is not None and util_scope is None and not native_read_moved_to_connector:
+    if needs_native_calendar and not native_read_moved_to_connector:
         try:
             turn_key = _calendar_turn_key(request, raw, uid, conversation_id, messages, latest_user_text, timezone_name)
             native_result = await try_native_calendar_chat(
@@ -979,7 +979,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
             return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status_code), None, None
         except Exception:
             native_result = None
-        if needs_native_calendar and native_result is None:
+        if native_result is None:
             return JSONResponse({"error": {"code": "calendar_unavailable", "message": "native calendar unavailable"}}, status_code=503), None, None
         if native_result is not None:
             answer = strip_turn_status_footer(str(native_result.get("answer", ""))); native_turn_fields = turn_status_fields(str(native_result.get("answer", "")))
@@ -1684,10 +1684,10 @@ async def api_chat(request: Request) -> JSONResponse:
     # remains its only truthful calendar source: the #7124 skip does not
     # apply here.
     google_connector_turn = google_connector_intent(latest_user_text)
-    needs_native_calendar = native_calendar_op(latest_user_text, timezone_name=timezone_name, util_scope=util_scope) != "none"
+    needs_native_calendar = calendar_turn(messages, timezone_name=timezone_name, util_scope=util_scope).op != "none"
     if needs_native_calendar and calendar_store is None:
         return JSONResponse({"error": {"code": "calendar_store_unavailable", "message": "Calendar storage is unavailable"}}, status_code=503)
-    if calendar_store is not None and util_scope is None:
+    if needs_native_calendar:
         try:
             turn_key = _calendar_turn_key(request, raw, uid, conversation_id, messages, latest_user_text, timezone_name)
             native_result = await try_native_calendar_chat(request, calendar_store, uid, messages, timezone_name=timezone_name, turn_key=turn_key)
@@ -1695,7 +1695,7 @@ async def api_chat(request: Request) -> JSONResponse:
             return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status_code)
         except Exception:
             native_result = None
-        if needs_native_calendar and native_result is None:
+        if native_result is None:
             return JSONResponse({"error": {"code": "calendar_unavailable", "message": "native calendar unavailable"}}, status_code=503)
         if native_result is not None:
             answer = native_result.get("answer", "")

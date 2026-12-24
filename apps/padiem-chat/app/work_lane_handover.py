@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .native_calendar_turn import STORE_OPS, external_calendar_answers, native_calendar_op
+from .native_calendar_turn import calendar_turn, external_calendar_answers
 from .request_contract import declared_util_scope
 
 #: 달력 일의 종류는 시간대 이름에 따라 바뀌지 않는다. 화면이 시간대를 싣지 않은 요청을
@@ -33,21 +33,21 @@ def turn_needs_the_chat_lane(raw: Any, user_text: Any) -> bool:
 
 
 def calendar_store_answers(
-    request: Any, raw: Any, user_text: Any, *, connector_named: bool,
+    request: Any, raw: Any, messages: Any, *, connector_named: bool,
 ) -> bool:
-    """채팅 길이라면 달력 저장소를 읽거나 쓸 질문인가. PC 일을 시키는 말은 작업 길에 둔다."""
+    """채팅 길이라면 달력이 맡을(읽기·등록·되묻기) 질문인가. PC 일을 시키는 말은 작업 길에 둔다."""
     if getattr(request.app.state, "calendar_store", None) is None or not isinstance(raw, Mapping):
         return False
     zone = raw.get("timezone")
-    op = native_calendar_op(
-        user_text, timezone_name=zone if isinstance(zone, str) and zone else _PROBE_TIMEZONE,
+    turn = calendar_turn(
+        messages, timezone_name=zone if isinstance(zone, str) and zone else _PROBE_TIMEZONE,
         util_scope=declared_util_scope(raw))
-    if op not in STORE_OPS or external_calendar_answers(user_text, op, connector_turn=connector_named):
+    if turn.op == "none" or external_calendar_answers(turn.text, turn.op, connector_turn=connector_named):
         return False
     from .chat_pc_drive import pc_task_intent
     from .chat_pc_note import pc_request_requires_pc
 
-    return not (pc_task_intent(user_text) or pc_request_requires_pc(user_text))
+    return not (pc_task_intent(turn.text) or pc_request_requires_pc(turn.text))
 
 
 __all__ = ["calendar_store_answers", "turn_needs_the_chat_lane"]

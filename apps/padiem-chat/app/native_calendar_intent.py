@@ -16,6 +16,12 @@ except ImportError:
 READ_WORDS = ("일정", "스케줄", "약속")
 CREATE_WORDS = ("등록", "추가", "잡아", "잡아줘", "생성", )
 
+# 되묻는 말. 답을 받아 앞 요청과 합치는 쪽(native_calendar_turn)도 이 값과 견준다.
+ASK_DATE = "일정 날짜를 더 구체적으로 알려주세요."
+ASK_START = "시작 시간을 알려주세요."
+ASK_TITLE = "일정 제목을 알려주세요."
+ASK_RANGE = "조회할 일정 범위(예: 오늘/이번 주/다음 주)를 알려주세요."
+
 def _today_tz(tz_name: str) -> date:
     return datetime.now(ZoneInfo(tz_name)).date() if ZoneInfo else date.today()
 
@@ -141,10 +147,10 @@ def parse_native_calendar_intent(text: str, *, timezone_name: str | None = None)
         start_time, _ = _time_bounds(text)
         if parsed_date is None:
             return {"version": "native-calendar-tool.v1", "op": "clarify",
-                    "args": {}, "question": "일정 날짜를 더 구체적으로 알려주세요."}
+                    "args": {}, "question": ASK_DATE}
         if start_time is None:
             return {"version": "native-calendar-tool.v1", "op": "clarify",
-                    "args": {}, "question": "시작 시간을 알려주세요."}
+                    "args": {}, "question": ASK_START}
         # title: strip scheduling and date phrases crudely
         title = text
         for phrase in ("일정 등록해줘.", "일정 등록해줘", "등록해줘.", "등록해줘", "추가해줘", "잡아줘"):
@@ -159,7 +165,7 @@ def parse_native_calendar_intent(text: str, *, timezone_name: str | None = None)
         title = re.sub(r"\s+", " ", title).strip(" .")
         if not title:
             return {"version": "native-calendar-tool.v1", "op": "clarify",
-                    "args": {}, "question": "일정 제목을 알려주세요."}
+                    "args": {}, "question": ASK_TITLE}
         # preserve supplied timezone offset via zoneinfo identifier in context? adapter needs aware datetime.
         # provide at local no offset concrete using UTC offsets impossible without zone; store offset unknown. Use offset now.
         start_iso = _local_iso(parsed_date, start_time, timezone_name)
@@ -190,7 +196,7 @@ def parse_native_calendar_intent(text: str, *, timezone_name: str | None = None)
             parsed_date, _ = _parse_date(text, timezone_name)
             if parsed_date is None:
                 return {"version": "native-calendar-tool.v1", "op": "clarify",
-                        "args": {}, "question": "조회할 일정 범위(예: 오늘/이번 주/다음 주)를 알려주세요."}
+                        "args": {}, "question": ASK_RANGE}
             start = parsed_date
             end = parsed_date
         return {
@@ -228,10 +234,24 @@ from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
+def _when_text(item: dict) -> str:
+    """회원에게 보이는 날짜와 시각. "12월 25일 오전 9시"."""
+    day, start = date.fromisoformat(str(item["date"])), item.get("start_at")
+    if not start:
+        return f"{day.month}월 {day.day}일"
+    moment = datetime.fromisoformat(str(start))
+    if ZoneInfo is not None and item.get("timezone"):
+        moment = moment.astimezone(ZoneInfo(item["timezone"]))
+    clock = f"{'오전' if moment.hour < 12 else '오후'} {moment.hour % 12 or 12}시"
+    return f"{moment.month}월 {moment.day}일 {clock}" + (f" {moment.minute}분" if moment.minute else "")
+
+
 async def try_native_calendar_chat(request, store, uid, messages, timezone_name=None, turn_key=None):
     """Best-effort native Calendar execution for a clearly local calendar request."""
-    text = latest_user_text(messages)
-    plan = parse_native_calendar_intent(text, timezone_name=timezone_name)
+    from .native_calendar_turn import calendar_turn
+
+    turn = calendar_turn(messages, timezone_name=timezone_name)
+    text, plan = turn.text, turn.plan or {"op": "none"}
     if plan.get("op") == "none":
         return None
     if plan.get("op") == "clarify":
@@ -248,13 +268,13 @@ async def try_native_calendar_chat(request, store, uid, messages, timezone_name=
     if result.get("operation") == "read":
         items = result.get("items", [])
         if not items:
-            answer = f"해당 기간에 저장된 네이티브 일정이 없습니다 ({result['timezone']})."
+            answer = "그 기간에 저장된 일정이 없습니다."
         else:
-            lines = [f"- {item.get('title')} ({item.get('date')} {item.get('start_at') or ''})".strip() for item in items]
-            answer = "네이티브 일정 " + str(len(items)) + "건입니다:\n" + "\n".join(lines)
+            lines = [f"- {item.get('title')} ({_when_text(item)})" for item in items]
+            answer = "일정 " + str(len(items)) + "건입니다:\n" + "\n".join(lines)
     elif result.get("operation") == "create_appointment":
         apt = result.get("appointment", {})
-        answer = "네이티브 일정이 등록되었습니다: " + str(apt.get("title")) + " (" + str(apt.get("date")) + ")"
+        answer = f"일정을 등록했습니다: {apt.get('title')} ({_when_text(apt)})"
     else:
         answer = str(result)
     return {"answer": answer, "answer_status": "answered_with_native_calendar", "native_calendar": result}

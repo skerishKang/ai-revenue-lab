@@ -77,7 +77,7 @@ def test_chat_native_create_json_calendar_store():
         )
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert "native_calendar" in body or "일정이 등록" in str(body)
+        assert "native_calendar" in body or "일정을 등록" in str(body)
 
 
 def test_chat_native_read_sse():
