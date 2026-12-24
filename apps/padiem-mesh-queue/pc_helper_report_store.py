@@ -273,6 +273,9 @@ class PcHelperReportStore:
                         answer = {**answer, "result_of": await self.helper_commands.result_of(dispatch_id)}
                 except Exception:
                     logging.getLogger(__name__).warning("pc_helper_commands_renew=deferred")
+            elif self.helper_commands is not None and kind == "final" and answer.get("outcome") == "released":
+                # Stored already: the caller may look whether what follows a stored result was done too.
+                answer = {**answer, "result_of": await self.helper_commands.result_of(dispatch_id)}
             return answer
 
     async def _current_attempt(self, dispatch_id):
@@ -445,8 +448,27 @@ class PcHelperReportStore:
             count = min(length, committed - offset)
             return {"frame": await self._stdout_frame(dispatch_id, offset, count, committed)}
 
-    async def settled(self, dispatch_id):
-        """A result was just recorded: a file it was read from leaves the disk now, not at the next report."""
+    async def unsettled_final(self, dispatch_id):
+        """When the final of a helper's job came in, while its result is not recorded yet; else None."""
+        row = await self.db.prepare(
+            "SELECT i.last_at FROM queue_helper_report_inbox AS i "
+            "JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=i.dispatch_id "
+            "JOIN queue_helper_jobs AS h ON h.dispatch_id=d.dispatch_id AND h.nonce_sha256=d.nonce_sha256 "
+            "WHERE i.dispatch_id=? AND i.final_json IS NOT NULL AND i.refused IS NULL "
+            "AND NOT " + _RECORDED % "d.dispatch_id" + " AND NOT " + _STOP_RECORDED % "d.dispatch_id"
+        ).bind(dispatch_id).first()
+        return None if row is None else datetime.fromisoformat(row["last_at"].replace("Z", "+00:00"))
+
+    async def settled(self, dispatch_id, *, heard=False):
+        """A result was just recorded: a file it was read from leaves the disk now, not at the next report.
+
+        ``heard``: the helper is told so in the answer it waits for, so it will not ask again and nothing
+        of this job is needed here any more.
+        """
+        if heard:
+            async with self._turn(dispatch_id):
+                await self._forget(dispatch_id)
+            return
         async with self._turn(dispatch_id):
             job = await self.db.prepare(
                 "SELECT " + COLUMNS + ", " + _RECORDED % "oracle_mesh_dispatch.dispatch_id"

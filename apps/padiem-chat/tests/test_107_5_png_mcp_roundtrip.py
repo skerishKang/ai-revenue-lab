@@ -19,7 +19,7 @@ from _support.pc_read_dispatch import (
     DEVICE, OWNER, READ_CALL, RUN, SUBJECT, _History, _SignedRequest, _state,
 )
 from app import member_grade_access, oracle_mesh_read_return_routes as routes
-from kagent.local_agent_pc_image_transport import image_for_transport
+from padiem_ai_core.pc_file_result import image_for_transport
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 
 

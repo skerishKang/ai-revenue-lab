@@ -33,6 +33,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import chat_pc_drive
+from app.control_plane_identity import IdentityBridgeError
 
 OWNER = "usr_" + "a" * 32
 SUBJECT = "sub_" + "b" * 32
@@ -127,6 +128,21 @@ def test_another_bridge_failure_keeps_the_fail_closed_refusal(monkeypatch):
     assert caught.value.code == "chat_pc_identity_unavailable"
     assert caught.value.user_message == "사용자 확인 정보를 사용할 수 없습니다."
     assert caught.value.status_code == 503
+
+
+@pytest.mark.parametrize("cause,code", [
+    ("canonical_auth_session_not_found", "chat_pc_b54_session_expired"),
+    ("control_plane_identity_unavailable", "chat_pc_identity_unavailable"),
+])
+def test_only_a_wrapped_missing_session_is_an_ended_login(monkeypatch, cause, code):
+    """The bridge wraps every authority error alike; the cause tells them apart."""
+    error = _bridge_error("b54_control_plane_session_unavailable")
+    with pytest.raises(type(error)):
+        raise error from IdentityBridgeError(503, cause, "fixture")
+    request = _patch(monkeypatch, _Authority(b54_error=error))
+    with pytest.raises(chat_pc_drive.ChatPCDriveError) as caught:
+        _run(request)
+    assert caught.value.code == code
 
 
 def test_a_b54_error_of_another_shape_never_becomes_the_relogin_message(monkeypatch):

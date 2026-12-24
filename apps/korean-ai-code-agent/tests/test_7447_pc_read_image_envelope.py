@@ -18,8 +18,8 @@ from kagent.local_agent_oracle_mesh_executor import (
     OracleMeshExecutor,
     PC_FILE_BINARY_NOT_SUPPORTED_MARKER,
     PC_IMAGE_ENVELOPE_PREFIX,
-    _sniff_image_mime,
 )
+from padiem_ai_core.pc_file_result import _sniff_image_mime
 
 SECRET = "deployment-channel-secret-value-261017"
 NODE = "wYx8HR9Ou4C96Ys63dY8lYktUiTPf7PwRM8lclcOvW3V4KTM1Auk@Dd2cdXxSOwp"

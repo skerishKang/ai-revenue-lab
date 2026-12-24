@@ -20,9 +20,9 @@ _JPEG = b"\xff\xd8\xff"
 
 def _opened(frame):
     """(termination, note, picture) of a frame that holds together, else None."""
-    size = int.from_bytes(frame[:4], "big")
+    size = int.from_bytes(frame[:4], "big")  # tier-limit-keep: 3 받는 쪽 한계 - 답 묶음 앞 4바이트는 머리말 길이다
     try:
-        header = json.loads(frame[4:4 + size].decode("utf-8"))
+        header = json.loads(frame[4:4 + size].decode("utf-8"))  # tier-limit-keep: 3 받는 쪽 한계 - 답 묶음 앞 4바이트는 머리말 길이다
     except ValueError:
         return None
     result = header.get("result") if type(header) is dict else None

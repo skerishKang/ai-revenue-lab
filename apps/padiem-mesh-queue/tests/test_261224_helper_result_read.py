@@ -145,11 +145,11 @@ def test_the_answer_to_the_final_names_the_job_for_the_reader_and_the_pc_does_no
         loop.client.call = call
         answers, seq, final = await loop.run_job(key, dispatch_id)
         again = await loop.report(key, dispatch_id, seq, final)
-        names = {"user_id": OWNER, "node_ref": NODE, "attempt": 1}
+        names = {"user_id": OWNER, "node_ref": NODE, "attempt": 1, "tool_call_ref": None}
         assert [answer.get("result_of") for answer in heard] == [None] * (seq - 1) + [names, names]
         for answer in (answers[-1], again):
             assert set(answer.json()) == {"ok", "received", "next_seq", "released"}
-        assert (await _read(loop, dispatch_id, **heard[-1]["result_of"]))["status"] == "ok"
+        assert (await _read(loop, dispatch_id, attempt=heard[-1]["result_of"]["attempt"]))["status"] == "ok"
         await loop.client.aclose()
 
     _run(run())

@@ -156,7 +156,8 @@ _SEARCH_PAGE_PROPERTIES = {
 def _browser_tool_definitions():
     """Closed browser vocabulary; registered only with the tested execution lane."""
     definitions = [
-        _tool("pc_browser_open", "PC 브라우저 열기", "작업용 브라우저에서 공개 웹페이지를 엽니다.",
+        _tool("pc_browser_open", "PC 브라우저 열기", "작업용 브라우저에서 공개 웹페이지나 이 PC 안 주소(localhost, 127.0.0.1, ::1)를 엽니다. "
+              "PC 안 주소는 http·https와 모든 포트를 열 수 있고, 공유기나 다른 컴퓨터 주소는 열지 않습니다.",
               {"url": {"type": "string", "minLength": 1}, "device": _DEVICE},
               mutates=True, required=["url"]),
         _tool("pc_browser_read", "PC 웹페이지 읽기", "서버가 기억한 현재 페이지의 제목과 내용을 읽습니다.",
@@ -950,7 +951,9 @@ async def _gateway_reply(request):
         if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
                                        session_enabled=session_enabled, shell_wait_seconds=shell_wait,
                                        file_limits=limits):
-            return _error(-32602, "Unknown tool or invalid arguments", request_id, reason="invalid_tool_arguments")
+            from .claw_pc_browser_command import browser_address_refusal
+            return _error(-32602, browser_address_refusal(name, arguments) or "Unknown tool or invalid arguments",
+                          request_id, reason="invalid_tool_arguments")
         call_meta = params.get("_meta", {})
         if not isinstance(call_meta, dict) or (APPROVAL_META_KEY in call_meta and (not isinstance(call_meta[APPROVAL_META_KEY], str) or not re.fullmatch(r"mcpa_[0-9a-f]{32}", call_meta[APPROVAL_META_KEY]))):
             return _error(-32602, "Invalid approval metadata", request_id, reason="invalid_approval_metadata")

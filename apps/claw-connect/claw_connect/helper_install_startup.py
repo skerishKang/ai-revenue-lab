@@ -84,8 +84,10 @@ def read_direct_ticket(secret_file: str | None, *, device_id: str,
 class _DirectMigration:
     """Open the one-use ticket off the pipe thread, then start the direct loop only if it worked."""
 
-    def __init__(self, record: bytes, *, device_id: str, secret_file: str | None, secret: bytes):
+    def __init__(self, record: bytes, *, device_id: str, secret_file: str | None, secret: bytes,
+                 sessions: Any = None):
         self._stop = threading.Event()
+        self._sessions = sessions
         self._handle = None
         self._thread = threading.Thread(
             target=self._run, args=(record, device_id, secret_file, secret), daemon=True,
@@ -106,7 +108,7 @@ class _DirectMigration:
             return
         if outcome != "issued" or self._stop.is_set():
             return
-        self._handle = start_direct_path(secret_file=secret_file, secret=secret)
+        self._handle = start_direct_path(secret_file=secret_file, secret=secret, sessions=self._sessions)
 
     def running(self) -> bool:
         """True while the one-use exchange is under way or the direct loop it started is alive."""
@@ -140,7 +142,7 @@ class _Activation:
         self._thread.join(DEFAULT_TIMEOUT_SECONDS)
 
 
-def start_helper_path(*, device_id: str, secret_file: str | None, secret: bytes):
+def start_helper_path(*, device_id: str, secret_file: str | None, secret: bytes, sessions: Any = None):
     """A fresh handoff owns the first knock; never race the usual jobs client for the same key."""
     record = read_activation(secret_file, device_id=device_id)
     if record is not None:
@@ -163,13 +165,13 @@ def start_helper_path(*, device_id: str, secret_file: str | None, secret: bytes)
             _, _, expiry = _parse_activation(ticket, device_id)
             if _utc_now() < expiry:
                 return _DirectMigration(ticket, device_id=device_id, secret_file=secret_file,
-                                        secret=secret)
+                                        secret=secret, sessions=sessions)
         except ValueError:
             # A malformed ticket is not an opt-in and cannot disable regular settings.
             pass
         except Exception:
             return None
-    return start_direct_path(secret_file=secret_file, secret=secret)
+    return start_direct_path(secret_file=secret_file, secret=secret, sessions=sessions)
 
 
 def _is_running(handle: Any) -> bool:
@@ -198,8 +200,9 @@ class DirectPathWatcher:
     """
 
     def __init__(self, *, device_id: str, secret_file: str | None, secret: bytes,
-                 interval: float = DIRECT_WATCH_SECONDS, starter: Any = None) -> None:
-        self._arguments = {"device_id": device_id, "secret_file": secret_file, "secret": secret}
+                 interval: float = DIRECT_WATCH_SECONDS, starter: Any = None, sessions: Any = None) -> None:
+        self._arguments = {"device_id": device_id, "secret_file": secret_file, "secret": secret,
+                           "sessions": sessions}
         self._secret_file = secret_file
         self._interval = interval
         self._starter = starter or start_helper_path
@@ -259,9 +262,10 @@ class DirectPathWatcher:
             current.stop()
 
 
-def watch_helper_path(*, device_id: str, secret_file: str | None, secret: bytes) -> DirectPathWatcher:
+def watch_helper_path(*, device_id: str, secret_file: str | None, secret: bytes,
+                      sessions: Any = None) -> DirectPathWatcher:
     """Start the helper's direct path now, and again whenever its files change while the helper runs."""
-    return DirectPathWatcher(device_id=device_id, secret_file=secret_file, secret=secret)
+    return DirectPathWatcher(device_id=device_id, secret_file=secret_file, secret=secret, sessions=sessions)
 
 
 def _migration_needed(secret_file: str | None) -> bool:

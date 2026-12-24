@@ -75,7 +75,7 @@ def test_parse_snapshot_keeps_text_title_and_link_url():
 def test_open_rejects_private_and_invalid_addresses_before_the_browser_is_asked():
     client = FakeClient()
     session = PcBrowserSession(client)
-    for url in ("http://127.0.0.1/x", "http://localhost:8080", "file:///C:/x.html", "javascript:alert(1)"):
+    for url in ("http://192.168.0.1/x", "http://127.1:8080", "file:///C:/x.html", "javascript:alert(1)"):
         with pytest.raises(PcBrowserError) as excinfo:
             session.open(url)
         assert excinfo.value.code == "browser_url_rejected"
@@ -204,7 +204,7 @@ def test_child_answers_one_json_document(monkeypatch, capsys):
 def test_child_refuses_a_private_url_without_a_traceback(monkeypatch, capsys):
     monkeypatch.setattr(pc_browser_child, "PcBrowserSession", lambda: PcBrowserSession(FakeClient()))
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(json.dumps(
-        {"tool_id": BROWSER_OPEN_TOOL_ID, "arguments": {"url": "http://127.0.0.1/"}})))
+        {"tool_id": BROWSER_OPEN_TOOL_ID, "arguments": {"url": "http://10.0.0.8/"}})))
     assert pc_browser_child.main([]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert answer == {**answer, "ok": "false", "code": "browser_url_rejected"}

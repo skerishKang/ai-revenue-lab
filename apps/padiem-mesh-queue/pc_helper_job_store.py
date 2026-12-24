@@ -76,6 +76,7 @@ from app.mcp_device_selection import device_id6
 from app.held_request import STOP_LOOK
 from app.stop_notice import server_stopping
 from pc_helper_door_store import Knock
+from pc_helper_sessions import INPUT_ORDER_SQL
 from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
 from padiem_ai_core.pc_file_op_wire import files_level_under
 from pc_helper_job_data import job_data
@@ -83,7 +84,7 @@ from pc_helper_desktop_jobs import (
     SeenScreens, desktop_may_take, desktop_work, end_undoable, sweep_waiting_desktop,
 )
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
-from pc_helper_more_commands import LEVEL_PLAIN, command_level, command_work_of_row, sweep_waiting_commands
+from pc_helper_more_commands import LEVEL_MORE, LEVEL_PLAIN, command_level, command_work_of_row, sweep_waiting_commands
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job", "read_pc_helper_job_data"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
@@ -190,6 +191,7 @@ _CANDIDATES = f"""
     FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS candidate ON candidate.dispatch_id=h.dispatch_id
     WHERE h.link_id=? AND h.state IN ('assigned', 'leased') AND candidate.state='pending'
+      AND {INPUT_ORDER_SQL}
     ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT ?
 """
 
@@ -222,6 +224,10 @@ class PcHelperJobStore:
         self.file_jobs = False
         #: #9124 files level 3: the same for the changes, under their own switch.
         self.file_writes = False
+        #: Interactive sessions: set only while the sessions switch is on (and the stop read with it).
+        self.sessions = False
+        #: ... and the texts of the inputs being handed over (pc_helper_sessions).
+        self.session_texts = None
         #: #105: set only while the helper browser switch is on (and the stop read with it).
         self.browser_jobs = False
         #: #9124 desktop: set only while the helper desktop switch is on (and the stop read with it).
@@ -290,6 +296,8 @@ class PcHelperJobStore:
         # #9124 files: the same for a file read the helper no longer says it runs.
         await sweep_waiting_files(self)
         await sweep_waiting_commands(self)
+        if self.session_texts is not None:
+            await self.session_texts.sweep(self.db)
 
     async def assign_pc_helper_job(self, *, dispatch_id):
         """Give one never-claimed user-mode command to the helper path (internal RPC, step six calls it)."""
@@ -374,6 +382,8 @@ class PcHelperJobStore:
         desktop = (self.desktop_jobs and desktop_opt_in and cancel_opt_in
                    and self.cancel_fields is not None)
         commands = commands_level if cancel_opt_in and self.cancel_fields is not None else LEVEL_PLAIN
+        if not self.sessions:
+            commands = min(commands, LEVEL_MORE)
         held, knock = None, Knock()
 
         def taken(link_id, job, epoch):
@@ -459,7 +469,7 @@ class PcHelperJobStore:
         # never offered again; then the rows nobody can take are ended.
         await self.history.settle_unredeliverable_oracle_mesh_claims()
         await self.sweep()
-        waiting = await self.db.prepare(_CANDIDATES).bind(link_id, TAKE_CANDIDATES).all()
+        waiting = await self.db.prepare(_CANDIDATES).bind(link_id, _now_iso(), TAKE_CANDIDATES).all()
         connection = self.db.connection
         for row in waiting:
             dispatch_id, attempt = row["dispatch_id"], row["attempt"] + 1

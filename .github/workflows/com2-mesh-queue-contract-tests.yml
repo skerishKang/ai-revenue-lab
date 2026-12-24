@@ -137,3 +137,5 @@ jobs:
           apps/padiem-mesh-queue/tests/test_261224_helper_large_write_e2e.py
           apps/padiem-mesh-queue/tests/test_261224_helper_large_edit_e2e.py
           apps/padiem-mesh-queue/tests/test_261224_helper_more_commands_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_sessions_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_session_input_e2e.py

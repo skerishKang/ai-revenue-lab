@@ -115,9 +115,9 @@ def desktop_step(arguments) -> str | None:
 
 def screen_of_answer(frame: bytes) -> str | None:
     """The screens' word in one answer of the helper to a look, or None when it holds none."""
-    size = int.from_bytes(frame[:4], "big")
+    size = int.from_bytes(frame[:4], "big")  # tier-limit-keep: 3 받는 쪽 한계 - 답 묶음 앞 4바이트는 머리말 길이다
     try:
-        header = json.loads(frame[4:4 + size].decode("utf-8"))
+        header = json.loads(frame[4:4 + size].decode("utf-8"))  # tier-limit-keep: 3 받는 쪽 한계 - 답 묶음 앞 4바이트는 머리말 길이다
     except ValueError:
         return None
     screen = header.get("screen") if type(header) is dict and header.get("state") == "captured" else None
@@ -149,7 +149,10 @@ async def _end_unstarted(jobs, dispatch_id, reason) -> None:
 
 def end_inputs_left_behind(connection) -> None:
     """At start: an input that waited for a helper when the last process ended is not done by anybody."""
-    connection.execute(_END_LEFT_BEHIND, (LOOK,))
+    helped = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='queue_helper_jobs'").fetchone()
+    if helped is not None:            # a queue that never had a helper's job has no such table
+        connection.execute(_END_LEFT_BEHIND, (LOOK,))
 
 
 async def _last_look(jobs, dispatch_id):
