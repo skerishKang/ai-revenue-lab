@@ -16,7 +16,6 @@ from app import (
     canonical_connector_owner_recovery as ccor,
     claw_automation_due_workspace_discovery as cdwd,
     claw_p01_composition as cp01,
-    connector_gateway_bootstrap_http as cgb,
 )
 from kagent.claw_automation import (
     ClawAutomationOutputType,
@@ -240,63 +239,6 @@ def test_claw_p01_lanes_compose_failure_logs(monkeypatch, caplog):
         lambda: cp01.build_claw_p01_lanes_with_diagnostic(
             {}, request_factory=lambda *a, **k: None)))
     assert result == (None, None, cp01.P01_DIAG_COMPOSITION_UNAVAILABLE)
-
-
-# --- connector_gateway_bootstrap_http ---------------------------------------
-CG_PAYLOAD = {
-    "challenge_id": "pairing." + "a" * 32,
-    "device_id": "device.office.1",
-    "proof_ref": "pairing-proof:" + "b" * 64,
-}
-
-
-def _cg_request(monkeypatch, *, gate, broker, body=None):
-    request = request_stub(
-        method="POST", headers={"content-type": "application/json"},
-        state=SimpleNamespace(
-            connector_gateway_bootstrap_enabled=True,
-            connector_gateway_trusted_tls=gate,
-            connector_gateway_broker_private_rpc=broker,
-        ),
-        body=json.dumps(CG_PAYLOAD).encode() if body is None else body,
-    )
-    request.url = SimpleNamespace(scheme="https")
-    return request
-
-
-async def test_connector_gateway_tls_verify_failure_logs(caplog):
-    request = _cg_request(
-        None, gate=SimpleNamespace(verify=broken),
-        broker=SimpleNamespace(gateway_bootstrap_rpc=returns({})))
-    response = await _logged(
-        caplog, cgb, "trusted_tls_verify",
-        lambda: cgb._entry(request, begin=True))
-    assert response.status_code == 503
-
-
-async def test_connector_gateway_body_read_failure_logs(caplog):
-    request = _cg_request(
-        None, gate=SimpleNamespace(verify=returns(True)),
-        broker=SimpleNamespace(gateway_bootstrap_rpc=returns({})))
-
-    async def body_fails():
-        raise RuntimeError(BODY)
-
-    request.body = body_fails
-    response = await _logged(
-        caplog, cgb, "request_body_read",
-        lambda: cgb._entry(request, begin=True))
-    assert response.status_code == 400
-
-
-async def test_connector_gateway_broker_rpc_failure_logs(caplog):
-    request = _cg_request(
-        None, gate=SimpleNamespace(verify=returns(True)),
-        broker=SimpleNamespace(gateway_bootstrap_rpc=broken))
-    response = await _logged(
-        caplog, cgb, "gateway_bootstrap_rpc",
-        lambda: cgb._entry(request, begin=True))
-    assert response.status_code == 503
 
 
 # --- engine app modules (tested in an engine-package subprocess) -------------

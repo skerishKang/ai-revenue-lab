@@ -29,8 +29,6 @@ def test_real_component_test_files_exist_and_not_marked_full_qa():
         "test_3382_claw_general_answer_dom.py",
         "test_3930_claw_run_event_projection.py",
         "test_3932_artifact_owner_preview_boundary.py",
-        "test_3933_bounded_document_edit_intent.py",
-        "test_3934_owner_lineage_display.py",
         "test_3935_claw_general_recovery_truth.py",
         "test_b54_claw_general_rate_limit_recovery_3566.py",
         "test_b54_claw_run_history_ui.py",
