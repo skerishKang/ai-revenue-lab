@@ -75,11 +75,13 @@ _DIRECT_JOB = (
     "EXISTS (SELECT 1 FROM queue_helper_jobs AS helper WHERE helper.dispatch_id=d.dispatch_id "
     "AND (helper.state='assigned' OR helper.nonce_sha256=d.nonce_sha256))"
 )
-#: A final nobody has stored yet, of the helper attempt that holds (or last held) the job.
+#: A final nobody has stored yet, of the helper attempt that holds (or last held) the job, when the job
+#: did something: a read changed nothing on the PC and is simply asked for again (pc_helper_source_files).
 _UNSTORED = (
     "inbox.final_json IS NOT NULL AND inbox.refused IS NULL "
     "AND EXISTS (SELECT 1 FROM queue_helper_jobs AS h JOIN oracle_mesh_dispatch AS d "
-    "ON d.dispatch_id=h.dispatch_id AND d.nonce_sha256=h.nonce_sha256 WHERE h.dispatch_id=inbox.dispatch_id) "
+    "ON d.dispatch_id=h.dispatch_id AND d.nonce_sha256=h.nonce_sha256 WHERE h.dispatch_id=inbox.dispatch_id "
+    "AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=0) "
     "AND NOT " + _RECORDED % "inbox.dispatch_id" + " AND NOT ("
     "json_extract(inbox.final_json,'$.status')='cancelled' AND " + _STOP_RECORDED % "inbox.dispatch_id" + ")"
 )
@@ -509,8 +511,8 @@ class PcHelperReportStore:
     async def prune(self, *, force=False):
         """Drop inboxes whose result is recorded, files nobody waits for, and what nobody wrote to for a day.
 
-        A whole result nobody could store yet is not dropped by its age: it is the only copy once its PC
-        is off. It goes with its job.
+        A whole result nobody could store yet is not dropped by its age: it is the only trace of what ran
+        once its PC is off. It goes with its job. A read keeps the day it had.
         """
         moment = time.monotonic()
         if not force and moment < self._next_prune:
