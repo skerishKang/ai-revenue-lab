@@ -76,7 +76,7 @@ async def stored_answer(app: Any, dispatch_id: str, outcome: Any, started: float
         work = _follow if outcome.get("outcome") == "released" else _store
         task = state.tasks[dispatch_id] = asyncio.create_task(_guarded(state, work, app, dispatch_id, names))
         task.add_done_callback(lambda _: state.tasks.pop(dispatch_id, None))
-    done, _ = await asyncio.wait({task}, timeout=max(0, started + ANSWER_WITHIN - time.monotonic()))
+    done, _ = await asyncio.wait({task}, timeout=max(0, started + ANSWER_WITHIN - time.monotonic()))  # tier-limit-keep: 3 받는 쪽 한계 - PC 요청이 끊기기 전에 답해야 한다
     if done and not task.cancelled() and task.result() is True:
         return {"outcome": "released"}
     return outcome
