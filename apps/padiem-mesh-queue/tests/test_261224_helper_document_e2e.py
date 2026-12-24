@@ -116,7 +116,10 @@ def printed(command):
     environment.pop("PSModulePath", None)
     with tempfile.TemporaryDirectory() as folder:
         script = Path(folder) / "read.ps1"
-        script.write_text(command, encoding="utf-8-sig")
+        # A console that is set to UTF-8 (as the CI runner's is) makes .NET put three marker bytes in front of what
+        # this command feeds its parser, which then refuses it. A PC's own console has no such marker.
+        plain = "[Console]::InputEncoding = New-Object Text.UTF8Encoding $false\n"
+        script.write_text(plain + command, encoding="utf-8-sig")
         done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                                "-File", str(script)], capture_output=True, env=environment, timeout=60)
     return done.stdout.decode("utf-8")
