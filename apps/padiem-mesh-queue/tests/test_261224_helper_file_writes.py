@@ -156,6 +156,34 @@ def test_a_waiting_browser_rule_does_not_hand_a_waiting_change_back(tmp_path):
     run(go())
 
 
+# -- why a change stayed on the old path -----------------------------------------------------------------
+@pytest.mark.parametrize("setup,link,asked,reason", [
+    ({"writes": False}, {}, 3, "file_writes_switch_off"), ({}, {}, 2, "helper_does_not_run_this"),
+    ({}, {}, None, "helper_not_asking"), ({}, {"paused": True}, 3, "link_paused"),
+    ({}, {"roots": ("E:/사진",)}, 3, "assignment_refused")])
+def test_a_change_that_stays_leaves_one_line_with_its_reason_and_nothing_else(tmp_path, capsys, setup, link, asked, reason):
+    async def go():
+        rig = Rig(tmp_path, **{"writes": True, **setup})
+        link_id = rig.link(**link)
+        if asked is not None:
+            rig.asked(link_id, files=asked)
+        capsys.readouterr()
+        dispatch_id = await rig.stage(led(), read_only=False)
+        said = [line for line in capsys.readouterr().out.splitlines() if "pc_helper_offer" in line]
+        assert said == ["pc_helper_offer result=old_path kind=file_write reason=" + reason]
+        assert rig.helper_row(dispatch_id) is None
+    run(go())
+
+
+def test_a_pc_without_the_managed_mark_is_given_changes_too(tmp_path, capsys):
+    async def go():
+        rig = Rig(tmp_path, writes=True)
+        rig.asked(rig.link(managed=False), files=3)
+        assert rig.helper_row(await rig.stage(led(), read_only=False)) == ("assigned", 0)
+        assert "pc_helper_offer" not in capsys.readouterr().out
+    run(go())
+
+
 # -- not handed over: the executor makes it exactly as before ---------------------------------------------------
 def _altered(find, put):
     def change(command):

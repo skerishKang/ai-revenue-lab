@@ -386,6 +386,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         pathlib.Path(output_root) / "helper-reports", db=database, enabled=helper_report,
         job_bytes=helper_report_job_bytes, device_keys=device_keys)
     app.state.history_store.helper_reports = app.state.pc_helper_report_store
+    app.state.pc_page_store.helper_reports = app.state.pc_helper_report_store
     if helper_report:
         # The executor's two reads of that inbox. Unmounted while the lane is off.
         app.routes.extend([

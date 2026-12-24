@@ -9,10 +9,10 @@ job, its reports and its final use #9533, #9292 and the finals route unchanged.
 * Off unless MESH_QUEUE_PC_HELPER_FILES=on, and only on top of the commands (#9542) and the
   public stop read. Off, nothing here runs and no command is handed over for its header.
 * Which reads. A foreground or background command that is read-only, not a user-mode command,
-  and whose text starts with a header that is byte for byte what the server builds. A write, a
-  move or a delete never carries one, and a read-only row without one is not looked at.
+  and whose text starts with a header that is byte for byte what the server builds. A read-only
+  row without one is not looked at; the changes have their own rule below.
 * Which PC. The same live link the other helper commands need (an account's own active link with a
-  device key, not paused, marked managed - that mark is not changed here), and the header's folder
+  device key, not paused; the administrator's managed mark is not asked about), and the header's folder
   must be one of that very link's active approved folders (every one of them, when a search names
   several), compared in the one spelling ``root_key`` gives. The server already checked the owner and the folder before the row existed;
   this is the second look, in SQL, at the row itself.
