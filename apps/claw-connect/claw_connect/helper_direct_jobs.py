@@ -86,8 +86,8 @@ HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 STATUS_NAME = "helper-direct-status.json"
 
 #: A told result stays in memory until the server says it is kept. One this long keeps its job's whole
-#: place meanwhile, a shorter one that part of it: many small results wait side by side, and what waits
-#: is never more than a full set of long results was when every job kept its place until then.
+#: place meanwhile, a shorter one that part of it. So many small results wait side by side, and long ones
+#: hold new jobs back as they did when every job kept its place until then (at most one place more).
 PLACE_OF_WAITING = 64 * REPORT_PIECE_BYTES
 
 #: While idle, ask again after half of the first wait: inside the one lease in which the queue
@@ -304,13 +304,13 @@ class JobRun:
 
     def __init__(self, job: dict, *, jobs: JobsDoor, execute: Callable, request: Any,
                  wait: Callable[[float], bool], clock: Callable[[], int],
-                 strict_start: bool = False, on_told: Callable[[], None] | None = None) -> None:
+                 strict_start: bool = False) -> None:
         self.dispatch_id = job["dispatch_id"]
         #: How much of one of the helper's places this job takes: all of it until it has ended here and
         #: its final report was taken, then only what its kept result weighs (``PLACE_OF_WAITING``).
         self.place = 1.0
         self.told = False
-        self.on_told = on_told
+        self.on_told: Callable[[], None] | None = None
         self._left = {"child", "final"}
         #: #105: start only after the strict stop read confirmed the job is not stopped.
         self._strict_start = strict_start is True
