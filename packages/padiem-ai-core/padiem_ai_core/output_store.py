@@ -170,6 +170,7 @@ def _utf8_page_start(stream, offset: int) -> int:
 _UTF16_LE = "utf-16-le"
 _UTF16_BE = "utf-16-be"
 _UTF8_BOM = b"\xef\xbb\xbf"
+_UTF8_BOM_CODEC = "utf-8-sig"
 _BOM_CODECS = ((b"\xff\xfe", _UTF16_LE), (b"\xfe\xff", _UTF16_BE))
 _LINE_FEED = re.compile(b"\n")
 _CLIXML_HEADER = re.compile(rb"(?:\xef\xbb\xbf)?#< CLIXML\r?\n")
@@ -295,29 +296,34 @@ def _has_display_bad(text: str) -> bool:
     )
 
 
-def _decode_line(body: bytes, codec: str | None) -> str:
+def _decode_line(body: bytes, codec: str | None) -> tuple[str, str | None, bool]:
+    """One line as text, the encoding that read it (None: no one did), and whether text was lost."""
     if body.startswith(_UTF8_BOM):
+        # The marker names the encoding before any guess and is not part of what was printed.
         rest = body[len(_UTF8_BOM):]
         try:
-            return rest.decode("utf-8")
+            return rest.decode("utf-8"), _UTF8_BOM_CODEC, False
         except UnicodeDecodeError:
-            return rest.decode("utf-8", errors="replace")
+            return rest.decode("utf-8", errors="replace"), _UTF8_BOM_CODEC, True
     if codec is not None:
         for bom, bom_codec in _BOM_CODECS:
             if codec == bom_codec and body.startswith(bom):
                 body = body[len(bom):]
                 break
         try:
-            return body.decode(codec)
+            return body.decode(codec), codec, False
         except UnicodeDecodeError:
-            return body.decode(codec, errors="replace")
+            return body.decode(codec, errors="replace"), codec, True
     for narrow_codec in ("utf-8", "cp949"):
         try:
-            return body.decode(narrow_codec)
+            return body.decode(narrow_codec), narrow_codec, False
         except UnicodeDecodeError:
             continue
+    # Keep the narrow codec that can still read the most of an invalid line.
     utf8 = body.decode("utf-8", errors="replace")
     cp949 = body.decode("cp949", errors="replace")
+    # A wide tail of Hangul carries no NUL and no LF, so it reaches here. A clean wide decode is the
+    # reading the PC printed; one with controls or lone surrogates is binary and stays lossy.
     if body and len(body) % 2 == 0:
         for wide_codec in (_UTF16_LE, _UTF16_BE):
             try:
@@ -325,10 +331,10 @@ def _decode_line(body: bytes, codec: str | None) -> str:
             except UnicodeDecodeError:
                 continue
             if wide and not _has_display_bad(wide):
-                return wide
+                return wide, wide_codec, False
     if cp949.count("\ufffd") < utf8.count("\ufffd"):
-        return cp949
-    return utf8
+        return cp949, "cp949", True
+    return utf8, None, True
 
 
 def _split_output_lines(body: bytes) -> list[bytes]:
@@ -361,11 +367,11 @@ def decode_output_bytes(data: bytes) -> str:
     start = 0
     for match in _LINE_FEED.finditer(rendered):
         end, codec = _wide_line(rendered, start, match.start())
-        parts.append(_decode_line(rendered[start:end], codec))
+        parts.append(_decode_line(rendered[start:end], codec)[0])
         start = end
     if start < len(rendered):
         tail = rendered[start:]
-        parts.append(_decode_line(tail, _wide_tail_codec(tail)))
+        parts.append(_decode_line(tail, _wide_tail_codec(tail))[0])
     return "".join(parts)
 
 

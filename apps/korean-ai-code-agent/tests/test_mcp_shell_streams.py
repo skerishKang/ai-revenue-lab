@@ -3,7 +3,7 @@
 import base64
 import json
 
-from kagent.local_agent_shell_streams import render_powershell_stderr
+from padiem_ai_core.pc_result_text import render_powershell_stderr
 from kagent.local_agent_user_helper_outcome import parse_user_helper_outcome
 
 
