@@ -5,7 +5,9 @@ A helper that has this module runs level ``FILES_LEVEL`` and says so at every ta
 """
 from __future__ import annotations
 
+import base64
 import copy
+import hashlib
 import re
 from typing import Any
 
@@ -16,8 +18,10 @@ OP_LIST_DEEP = "list_deep"
 OP_READ_LINES = "read_lines"
 OP_WALK = "walk"
 OP_SEARCH_PAGE = "search_page"
-#: Level 1 is the first slice (list, read_chunk); level 2 adds the other operations here.
-FILES_LEVEL = 2
+OP_WRITE, OP_EDIT, OP_MKDIR = "write", "edit", "mkdir"
+WRITE_OPS = (OP_WRITE, OP_EDIT, OP_MKDIR)
+#: Level 1 is the first slice (list, read_chunk); level 2 adds the other reads, level 3 the changes.
+FILES_LEVEL = 3
 #: Copies of the server's limits (see the module text); they bound what an operation may ask.
 LIST_PAGE_ROWS_MAX = 2000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 목록 명령의 쪽 크기와 같은 값
 READ_LENGTH_MAX = 1_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 범위 크기와 같은 값
@@ -32,6 +36,8 @@ QUERY_CHARS_MAX = 200  # tier-limit-keep: 3 받는 쪽 한계 - 서버 검색어
 LABEL_CHARS_MAX = 120  # tier-limit-keep: 3 받는 쪽 한계 - 서버 폴더 이름표 길이와 같은 값
 COUNT_MAX = 1 << 40  # tier-limit-keep: 3 받는 쪽 한계 - 숫자 칸의 형식 상한(위치 상한과 같은 값)
 
+#: Every change: where it lands, and which day's backup folder keeps the original (level 3).
+_WRITE_KEYS = frozenset({"v", "op", "root", "relative", "backup_day", "backup_keep_days"})
 _KEYS = {
     OP_LIST: frozenset({"v", "op", "root", "relative", "offset", "page_size"}),
     OP_READ_CHUNK: frozenset({"v", "op", "root", "relative", "offset", "length"}),
@@ -43,10 +49,16 @@ _KEYS = {
     OP_SEARCH_PAGE: frozenset({"v", "op", "root", "relative", "query", "page_size", "cursor", "cancel",
                                "binding", "page_scan_cap", "total_scan_cap", "max_results", "page_ms",
                                "session_ms"}),
+    OP_WRITE: _WRITE_KEYS | {"append", "create_parents", "bytes", "sha256"},
+    OP_EDIT: _WRITE_KEYS | {"replace_all", "preview_bytes", "old_bytes", "old_sha256", "new_bytes", "new_sha256"},
+    OP_MKDIR: _WRITE_KEYS,
 }
 _DRIVE = re.compile(r"[A-Za-z]:")
 _SEGMENT_BAD = re.compile(r'[<>:"|?*\x00-\x1f\x7f\\]')
 _BINDING = re.compile(r"[0-9a-f]{64}")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+#: Names Windows opens as a device whatever folder they are written in.
+_DEVICE_NAME = re.compile(r"(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\..*)?", re.IGNORECASE)
 _CURSOR = re.compile(r"(?:walk_)?[0-9a-f]{32}")
 
 
@@ -147,6 +159,42 @@ def _shape_ok(op: str, value: dict[str, Any]) -> bool:
     return _int(value["page_size"], 1, LIST_PAGE_ROWS_MAX)
 
 
+def _write_ok(op: str, value: dict[str, Any]) -> bool:
+    """The fields of one change other than its folder and path (level 3)."""
+    if (not isinstance(value["backup_day"], str) or _DAY.fullmatch(value["backup_day"]) is None
+            or not _int(value["backup_keep_days"], 1, COUNT_MAX)
+            or any(_DEVICE_NAME.fullmatch(part) for part in value["relative"].split("/"))):
+        return False
+    if op == OP_MKDIR:
+        return True
+    names = ("",) if op == OP_WRITE else ("old_", "new_")
+    if not all(_int(value[name + "bytes"], 0, READ_LENGTH_MAX) and isinstance(value[name + "sha256"], str)
+               and _BINDING.fullmatch(value[name + "sha256"]) for name in names):
+        return False
+    if op == OP_EDIT:
+        return (type(value["replace_all"]) is bool and _int(value["preview_bytes"], 1, COUNT_MAX)
+                and value["old_bytes"] > 0
+                and value["old_bytes"] + value["new_bytes"] <= READ_LENGTH_MAX)
+    return type(value["append"]) is bool and type(value["create_parents"]) is bool
+
+
+def checked_file_data(op: dict[str, Any], data: Any) -> dict[str, bytes] | None:
+    """The bytes one (checked) change carries, only when they are exactly the ones it names."""
+    names = {OP_WRITE: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
+    if not isinstance(data, dict) or set(data) != set(names):
+        return None
+    raw: dict[str, bytes] = {}
+    for name, field in names.items():
+        try:
+            raw[name] = base64.b64decode(data[name], validate=True)
+        except (TypeError, ValueError):
+            return None
+        if (len(raw[name]) != op[field + "bytes"]
+                or hashlib.sha256(raw[name]).hexdigest() != op[field + "sha256"]):
+            return None
+    return raw
+
+
 def checked_op(value: Any) -> dict[str, Any] | None:
     """A copy of one well-formed operation, or None."""
     if not isinstance(value, dict) or type(value.get("v")) is not int or value["v"] != 1:
@@ -158,6 +206,6 @@ def checked_op(value: Any) -> dict[str, Any] | None:
     if op == OP_WALK:
         return copy.deepcopy(value) if _walk_ok(value) else None
     if not _valid_root(value["root"]) or not _valid_relative(
-            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES)):
+            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, *WRITE_OPS)):
         return None
-    return dict(value) if _shape_ok(op, value) else None
+    return dict(value) if (_write_ok if op in WRITE_OPS else _shape_ok)(op, value) else None

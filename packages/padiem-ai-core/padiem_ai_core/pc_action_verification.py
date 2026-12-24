@@ -16,6 +16,13 @@ FILE_MUTATION_OPERATIONS = frozenset({"write", "edit", "move", "delete", "mkdir"
 
 UTF8_BOM = b"\xef\xbb\xbf"
 
+#: #9124 files: a change the PC helper makes runs with the signed-in member's own Windows rights.
+PC_ACCESS_DENIED_ANSWER = (
+    "이 PC에 로그인한 사용자의 권한으로는 그 위치에 쓸 수 없습니다. "
+    "쓸 수 있는 폴더를 고르거나 PC에서 폴더 권한을 확인해 주세요.")
+#: The closed refusals that have one plain sentence of their own.
+REFUSAL_ANSWERS = {"parent_missing": "부모 폴더가 없습니다.", "access_denied": PC_ACCESS_DENIED_ANSWER}
+
 
 def pc_written_bytes(path: Any, raw: bytes, *, append: bool = False) -> bytes:
     """The bytes a PC write puts on disk for the caller's request bytes.
@@ -94,6 +101,8 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
     if operation == "write" and account.get("ok") is False \
             and account.get("reason") == "parent_missing":
         return finish("failed", "parent_missing")
+    if account.get("ok") is False and account.get("reason") == "access_denied":
+        return finish("failed", "access_denied")
     # The PC's exact refusal must never be projected as a completed edit.
     if operation == "edit" and account.get("ok") is False:
         refused = account.get("reason")
@@ -296,8 +305,9 @@ def mutation_observation(*, verification: Mapping[str, Any], account=None, final
         data["created_dirs"] = created_dirs
     if account.get("rolled_back") is True:
         data["rolled_back"] = True
-    if verification.get("reason") == "parent_missing":
-        data["answer"] = "부모 폴더가 없습니다."
+    refused = REFUSAL_ANSWERS.get(verification.get("reason"))
+    if refused is not None:
+        data["answer"] = refused
     # Only a verified edit may expose the bounded, two-sided preview to the
     # caller. It is tool output, never a new audit argument or trace entry.
     preview_keys = ("line_start", "line_end", "before_context", "after_context",
@@ -310,8 +320,8 @@ def mutation_observation(*, verification: Mapping[str, Any], account=None, final
                       "audit": {"created_dirs_count": len(created_dirs)}})
     if account.get("rolled_back") is True:
         extra["rolled_back"] = True
-    if verification.get("reason") == "parent_missing":
-        extra["answer"] = "부모 폴더가 없습니다."
+    if refused is not None:
+        extra["answer"] = refused
     output = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     return {"ok": verified, "dispatch_id": dispatch_id, "output": output, "content": output,
             **({key: data[key] for key in preview_keys if key in data}

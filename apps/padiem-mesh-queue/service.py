@@ -247,7 +247,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                pc_helper_jobs: bool = False, pc_helper_commands: bool = False,
                pc_helper_browser: bool = False, direct_migration: bool = False,
                direct_door_origin: str | None = None,
-               pc_helper_files: bool = False) -> Starlette:
+               pc_helper_files: bool = False, pc_helper_file_writes: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
@@ -262,8 +262,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
             "commands switches must be true or false")
     if type(pc_helper_browser) is not bool:
         raise ValueError("the helper browser switch must be true or false")
-    if type(pc_helper_files) is not bool:
-        raise ValueError("the helper files switch must be true or false")
+    if type(pc_helper_files) is not bool or type(pc_helper_file_writes) is not bool:
+        raise ValueError("the helper files switches must be true or false")
     if type(direct_migration) is not bool:
         raise ValueError("the direct migration switch must be true or false")
     if direct_door_origin is not None and public_report_url(direct_door_origin) is None:
@@ -459,6 +459,11 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     elif pc_helper_files:
         helper_commands.files = True
         helper_jobs.file_jobs = True
+    # Level 3: the changes have their own switch on the same ground.
+    if pc_helper_file_writes and (helper_commands is None or helper_jobs.cancel_fields is None):
+        print("pc_helper_file_writes=off reason=helper_commands_or_cancel_poll_off", flush=True)
+    elif pc_helper_file_writes:
+        helper_commands.file_writes = helper_jobs.file_writes = True
     if service_secret is not None:
         # Added after the state exists: the handler reads the objects at call time, so
         # an allowlisted name can only ever reach what is wired here.
@@ -604,6 +609,7 @@ def app_from_environment() -> Starlette:
         pc_helper_commands=switch("MESH_QUEUE_PC_HELPER_COMMANDS"),
         pc_helper_browser=switch("MESH_QUEUE_PC_HELPER_BROWSER"),
         pc_helper_files=switch("MESH_QUEUE_PC_HELPER_FILES"),
+        pc_helper_file_writes=switch("MESH_QUEUE_PC_HELPER_FILE_WRITES"),
         direct_migration=switch("MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION"),
         direct_door_origin=(os.environ.get("MESH_QUEUE_PC_HELPER_DIRECT_DOOR_ORIGIN", "").strip()
                             or None),

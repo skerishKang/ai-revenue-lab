@@ -5,9 +5,12 @@ sentence up here, so a model's own wording is never shown as the reason.
 """
 from __future__ import annotations
 
+from .pc_action_verification import PC_ACCESS_DENIED_ANSWER
+
 PC_WORK_FAILURE_ANSWERS = {
     "path_not_found": "그 경로를 찾지 못했어요. 파일이나 폴더의 이름과 위치를 확인해 주세요.",
     "parent_missing": "저장할 폴더를 찾지 못했어요. 폴더 이름과 위치를 확인해 주세요.",
+    "access_denied": PC_ACCESS_DENIED_ANSWER,
     "arguments_invalid": "파일 이름이나 위치가 올바르지 않아 실행하지 못했어요. 파일 이름과 위치를 다시 알려 주세요.",
     "search_invalid": "찾을 말이 올바르지 않아 검색하지 못했어요. 찾을 이름이나 내용을 다시 알려 주세요.",
     "root_unavailable": "연결된 PC의 폴더 정보를 읽지 못했어요. PC 연결을 확인해 주세요.",
@@ -21,6 +24,7 @@ _STAGE_REASONS = {
     "pc_path_not_found": "path_not_found",
     "pc_file_not_found": "path_not_found",
     "pc_write_parent_missing": "parent_missing",
+    "pc_write_access_denied": "access_denied",
     "pc_file_arguments_invalid": "arguments_invalid",
     "pc_chunk_arguments_invalid": "arguments_invalid",
     "pc_files_call_invalid": "arguments_invalid",

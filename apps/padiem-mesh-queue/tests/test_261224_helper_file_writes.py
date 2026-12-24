@@ -1,0 +1,219 @@
+"""#9124 files level 3: which staged changes the queue hands to a helper, and that one is made at most once.
+
+The real queue app on a real SQLite file, as in the file-reads tests. Every command here is the one
+this server's own builder makes, with the switch on. Nothing reaches a server or a PC.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import secrets
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+QUEUE = Path(__file__).resolve().parents[1]
+for _path in (QUEUE, QUEUE.with_name("padiem-chat"), QUEUE.parents[1] / "packages" / "padiem-ai-core",
+              Path(__file__).resolve().parent):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+from _support.helper_file_rig import FOLDER, OTHER, Rig, run  # noqa: E402
+
+from app.oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command  # noqa: E402
+from app.pc_file_write_direct import led_write_command  # noqa: E402
+from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
+from pc_helper_file_jobs import file_read_job, file_write_job  # noqa: E402
+
+TEXT = "가나다\r\n".encode("utf-8")
+
+
+def _b64(raw):
+    return base64.b64encode(raw).decode("ascii")
+
+
+def parts(op="write", relative="하위/글.txt", root=FOLDER, **more):
+    value = {"op": op, "root": root, "target": root + "/" + relative, "relative": relative,
+             "backup_dir": _pc_backup_dir(root, "2026-12-24")}
+    if op == "write":
+        value.update(content_b64=_b64(TEXT), append=False, allow_create_parents=False)
+    if op == "edit":
+        value.update(old_text_b64=_b64(b"a"), new_text_b64=_b64(b"b"), replace_all=False)
+    return {**value, **more}
+
+
+@pytest.fixture(autouse=True)
+def switch(monkeypatch):
+    monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
+
+
+def led(**given):
+    command = led_write_command(_pc_write_command, **parts(**given))
+    assert command.startswith(wire.HEADER_OPEN)
+    return command
+
+
+def record(op="write", path="하위/글.txt", raw=TEXT, **more):
+    value = {"op": op, "path": path}
+    if op == "write":
+        value.update(expected_bytes=len(raw), expected_sha256=hashlib.sha256(raw).hexdigest())
+    if op == "edit":
+        value["edit"] = True
+    return {**value, **more}
+
+
+def ready(tmp_path, *, level=3, **switches):
+    rig = Rig(tmp_path, **{"writes": True, **switches})
+    link = rig.link()
+    rig.asked(link, files=level)
+    return rig
+
+
+# -- handed over --------------------------------------------------------------------------------------
+@pytest.mark.parametrize("op", wire.WRITE_OPS)
+@pytest.mark.parametrize("files", [True, False], ids=["reads-on", "reads-off"])
+def test_a_change_goes_to_a_present_level_three_helper_with_its_bytes_and_no_command_text(tmp_path, op, files):
+    async def go():
+        rig = ready(tmp_path, files=files)
+        dispatch_id = await rig.stage(led(op=op), read_only=False, operation=record(op))
+        assert rig.helper_row(dispatch_id) == ("assigned", 0)
+        assert not await rig.executor_can_claim(dispatch_id)
+        job = (await rig.take(level=3))["job"]
+        assert job["dispatch_id"] == dispatch_id and job["command_text"] is None and job["read_only"] is False
+        assert job["file_op"]["op"] == op and job["file_op"]["root"] == FOLDER
+        assert wire.checked_file_data(job["file_op"], job["file_data"]) is not None
+        assert "browser_op" not in job
+        assert rig.helper_row(dispatch_id) == ("leased", 1)
+    run(go())
+
+
+# -- made at most once ------------------------------------------------------------------------------------
+def test_a_taken_change_whose_answer_stopped_ends_as_no_reply_and_is_offered_to_nobody(tmp_path):
+    async def go():
+        rig = ready(tmp_path)
+        dispatch_id = await rig.stage(led(), read_only=False)
+        assert (await rig.take(level=3))["job"]["attempt"] == 1
+        # The lease runs out with no report: the same moment for the claim and the helper's row.
+        past = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat().replace("+00:00", "Z")
+        rig.db.execute("UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?", (past, dispatch_id))
+        rig.db.execute("UPDATE queue_helper_jobs SET lease_until=? WHERE dispatch_id=?", (past, dispatch_id))
+        assert not await rig.executor_can_claim(dispatch_id)
+        assert (await rig.take(level=3))["outcome"] == "empty"
+        row = rig.db.execute("SELECT state, termination FROM oracle_mesh_dispatch WHERE dispatch_id=?",
+                             (dispatch_id,)).fetchone()
+        assert tuple(row) == ("failed", "no_reply")
+        assert rig.helper_row(dispatch_id) == ("ended", 1)
+        assert not await rig.history.claim_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+    run(go())
+
+
+def test_two_takes_and_a_second_assignment_give_a_change_to_one_helper_once(tmp_path):
+    async def go():
+        rig = ready(tmp_path)
+        dispatch_id = await rig.stage(led(), read_only=False)
+        answers = [await rig.take(level=3) for _ in range(3)]
+        assert [answer["outcome"] for answer in answers] == ["taken", "empty", "empty"]
+        again = await rig.jobs.assign_file_job(dispatch_id=dispatch_id, roots=[FOLDER], write=True)
+        assert again == {"outcome": "unknown"} and rig.helper_row(dispatch_id) == ("leased", 1)
+    run(go())
+
+
+def test_changes_on_one_pc_are_taken_one_at_a_time_in_their_order(tmp_path):
+    async def go():
+        rig = ready(tmp_path)
+        first = await rig.stage(led(), read_only=False)
+        second = await rig.stage(led(relative="하위/둘.txt"), read_only=False)
+        assert (await rig.take(level=3))["job"]["dispatch_id"] == first
+        assert (await rig.take(level=3))["outcome"] == "empty"
+        assert rig.helper_row(second) == ("assigned", 0)
+    run(go())
+
+
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_a_change_nobody_took_goes_back_untouched_when_the_helper_stops_saying_it_makes_them(tmp_path, level):
+    async def go():
+        rig = ready(tmp_path)
+        command = led()
+        dispatch_id = await rig.stage(command, read_only=False)
+        assert (await rig.take(files=level > 0, level=max(level, 1)))["outcome"] == "empty"
+        assert rig.helper_row(dispatch_id) == ("ended", 0)
+        waiting = await rig.history.oldest_pending_oracle_mesh_dispatch()
+        assert waiting["command_text"] == command
+        assert await rig.executor_can_claim(dispatch_id)
+    run(go())
+
+
+def test_a_waiting_browser_rule_does_not_hand_a_waiting_change_back(tmp_path):
+    async def go():
+        rig = ready(tmp_path, browser=True)
+        dispatch_id = await rig.stage(led(), read_only=False)
+        await rig.jobs.sweep()
+        assert rig.helper_row(dispatch_id) == ("assigned", 0)
+    run(go())
+
+
+# -- not handed over: the executor makes it exactly as before ---------------------------------------------------
+def _altered(find, put):
+    def change(command):
+        assert find in command
+        return command.replace(find, put, 1)
+    return change
+
+
+CASES = {
+    "old-helper-level-two": ({}, {}, {"level": 2}),
+    "old-helper-level-one": ({}, {}, {"level": 1}),
+    "helper-says-nothing": ({}, {}, {"level": 0}),
+    "writes-switch-off": ({}, {}, {"writes": False}),
+    "commands-off": ({}, {}, {"commands": False}),
+    "no-stop-read": ({}, {}, {"cancel_poll": False}),
+    "read-only-row": ({}, {"read_only": True}, {}),
+    "user-mode-row": ({}, {"user_mode": True}, {}),
+    "another-account": ({}, {"owner": OTHER}, {}),
+    "folder-not-approved": ({"root": "D:/비밀"}, {}, {}),
+    "approved-parent-only": ({"root": "D:", "relative": "문서/글.txt"}, {}, {}),
+    "other-content-approved": ({}, {"operation": record(raw="다른 글".encode("utf-8"))}, {}),
+    "append-not-approved": ({"append": True}, {"operation": record()}, {}),
+    "other-operation-approved": ({}, {"operation": record("mkdir")}, {}),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_a_change_the_queue_does_not_hand_over_stays_with_the_executor(tmp_path, name):
+    async def go():
+        given, staged, setup = CASES[name]
+        rig = ready(tmp_path, **setup)
+        dispatch_id = await rig.stage(led(**given), **{"read_only": False, **staged})
+        assert rig.helper_row(dispatch_id) is None
+        assert await rig.executor_can_claim(dispatch_id)
+    run(go())
+
+
+ALTERED = {
+    "one-character-of-the-content": _altered(_b64(TEXT), _b64("가나라\r\n".encode("utf-8"))),
+    "another-target": _altered("$op = 'write'; $target = ", "$op = 'write'; $target = 'D:/밖.txt'; $x = "),
+    "one-more-statement": lambda command: command + "; Remove-Item D:/x",
+    "a-space-before-the-header": lambda command: " " + command,
+    "backup-somewhere-else": _altered(".padiem-backup", ".padiem-other"),
+    "no-backup-rule": _altered("backup_failed", "backup_failee"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(ALTERED))
+def test_a_command_that_is_not_byte_for_byte_the_servers_own_is_never_handed_over(tmp_path, name):
+    async def go():
+        rig = ready(tmp_path)
+        dispatch_id = await rig.stage(ALTERED[name](led()), read_only=False)
+        assert rig.helper_row(dispatch_id) is None
+    run(go())
+
+
+def test_a_change_is_never_read_as_a_read_nor_a_read_as_a_change():
+    listing = wire.file_op_header({"v": 1, "op": "list", "root": FOLDER, "relative": "", "offset": 0, "page_size": 5})
+    for read_only in (True, False):
+        assert file_read_job({"kind": "command", "read_only": read_only, "command_text": led()}, None) is None
+        assert file_write_job({"kind": "command", "read_only": read_only, "command_text": listing + "x"}, None) is None
