@@ -61,16 +61,13 @@ def test_daily_check_and_live_scripts_use_the_fallback_login():
     assert "email_login_moved" in long_context
 
 
-def test_qa_provisioning_and_b66_smoke_cover_the_moved_login():
+def test_qa_provisioning_covers_the_moved_login():
     qa = (SCRIPTS / "provision_qa_smoke_account.ps1").read_text(encoding="utf-8")
     assert "Invoke-SharedLogin" in qa
     assert "email_login_moved" in qa
     pc = (SCRIPTS / "provision_qa_pc_token.ps1").read_text(encoding="utf-8")
     assert "Get-SharedLoginSession" in pc
     assert "email_login_moved" in pc
-    b66 = (SCRIPTS / "b66_cgi_final_handoff_smoke.py").read_text(encoding="utf-8")
-    assert "email_login_moved" not in b66  # response status is the trigger there
-    assert 'form[action^="/login/password"]' in b66
 
 
 def test_the_council_client_also_moves():

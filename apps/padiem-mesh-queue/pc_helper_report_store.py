@@ -13,7 +13,10 @@ Rules a helper can rely on:
   an inbox never shows a result that is not whole;
 - `released` is said only once Chat has recorded this job's result (or the job no
   longer exists). A job that merely timed out or was stopped is not released, because
-  its result can still be recorded late;
+  its result can still be recorded late. A helper whose own end is "cancelled" has no
+  other result to come: it is released once the stop of its attempt is recorded;
+- a helper keeps every piece until it is released, so when a file here turns out shorter
+  than its row, or no longer the output the end named, the helper is asked for all of it again;
 - a file of the member that a read brought here is off the disk as soon as its result is recorded or
   nobody waits for it any more (pc_helper_source_files);
 - a job's reported output has a disk guard. Past it the piece is refused and the job
@@ -58,6 +61,8 @@ _RECORDED = (
     "FROM oracle_mesh_dispatch AS current_dispatch "
     "WHERE current_dispatch.dispatch_id=attempt.dispatch_id))"
 )
+#: The same receipt for a stop: what the result route closes for a job that ended as cancelled.
+_STOP_RECORDED = _RECORDED.replace("'result'", "'cancel_ack'")
 #: #105: a console-mode job reports here only while its claim is a PC helper's own attempt (a
 #: browser step the helper took); every other console-mode job is read over the console.
 _HELPER_ATTEMPT = (
@@ -169,6 +174,15 @@ class PcHelperReportStore:
             and self._digest(self._path(dispatch_id, stream), sizes[stream]) == final[stream + "_sha256"]
             for stream in OUTPUT_KINDS)
 
+    def _lost(self, dispatch_id, row, again) -> bool:
+        """Whether a file is shorter than its row says or, for an end sent again, not what it named."""
+        for stream in OUTPUT_KINDS:
+            path, size = self._path(dispatch_id, stream), row[stream + "_bytes"]
+            if size and (not path.is_file() or path.stat().st_size < size):
+                return True
+        return again and not self._whole(
+            dispatch_id, {stream: row[stream + "_bytes"] for stream in OUTPUT_KINDS}, json.loads(row["final_json"]))
+
     def _unlink(self, dispatch_id):
         for stream in OUTPUT_KINDS:
             self._path(dispatch_id, stream).unlink(missing_ok=True)
@@ -254,6 +268,9 @@ class PcHelperReportStore:
                 # #9124 step six: a helper that is still reporting still holds its claim.
                 try:
                     await self.helper_commands.renew(dispatch_id)
+                    if kind == "final":
+                        # What the caller names to read this result (read_helper_result).
+                        answer = {**answer, "result_of": await self.helper_commands.result_of(dispatch_id)}
                 except Exception:
                     logging.getLogger(__name__).warning("pc_helper_commands_renew=deferred")
             return answer
@@ -269,7 +286,8 @@ class PcHelperReportStore:
         job = await self.db.prepare(
             "SELECT " + COLUMNS + ", nonce_sha256, "
             + _RECORDED % "oracle_mesh_dispatch.dispatch_id"
-            + " AS recorded, " + _HELPER_ATTEMPT
+            + " AS recorded, " + _STOP_RECORDED % "oracle_mesh_dispatch.dispatch_id"
+            + " AS stop_recorded, " + _HELPER_ATTEMPT
             + " AS helper_attempt FROM oracle_mesh_dispatch WHERE dispatch_id=?"
         ).bind(dispatch_id).first()
         if job is None or job["recorded"] or (brings_a_file(job) and nobody_waits(job, _iso(self._now()))):
@@ -297,6 +315,18 @@ class PcHelperReportStore:
             # attempt number follow the jobs table's current attempt as before.
             await asyncio.to_thread(self._unlink, dispatch_id)
             row = None
+        own = bool(job["helper_attempt"]) and attempt is not None and attempt == current
+        if (own and job["stop_recorded"] and kind == "final" and final["status"] == "cancelled"
+                and (row is None or (row["final_json"] and json.loads(row["final_json"])["status"] == "cancelled"))):
+            # The stop is this job's whole result and it is stored: nothing else will ever be read.
+            await self._forget(dispatch_id)
+            return {"outcome": "released"}
+        if own and row is not None and not row["refused"]:
+            again = bool(row["final_json"]) and kind == "final" and seq == row["next_seq"] - 1
+            if await asyncio.to_thread(self._lost, dispatch_id, row, again):
+                logging.getLogger(__name__).warning("pc_helper_report=started_over reason=file_lost")
+                await self._forget(dispatch_id)
+                row = None
         next_seq = row["next_seq"] if row else 1
         if seq > next_seq:
             return {"outcome": "out_of_order", "next_seq": next_seq}
@@ -339,6 +369,11 @@ class PcHelperReportStore:
         view = {key: row[key] for key in _COLUMNS if key not in ("last_sha256", "final_json")}
         view["final"] = json.loads(row["final_json"]) if row["final_json"] else None
         return view
+
+    async def holds_whole(self, dispatch_id, sizes, final) -> bool:
+        """Whether both files here are exactly the output this end names."""
+        async with self._turn(dispatch_id):
+            return await asyncio.to_thread(self._whole, dispatch_id, sizes, final)
 
     async def read_helper_output(self, *, dispatch_id, stream, offset):
         """Bytes of one reported stream from `offset`: b"" at its end, None when unknown."""

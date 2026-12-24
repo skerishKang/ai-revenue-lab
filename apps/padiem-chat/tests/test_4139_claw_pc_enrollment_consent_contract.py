@@ -185,3 +185,14 @@ def test_revoke_copy_does_not_claim_immediate_disconnection():
     # It still states what withdrawal does do: block new/outstanding enrollment.
     assert "아직 사용되지 않은 등록 코드가 중단됩니다" in SOURCE
     assert "any outstanding enrollment code" in SOURCE
+
+
+def test_the_note_says_when_the_member_is_asked_in_both_languages():
+    """Reading runs right away; changing a file asks first unless a stored rule allows it (the engine's delegation)."""
+    notes = [line for line in SOURCE.splitlines() if "approvalNote: \"" in line]
+    assert len(notes) == 2
+    korean, english = notes
+    assert "읽기는 바로 진행" in korean and "실행 전에 한 번 물어요" in korean and "다시 묻지 않기" in korean
+    assert "reading files runs right away" in english and "asks once first" in english and "not to be asked again" in english
+    # A delete is kept by the Recycle Bin or by a backup, whichever way the PC takes it.
+    assert "휴지통으로 보내거나 백업해 둔 뒤" in korean and "Recycle Bin or is backed up first" in english

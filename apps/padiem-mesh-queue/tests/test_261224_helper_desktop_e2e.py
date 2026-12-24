@@ -341,6 +341,17 @@ def test_a_click_needs_a_look_of_the_same_run_that_is_still_known(pc):
     _run(go())
 
 
+def test_a_look_read_by_the_host_itself_is_known_to_its_click_as_well(pc):
+    async def go():
+        async with pc.helper():
+            look = await pc.stage("desktop:capture")
+            await pc.until(lambda: pc.final_there(look), "the helper's answer")
+            commands = pc.loop.commands
+            told = await commands.read_helper_result(dispatch_id=look, **await commands.result_of(look))
+            assert told["kind"] == "desktop" and pc.jobs.screens.of(look) == pc.win.layouts[-1].token
+    _run(go())
+
+
 def test_a_look_the_executor_took_keeps_its_click_with_the_executor(pc):
     async def go():
         look = await pc.stage("desktop:capture")           # no helper yet

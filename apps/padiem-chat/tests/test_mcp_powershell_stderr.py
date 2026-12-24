@@ -29,7 +29,7 @@ def execution_modules(monkeypatch):
     from claw_connect import user_session_helper
     from kagent import local_agent_meshcentral_command_port, local_agent_result_payload
     from kagent.local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
-    from kagent.local_agent_shell_streams import read_system_shell_streams
+    from padiem_ai_core.pc_result_text import read_system_shell_streams
     from kagent.local_agent_user_helper_outcome import parse_user_helper_outcome
 
     return SimpleNamespace(

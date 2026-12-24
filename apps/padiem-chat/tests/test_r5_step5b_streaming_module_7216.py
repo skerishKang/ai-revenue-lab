@@ -333,9 +333,6 @@ const live = {
     requestStreaming: async () => ({
       headers: { get: () => "text/event-stream" },
     }),
-    requestClawGeneral: async () => ({
-      headers: { get: () => "text/event-stream" },
-    }),
     readSseEvents: async (_resp, onFrame) => {
       for (const f of live.sseFrames) {
         if (await onFrame(f)) break;

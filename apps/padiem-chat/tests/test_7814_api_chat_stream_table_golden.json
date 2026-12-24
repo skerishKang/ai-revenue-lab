@@ -1014,7 +1014,8 @@
         "user_text": "hello fake",
         "answer": "fake streamed answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_message_id": "msg_*"
         }
       },
       {
@@ -1131,7 +1132,8 @@
         "user_text": "이어서 답해줘 fake",
         "answer": "fake streamed answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_message_id": "msg_*"
         }
       },
       {

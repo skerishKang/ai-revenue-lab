@@ -125,7 +125,6 @@
   "apps/padiem-chat/app/claw_conversation_artifact_routes.py": 0,
   "apps/padiem-chat/app/claw_device_directory_routes.py": 0,
   "apps/padiem-chat/app/claw_durable_drive_artifact_routes.py": 0,
-  "apps/padiem-chat/app/claw_first_turn_authority.py": 0,
   "apps/padiem-chat/app/claw_general_run_history.py": 3,
   "apps/padiem-chat/app/claw_live_events.py": 0,
   "apps/padiem-chat/app/claw_local_access_composition.py": 3,
