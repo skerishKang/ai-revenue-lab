@@ -143,6 +143,21 @@ class HelperResultsRelayTests(unittest.TestCase):
         executor.run_once()
         self.assertEqual([path for path, _ in channel.calls][2:], [HELPER_FINALS_PATH, POLL_PATH])
 
+    def test_a_whole_file_the_helper_read_is_shaped_like_one_the_executor_fetched(self):
+        def read(stdout=b"", stderr=b"", **more):
+            channel = Channel((200, {"ok": True, "job": _job(stdout, stderr, kind="read", **more)}))
+            return completed_helper_job(_executor(channel))
+        dispatch, outcome = read("글".encode("utf-16"))
+        self.assertEqual((dispatch.kind, outcome.exit_code, outcome.body), ("read", 0, "글".encode("utf-8")))
+        for word, said in (("access_denied", "access_denied"), ("changed_during_read", "changed_during_read"),
+                           ("too_large", "too_large"), ("not_found", "not_found"), ("something else", "read_failed")):
+            _, outcome = read(stderr=word.encode("ascii"), status="error", exit_code=1)
+            self.assertEqual((outcome.termination, outcome.exit_code, outcome.body),
+                             ("exited", 1, b"PADIEM_PC_FILE_ERROR:" + said.encode("ascii")))
+        self.assertEqual(read(status="cancelled", exit_code=None)[1].termination, "cancelled")
+        self.assertEqual(read(b"PK\x03\x04\x00\xff")[1].body, b"PADIEM_PC_FILE_ERROR:binary_not_supported")
+        self.assertIsNone(completed_helper_job(_executor(Channel((200, {"ok": True, "job": _job(kind="command")})))))
+
     def test_a_standby_host_carries_nothing(self):
         channel = Channel((200, {"ok": True, "job": _job()}))
         executor = OracleMeshExecutor(

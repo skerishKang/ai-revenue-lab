@@ -117,7 +117,7 @@ class Reader(Pc):
         message = result_message_id(conversation_id=CONV, command_id=own["command"], revision_ref=own["revision"])
         stored = await self.loop.chat.state.history_store.read_oracle_mesh_original(
             user_id=OWNER, dispatch_id=job, conversation_id=CONV, message_id=message)
-        lines = [content.replace(own["command"], "<command>") for (content,) in self.loop.chat_db.execute(
+        lines = [content.replace(own["command"], "<command>").replace(message, "<message>").replace(job, "<job>") for (content,) in self.loop.chat_db.execute(
             "SELECT content FROM messages WHERE conversation_id=? AND id LIKE ? ORDER BY sequence_number",
             (CONV, message + "%"))]
         return row, stored, lines
@@ -144,6 +144,18 @@ def test_every_kind_of_file_leaves_the_same_result_either_way(pc):
             assert seen["큰 글.txt"]["result_sha256"] == hashlib.sha256(FILES["큰 글.txt"]).hexdigest()
             assert [seen[name]["state"] for name in ("문서.docx", "cp949.txt", "없음.txt")] == ["failed"] * 3
             assert seen["오류처럼.txt"]["state"] == "done"            # a file that reads like a refusal is a file
+    run(go())
+
+
+def test_a_file_near_the_bound_goes_in_pieces_and_is_kept_whole(pc):
+    data = ("가나다라마바사아자차카타파하 0123456789\n" * 340_000).encode("utf-8")
+    (pc.root / "아주 큰 글.txt").write_bytes(data)
+
+    async def go():
+        async with pc.helper():
+            mine = await pc.kept(await pc.by_helper("아주 큰 글.txt"))
+            assert 17_000_000 < len(data) < 20_000_000 and mine[0]["result_sha256"] == hashlib.sha256(data).hexdigest()
+            assert mine == await pc.kept(await pc.by_executor("아주 큰 글.txt"))
     run(go())
 
 
