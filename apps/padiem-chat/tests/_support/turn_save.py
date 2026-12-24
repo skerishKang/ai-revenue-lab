@@ -1,24 +1,19 @@
-"""질문과 답 저장 시험의 공용 도구: 세 길을 같은 저장소(실제 표 구조)로 돌린다."""
+"""질문과 답 저장 시험의 공용 도구: 두 길을 같은 저장소(실제 표 구조)로 돌린다."""
 from __future__ import annotations
 
 import asyncio
 import json
 import sqlite3
-from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
 
 from padiem_ai_core.b14_execution import B14RouteMetadata
 from padiem_ai_core.b14_streaming import B14StreamEvent
 from starlette.requests import Request
-from starlette.testclient import TestClient
 
-from _support.claw_general_routing import SIGNED_IN_USER_ID, _payload, _settings
-from _support.live_sse_relay import SUBJECT
+from _support.claw_general_routing import SIGNED_IN_USER_ID
 from _support.migrated_db_template import apply_copied_migrations
 from app import chat_routes, orchestration_routes
 from app.app_factory import create_app
-from app.auth import SESSION_COOKIE, create_session_token
 from app.config import Settings
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore
@@ -259,33 +254,3 @@ def last_sse(text: str) -> tuple[str, dict]:
     name = next(row[7:] for row in frame.split("\n") if row.startswith("event: "))
     data = next(row[6:] for row in frame.split("\n") if row.startswith("data: "))
     return name, json.loads(data)
-
-
-@contextmanager
-def claw_client(store, adapter):
-    settings = _settings()
-    app = create_app(settings=settings, history_store=store, claw_p01_adapter=adapter)
-    app.state.claw_live_sse_enabled = True
-    with patch("app.b54_canonical_session.resolve_current_b54_canonical_session",
-               new=AsyncMock(return_value=SimpleNamespace(auth_session=SimpleNamespace(
-                   subject=SimpleNamespace(subject_id=SUBJECT), tenant_id="ws_turn_save")))):
-        with TestClient(app, base_url="https://chat.example.test") as client:
-            client.cookies.set(
-                SESSION_COOKIE,
-                create_session_token(settings, OWNER, canonical_session_id="session_test_a"),
-                domain="chat.example.test", path="/")
-            yield client
-
-
-def claw_headers(client, extra) -> list[tuple[bytes, bytes]]:
-    """``post``로 Claw 길을 부를 때 쓰는 로그인 쿠키와 출처."""
-    cookie = "; ".join(f"{item.name}={item.value}" for item in client.cookies.jar)
-    fields = {"origin": "https://chat.example.test", "cookie": cookie, **extra}
-    return [(name.lower().encode(), value.encode()) for name, value in fields.items()]
-
-
-def claw_body(conversation_id=None, **extra) -> dict:
-    payload = _payload(messages=[{"role": "user", "content": QUESTION}], **extra)
-    if conversation_id:
-        payload["conversation_id"] = conversation_id
-    return payload

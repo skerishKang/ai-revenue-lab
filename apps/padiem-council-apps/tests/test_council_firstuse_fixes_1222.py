@@ -156,13 +156,13 @@ def test_book_prompt_asks_for_one_title_and_bans_process_prose():
     assert "1. 책/활동집 제목 하나 (첫 줄에 제목만 한 줄로)" in prompt
     assert "제목 후보" not in prompt
     assert "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요." in prompt
-    # 유지해야 하는 줄: 목차·장별 원고·마무리·사실 확인 규칙·장 끝 근거 기록 이름.
-    assert "2. 목차 (5-8장)" in prompt
-    assert "3. 각 장별 원고 초안 (200-400자)" in prompt
+    # 유지해야 하는 줄: 목차·장별 원고·마무리·사실 확인 규칙. 근거 기록 이름은 본문 뒤 [확인할 곳] 줄로 옮겼다(#10344 1·2).
+    assert "2. 목차 (기록에 있는 만큼의 장. 기록이 적으면 2-4장)" in prompt
+    assert "3. 각 장별 원고 (기록에 있는 내용만큼 짧게. 분량을 채우려고 문장을 만들지 마세요)" in prompt
     assert "4. 마무리 인사" in prompt
     assert "원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요" in prompt
     assert "근거가 있는 내용과 제안/해석을 구분하세요" in prompt
-    assert "각 장 끝에 근거가 된 기록 파일명을 표시하세요" in prompt
+    assert "한 줄에 [확인할 곳] 이라고 쓰고" in prompt
     assert "선택한 기록에 있는 사실만 쓸 것" in prompt
     assert "기간·횟수·성과를 부풀리지 말 것" in prompt
 

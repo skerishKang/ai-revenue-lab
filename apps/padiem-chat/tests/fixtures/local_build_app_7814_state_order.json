@@ -2358,19 +2358,6 @@
     ]
    ],
    [
-    "/api/claw/general/capabilities",
-    [
-     "GET",
-     "HEAD"
-    ]
-   ],
-   [
-    "/api/claw/general",
-    [
-     "POST"
-    ]
-   ],
-   [
     "/api/chat/pc/session",
     [
      "POST"
@@ -5355,19 +5342,6 @@
    ],
    [
     "/api/claw/manual-intake/execute",
-    [
-     "POST"
-    ]
-   ],
-   [
-    "/api/claw/general/capabilities",
-    [
-     "GET",
-     "HEAD"
-    ]
-   ],
-   [
-    "/api/claw/general",
     [
      "POST"
     ]

@@ -4,7 +4,6 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import threading
 import time
 
@@ -31,9 +30,14 @@ from padiem_control_plane import (
 )
 from padiem_control_plane.product_tier_routes import ProductTierLabel
 
-from _support.claw_static import (  # noqa: E402
-    css_declaration, index_element_attrs, index_locale_keys, js_statement,
-    locale_value, migration_source, server_function_body, server_source,
+from _support.claw_static import (
+    css_declaration,
+    index_element_attrs,
+    js_statement,
+    locale_value,
+    migration_source,
+    server_function_body,
+    server_source,
 )
 
 # #7216 R5 A5a/A5b: 실행 본문은 run 모듈, 버튼 배선은 form 모듈. 경로는 헬퍼에 있다.
@@ -188,18 +192,6 @@ def _app_with_identity(**overrides) -> MagicMock:
 
     app.state.b66_member_admin_store.runtime_access = _modeled_member_row
     return app
-
-
-def _signed_in_client(**overrides) -> TestClient:
-    app = _app_with_identity(**overrides)
-    client = TestClient(app, base_url="https://chat.example.test")
-    client.cookies.set(
-        SESSION_COOKIE,
-        create_session_token(_google_settings(), SIGNED_IN_USER_ID, canonical_session_id="session_test_a"),
-        domain="chat.example.test",
-        path="/",
-    )
-    return client
 
 
 def _google_settings(**overrides) -> Settings:
@@ -1336,7 +1328,6 @@ def test_executed_result_is_not_labelled_as_preview() -> None:
 
 
 QUOTA_SALT = "claw-gate-quota-salt-not-a-real-secret-000001"
-SESSION_SECRET = "claw-gate-session-secret-not-a-real-credential-0"
 SIGNED_IN_USER_ID = "usr_" + "7" * 32
 TRUSTED_IP = "203.0.113.77"
 GATE_PAYLOAD = {
@@ -1544,20 +1535,6 @@ def test_signed_in_execute_fails_closed_when_gate_store_is_unbound() -> None:
         resp = client.post(EXECUTE_ROUTE_PATH, json=GATE_PAYLOAD)
     assert resp.status_code == 503
     assert resp.json()["error"]["code"] == "live_abuse_gate_unavailable"
-    adapter.execute.assert_not_awaited()
-
-
-def test_general_claw_guest_is_refused_before_engine() -> None:
-    app = create_app(_live_quota_settings(), history_store=_PresenceOnlyHistoryStore())
-    adapter = _make_adapter()
-    app.state.claw_p01_adapter = adapter
-    with TestClient(app, base_url="https://chat.example.test") as client:
-        resp = client.post(
-            "/api/claw/general",
-            json={"messages": [{"role": "user", "content": "안녕"}]},
-        )
-    assert resp.status_code == 401
-    assert resp.json()["error"]["code"] == "login_required"
     adapter.execute.assert_not_awaited()
 
 

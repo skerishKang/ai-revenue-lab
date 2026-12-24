@@ -4,7 +4,7 @@ No application definition moves in PR0. A later single-area PR adds exactly one
 app_factory_* module to FACTORY_MODULES, reexports moved names from app_factory,
 and verifies its own same-source/AST transfer against the parent main commit.
 
-The registry follows tests/_support/claw_general_modules.py, but uses *AST
+The registry uses *AST
 structure* rather than testing arbitrary source-string fragments.
 """
 from __future__ import annotations

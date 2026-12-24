@@ -181,6 +181,12 @@ class QueueHistoryStore(D1HistoryStore):
         if not finished and receipt_ref is None:
             # A page reply is inspected, not consumed, so its row is still pending (see page_expiry).
             finished = await finish_open_page(self, dispatch_id, outcome)
+        if finished and self.helper_jobs is not None:
+            try:
+                await self.helper_jobs.wake_same_pc(dispatch_id)
+            except Exception:
+                # The result is recorded; a helper that was not woken asks again by itself.
+                logging.getLogger(__name__).warning("pc_helper_wake=missed")
         if self.shell_inputs is not None:
             row = await self.db.prepare(
                 "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"

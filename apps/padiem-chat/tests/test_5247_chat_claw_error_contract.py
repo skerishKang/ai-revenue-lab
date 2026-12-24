@@ -1,14 +1,13 @@
 """#5247: Chat/Claw error-contract minimal repair regressions.
 
-Three source-verified defects are covered here:
+Two source-verified defects are covered here:
 
 1. ``chat_routes.py`` answered a non-login Free-tier request with a mojibake
    literal (``"?? AI? ????? ???? ???"``) instead of readable Korean. #5474
    (Owner decision 2026-10-24) removed that 401 entirely: anonymous Free now
    takes the usage-gated Chat lane. The mojibake scan below still guards every
    string literal in the module.
-2. ``claw_general_routes.py`` defined ``_combine_system_context`` twice.
-3. ``claw_routes.py`` reflected the caller's own channel/action string into the
+2. ``claw_routes.py`` reflected the caller's own channel/action string into the
    ``invalid_channel`` / ``invalid_action`` messages.
 
 Each regression below fails when its defect is restored. The HTTP status
@@ -25,7 +24,6 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from _support.claw_general_modules import function_definitions
 from app.app_factory import create_app
 from app.config import Settings
 
@@ -153,24 +151,6 @@ def test_chat_stream_prep_helpers_are_called_in_order() -> None:
 # ── 2. `_combine_system_context` must be defined exactly once ───────────────
 
 
-def test_combine_system_context_is_defined_once() -> None:
-    # Across every claw_general module: it must still be defined exactly once.
-    definitions = function_definitions("_combine_system_context")
-    assert len(definitions) == 1
-
-
-def test_combine_system_context_keeps_its_join_contract() -> None:
-    from app.claw_general_routes import _combine_system_context
-
-    # Order is fixed and empty/absent blocks disappear.
-    assert _combine_system_context("grounding", "pc work") == "grounding\n\npc work"
-    assert _combine_system_context("a", None, "", "b") == "a\n\nb"
-    assert _combine_system_context("a", "b", "c") == "a\n\nb\n\nc"
-    assert _combine_system_context("only") == "only"
-    assert _combine_system_context(None, "") is None
-    assert _combine_system_context() is None
-
-
 # ── 3. manual intake errors must not reflect caller input ───────────────────
 
 
@@ -234,5 +214,3 @@ def test_claw_routes_carries_no_reflecting_error_message() -> None:
                     if isinstance(name, ast.Name) and not name.id.isupper():
                         reflected.append(f"{node.func.id}: {ast.unparse(argument)}")
     assert reflected == []
-
-

@@ -811,7 +811,7 @@ class B62ScopeTests(unittest.TestCase):
             "apps/korean-ai-platform/tests/test_nested/test_provider.py",
             "apps/korean-ai-platform/pyproject.toml",
             "apps/korean-ai-platform/uv.lock",
-            "apps/padiem-chat/app/claw_general_routes.py",
+            "apps/padiem-chat/app/chat_routes.py",
             ".github/workflows/b62-padiem-chat-ci.yml",
         ):
             with self.subTest(unsafe=unsafe):

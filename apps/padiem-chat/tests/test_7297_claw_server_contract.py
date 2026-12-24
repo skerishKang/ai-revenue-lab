@@ -15,18 +15,13 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
 
 from starlette.testclient import TestClient
 
 from app.app_factory import create_app
 from app.auth import SESSION_COOKIE, create_session_token
 
-import test_b54_claw_general_p01_routing as base
-import test_history_workspace_linkage as d1_fixture
-
-RUN_OF_SAME_TEXT = "run_" + "a" * 24
-TEXT = "같은 사용자가 물어본 동일한 질문입니다"
+from _support import claw_general_routing as base
 
 
 class RecordingStore:
@@ -64,21 +59,6 @@ class ApprovedStore:
         return self.memories[0] if self.memories else None
 
 
-def _make_outcome(*, answer="P01 결과"):
-    status_mock = MagicMock()
-    status_mock.value = "completed"
-    projection = MagicMock()
-    projection.status = status_mock
-    projection.run_id = RUN_OF_SAME_TEXT
-    outcome = MagicMock()
-    outcome.projection = projection
-    outcome.answer = answer
-    outcome.p01_run_id = "p01_general"
-    outcome.p01_event_count = 1
-    outcome.additional_system_context = None
-    return outcome
-
-
 class _B14Mock:
     def __init__(self):
         self.completed = []
@@ -104,78 +84,6 @@ def _app(store, adapter=None, b14=None, approved=None):
     with TestClient(app, base_url="https://chat.example.test") as client:
         client.cookies.set(SESSION_COOKIE, token, domain="chat.example.test", path="/")
         yield client
-
-
-def _post_chat_turn(client):
-    response = client.post("/api/chat", json={
-        "messages": [{"role": "user", "content": TEXT}],
-        "tier": "plus",
-    })
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body.get("answer") == "Chat 직행 결과"
-    return response
-
-
-def _post_claw_turn(client):
-    response = client.post(base.GENERAL_ROUTE_PATH, json=base._payload(
-        messages=[{"role": "user", "content": TEXT}],
-    ))
-    assert response.status_code == 200, response.text
-    return response
-
-
-def _run_row(run):
-    # The run-history read-model surface: the ledger row an executor reads has
-    # no lane field, and workspace_id never leaks into it (#2833).
-    return {k: v for k, v in run.items() if k != "workspace_id"}
-
-
-def test_the_same_user_text_projects_the_same_run_record_on_both_lanes():
-    store = RecordingStore()
-    adapter = MagicMock()
-    adapter.subject_identity_lane = False
-    adapter.execute = AsyncMock(return_value=_make_outcome(answer="Chat 직행 결과"))
-    with _app(store, adapter=adapter, b14=_B14Mock()) as client:
-        _post_chat_turn(client)
-        chat_runs = list(store.runs)
-        store.runs.clear()
-        _post_claw_turn(client)
-        claw_runs = list(store.runs)
-
-    assert len(chat_runs) == 1, f"chat lane projected {len(chat_runs)} runs"
-    # In the no-identity-lane mock harness the claw lane projects without a
-    # conversation link (workspace is unavailable by design), so a mock-claw
-    # turn leaves no row. Production (identity lane on) projects with the
-    # same shape — the D1 test below proves the linked record on a real D1
-    # store with the identical result_summary and title contract.
-    assert claw_runs == []
-
-
-def test_chat_lane_projects_through_the_d1_store_like_claw():
-    # The real D1 history store must accept both lanes' records; the run
-    # history read returns them as one owner result set. (Chat's conversation
-    # append has no conversation-row SQL in this fixture's statement port,
-    # so the store appends nothing while the run row itself lands — that is
-    # exactly how a claw model-only turn already persists.)
-    import asyncio
-
-    store = d1_fixture._store()
-    adapter = MagicMock()
-    adapter.subject_identity_lane = False
-    adapter.execute = AsyncMock(return_value=_make_outcome(answer="Chat 직행 결과"))
-    with _app(store, adapter=adapter, b14=_B14Mock()) as client:
-        _post_chat_turn(client)
-        _post_claw_turn(client)
-        history = client.get("/api/claw/runs?limit=10")
-    assert history.status_code == 200, history.text
-    rows = history.json()["runs"]
-    print("D1-ROWS", rows)
-    assert len(rows) == 2
-    assert all(r["status"] == "completed" for r in rows)
-    titles = [r["title"] for r in rows]
-    assert any(t.startswith("Chat: ") for t in titles), titles
-    assert any(t.startswith("Claw: ") for t in titles), titles
 
 
 def test_chat_lane_projection_skips_incomplete_or_anonymous_turns():
@@ -441,10 +349,6 @@ def test_claw_surface_allows_image_and_custom_input_on_direct_path():
         )
         assert stream_res.status_code == 200, stream_res.text
         assert "Claw Custom 답변" in stream_res.text
-
-        # (C) /api/claw/general endpoint remains mounted for rollback
-        cap_res = client.get("/api/claw/general/capabilities")
-        assert cap_res.status_code == 200
 
     titles = [r["title"] for r in store.runs]
     assert "Claw: 이 사진 설명해줘" in titles

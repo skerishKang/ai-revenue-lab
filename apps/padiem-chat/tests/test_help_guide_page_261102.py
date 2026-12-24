@@ -46,16 +46,12 @@ WIDTHS = ((1440, 900), (390, 844))
 # Each sentence the guide offers, with the file that recognises it today. The
 # guide may only ever offer what is in here.
 EVIDENCE = {
-    "내 PC 파일 목록 보여줘": "apps/padiem-chat/tests/test_5121_byok_claw_b66_direct.py",
+    "내 PC 파일 목록 보여줘": "apps/padiem-chat/tests/test_chat_connection_guidance_261221.py",
     "내 컴퓨터에서 xlsx 파일 검색해줘": "apps/padiem-chat/tests/test_6460_pc_search_dispatch.py",
     "내 PC의 sample 폴더 파일 목록 보여줘": "apps/padiem-chat/tests/test_5573_pc_context_entry.py",
     "그 폴더 목록만 보여줘": "apps/padiem-chat/tests/test_chat_pc_drive.py",
     "내 PC 파일을 읽어 줘": "apps/padiem-chat/tests/test_chat_pc_drive.py",
     "이 파일 저장해 줘": "apps/padiem-chat/tests/test_6044_chat_pc_write_scope.py",
-    "내 PC 화면 보여줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
-    "내 PC 화면 캡처해 줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
-    "내 컴퓨터 화면 스크린샷 찍어줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
-    "내 PC 화면 봐줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
     "example.com 열어서 제목 알려 줘": "apps/padiem-chat/tests/test_3782_browser_live_intent.py",
     "브라우저 페이지 캡처해 줘": "apps/padiem-chat/tests/test_3782_browser_live_intent.py",
     "이 사진을 설명해줘": "apps/padiem-chat/tests/test_attachments.py",
@@ -66,8 +62,6 @@ EVIDENCE = {
 # Sentences the guide quotes to tell the person what will NOT run. Same rule:
 # the refusal has to be a real refusal in a real test.
 REFUSAL_EVIDENCE = {
-    "내 PC 화면 클릭해 줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
-    "내 PC 화면에서 입력해 줘": "apps/padiem-chat/tests/test_pc_screen_view_s1_261102.py",
     "내 PC notes/report.txt 읽어줘": "apps/padiem-chat/tests/test_3782_browser_live_intent.py",
 }
 

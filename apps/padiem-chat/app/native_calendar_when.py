@@ -217,7 +217,7 @@ def start_of(text: str, now: datetime) -> datetime | str:
     """등록할 시작 시각, 또는 되물을 말."""
     today = now.date()
     _said, days = days_in(text, today)
-    if not days or len({day.start for day in days}) > 1:
+    if len({day.start for day in days}) != 1:
         return ASK_DATE
     day, rolls = days[0].start, days[0].rolls
     if (days[0].end - day).days > 1:  # 주만 말했다. 주말은 토요일로 본다.

@@ -11,12 +11,9 @@ either the real loopback wiring (construction only) or a recording fake.
 """
 from __future__ import annotations
 
-import asyncio
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.claw_general_routes import _claw_public_search_grounding
 from app.claw_search_decision import trusted_claw_search_activation
 from app.local_cpython import build_app
 from kagent.p01_adapter import P01CoreOrchestrationAdapter
@@ -162,38 +159,6 @@ def _fake_adapter(client):
         subject_identity_lane=True,
         _runner=runner,
         enable_subject_identity=lambda value: None,
-    )
-
-
-def test_a_true_turn_reaches_the_composed_search_client(monkeypatch, tmp_path):
-    _host_env(monkeypatch, tmp_path, flag="true")
-    client = _FakeSearchClient()
-    monkeypatch.setattr(
-        "app.local_cpython.build_local_p01_lanes",
-        lambda env, **kwargs: (_fake_adapter(client), None, None),
-    )
-    app = build_app()
-    assert app.state.claw_web_search_enabled is True
-
-    request = SimpleNamespace(app=SimpleNamespace(state=app.state))
-    messages = [{"role": "user", "content": "올해도 신청할 수 있어?"}]
-    context, sources = asyncio.run(
-        _claw_public_search_grounding(
-            request, app.state.claw_p01_adapter, messages,
-            model_id="test/selected-model",
-        )
-    )
-
-    assert len(client.judge_calls) == 1
-    assert len(client.evidence_calls) == 1
-    assert client.evidence_calls[0]["query"] == NEEDS_SEARCH["query"]
-    assert context == FENCED
-    assert sources == (
-        {
-            "url": GOOD_SOURCE["url"],
-            "title": GOOD_SOURCE["title"],
-            "retrieved_at": GOOD_SOURCE["retrieved_at"],
-        },
     )
 
 

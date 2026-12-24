@@ -14,11 +14,18 @@ import pytest
 
 sys.path.insert(0, ".")
 
-from app import native_calendar_intent as nci
+from _support.lane_screen import freeze, talk
+from app.native_calendar_turn import calendar_turn
 
 
-def _parse(text):
-    return nci.parse_native_calendar_intent(text, timezone_name="Asia/Seoul")
+@pytest.fixture(autouse=True)
+def _early_morning(monkeypatch):
+    freeze(monkeypatch, "2026-12-24T08:00")
+
+
+def _parse(text, timezone_name="Asia/Seoul"):
+    turn = calendar_turn(talk(text), timezone_name=timezone_name, util_scope=None)
+    return {"op": turn.op, "args": turn.plan.get("args", {})}
 
 
 MEETING_PROMPT = (
@@ -90,14 +97,14 @@ def test_general_chat_still_none():
 )
 def test_action_word_only_prompts_stay_general(prompt):
     assert _parse(prompt)["op"] == "none", prompt
-    assert nci.parse_native_calendar_intent(prompt, timezone_name=None)["op"] == "none", prompt
+    assert _parse(prompt, None)["op"] == "none", prompt
 
 
 @pytest.mark.parametrize(
     "prompt, expected",
     [
         ("내일 3시 회의 잡아줘", "create_appointment"),
-        ("다음 주 금요일 일정 삭제해줘", "read"),
+        ("다음 주 금요일 일정 삭제해줘", "guide"),
         ("이번 주 일정 검색", "read"),
         ("내일 회의 잡아줘", "clarify"),
         ("캘린더에 일정 추가해줘", "clarify"),
@@ -221,19 +228,14 @@ def _shipped_meeting_prompt(user_text: str) -> str:
     "user_text",
     ["안건 세 개 확인했습니다.", "예산안 추가 논의.", "다음 회차 등록 요청"],
 )
-def test_template_calendar_vocabulary_still_hijacks_an_undeclared_request(user_text):
-    """What the fix must protect against: no timezone, incidental calendar words."""
-    parsed = nci.parse_native_calendar_intent(
-        _shipped_meeting_prompt(user_text), timezone_name=None
-    )
-    assert parsed["op"] == "clarify", parsed
+def test_template_calendar_vocabulary_no_longer_reaches_the_calendar(user_text):
+    """Incidental calendar words are not a request, even without the declared utility."""
+    for timezone_name in (None, "Asia/Seoul"):
+        assert _parse(_shipped_meeting_prompt(user_text), timezone_name)["op"] == "none"
 
 
 def test_meeting_text_without_a_calendar_verb_was_never_hijacked():
-    parsed = nci.parse_native_calendar_intent(
-        _shipped_meeting_prompt("차기 일정 조율 필요."), timezone_name=None
-    )
-    assert parsed["op"] == "none", parsed
+    assert _parse(_shipped_meeting_prompt("차기 일정 조율 필요."), None)["op"] == "none"
 
 
 @pytest.mark.parametrize("util", ["speech", "sns", "meeting"])
