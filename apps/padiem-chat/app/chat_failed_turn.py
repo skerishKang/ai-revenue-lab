@@ -51,8 +51,8 @@ FAILED_CONTENTS: tuple[str, ...] = tuple(_CATEGORIES)
 #: #10034: a completed answer or failed turn could not be stored. The browser
 #: shows the localized sentence only when the note actually rides the response.
 SAVE_FAILED_NOTICE_TEXTS = {
-    "ko": "이 답은 저장하지 못했어요. 복사해 두세요.",
-    "en": "We couldn't save this answer. Please copy it.",
+    "ko": "이 답은 저장되지 않았습니다. 복사해 두세요.",
+    "en": "This answer was not saved. Please copy it.",
 }
 
 
@@ -349,12 +349,19 @@ async def save_partial_exchange(
             and same_question(previous.get("content"), user_text)
         ):
             # #9591 2단계: 이어 받기가 다시 끊기면 늘어난 일부 답으로 갱신한다.
+            landed = True
             if str(last.get("content", "")) != str(partial_text):
-                if not await _refresh_last_partial(store, conversation_id, partial_text):
-                    # The older partial stays partial; tell the caller the newer
-                    # text did not land so the screen can carry the save notice.
-                    if failure_sink is not None:
-                        failure_sink["failed"] = True
+                # The older partial stays partial; tell the caller the newer
+                # text did not land so the screen can carry the save notice.
+                landed = await _refresh_last_partial(store, conversation_id, partial_text)
+            if landed and last.get("status") != "partial":
+                # 다시 보낸 질문의 답이 잘렸다: 실패 자리가 이어 받을 수 있는 일부 답이 된다.
+                landed = await _mark_last_assistant_status(store, conversation_id, "partial")
+                if not landed:
+                    # 새로 넣을 때와 같다: 상태를 못 적은 일부 답은 완성된 답으로 읽히지 않게 한다.
+                    await _refresh_last_partial(store, conversation_id, COPY_INTERRUPTED)
+            if not landed and failure_sink is not None:
+                failure_sink["failed"] = True
             return conversation_id
     # #9673: orchestration 경로는 근거를 스트림 전에 아므로 부분 답에도 출처를 싣는다.
     insert_kwargs: dict = {}
@@ -372,6 +379,8 @@ async def save_partial_exchange(
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="chat_failed_turn", stage="save_partial_exchange", exc=exc)
+        if failure_sink is not None:
+            failure_sink["failed"] = True
         return None
     if "assistant_partial" not in insert_kwargs:
         # 종전 두 단계 저장: 먼저 넣고 상태를 찍는다.
@@ -447,7 +456,7 @@ class TurnSaveGuard:
                 self.store, self.uid, self.conversation_id, self.user_text, copy,
                 project_id=self.project_id, failure_sink=failure,
             )
-            if saved is None and failure.get("failed"):
+            if failure.get("failed") or partial_failure.get("failed"):
                 self.save_notice_fields = save_failed_notice_fields(
                     language=self.notice_language,
                 )

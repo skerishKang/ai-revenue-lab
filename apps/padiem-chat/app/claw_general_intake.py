@@ -31,7 +31,8 @@ from .claw_general_contract import (
     MAX_CLAW_GENERAL_BODY_BYTES,
 )
 from .claw_general_conversation import (
-    _owner_claw_context, _record_completed_claw_result, open_claw_turn, refuse_claw_turn,
+    _owner_claw_context, _record_completed_claw_result, claw_save_notice, open_claw_turn,
+    refuse_claw_turn,
 )
 from .claw_general_pc_intent import (
     _requested_desktop_task,
@@ -137,6 +138,7 @@ async def _claw_custom_direct(
     )
     return _claw_general_sse(
         answer, None, conversation_id=saved_conversation_id or conversation_id,
+        save_notice=claw_save_notice(request),
     )
 
 
