@@ -340,7 +340,7 @@ class QueueStoreClient:
             client = httpx.AsyncClient(
                 timeout=httpx.Timeout(self._timeout, connect=3.0),
                 follow_redirects=False,
-                **({"limits": httpx.Limits(max_connections=None, max_keepalive_connections=0)} if waiting else {}),
+                **({"limits": httpx.Limits(max_connections=None, max_keepalive_connections=0)} if waiting else {}),  # tier-limit-keep: 3 개수 상한 없음, 끝난 연결만 남기지 않음
             )
             _set_total_timeout(client._timeout, timeout)
             self._clients[loop_key] = (loop, client)
