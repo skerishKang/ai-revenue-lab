@@ -279,7 +279,7 @@ def test_a_folder_somebody_else_prepared_is_not_trusted_with_an_original(root, t
     assert (told["ok"], told["reason"]) == (False, "backup_failed") and (root / "글.txt").read_bytes() == OLD
 
 
-def test_old_days_of_the_own_store_leave_once_a_day_and_the_old_lanes_days_are_never_touched(
+def test_old_days_of_the_own_store_leave_once_a_day_and_a_change_leaves_the_old_lanes_days_alone(
         root, tmp_path, monkeypatch):
     sent = []
     monkeypatch.setattr(backups, "recycle", lambda path: sent.append(os.path.basename(path)))
@@ -317,7 +317,7 @@ def test_the_running_helper_cleans_old_days_without_any_change(root, tmp_path, m
     helper = direct.DirectHelper(door=Door(), jobs=Jobs(), secret=b"s", limit=1, execute=direct._refuse,
                                  clean_backups=clean)
     helper._clean_once_a_day()
-    assert cleaned.wait(30) and sent == [_day(8)] and legacy.is_dir()
+    assert cleaned.wait(30) and sent == [_day(8), _day(30)]   # its own, then the old command's
     cleaned.clear()
     helper._clean_once_a_day()                               # the same day: not again
     assert not cleaned.wait(0.2)
