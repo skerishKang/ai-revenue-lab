@@ -364,3 +364,31 @@ def test_background_refresh_never_makes_the_caller_wait_and_does_not_pile_up():
     assert verifier.until == until, "a failed refresh must not extend the keys"
     clock.now += v.KID_REFRESH_MIN_INTERVAL_SECONDS
     assert verifier.refresh_in_background() is not None
+
+
+def test_a_failed_or_abandoned_fetch_does_not_block_the_next_request():
+    clock = Clock()
+    slow = SlowFetcher(None)
+    verifier = _verifier(slow, clock)
+    token = _token("k1", iat=int(clock.now))
+
+    async def main():
+        # The only request waiting for the fetch goes away before the answer.
+        leaving = asyncio.ensure_future(verifier.verify_async(token))
+        await asyncio.sleep(0.05)
+        leaving.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leaving
+        # The next one joins the same fetch and is told that it failed.
+        joining = asyncio.ensure_future(verifier.verify_async(token))
+        await asyncio.sleep(0.05)
+        slow.release.set()
+        with pytest.raises(OSError):
+            await asyncio.wait_for(joining, 5)
+        assert slow.calls == 1
+        # The one after that asks again and is answered.
+        slow.payload = {"keys": [_jwk("k1")]}
+        return await asyncio.wait_for(verifier.verify_async(token), 5)
+
+    assert asyncio.run(main())["sessionId"] == "sid-1"
+    assert slow.calls == 2
