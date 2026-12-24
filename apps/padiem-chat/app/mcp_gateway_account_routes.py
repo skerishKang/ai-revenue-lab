@@ -76,6 +76,36 @@ async def _paired_device(request, owner_id, device_id):
         return await pairing.link_for(user_id=owner_id, mesh_node_id=device_id)
 
 
+async def _approval_for_screen(request, owner_id, approval):
+    """Add the attachment's display name and size for the owner's approval card."""
+    if not isinstance(approval, dict) or approval.get("tool_name") != "pc_write_attachment":
+        return approval
+    arguments = approval.get("arguments")
+    attachment_id = arguments.get("chat_attachment_id") if isinstance(arguments, dict) else None
+    if not isinstance(attachment_id, str) or not attachment_id:
+        return approval
+    try:
+        from .tus_chat_attachment import chat_attachment_store
+
+        store = chat_attachment_store(request)
+        meta = await store.read_owner_attachment_meta(owner_id, attachment_id) if store else None
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes",
+            stage="approval_attachment_meta", exc=exc)
+        return approval
+    if not isinstance(meta, dict):
+        return approval
+    extra = {}
+    name = meta.get("name")
+    size = meta.get("size_bytes")
+    if isinstance(name, str) and name:
+        extra["attachment_name"] = name
+    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+        extra["attachment_size"] = size
+    return {**approval, **extra} if extra else approval
+
+
 async def authenticate_mcp_request(request) -> dict | None:
     """Bearer credentials never inherit an ambient browser cookie's owner."""
     header = request.headers.get("authorization", "")
@@ -234,11 +264,45 @@ async def mcp_approvals_get(request):
     if not owner:
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
-        return _response({"ok": True, "approvals": await _store(request).list_approvals(user_id=owner)})
+        approvals = await _store(request).list_approvals(user_id=owner)
+        approvals = [await _approval_for_screen(request, owner, approval) for approval in approvals]
+        return _response({"ok": True, "approvals": approvals})
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="mcp_gateway_account_routes", stage="mcp_approvals_get", exc=exc)
         return _unavailable()
+
+
+async def mcp_approval_get(request):
+    """Read one owner-scoped approval for the screen; never decides it."""
+    owner = current_user_id(request)
+    if not owner:
+        return _error(401, "unauthorized", "로그인이 필요합니다.")
+    try:
+        viewed = await _store(request).get_approval_state(
+            user_id=owner, approval_id=request.path_params["approval_id"])
+    except McpGatewayUnavailable:
+        return _unavailable()
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_approval_get", exc=exc)
+        return _unavailable()
+    if viewed is None:
+        return _error(
+            404, "mcp_approval_not_found",
+            "이 승인은 현재 로그인한 계정의 작업이 아니거나 찾을 수 없습니다.")
+    state = viewed.get("state")
+    if state == "expired":
+        return _error(
+            410, "mcp_approval_expired",
+            "승인 시간이 지났습니다. 외부 AI에서 같은 작업을 다시 요청해 주세요.")
+    if state == "finished":
+        return _error(
+            409, "mcp_approval_finished",
+            "이미 끝난 승인입니다. 외부 AI에 같은 작업을 다시 요청해 주세요.")
+    approval = {key: value for key, value in viewed.items() if key != "state"}
+    approval = await _approval_for_screen(request, owner, approval)
+    return _response({"ok": True, "approval": approval, "state": state})
 
 
 async def mcp_approval_post(request):
