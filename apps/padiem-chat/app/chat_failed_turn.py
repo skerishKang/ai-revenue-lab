@@ -21,7 +21,9 @@ from .history_ids import _message_reference, validate_conversation_id
 from .history_sources import dump_assistant_sources
 from .history_text import _bounded_text, _now_iso
 from .swallowed_failure_log import log_swallowed_failure
-from .turn_save_recovery import finish_save, same_question, unfinished_conversation
+from .turn_save_recovery import (
+    REFUSAL_CODES, finish_save, same_question, unfinished_conversation,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -68,12 +70,21 @@ def save_failed_notice_fields(*, language: str | None = None, request=None) -> d
     return {"save_notice": SAVE_FAILED_NOTICE_TEXTS[language]}
 
 
+async def fail_turn(guard, code: str, *, started: bool, partial: str = "") -> None:
+    """코드에 맞는 실패로 턴을 남긴다. 답을 만들기 전에 돌려보낸 요청은 남기지 않는다."""
+    if code in REFUSAL_CODES and not partial.strip():
+        guard.settled = True
+        return
+    await guard.fail(failure_copy_for(code, started=started)[1], partial=partial)
+
+
 async def failed_stream_turn_payload(
     guard, code: str, *, started: bool, answer_parts: list[str], message=None,
 ) -> dict:
     """Build one failed-turn SSE error payload after saving the failed turn."""
     frame_code, copy, use_copy = failure_copy_for(code, started=started)
-    await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
+    await fail_turn(
+        guard, code, started=started, partial=strip_turn_status_footer("".join(answer_parts)))
     payload = {
         "error": {
             "code": frame_code,

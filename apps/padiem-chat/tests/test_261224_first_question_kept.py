@@ -95,6 +95,18 @@ def test_failed_first_question_is_kept_and_the_reply_names_its_conversation(lane
     assert reply["conversation_id"] == saved
 
 
+@pytest.mark.parametrize("lane", LANES)
+def test_a_request_refused_before_any_answer_makes_no_conversation(lane):
+    send, refusal = LANES[lane]
+    refused = type(refusal())
+    error = (ChatRuntimeError(422, "tier_unavailable", "준비 중입니다.") if refused is ChatRuntimeError
+             else B62OrchestrationError("tier_unavailable", "준비 중입니다.", status_code=422))
+    store, db = open_store()
+    reply = asyncio.run(send(store, (error,)))
+    assert saved_turns(db) == []
+    assert "conversation_id" not in reply
+
+
 @pytest.mark.parametrize("known", [True, False], ids=["told", "lost-reply"])
 @pytest.mark.parametrize("lane", LANES)
 def test_sending_the_failed_question_again_keeps_it_once(lane, known):
@@ -287,6 +299,18 @@ def test_claw_sending_again_keeps_the_question_once_and_the_run_finds_its_answer
         "SELECT run_id FROM claw_run_history WHERE status='completed'")]
     answer_id = db.execute("SELECT id FROM messages WHERE role='assistant'").fetchone()["id"]
     assert answer_id in [general_answer_message_id(run_id) for run_id in runs]
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["live", "completed"])
+def test_claw_model_hold_before_dispatch_makes_no_conversation(live):
+    store, db = open_store()
+    error = P01AdapterError("tier_hold", "internal", dispatch_class=P01DispatchClass.NOT_DISPATCHED)
+    adapter = _streaming_adapter(error=error)
+    if not live:
+        adapter.execute = AsyncMock(side_effect=error)
+    response = _claw_send(store, adapter, live)
+    assert "tier_unavailable" in response.text
+    assert saved_turns(db) == []
 
 
 @pytest.mark.parametrize("live", [True, False], ids=["live", "completed"])

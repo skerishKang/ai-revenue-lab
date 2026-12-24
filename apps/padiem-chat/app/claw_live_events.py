@@ -19,7 +19,7 @@ from kagent.p01_adapter import (
 )
 from padiem_ai_core.orchestration_events import OrchestrationEvent
 
-from .chat_failed_turn import TurnSaveGuard, failure_copy_for
+from .chat_failed_turn import TurnSaveGuard, fail_turn
 from .claw_general_contract import _MODEL_HOLD_ERROR_CODES, _MODEL_HOLD_USER_MESSAGE
 from .dispatch_quota import _clear_reservation, _refund_active_reservation
 
@@ -102,7 +102,7 @@ def live_claw_sse(
     async def error_frame(error: dict[str, str]) -> bytes:
         if turn is None:
             return _frame("error", {"error": error})
-        await turn.fail(failure_copy_for(error["code"], started=False)[1])
+        await fail_turn(turn, error["code"], started=False)
         return _frame("error", {"error": error, **turn.failure_fields})
 
     async def settle_terminal_without_answer(terminal_class: str) -> None:

@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse, Response
 
 from .auth_routes import auth_ready, current_user_id
 from .chat_attachment_links import link_saved_turn
-from .chat_failed_turn import TurnSaveGuard, failure_copy_for, replace_unfinished_turn
+from .chat_failed_turn import TurnSaveGuard, fail_turn, replace_unfinished_turn
 from .history_text import _is_bounded_preview
 from .history import (
     HistoryContextIncomplete,
@@ -32,7 +32,7 @@ from .claw_general_run_history import project_completed_general_run
 from .claw_routes import _NO_STORE_HEADERS
 from .pc_dispatch_wait_window import request_language
 from .swallowed_failure_log import log_swallowed_failure
-from .turn_save_recovery import REFUSAL_CODES, KeepQuestion, finish_save
+from .turn_save_recovery import KeepQuestion, finish_save
 
 _CONVERSATION_LOG = logging.getLogger(__name__)
 
@@ -119,9 +119,9 @@ def open_claw_turn(request: Request, conversation_id: str | None, user_text: str
 async def fail_claw_turn(request: Request, code: object) -> dict[str, str]:
     """답 없이 끝난 턴의 질문을 남기고, 오류 응답에 실을 대화를 돌려준다."""
     turn = _claw_turn(request)
-    if turn is None or code in REFUSAL_CODES:
+    if turn is None:
         return {}
-    await turn.fail(failure_copy_for(str(code or ""), started=False)[1])
+    await fail_turn(turn, str(code or ""), started=False)
     return turn.failure_fields
 
 

@@ -314,10 +314,9 @@ def _incomplete_handler(guard: Any):
         if code == "cancelled":
             await guard.interrupt(asyncio.CancelledError(), partial_text)
             return {}
-        from .chat_failed_turn import failure_copy_for
+        from .chat_failed_turn import fail_turn
 
-        _frame_code, copy, _use_copy = failure_copy_for(code, started=started)
-        await guard.fail(copy, partial=partial_text)
+        await fail_turn(guard, code, started=started, partial=partial_text)
         return dict(getattr(guard, "failure_fields", {}) or {})
 
     return _handler
@@ -333,9 +332,9 @@ def _guard_for(request, uid, conversation_id, user_text, *, project_id=None, sou
 
 async def _guard_fail_code(guard, code, started, partial=""):
     """#9673: 코드에 맞는 실패 문구로 턴을 남긴다."""
-    from .chat_failed_turn import failure_copy_for
+    from .chat_failed_turn import fail_turn
 
-    await guard.fail(failure_copy_for(code, started=started)[1], partial=partial)
+    await fail_turn(guard, code, started=started, partial=partial)
     return dict(getattr(guard, "failure_fields", {}) or {})
 
 
@@ -783,7 +782,7 @@ async def _answer_orchestration_direct(
     본문은 리팩터 전 `_answer_orchestration`의 마지막 연속 구간을 글자 그대로
     옮긴다. `timing.mark` 순서와 elapsed 기준점, await 순서를 그대로 지킨다.
     """
-    from .chat_failed_turn import COPY_GENERIC, failure_copy_for
+    from .chat_failed_turn import COPY_GENERIC, fail_turn, failure_copy_for
 
     guard = _turn_guard(
         request, user_id=uid, conversation_id=conversation_id,
@@ -812,7 +811,7 @@ async def _answer_orchestration_direct(
             extra_fields=getattr(guard, "failure_fields", None),
         )
     except B62OrchestrationError as exc:
-        await guard.fail(failure_copy_for(exc.code, started=False)[1])
+        await fail_turn(guard, exc.code, started=False)
         return _error(
             exc.code, exc.user_message, exc.status_code,
             extra_fields=getattr(guard, "failure_fields", None),
@@ -1453,7 +1452,7 @@ async def _model_first_json(
     tool_call = None
     parts: list[str] = []
     first_token_marked = False
-    from .chat_failed_turn import COPY_GENERIC, failure_copy_for
+    from .chat_failed_turn import COPY_GENERIC, fail_turn, failure_copy_for
 
     guard = _turn_guard(
         request, user_id=uid, conversation_id=conversation_id,
@@ -1523,10 +1522,8 @@ async def _model_first_json(
         await guard.interrupt(exc, "".join(parts))
         raise
     except Exception as exc:
-        await guard.fail(
-            failure_copy_for(_model_first_error_code(exc), started=bool(parts))[1],
-            partial="".join(parts),
-        )
+        await fail_turn(
+            guard, _model_first_error_code(exc), started=bool(parts), partial="".join(parts))
         return _model_first_error_response(
             exc, extra_fields=getattr(guard, "failure_fields", None),
         )
@@ -1575,10 +1572,8 @@ async def _model_first_json(
                 paused_payload["conversation_id"] = paused.conversation_id
             return JSONResponse(paused_payload)
         except Exception as exc:
-            await guard.fail(
-                failure_copy_for(_model_first_error_code(exc), started=bool(parts))[1],
-                partial="".join(parts),
-            )
+            await fail_turn(
+                guard, _model_first_error_code(exc), started=bool(parts), partial="".join(parts))
             return _model_first_error_response(
                 exc, extra_fields=getattr(guard, "failure_fields", None),
             )

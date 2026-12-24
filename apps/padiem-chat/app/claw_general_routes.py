@@ -728,7 +728,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
                         "code": "tier_unavailable",
                         "message": _MODEL_HOLD_USER_MESSAGE,
                     },
-                    **await fail_claw_turn(request, exc.code),
+                    **await fail_claw_turn(request, "tier_unavailable"),
                 },
                 status_code=503,
                 headers=hold_headers,

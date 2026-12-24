@@ -23,7 +23,7 @@ from .swallowed_failure_log import log_swallowed_failure
 _LOG = logging.getLogger(__name__)
 
 #: 답을 만들기 전에 돌려보낸 요청. 아무것도 보내지 않았으므로 대화를 만들지 않는다.
-REFUSAL_CODES = frozenset({"custom_credential_required"})
+REFUSAL_CODES = frozenset({"custom_credential_required", "tier_unavailable"})
 
 
 async def finish_save(save: Awaitable[Any]) -> Any:
@@ -119,14 +119,12 @@ class KeepQuestion:
         return self.guard
 
     async def __aexit__(self, error_type: Any, error: Any, _traceback: Any) -> bool:
-        from .chat_failed_turn import failure_copy_for
+        from .chat_failed_turn import fail_turn
 
         if isinstance(error, (asyncio.CancelledError, GeneratorExit)):
             await self.guard.interrupt(error)
         elif isinstance(error, Exception) and not isinstance(error, self.refusals):
-            code = getattr(error, "code", "")
-            if code not in REFUSAL_CODES:
-                await self.guard.fail(failure_copy_for(code, started=False)[1])
+            await fail_turn(self.guard, getattr(error, "code", ""), started=False)
         return False
 
 
