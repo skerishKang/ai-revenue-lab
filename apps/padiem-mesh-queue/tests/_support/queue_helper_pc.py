@@ -49,6 +49,8 @@ class Pc:
         self.printed: list[bytes] = []
         monkeypatch.setattr(backups, "backup_place", lambda _root: tmp_path / "backup")
         monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
+        # The door holds an ask for the next job as it really does, only not so long that a test's end waits for it.
+        monkeypatch.setattr("pc_helper_job_store.HOLD_SECONDS", 1)
         monkeypatch.setenv("USERNAME", "member")
 
     def where(self, relative):
