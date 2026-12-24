@@ -313,6 +313,13 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     # #9124: the same rules for the second slice (name searches, deep listings, line reads).
     ("apps/padiem-chat/tests/test_261222_pc_file_direct_search_chat.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261222_helper_file_search.py", "pc_file_op_wire"),
+    # #9124: the same rules for the changes (write, edit, new folder), and the shared door take.
+    ("apps/padiem-chat/tests/_support/pc_helper_door_take.py", "pc_file_op_wire"),
+    ("apps/padiem-chat/tests/test_261224_pc_file_write_direct_chat.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_file_writes.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_file_writes_e2e.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_file_write.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_file_write_powershell_parity.py", "pc_file_op_wire"),
 }
 
 
