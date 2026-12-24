@@ -83,6 +83,7 @@ from .pc_device_key_wire import JOBS_TAKE_PATH, hex_32_bytes
 from .pc_file_write_direct import writes_switch_on
 from .pc_helper_job_data_door import data_ask, job_data_answer
 from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
+from .pc_helper_result_store import install_pc_helper_results
 from .queue_store_proxy import QueueUnavailable
 
 HELPER_JOBS_ENV = "MESH_QUEUE_PC_HELPER_JOBS"
@@ -129,6 +130,8 @@ def install_pc_helper_jobs(app: Any, env: Any = None) -> bool:
     app.state.pc_helper_files_enabled = (
         str(env.get(HELPER_FILES_ENV, "") or "").strip().lower() == "on")
     app.state.pc_helper_file_writes_enabled = writes_switch_on(env)
+    # #9124: with its own switch on as well, this host stores the helpers' results itself.
+    install_pc_helper_results(app, env)
     return True
 
 
