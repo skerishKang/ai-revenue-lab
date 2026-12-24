@@ -37,6 +37,7 @@ NOT_FOUND_TEXT = '{"ok":false,"error":{"code":"not_found"}}'
 UNAVAILABLE_TEXT = '{"ok":false,"error":{"code":"pc_helper_door_unavailable"}}'
 JOB_FIELDS = {"dispatch_id", "attempt", "lease_until", "kind", "command_text", "operation",
               "read_only", "expires_at"}
+READS = {"X-Padiem-Device-Cancel": "1", "X-Padiem-Device-Commands-Level": "2"}  # a helper that runs read-only commands
 BODY = "echo staged-command-body"
 PAST = "2026-01-01T00:00:00.000Z"
 AUDIT = "pc_helper_job action="
@@ -88,10 +89,6 @@ def _headers(gate, key, body, *, offset=0, nonce=None, signer=None, message=None
         "X-Padiem-Device-Proof": (signer or key).sign(text).hex(),
         "Content-Type": "application/json",
     }
-
-
-#: A helper that takes the stop read and runs the read-only commands says both.
-READS = {"X-Padiem-Device-Cancel": "1", "X-Padiem-Device-Commands-Level": "2"}
 
 
 async def take(gate, key, node=NODE, says=None, **options):
@@ -299,7 +296,6 @@ def test_the_job_carries_its_operation_and_a_read_flag(make_gate):
     async def run():
         gate, key = await jobs_gate(make_gate, cancel_poll=True)
         dispatch = stage(gate, read_only=1, operation={"op": "session"})
-        await take(gate, key, says=READS)
         await assign(gate, dispatch)
         job = (await take(gate, key, says=READS)).json()["job"]
         assert job["operation"] == {"op": "session"} and job["read_only"] is True
