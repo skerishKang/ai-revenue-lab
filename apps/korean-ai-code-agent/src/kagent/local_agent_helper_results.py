@@ -24,10 +24,9 @@ import binascii
 import hashlib
 import re
 
-from .local_agent_shell_streams import combine_process_streams
+from padiem_ai_core.pc_result_text import combine_process_streams, helper_ending
 
 HELPER_FINALS_PATH = "/api/claw/connector/mesh-reads/helper-finals"
-_TERMINATION = {"ok": "exited", "error": "exited", "cancelled": "cancelled"}
 _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
 _HEX = re.compile(r"[0-9a-f]{64}")
 _JOB_KEYS = frozenset({
@@ -61,7 +60,7 @@ def completed_helper_job(executor):
             or not isinstance(job["dispatch_id"], str) or not _DISPATCH.fullmatch(job["dispatch_id"])
             or not isinstance(job["nonce"], str) or not _HEX.fullmatch(job["nonce"])
             or not isinstance(job["node_ref"], str) or not job["node_ref"]
-            or job["status"] not in _TERMINATION
+            or not isinstance(job["status"], str) or helper_ending(job["status"], None) is None
             or not (job["exit_code"] is None or type(job["exit_code"]) is int)
             or not all(isinstance(job[name + "_sha256"], str) and _HEX.fullmatch(job[name + "_sha256"])
                        for name in ("stdout", "stderr"))):
@@ -69,11 +68,7 @@ def completed_helper_job(executor):
     stdout, stderr = _stream(job, "stdout"), _stream(job, "stderr")
     if stdout is None or stderr is None:
         return None
-    termination, exit_code = _TERMINATION[job["status"]], job["exit_code"]
-    if termination == "cancelled":
-        exit_code = None
-    elif exit_code is None:
-        termination = "no_exit_code"
+    termination, exit_code = helper_ending(job["status"], job["exit_code"])
     dispatch = OracleMeshDispatch(
         dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
         file_path="command", command_id="", run_id="", kind="command", user_mode=True,

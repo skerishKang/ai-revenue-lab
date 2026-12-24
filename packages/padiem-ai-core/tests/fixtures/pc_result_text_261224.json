@@ -1,0 +1,1779 @@
+{
+ "cases": [
+  {
+   "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "encoding": null,
+   "lossy": false,
+   "name": "empty",
+   "payload_sha256": {
+    "helper": "a53f4ec65e40adff42a930ae448e7385b68f04cc1de837dc25f29288e45ddce9",
+    "plain": "ad56f816a8bc3c0752ee0b745f5ba103282fd35c2d77e959d348b88b1ea74512",
+    "system_cmd": "a53f4ec65e40adff42a930ae448e7385b68f04cc1de837dc25f29288e45ddce9",
+    "system_powershell": "a53f4ec65e40adff42a930ae448e7385b68f04cc1de837dc25f29288e45ddce9"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "",
+   "text_bytes": 0,
+   "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "body_sha256": "159f41678ac49deb21f11a4fd87c3195f8c719e6e4840ae753a644dcaf10a878",
+   "encoding": null,
+   "lossy": false,
+   "name": "ascii",
+   "payload_sha256": {
+    "helper": "422971552fd54b3cf8513121797ac9fed27f144d21814b17a94d166ca7ef028e",
+    "plain": "f7f350c6f9ed1475fe602dd1168c0f5c13c73938febba2fb6dfd2f3484157664",
+    "system_cmd": "422971552fd54b3cf8513121797ac9fed27f144d21814b17a94d166ca7ef028e",
+    "system_powershell": "422971552fd54b3cf8513121797ac9fed27f144d21814b17a94d166ca7ef028e"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "cGxhaW4gYXNjaWkgbGluZQ0K",
+     1
+    ]
+   ],
+   "text": "plain ascii line\r\n",
+   "text_bytes": 18,
+   "text_sha256": "159f41678ac49deb21f11a4fd87c3195f8c719e6e4840ae753a644dcaf10a878"
+  },
+  {
+   "body_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7",
+   "encoding": null,
+   "lossy": false,
+   "name": "utf8",
+   "payload_sha256": {
+    "helper": "ea885bacc0e4a002c88fa9dc73ddfa885bf936ce96d8a9f8b6a122206cff60bc",
+    "plain": "190b500e118fd8004c0db8c1c8aa80af304d6720dff1f96318878ce2d2ca64ec",
+    "system_cmd": "ea885bacc0e4a002c88fa9dc73ddfa885bf936ce96d8a9f8b6a122206cff60bc",
+    "system_powershell": "ea885bacc0e4a002c88fa9dc73ddfa885bf936ce96d8a9f8b6a122206cff60bc"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQo=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "23da09e1af83419748a2adaec00abd2144492f4726d8e7a14fd1f402d91cb5c1",
+   "encoding": null,
+   "lossy": false,
+   "name": "utf8_no_newline",
+   "payload_sha256": {
+    "helper": "5ae0f57b8de48a2de4bb86e5e72bdd74898f5f3ecd427bd4486db7f88befd68d",
+    "plain": "6e129a490f17d0a520b84f2613ce7acce138f7dd9bb35da35c294096cbf12819",
+    "system_cmd": "5ae0f57b8de48a2de4bb86e5e72bdd74898f5f3ecd427bd4486db7f88befd68d",
+    "system_powershell": "5ae0f57b8de48a2de4bb86e5e72bdd74898f5f3ecd427bd4486db7f88befd68d"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642U",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354",
+   "text_bytes": 33,
+   "text_sha256": "23da09e1af83419748a2adaec00abd2144492f4726d8e7a14fd1f402d91cb5c1"
+  },
+  {
+   "body_sha256": "bedf89bce0a6e0e24724d2994e707e5d30beeb0bdf4c7d1f998941a85fc396ae",
+   "encoding": "utf-8-sig",
+   "lossy": false,
+   "name": "utf8_bom",
+   "payload_sha256": {
+    "helper": "97092b05509bd603cc24d6dd648d1009eea988d005d93295b93a37e1bb72e4cf",
+    "plain": "04fc817303bf0c5d1d3aca305882494e3ddb55d8cf77d3101ebd8c943fc3bbbe",
+    "system_cmd": "97092b05509bd603cc24d6dd648d1009eea988d005d93295b93a37e1bb72e4cf",
+    "system_powershell": "97092b05509bd603cc24d6dd648d1009eea988d005d93295b93a37e1bb72e4cf"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "77u/7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQo=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "f1945cd6c19e56b3c1c78943ef5ec18116907a4ca1efc40a57d48ab1db7adfc5",
+   "encoding": "utf-8-sig",
+   "lossy": false,
+   "name": "utf8_bom_only",
+   "payload_sha256": {
+    "helper": "64104ad45507fd016833f3397e7136a3213cd75ad2cd5d467e5de281c45dbb3a",
+    "plain": "a8a05b1aa3415d8b426312f413aa59cab6f15110a4c9b008e1c98d8d5586968e",
+    "system_cmd": "64104ad45507fd016833f3397e7136a3213cd75ad2cd5d467e5de281c45dbb3a",
+    "system_powershell": "64104ad45507fd016833f3397e7136a3213cd75ad2cd5d467e5de281c45dbb3a"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "77u/",
+     1
+    ]
+   ],
+   "text": "",
+   "text_bytes": 0,
+   "text_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "body_sha256": "ccf2d10c88217a817b171de6b8628d77814afc51fd2806442ec10307ec00e826",
+   "encoding": "mixed",
+   "lossy": false,
+   "name": "utf8_bom_in_the_middle",
+   "payload_sha256": {
+    "helper": "99645e79be6cebf797a7e35ef167a8e71edf86325d4db986a92809b318fd85d2",
+    "plain": "94539a50b5739ecdab77187f6e6cc1ce91bd7825b7a641de8f562d571de98354",
+    "system_cmd": "99645e79be6cebf797a7e35ef167a8e71edf86325d4db986a92809b318fd85d2",
+    "system_powershell": "99645e79be6cebf797a7e35ef167a8e71edf86325d4db986a92809b318fd85d2"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "yKux5rW/ILDowaTAxyDH0bHbIMb6tPUNCu+7v+2Zjeq4uOuPmSDqs4TsoJXsnZgg7ZWc6riAIO2PtOuNlA0K",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 70,
+   "text_sha256": "b7f1ba07528f165a800d310071f64e99992fe8ad33051c456f3491d5e67b845f"
+  },
+  {
+   "body_sha256": "3f5f25f420732544a69a6094c6e8b0530554c294d7c34dc481ea43168c37d330",
+   "encoding": "utf-8-sig",
+   "lossy": true,
+   "name": "utf8_bom_then_invalid",
+   "payload_sha256": {
+    "helper": "a497a6b79a62f0a5ebf292989e2f81cf9d3b68b63eac983485082eb57a9bf30d",
+    "plain": "a3dd0a7dadda0d0d8212751b8dfe6fe8f47eb7dd2d781d713a73df53b064fb71",
+    "system_cmd": "a497a6b79a62f0a5ebf292989e2f81cf9d3b68b63eac983485082eb57a9bf30d",
+    "system_powershell": "a497a6b79a62f0a5ebf292989e2f81cf9d3b68b63eac983485082eb57a9bf30d"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "77u///oK",
+     1
+    ]
+   ],
+   "text": "\ufffd\ufffd\n",
+   "text_bytes": 7,
+   "text_sha256": "4870b1f009d955f0e7d5138512661e3ec4364d6a9c1e3c6cadc9d51a7e3b8dd2"
+  },
+  {
+   "body_sha256": "29485396cdb6c092e13b30c6247ecaf5143db88ea8079e0cf3dcb6c2f5a5d2b6",
+   "encoding": "cp949",
+   "lossy": false,
+   "name": "cp949",
+   "payload_sha256": {
+    "helper": "f96ab97e6f3727f401d1ab6381dc1a00b1908c86d2101ca6afd8da1aff8ba5d0",
+    "plain": "aa114d4fd5a7f86088cfc458dbb2abb23f2bf27bbfc0df28bb894cb354171cea",
+    "system_cmd": "f96ab97e6f3727f401d1ab6381dc1a00b1908c86d2101ca6afd8da1aff8ba5d0",
+    "system_powershell": "f96ab97e6f3727f401d1ab6381dc1a00b1908c86d2101ca6afd8da1aff8ba5d0"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "yKux5rW/ILDowaTAxyDH0bHbIMb6tPUNCg==",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "b94c1ed2611c82bc815f150476d2cc41c7d28c6bdfa98966e396a3c2fd38ad08",
+   "encoding": "cp949",
+   "lossy": false,
+   "name": "cp949_no_newline",
+   "payload_sha256": {
+    "helper": "e43f321f460a34956276ff404f3cc0e954a072bf9936b8e53228ae72f699c80e",
+    "plain": "8ca57662baaed9594e2e5664fabfebfb457ef1dbc34e4a80e7c9caf6db35cc89",
+    "system_cmd": "e43f321f460a34956276ff404f3cc0e954a072bf9936b8e53228ae72f699c80e",
+    "system_powershell": "e43f321f460a34956276ff404f3cc0e954a072bf9936b8e53228ae72f699c80e"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "yKux5rW/ILDowaTAxyDH0bHbIMb6tPU=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354",
+   "text_bytes": 33,
+   "text_sha256": "23da09e1af83419748a2adaec00abd2144492f4726d8e7a14fd1f402d91cb5c1"
+  },
+  {
+   "body_sha256": "b09506490a1338d24f50405206f7e18261ee05115f3d64f2d53a41f425adccd6",
+   "encoding": "utf-16-le",
+   "lossy": false,
+   "name": "utf16le",
+   "payload_sha256": {
+    "helper": "bbd5967e6ffb9b648a59c27cbd31173a5bc3b4a0809a2ec68f1aa6a80c2ceb5d",
+    "plain": "86fc978f60547e07e937522973ec1e4625c4c1bb04324887825d1438b2db72ee",
+    "system_cmd": "bbd5967e6ffb9b648a59c27cbd31173a5bc3b4a0809a2ec68f1aa6a80c2ceb5d",
+    "system_powershell": "bbd5967e6ffb9b648a59c27cbd31173a5bc3b4a0809a2ec68f1aa6a80c2ceb5d"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "TdY4rtmzIADErBXIWMcgAFzVAK4gAPTTVLMNAAoA",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "61732efca175bd29fa18a4a1e9f9f547e5f630e81f37a27e0b254fe4540abf1a",
+   "encoding": "utf-16-le",
+   "lossy": false,
+   "name": "utf16le_bom",
+   "payload_sha256": {
+    "helper": "820502094e3fa9f3a44c525c4c9d35d24471e0cfc7f016ac0f2f61cbc3dd9c8d",
+    "plain": "86fc978f60547e07e937522973ec1e4625c4c1bb04324887825d1438b2db72ee",
+    "system_cmd": "820502094e3fa9f3a44c525c4c9d35d24471e0cfc7f016ac0f2f61cbc3dd9c8d",
+    "system_powershell": "820502094e3fa9f3a44c525c4c9d35d24471e0cfc7f016ac0f2f61cbc3dd9c8d"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "//5N1jiu2bMgAMSsFchYxyAAXNUAriAA9NNUsw0ACgA=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "9a23ea74f2c29a454fcfd04eac2e07cf0ce45f33332d8848b2fcc05a3a133f6a",
+   "encoding": "utf-16-le",
+   "lossy": false,
+   "name": "utf16le_ascii",
+   "payload_sha256": {
+    "helper": "60d67bdfc457dbd92f96dc40f3f5917c91115665b879acc70cbc40e3bc001380",
+    "plain": "96d79764e7c6a450c5e76cc856f8f2ec91775c80611ffa2dcedd86bcb830c6d8",
+    "system_cmd": "60d67bdfc457dbd92f96dc40f3f5917c91115665b879acc70cbc40e3bc001380",
+    "system_powershell": "60d67bdfc457dbd92f96dc40f3f5917c91115665b879acc70cbc40e3bc001380"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "cABsAGEAaQBuACAAYQBzAGMAaQBpACAAbABpAG4AZQANAAoA",
+     1
+    ]
+   ],
+   "text": "plain ascii line\r\n",
+   "text_bytes": 18,
+   "text_sha256": "159f41678ac49deb21f11a4fd87c3195f8c719e6e4840ae753a644dcaf10a878"
+  },
+  {
+   "body_sha256": "5853dca2993b8cc094f73a74a962ee9cc733a8f6b44cc771735c643b34634c2b",
+   "encoding": "utf-16-le",
+   "lossy": false,
+   "name": "utf16le_tail",
+   "payload_sha256": {
+    "helper": "2886d8455386b03906a5939ce9217a9eedd6fb52698122812b2ddc9d68a87afb",
+    "plain": "10c824c8b0d515154ceb5338a3959a939cf3400f06692aadcbcc519f6b3b654a",
+    "system_cmd": "2886d8455386b03906a5939ce9217a9eedd6fb52698122812b2ddc9d68a87afb",
+    "system_powershell": "2886d8455386b03906a5939ce9217a9eedd6fb52698122812b2ddc9d68a87afb"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "YQBiAGMAZAA=",
+     1
+    ]
+   ],
+   "text": "abcd",
+   "text_bytes": 4,
+   "text_sha256": "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+  },
+  {
+   "body_sha256": "d5e21b290a1730a8b1146d0bf7a9b7812f2f5ccee1380fe057da5dc331f1056b",
+   "encoding": "utf-16-be",
+   "lossy": false,
+   "name": "utf16be",
+   "payload_sha256": {
+    "helper": "ee501dadc5ac9fc7e0c0675ff4d2b61812e1f60bf35cd6352c2e7c32d8f343f1",
+    "plain": "6acc56b02fb8010074eb7dff5c75bb19f1aa7bfe7306a30f66a044133667e895",
+    "system_cmd": "ee501dadc5ac9fc7e0c0675ff4d2b61812e1f60bf35cd6352c2e7c32d8f343f1",
+    "system_powershell": "ee501dadc5ac9fc7e0c0675ff4d2b61812e1f60bf35cd6352c2e7c32d8f343f1"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "1k2uOLPZACCsxMgVx1gAINVcrgAAINP0s1QADQAK",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "ec25344a385ba7d3fb561fd988f340f16dc719fe5646b126ae6b140fa17656ea",
+   "encoding": "utf-16-be",
+   "lossy": false,
+   "name": "utf16be_bom",
+   "payload_sha256": {
+    "helper": "df661be4049be956971f38c65d20f4906b6bd468c3a88defa2448e9538963eac",
+    "plain": "6acc56b02fb8010074eb7dff5c75bb19f1aa7bfe7306a30f66a044133667e895",
+    "system_cmd": "df661be4049be956971f38c65d20f4906b6bd468c3a88defa2448e9538963eac",
+    "system_powershell": "df661be4049be956971f38c65d20f4906b6bd468c3a88defa2448e9538963eac"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "/v/WTa44s9kAIKzEyBXHWAAg1VyuAAAg0/SzVAANAAo=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "0d827c363a543787a9505120639fa2fdf6e632fd711d32b71ad4486243c5d0e1",
+   "encoding": "utf-16-be",
+   "lossy": false,
+   "name": "utf16be_ascii",
+   "payload_sha256": {
+    "helper": "9078de83f52d7e782651627b316ccd07ed42a96e2c22402f6e0e978676012710",
+    "plain": "e495a96620b21d98330f9cffd0fb27206cdf8339649fa974269d1ff79a15f29e",
+    "system_cmd": "9078de83f52d7e782651627b316ccd07ed42a96e2c22402f6e0e978676012710",
+    "system_powershell": "9078de83f52d7e782651627b316ccd07ed42a96e2c22402f6e0e978676012710"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "AHAAbABhAGkAbgAgAGEAcwBjAGkAaQAgAGwAaQBuAGUADQAK",
+     1
+    ]
+   ],
+   "text": "plain ascii line\r\n",
+   "text_bytes": 18,
+   "text_sha256": "159f41678ac49deb21f11a4fd87c3195f8c719e6e4840ae753a644dcaf10a878"
+  },
+  {
+   "body_sha256": "0c1c875a73f580c3c6c727b299c9b2a81428a9dc30f97d3261b4b0ac9bdf1b6a",
+   "encoding": "utf-16-be",
+   "lossy": false,
+   "name": "utf16be_tail",
+   "payload_sha256": {
+    "helper": "cbd0ac73e77826a05c15e4976b5d7560d5bdf8c5d68d0316892ea44588c277bc",
+    "plain": "47adcbcf46b85ecd22535efeecc2c73627b06d3f34d1c15837f9d9aa2075a9bb",
+    "system_cmd": "cbd0ac73e77826a05c15e4976b5d7560d5bdf8c5d68d0316892ea44588c277bc",
+    "system_powershell": "cbd0ac73e77826a05c15e4976b5d7560d5bdf8c5d68d0316892ea44588c277bc"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "AGEAYgBjAGQ=",
+     1
+    ]
+   ],
+   "text": "abcd",
+   "text_bytes": 4,
+   "text_sha256": "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+  },
+  {
+   "body_sha256": "62af6d68a135bb24155f2141b766da2ac08b05547d49dc672945c2d27b98bbc4",
+   "encoding": "utf-16-le",
+   "lossy": false,
+   "name": "utf16le_hangul_tail_without_nul",
+   "payload_sha256": {
+    "helper": "9bec015922e1d0a9f9d265c1210eb5480820baa571e54c700fac03d5fc647be4",
+    "plain": "65d49393ab45b50ea01a8ef78ee2583345fafefdb115d30c2fda79cdbb80546d",
+    "system_cmd": "9bec015922e1d0a9f9d265c1210eb5480820baa571e54c700fac03d5fc647be4",
+    "system_powershell": "9bec015922e1d0a9f9d265c1210eb5480820baa571e54c700fac03d5fc647be4"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "XNUArvTTVLM=",
+     1
+    ]
+   ],
+   "text": "\ud55c\uae00\ud3f4\ub354",
+   "text_bytes": 12,
+   "text_sha256": "8bc9dbed86e549e55ad0c86bffbf71af539593c2c098bb31fe974afbf7f48a9d"
+  },
+  {
+   "body_sha256": "c34756307dc0e9257489fb4c748f57e9fcd03e2ca0e27bc2ff763e7a1844be92",
+   "encoding": "utf-16-le",
+   "lossy": false,
+   "name": "utf16le_hangul_lines",
+   "payload_sha256": {
+    "helper": "57e78ba2e168c0cf9398866b4f358de61ac73d7dbf9996e1f51081e1ec4f0a9a",
+    "plain": "2445c546af60590d2f03dc3dd8293638b26579d07bcf837163acfced79f4d826",
+    "system_cmd": "57e78ba2e168c0cf9398866b4f358de61ac73d7dbf9996e1f51081e1ec4f0a9a",
+    "system_powershell": "57e78ba2e168c0cf9398866b4f358de61ac73d7dbf9996e1f51081e1ec4f0a9a"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "XNUArgoA9NNUswoA",
+     1
+    ]
+   ],
+   "text": "\ud55c\uae00\n\ud3f4\ub354\n",
+   "text_bytes": 14,
+   "text_sha256": "3498e09a0f5d3f7b40d5f4066782146acaefafc25b7504f218af933a954f9aed"
+  },
+  {
+   "body_sha256": "5706f35e71da5ce99be054fe19929e02d0359e61090854d16f6835d96ee6cbe9",
+   "encoding": "utf-16-le",
+   "lossy": true,
+   "name": "utf16_lone_surrogate",
+   "payload_sha256": {
+    "helper": "acf2eff6bc8fbdec99aa41489e8130bb16596b53eef57ee5de2d057f4cfebcdb",
+    "plain": "e48566ec3388e35c2fc06df07c47ca97c200030ea6793c3f4f77bc15c6c44c52",
+    "system_cmd": "acf2eff6bc8fbdec99aa41489e8130bb16596b53eef57ee5de2d057f4cfebcdb",
+    "system_powershell": "acf2eff6bc8fbdec99aa41489e8130bb16596b53eef57ee5de2d057f4cfebcdb"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "ANhhAAoA",
+     1
+    ]
+   ],
+   "text": "\ufffda\n",
+   "text_bytes": 5,
+   "text_sha256": "9ff41368da999324e75c645dcd8769346012791a1572c44dbfdec56c7742ae34"
+  },
+  {
+   "body_sha256": "3c9b413f373a07bb6e20ad443a9d0be31fef04429ed47e89fc1a7f1a8a289fac",
+   "encoding": "utf-16-le",
+   "lossy": true,
+   "name": "utf16_odd_length",
+   "payload_sha256": {
+    "helper": "ba1a285c8c1584984b081ca0f6159ce350f734952fefa093a2756e5159be8f86",
+    "plain": "be9a7f65fcc4e1ff9b463e6b3e070ddc00baf2862c4e4b02545ed07a758af60d",
+    "system_cmd": "ba1a285c8c1584984b081ca0f6159ce350f734952fefa093a2756e5159be8f86",
+    "system_powershell": "ba1a285c8c1584984b081ca0f6159ce350f734952fefa093a2756e5159be8f86"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "cABsAGEAaQBuACAAYQBzAGMAaQBpACAAbABpAG4AZQANAAoAYQBi",
+     1
+    ]
+   ],
+   "text": "plain ascii line\r\na\\x00b",
+   "text_bytes": 24,
+   "text_sha256": "3f5989f355c761f3b53b19fe4c69d42cd40bd77161bf4f9222053b030527deb3"
+  },
+  {
+   "body_sha256": "1f71ce4fb4795e5735b2b673cfdea6e9655bfbefc44d817379b84c03ccd01038",
+   "encoding": "mixed",
+   "lossy": false,
+   "name": "mixed_all",
+   "payload_sha256": {
+    "helper": "d44c918eaa6b7b88861ea518ef6bab3d51fbbccdf78123f1c606262a02cc5596",
+    "plain": "0a8d688fbdc4cd48c27a6943bb88d5950612d9a40184caca2808bc5e00c8a8cc",
+    "system_cmd": "d44c918eaa6b7b88861ea518ef6bab3d51fbbccdf78123f1c606262a02cc5596",
+    "system_powershell": "d44c918eaa6b7b88861ea518ef6bab3d51fbbccdf78123f1c606262a02cc5596"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQrIq7Hmtb8gsOjBpMDHIMfRsdsgxvq09Q0KTdY4rtmzIADErBXIWMcgAFzVAK4gAPTTVLMNAAoA1k2uOLPZACCsxMgVx1gAINVcrgAAINP0s1QADQAK7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQo=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 175,
+   "text_sha256": "0b0c7d4be17c023307bad719ec32a74dc801b23b90ba8f26df8194103e472b9a"
+  },
+  {
+   "body_sha256": "4780c8b5bfe17cc266269720cf941191f167aa9ee43b9c0173a0375306608eff",
+   "encoding": "mixed",
+   "lossy": false,
+   "name": "mixed_cp949_utf16",
+   "payload_sha256": {
+    "helper": "76257ce5a8784ae85b6133034e2ce0186faabfa5e181c2df6a03aba5cdaeb54d",
+    "plain": "ae6b789de5b473cb6db1d58a3de7e47f9eed1383ef5948065eb3ec3fec57f1bb",
+    "system_cmd": "76257ce5a8784ae85b6133034e2ce0186faabfa5e181c2df6a03aba5cdaeb54d",
+    "system_powershell": "76257ce5a8784ae85b6133034e2ce0186faabfa5e181c2df6a03aba5cdaeb54d"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "yKux5rW/ILDowaTAxyDH0bHbIMb6tPUNCk3WOK7ZsyAAxKwVyFjHIABc1QCuIAD001SzDQAKAMirsea1vyCw6MGkwMcgx9Gx2yDG+rT1DQo=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 105,
+   "text_sha256": "abc7b0e3dbeea65e03784487169cfcf419695b76bf0f67755c9d1aa8bea380b7"
+  },
+  {
+   "body_sha256": "1c08d379f73a149aecc0831c7135148be60a9bd225c4a4341e9e9944025b7cf9",
+   "encoding": "mixed",
+   "lossy": false,
+   "name": "mixed_utf8_cp949_tail",
+   "payload_sha256": {
+    "helper": "f12b208e5126f2da7c4df5fe242020fc6ed793289aa506c6158f32db3caa330f",
+    "plain": "06ba7c1a1c07a1adc3125cbf15bce3b477e735751b5d12aa3cfa257e0bd79355",
+    "system_cmd": "f12b208e5126f2da7c4df5fe242020fc6ed793289aa506c6158f32db3caa330f",
+    "system_powershell": "f12b208e5126f2da7c4df5fe242020fc6ed793289aa506c6158f32db3caa330f"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQrIq7Hmtb8gsOjBpMDHIMfRsdsgxvq09Q==",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354",
+   "text_bytes": 68,
+   "text_sha256": "7a5c59ff89bf3b03148d8301cde2f19011b467fa9274e8a911fc81baec147540"
+  },
+  {
+   "body_sha256": "cf9908e96023376deb00ff4b26ec5c2d5e000e3a4d3add01b9dda933b86ce5fc",
+   "encoding": null,
+   "lossy": true,
+   "name": "invalid_bytes",
+   "payload_sha256": {
+    "helper": "5076b03a31cd81453d5c158396319e44cf5a19cf0e57bc36cb0ace325aa58816",
+    "plain": "b8d38019f98228c2070c6161f7433aacf3482d187e484ff4cba16f18d4307716",
+    "system_cmd": "5076b03a31cd81453d5c158396319e44cf5a19cf0e57bc36cb0ace325aa58816",
+    "system_powershell": "5076b03a31cd81453d5c158396319e44cf5a19cf0e57bc36cb0ace325aa58816"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "b2sg///+Cg==",
+     1
+    ]
+   ],
+   "text": "ok \ufffd\ufffd\ufffd\n",
+   "text_bytes": 13,
+   "text_sha256": "7d5570ed88ac695ecaa0522209e9bdb2389a694328510a9d68283a9944f21084"
+  },
+  {
+   "body_sha256": "5591f3e568aa50bc17b56cd3cb11bb86a3bd8503ccc0964606a9d4fae974d3b7",
+   "encoding": "utf-16-le",
+   "lossy": false,
+   "name": "truncated_utf8",
+   "payload_sha256": {
+    "helper": "5bab8d6cc0cee0bcf502b6d9f9f6dea9acaa4e00c9a422e47b853aaed6812ddd",
+    "plain": "ddc81f26abe922fc06d8750d6546e8a89f3bd23769355eabc6d2b6400f89ecfb",
+    "system_cmd": "5bab8d6cc0cee0bcf502b6d9f9f6dea9acaa4e00c9a422e47b853aaed6812ddd",
+    "system_powershell": "5bab8d6cc0cee0bcf502b6d9f9f6dea9acaa4e00c9a422e47b853aaed6812ddd"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0640=",
+     1
+    ]
+   ],
+   "text": "\u99ed\uea8d\ub8b8\u8feb\u2099\ub3ea\uec84\u95a0\u9dec\u2098\u95ed\uea9c\u80b8\ued20\ub48f\u8deb",
+   "text_bytes": 48,
+   "text_sha256": "052d1bd02ee1be99aec695ffff10de50ef0e3c22ae55a4f1d87f7788ae3c8061"
+  },
+  {
+   "body_sha256": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+   "encoding": "cp949",
+   "lossy": true,
+   "name": "binary",
+   "payload_sha256": {
+    "helper": "78d70065b0c1fff22e97b7ad0e0e01a42ab51f0516fe001638201379070a60db",
+    "plain": "9272ecb4de9d9a8659abde184d0c1da9a673edf451b0de51c5b0b240d1af14e6",
+    "system_cmd": "78d70065b0c1fff22e97b7ad0e0e01a42ab51f0516fe001638201379070a60db",
+    "system_powershell": "78d70065b0c1fff22e97b7ad0e0e01a42ab51f0516fe001638201379070a60db"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+     1
+    ]
+   ],
+   "text": "\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\t\n\\x0b\\x0c\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u007f\ufffd\uac57\uae42\ub00a\ub1e0\ub3b7\ub576\ub70b\ub8d3\ubaa4\ubc6e\ube2d\ubfd5\uc19e\uc36b\uc506\uc71d\u3001\uff04\u2175\u33a4\u00f8\u30ac\ufffd\ufffd\ufffd\uac1a\uaed9\ub258\ub5b1\ub9ce\ubcf8\uc139\uc529\uc752\uca60\ucef5\ud310\ud6d4\u58be\u52c1\u5366\u4eca\uf93f\u6850\u865c\u59b9\u818a\u8986\u6cd7\u893b\u6812\u9d28\u925b\u50e5\u5e7d\u65e5\u5168\u731d\u81a3\u902e\u64e2\u7968\u4ea8\u6d8d\ufffd\ufffd",
+   "text_bytes": 415,
+   "text_sha256": "7b6e2d9d88d9e0e53ada6bf24af72ebfc9714299c85a246906a4d0b93882344e"
+  },
+  {
+   "body_sha256": "709e80c88487a2411e1ee4dfb9f22a861492d20c4765150c0c794abd70f8147c",
+   "encoding": null,
+   "lossy": true,
+   "name": "nul_only",
+   "payload_sha256": {
+    "helper": "e283e32f0cd94c560f7f59019ce6f8a95aea235ac5128d257c97fa5441a111f6",
+    "plain": "b6966982962eeafc09a64063e4117eb7a52a9fab4d457d204ac685c074a36b00",
+    "system_cmd": "e283e32f0cd94c560f7f59019ce6f8a95aea235ac5128d257c97fa5441a111f6",
+    "system_powershell": "e283e32f0cd94c560f7f59019ce6f8a95aea235ac5128d257c97fa5441a111f6"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "AAAA",
+     1
+    ]
+   ],
+   "text": "\\x00\\x00\\x00",
+   "text_bytes": 12,
+   "text_sha256": "5354d5a7ba2c1d28480403f80562a134748d70cf6a676160410dd0aea57a2466"
+  },
+  {
+   "body_sha256": "d426eac002971c6581b0a4f732d6569b9a8db2cc1cc24c4a0b0e6f31ea1adec3",
+   "encoding": null,
+   "lossy": true,
+   "name": "controls",
+   "payload_sha256": {
+    "helper": "de7d6ec3d3d8356de177d12d2f46a2374a46ac7facbfc6b2239d0161ac7497d9",
+    "plain": "3b704d238b9dc5a26ad08c7155bdc89285ac47be28ef7a6ad65a6df7d6026ece",
+    "system_cmd": "de7d6ec3d3d8356de177d12d2f46a2374a46ac7facbfc6b2239d0161ac7497d9",
+    "system_powershell": "de7d6ec3d3d8356de177d12d2f46a2374a46ac7facbfc6b2239d0161ac7497d9"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "YQBiAQcICwwbWzMxbXJlZBtbMG1/CQ0K",
+     1
+    ]
+   ],
+   "text": "a\\x00b\\x01\\x07\\x08\\x0b\\x0c\\x1b[31mred\\x1b[0m\u007f\t\r\n",
+   "text_bytes": 48,
+   "text_sha256": "897c739b42e6176e117f0b29a2084585681fbad81750d4b5b1fd8af26542bef1"
+  },
+  {
+   "body_sha256": "b4f8b545869a94bb447818213c0ccc82bc107bd89a03be3f9f15ab7d7c50d7dc",
+   "encoding": null,
+   "lossy": true,
+   "name": "controls_no_nul",
+   "payload_sha256": {
+    "helper": "dfd5cef85932412afdd37a3df96ef47dd98220ae48939aefc257cdecd754324c",
+    "plain": "1c823b2894713a1e54720363f0be65e5830f0476ca92806e8fb278c476301bc5",
+    "system_cmd": "dfd5cef85932412afdd37a3df96ef47dd98220ae48939aefc257cdecd754324c",
+    "system_powershell": "dfd5cef85932412afdd37a3df96ef47dd98220ae48939aefc257cdecd754324c"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "YmVsbAcgZXNjG1swbQl0YWINCg==",
+     1
+    ]
+   ],
+   "text": "bell\\x07 esc\\x1b[0m\ttab\r\n",
+   "text_bytes": 25,
+   "text_sha256": "05207fdb5917142e773cfa8e9860e8ce297a1ba2b75389377046999dde201698"
+  },
+  {
+   "body_sha256": "30d5e3af0e556bd5c775cf35ccd1066289eed7508c0e34013871bad32bb46d13",
+   "encoding": null,
+   "lossy": false,
+   "name": "json_result",
+   "payload_sha256": {
+    "helper": "553b26f34475f38f8443784ae97e11294cb2fe3de30d54ae954c1d3441037a3b",
+    "plain": "6d81150615512ce57659a413ea77f1dc5c3dafc238219ccaba8358e9aae1e49e",
+    "system_cmd": "553b26f34475f38f8443784ae97e11294cb2fe3de30d54ae954c1d3441037a3b",
+    "system_powershell": "553b26f34475f38f8443784ae97e11294cb2fe3de30d54ae954c1d3441037a3b"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "eyJvayI6dHJ1ZSwicGF0aCI6IkM6XFxhIn0NCg==",
+     1
+    ]
+   ],
+   "text": "{\"ok\":true,\"path\":\"C:\\\\a\"}\r\n",
+   "text_bytes": 28,
+   "text_sha256": "30d5e3af0e556bd5c775cf35ccd1066289eed7508c0e34013871bad32bb46d13"
+  },
+  {
+   "body_sha256": "bdc3032fa43187b896e80139294b90a8b37bb5a670df35cd51c8d90b27f89d49",
+   "encoding": "mixed",
+   "lossy": false,
+   "name": "stderr_native",
+   "payload_sha256": {
+    "helper": "d289937ea8b68f76614ae00103e0c797ddd02cdb1c8c9d6716bb43965f1fe83f",
+    "plain": "94539a50b5739ecdab77187f6e6cc1ce91bd7825b7a641de8f562d571de98354",
+    "system_cmd": "d289937ea8b68f76614ae00103e0c797ddd02cdb1c8c9d6716bb43965f1fe83f",
+    "system_powershell": "d289937ea8b68f76614ae00103e0c797ddd02cdb1c8c9d6716bb43965f1fe83f"
+   },
+   "stderr": [
+    [
+     "yKux5rW/ILDowaTAxyDH0bHbIMb6tPUNCg==",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQo=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 70,
+   "text_sha256": "b7f1ba07528f165a800d310071f64e99992fe8ad33051c456f3491d5e67b845f"
+  },
+  {
+   "body_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7",
+   "encoding": null,
+   "lossy": false,
+   "name": "stderr_only",
+   "payload_sha256": {
+    "helper": "dc3bfd181b70aca86c05c977ec560d7a6b283c84dcec1d8ea0d78fd0aa1a1fc7",
+    "plain": "190b500e118fd8004c0db8c1c8aa80af304d6720dff1f96318878ce2d2ca64ec",
+    "system_cmd": "dc3bfd181b70aca86c05c977ec560d7a6b283c84dcec1d8ea0d78fd0aa1a1fc7",
+    "system_powershell": "dc3bfd181b70aca86c05c977ec560d7a6b283c84dcec1d8ea0d78fd0aa1a1fc7"
+   },
+   "stderr": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQo=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "f319b35078b75b402094d7dd6176cb454e85e92e99465a5d3191f4dbbd10c645",
+   "encoding": null,
+   "lossy": false,
+   "name": "stdout_without_newline_then_stderr",
+   "payload_sha256": {
+    "helper": "9c05ea263f02d68ffae2c5c07d415074e3d1841a323de8b013756e3f5be9f8a3",
+    "plain": "9e9390cd01886d294b38a81ec49a8994552999b2ffdbd50848e6119f86cbcaa4",
+    "system_cmd": "9c05ea263f02d68ffae2c5c07d415074e3d1841a323de8b013756e3f5be9f8a3",
+    "system_powershell": "9c05ea263f02d68ffae2c5c07d415074e3d1841a323de8b013756e3f5be9f8a3"
+   },
+   "stderr": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQo=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642U",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 68,
+   "text_sha256": "f319b35078b75b402094d7dd6176cb454e85e92e99465a5d3191f4dbbd10c645"
+  },
+  {
+   "body_sha256": "b7f1ba07528f165a800d310071f64e99992fe8ad33051c456f3491d5e67b845f",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml",
+   "payload_sha256": {
+    "helper": "c59aafd242c963f4b8cf1e696a7cef8c110475dc44936306f174eadc88e351e1",
+    "plain": "b0e1b7cb6fdadf54a52db4e4c98fa68631277693c57711642d220d55b02fea24",
+    "system_cmd": "bad76b190e1c9c56ae8af75226f61771be09f760f444475fc8edd56821060b4d",
+    "system_powershell": "c59aafd242c963f4b8cf1e696a7cef8c110475dc44936306f174eadc88e351e1"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj7tmY3quLjrj5kg6rOE7KCV7J2YIO2VnOq4gCDtj7TrjZRfeDAwMERfX3gwMDBBXzwvUz48L09ianM+",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQo=",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 70,
+   "text_sha256": "b7f1ba07528f165a800d310071f64e99992fe8ad33051c456f3491d5e67b845f"
+  },
+  {
+   "body_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_escaped",
+   "payload_sha256": {
+    "helper": "cacf204c38624ab2eb9f7deea2c34473866c6298d8de67352ac071f35de6e44c",
+    "plain": "190b500e118fd8004c0db8c1c8aa80af304d6720dff1f96318878ce2d2ca64ec",
+    "system_cmd": "d4592e25aea9ca4e2a29f6c82de9845949ce4db0929e2993fda9e66f4a767adb",
+    "system_powershell": "cacf204c38624ab2eb9f7deea2c34473866c6298d8de67352ac071f35de6e44c"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj5feEQ2NERfX3hBRTM4X194QjNEOV9feDAwMjBfX3hBQ0M0X194QzgxNV9feEM3NThfX3gwMDIwX194RDU1Q19feEFFMDBfX3gwMDIwX194RDNGNF9feEIzNTRfX3gwMDBEX194MDAwQV88L1M+PC9PYmpzPg==",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 35,
+   "text_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7"
+  },
+  {
+   "body_sha256": "f0443a342c5ef54783a111b51ba56c938e474c32324d90c3a60c9c8e3a37e2d9",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_surrogate_pair",
+   "payload_sha256": {
+    "helper": "d86ce3aee989c8d5172186e2a0be7cb2ce96ec83840adb44388f89821ac2945e",
+    "plain": "45ab6565e98c4207f16d39794301b41325e9a36dd696c8d70ef31429104f8ec0",
+    "system_cmd": "473bfe0c9f6591850ce3f46e5156459a21bf2930f8d71f5e2a22b305fff1c1b2",
+    "system_powershell": "d86ce3aee989c8d5172186e2a0be7cb2ce96ec83840adb44388f89821ac2945e"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj5feEQ4M0RfX3hERTAwXzwvUz48L09ianM+",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "\ud83d\ude00",
+   "text_bytes": 4,
+   "text_sha256": "f0443a342c5ef54783a111b51ba56c938e474c32324d90c3a60c9c8e3a37e2d9"
+  },
+  {
+   "body_sha256": "a87ce46793cc659b79bd187e998f8488635f707d5be0957e1d565981efd2b04b",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_lone_surrogate",
+   "payload_sha256": {
+    "helper": "c103b1f00872393ad5a6b4833e800c6e469270226fabb809501f2bc4fc5f6212",
+    "plain": "abeb923e369d3f0bdd7797429c09da020bff0ddddac53538dbfdd4932d8cde08",
+    "system_cmd": "aa8d4dd6ea6e973e99862c34432a0001809171947436318025e758958d53bb14",
+    "system_powershell": "c103b1f00872393ad5a6b4833e800c6e469270226fabb809501f2bc4fc5f6212"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj5feEQ4M0RfeDwvUz48L09ianM+",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "\ufffdx",
+   "text_bytes": 4,
+   "text_sha256": "a87ce46793cc659b79bd187e998f8488635f707d5be0957e1d565981efd2b04b"
+  },
+  {
+   "body_sha256": "d930e679a8ca94308fb7400eea7b82500cc7ea08eff0c1484e065e4a5f6145d0",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_two",
+   "payload_sha256": {
+    "helper": "b085f60519adc14330d0565c05db63e72128eda622eac33b236a8fe8d201cc7d",
+    "plain": "b332dd509ea8b05cab46f9d9d190126efc7d7da15abdfc41af18f9bf8f8dd701",
+    "system_cmd": "c4b28b7303c5f44978a68e5ecee91a7cbf6554d44510f06b8d1a0ce23e51c9b2",
+    "system_powershell": "b085f60519adc14330d0565c05db63e72128eda622eac33b236a8fe8d201cc7d"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj5maXJzdDwvUz48L09ianM+DQojPCBDTElYTUwNCjxPYmpzIFZlcnNpb249IjEuMS4wLjEiIHhtbG5zPSJodHRwOi8vc2NoZW1hcy5taWNyb3NvZnQuY29tL3Bvd2Vyc2hlbGwvMjAwNC8wNCI+PFMgUz0iRXJyb3IiPnNlY29uZDwvUz48L09ianM+",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "first\r\nsecond",
+   "text_bytes": 13,
+   "text_sha256": "d930e679a8ca94308fb7400eea7b82500cc7ea08eff0c1484e065e4a5f6145d0"
+  },
+  {
+   "body_sha256": "5576d11321fde83536cf50eff9cfae0411afff58702f970f555b5dc04b45b737",
+   "encoding": "mixed",
+   "lossy": false,
+   "name": "clixml_between_native",
+   "payload_sha256": {
+    "helper": "0a32558c86257f8c0155a54472cb5bf2e702272d9e67becc891b6255cadf17d9",
+    "plain": "2b7d449e12e2714fa3570a3b7c47ab1cd9d878ea5ea60db2ccb091e72a0c6357",
+    "system_cmd": "e2e4296d95c13d5684d25d48ec8bafcb694261fb39b5bbdc55590677c955c810",
+    "system_powershell": "0a32558c86257f8c0155a54472cb5bf2e702272d9e67becc891b6255cadf17d9"
+   },
+   "stderr": [
+    [
+     "yKux5rW/ILDowaTAxyDH0bHbIMb6tPUNCiM8IENMSVhNTA0KPE9ianMgVmVyc2lvbj0iMS4xLjAuMSIgeG1sbnM9Imh0dHA6Ly9zY2hlbWFzLm1pY3Jvc29mdC5jb20vcG93ZXJzaGVsbC8yMDA0LzA0Ij48UyBTPSJFcnJvciI+bWlkZGxlPC9TPjwvT2Jqcz7tmY3quLjrj5kg6rOE7KCV7J2YIO2VnOq4gCDtj7TrjZQNCg==",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\nmiddle\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354\r\n",
+   "text_bytes": 76,
+   "text_sha256": "2407829f19d934dbacc21cbc2689ecbb485d640f0585f5269df94773f8d203e8"
+  },
+  {
+   "body_sha256": "39e741eddb03e3118da619625b9200e131832dc8cc8542e2198b1e00e02c48a3",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_lf",
+   "payload_sha256": {
+    "helper": "2be109a503ad4bf49a393665977af331ec516bc8832602414e91ad3f02858991",
+    "plain": "0280561b0bf2fec10c2848a8a7e5ecb0e076bed75a5127afdf3b9fc99f13eb44",
+    "system_cmd": "85f0507a42c00520d245e0987e1e5ca4d5042ad703a47803b4e0cfeb0ab57e11",
+    "system_powershell": "2be109a503ad4bf49a393665977af331ec516bc8832602414e91ad3f02858991"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MCjxPYmpzIFZlcnNpb249IjEuMS4wLjEiIHhtbG5zPSJodHRwOi8vc2NoZW1hcy5taWNyb3NvZnQuY29tL3Bvd2Vyc2hlbGwvMjAwNC8wNCI+PFMgUz0iRXJyb3IiPmxmPC9TPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "lf",
+   "text_bytes": 2,
+   "text_sha256": "39e741eddb03e3118da619625b9200e131832dc8cc8542e2198b1e00e02c48a3"
+  },
+  {
+   "body_sha256": "23f3770b6441c8d5c9c5fd6b364972b0bf29ae5cd1782749edaae17847dac020",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_bom",
+   "payload_sha256": {
+    "helper": "b1d40b80b6dd49bce942799d555d776a9485d98958ed4254d1f926e9c5d21bc5",
+    "plain": "0403108acfeb43df6e84d5aa655ed7153f3ee24faa2fd9b5c4360dae97cf79a5",
+    "system_cmd": "3394e282f432b4cad6f90205e04c3fd9c76299b25afe02052dbac04a169b2526",
+    "system_powershell": "b1d40b80b6dd49bce942799d555d776a9485d98958ed4254d1f926e9c5d21bc5"
+   },
+   "stderr": [
+    [
+     "77u/IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj5ib208L1M+PC9PYmpzPg==",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "bom",
+   "text_bytes": 3,
+   "text_sha256": "23f3770b6441c8d5c9c5fd6b364972b0bf29ae5cd1782749edaae17847dac020"
+  },
+  {
+   "body_sha256": "b23fc039c0142c9dc2acfd30d43acfa522efd10b36adf88c191760670b9f3279",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_broken",
+   "payload_sha256": {
+    "helper": "2cb5bac1c7f9702d21b7d485a67feeed1593a3d6168ebe93881fd4c9be836264",
+    "plain": "303989f7ee55cc4dacc9463c87012f0fd1324b23a716bce9a34277175a360e18",
+    "system_cmd": "2cb5bac1c7f9702d21b7d485a67feeed1593a3d6168ebe93881fd4c9be836264",
+    "system_powershell": "2cb5bac1c7f9702d21b7d485a67feeed1593a3d6168ebe93881fd4c9be836264"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj5jdXQ8L1M+PC9P",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><S S=\"Error\">cut</S></O",
+   "text_bytes": 114,
+   "text_sha256": "b23fc039c0142c9dc2acfd30d43acfa522efd10b36adf88c191760670b9f3279"
+  },
+  {
+   "body_sha256": "b60e47493e03aaa4fc155f8da1c7b88c8a4a9ac1e22688bf97e49951ebd80054",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_not_well_formed",
+   "payload_sha256": {
+    "helper": "3412ebeb0dd46001d33cc7a782a4da464878f8929a2e2cda4b077804147b4d0a",
+    "plain": "697fa417e1b68d7502722d4ba1b8d1156c1952bf5dd35b2640719b56c8766673",
+    "system_cmd": "3412ebeb0dd46001d33cc7a782a4da464878f8929a2e2cda4b077804147b4d0a",
+    "system_powershell": "3412ebeb0dd46001d33cc7a782a4da464878f8929a2e2cda4b077804147b4d0a"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj48Yj48L1M+PC9PYmpzPg==",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><S S=\"Error\"><b></S></Objs>",
+   "text_bytes": 118,
+   "text_sha256": "b60e47493e03aaa4fc155f8da1c7b88c8a4a9ac1e22688bf97e49951ebd80054"
+  },
+  {
+   "body_sha256": "a14e09da26ab54ac6ad272b29af75c39d23c6c60c7700c1c9069a41b173fb981",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_other_namespace",
+   "payload_sha256": {
+    "helper": "19ae9fe24dfe76394fe8ca4221ed2aa9f7a609f1386df7760b6910318838212d",
+    "plain": "b5fa7e294dcdf7b2d1f84342b35013edda6052949fcfa8be9d52592d015e4680",
+    "system_cmd": "19ae9fe24dfe76394fe8ca4221ed2aa9f7a609f1386df7760b6910318838212d",
+    "system_powershell": "19ae9fe24dfe76394fe8ca4221ed2aa9f7a609f1386df7760b6910318838212d"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0idXJuOngiPjxTIFM9IkVycm9yIj54PC9TPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"urn:x\"><S S=\"Error\">x</S></Objs>",
+   "text_bytes": 74,
+   "text_sha256": "a14e09da26ab54ac6ad272b29af75c39d23c6c60c7700c1c9069a41b173fb981"
+  },
+  {
+   "body_sha256": "9f8e8bc92b7bb214f52d9850d94e1f9a6bceda97fac0ded9ceb081a8fdb7be2f",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_doctype",
+   "payload_sha256": {
+    "helper": "fcddc83d0f54ce45f50baa67de51d3d2b0fecbb9cec82ca9cc9a21f725d024e4",
+    "plain": "b36f60e9f7a9ca0e6fa7d39022aa3f3d94909806e7f9a37f3fd59f513ce59e13",
+    "system_cmd": "fcddc83d0f54ce45f50baa67de51d3d2b0fecbb9cec82ca9cc9a21f725d024e4",
+    "system_powershell": "fcddc83d0f54ce45f50baa67de51d3d2b0fecbb9cec82ca9cc9a21f725d024e4"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8IURPQ1RZUEUgYSBbPCFFTlRJVFkgYiAiYyI+XT48T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj54PC9TPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "#< CLIXML\r\n<!DOCTYPE a [<!ENTITY b \"c\">]><Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><S S=\"Error\">x</S></Objs>",
+   "text_bytes": 146,
+   "text_sha256": "9f8e8bc92b7bb214f52d9850d94e1f9a6bceda97fac0ded9ceb081a8fdb7be2f"
+  },
+  {
+   "body_sha256": "e97f885741f2b08a243b1d48b1c775de6e5bd20d916f5092aae7f11d07a39236",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_empty",
+   "payload_sha256": {
+    "helper": "d18adee33a76d1da34c3a9221b283d23ada27c13d22e8c3e76eb868093ddf085",
+    "plain": "ec2e2dfcb0cdb60684ee2dd86d6fa9b8b7286f876a1ab600b394fcc852bc2730",
+    "system_cmd": "d18adee33a76d1da34c3a9221b283d23ada27c13d22e8c3e76eb868093ddf085",
+    "system_powershell": "d18adee33a76d1da34c3a9221b283d23ada27c13d22e8c3e76eb868093ddf085"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"></Objs>",
+   "text_bytes": 98,
+   "text_sha256": "e97f885741f2b08a243b1d48b1c775de6e5bd20d916f5092aae7f11d07a39236"
+  },
+  {
+   "body_sha256": "2742d8cde788142d5f98be917b2675506345c3df914abb09948054eea542a5d3",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_unknown_record",
+   "payload_sha256": {
+    "helper": "1b9ed9609c3a72de8e523434145f943499e03fa7f0aab50101d045acf7b60e92",
+    "plain": "7b7d31b494e01f944944d1f85d8d48a5c9e9655a5a15ab86cf8293e216403c2d",
+    "system_cmd": "1b9ed9609c3a72de8e523434145f943499e03fa7f0aab50101d045acf7b60e92",
+    "system_powershell": "1b9ed9609c3a72de8e523434145f943499e03fa7f0aab50101d045acf7b60e92"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxJMzI+MTwvSTMyPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><I32>1</I32></Objs>",
+   "text_bytes": 110,
+   "text_sha256": "2742d8cde788142d5f98be917b2675506345c3df914abb09948054eea542a5d3"
+  },
+  {
+   "body_sha256": "23da09e1af83419748a2adaec00abd2144492f4726d8e7a14fd1f402d91cb5c1",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_object",
+   "payload_sha256": {
+    "helper": "1d0138db65c967f2e08f6b918a8efd809cc653bd8bf2746ee3dbfbf2474a9bd3",
+    "plain": "6e129a490f17d0a520b84f2613ce7acce138f7dd9bb35da35c294096cbf12819",
+    "system_cmd": "cbfd78a80c39e9f6c033a1b658f145a68718321570df13a490df1d8ece79195b",
+    "system_powershell": "1d0138db65c967f2e08f6b918a8efd809cc653bd8bf2746ee3dbfbf2474a9bd3"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxPYmogUmVmSWQ9IjAiPjxUb1N0cmluZz7tmY3quLjrj5kg6rOE7KCV7J2YIO2VnOq4gCDtj7TrjZQ8L1RvU3RyaW5nPjwvT2JqPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "\ud64d\uae38\ub3d9 \uacc4\uc815\uc758 \ud55c\uae00 \ud3f4\ub354",
+   "text_bytes": 33,
+   "text_sha256": "23da09e1af83419748a2adaec00abd2144492f4726d8e7a14fd1f402d91cb5c1"
+  },
+  {
+   "body_sha256": "77f56d0765578c2ad15fb954a5103d3012a96130275c34a890e6d523bfc2d23c",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_object_without_text",
+   "payload_sha256": {
+    "helper": "2e03af0b504eb7e0b10da60de606a0df52ead8af1ae0a9fa6f30cd6e753c682d",
+    "plain": "42d72867ef35b6388772152aedc1d4b4c111ce991b2623786c8df8af0588a4c3",
+    "system_cmd": "2e03af0b504eb7e0b10da60de606a0df52ead8af1ae0a9fa6f30cd6e753c682d",
+    "system_powershell": "2e03af0b504eb7e0b10da60de606a0df52ead8af1ae0a9fa6f30cd6e753c682d"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxPYmogUmVmSWQ9IjAiPjwvT2JqPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><Obj RefId=\"0\"></Obj></Objs>",
+   "text_bytes": 119,
+   "text_sha256": "77f56d0765578c2ad15fb954a5103d3012a96130275c34a890e6d523bfc2d23c"
+  },
+  {
+   "body_sha256": "383a4d99abe648f2d5589ec642cc19b70ccbcefceb58e1a33645a7318fdc1e59",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_broken_then_whole",
+   "payload_sha256": {
+    "helper": "638ea75355b868eaca1c51a3b35c3a97b16ee8d15fce9538461956a11315d8e6",
+    "plain": "d5460da4f8b8c20af486cc939857842a5cee929d430c98f436f592580da747d4",
+    "system_cmd": "4fb504737bc5da86d0d9fdc4e842ebf2fa5c78d6bcefaa91e44e5410f4a47d7d",
+    "system_powershell": "638ea75355b868eaca1c51a3b35c3a97b16ee8d15fce9538461956a11315d8e6"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj5jdXQ8L1M+PC9PDQojPCBDTElYTUwNCjxPYmpzIFZlcnNpb249IjEuMS4wLjEiIHhtbG5zPSJodHRwOi8vc2NoZW1hcy5taWNyb3NvZnQuY29tL3Bvd2Vyc2hlbGwvMjAwNC8wNCI+PFMgUz0iRXJyb3IiPndob2xlPC9TPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text": "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><S S=\"Error\">cut</S></O\r\nwhole",
+   "text_bytes": 121,
+   "text_sha256": "383a4d99abe648f2d5589ec642cc19b70ccbcefceb58e1a33645a7318fdc1e59"
+  },
+  {
+   "body_sha256": "2328fdd6362cf43dbdcd45a702d8efa09e064a0832f4c1e436f985e1ad2c5d14",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_at_the_page_edge",
+   "payload_sha256": {
+    "helper": "6bd284ea0f79940a041e50539c214df642aaaec0803a69b50e5e5b4ded15efe0",
+    "plain": "c73e71f8c541adfa5360965e3660b63c75453b84c5688a7c4481e13c91362ae5",
+    "system_cmd": "b4508ee5514618b2173c931590e25fb07ad4e061fcca1fb39014b81ad5f5f0a0",
+    "system_powershell": "6bd284ea0f79940a041e50539c214df642aaaec0803a69b50e5e5b4ded15efe0"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj4=",
+     1
+    ],
+    [
+     "eA==",
+     65432
+    ],
+    [
+     "PC9TPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text_bytes": 65432,
+   "text_sha256": "2328fdd6362cf43dbdcd45a702d8efa09e064a0832f4c1e436f985e1ad2c5d14"
+  },
+  {
+   "body_sha256": "e885bd02758cfb735590f7cf5eca9f4381609a0e5d0e6f90ffa4c95858fdba03",
+   "encoding": null,
+   "lossy": false,
+   "name": "clixml_over_the_page",
+   "payload_sha256": {
+    "helper": "88cc18c4f45c273c9a638df69e2e999b8715c16bb56c7f8ffc023d39c9c062a5",
+    "plain": "6add5490c17f54393c62603f2d1c67ba5df58b8c14c2f2418a4377583ded5e75",
+    "system_cmd": "88cc18c4f45c273c9a638df69e2e999b8715c16bb56c7f8ffc023d39c9c062a5",
+    "system_powershell": "88cc18c4f45c273c9a638df69e2e999b8715c16bb56c7f8ffc023d39c9c062a5"
+   },
+   "stderr": [
+    [
+     "IzwgQ0xJWE1MDQo8T2JqcyBWZXJzaW9uPSIxLjEuMC4xIiB4bWxucz0iaHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9wb3dlcnNoZWxsLzIwMDQvMDQiPjxTIFM9IkVycm9yIj4=",
+     1
+    ],
+    [
+     "eA==",
+     65433
+    ],
+    [
+     "PC9TPjwvT2Jqcz4=",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "",
+     1
+    ]
+   ],
+   "text_bytes": 65548,
+   "text_sha256": "e885bd02758cfb735590f7cf5eca9f4381609a0e5d0e6f90ffa4c95858fdba03"
+  },
+  {
+   "body_sha256": "4296d258685685d7a806e8cb0493d3b6885968046dc3bae27688b71cf1ea96bc",
+   "encoding": null,
+   "lossy": false,
+   "name": "large_utf8",
+   "payload_sha256": {
+    "helper": "321cc9cf80906909b4fbf3cfbb96f9b25155c424af32e09612599097753c6c1b",
+    "plain": "3ae78b2ad1f4379f4fe1a404d15475ca835db906b3781a7c379821521da01255",
+    "system_cmd": "321cc9cf80906909b4fbf3cfbb96f9b25155c424af32e09612599097753c6c1b",
+    "system_powershell": "321cc9cf80906909b4fbf3cfbb96f9b25155c424af32e09612599097753c6c1b"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQo=",
+     40000
+    ]
+   ],
+   "text_bytes": 1400000,
+   "text_sha256": "4296d258685685d7a806e8cb0493d3b6885968046dc3bae27688b71cf1ea96bc"
+  },
+  {
+   "body_sha256": "db0c48d6710ee7924b11c5415852aecb31b219b0938857921d62cca864ffc66d",
+   "encoding": "cp949",
+   "lossy": false,
+   "name": "large_cp949",
+   "payload_sha256": {
+    "helper": "80d951de2987cd074cb16f5f8d94ba842e877e2c0fe2f6b66595901acd4f889a",
+    "plain": "0f873be86a2a68691deda0d63c96f1099d768c159706adee30351525a0adc726",
+    "system_cmd": "80d951de2987cd074cb16f5f8d94ba842e877e2c0fe2f6b66595901acd4f889a",
+    "system_powershell": "80d951de2987cd074cb16f5f8d94ba842e877e2c0fe2f6b66595901acd4f889a"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "yKux5rW/ILDowaTAxyDH0bHbIMb6tPUNCg==",
+     40000
+    ]
+   ],
+   "text_bytes": 1400000,
+   "text_sha256": "4296d258685685d7a806e8cb0493d3b6885968046dc3bae27688b71cf1ea96bc"
+  },
+  {
+   "body_sha256": "5aba70b9c9a5b19aa9ea01aa203988c324f882c39c0f8977f823afcb82b0add3",
+   "encoding": "utf-16-le",
+   "lossy": false,
+   "name": "large_utf16le",
+   "payload_sha256": {
+    "helper": "ddeaa8f7eddd24a5ed19dc1a56ae7c65474f67a58283b91adc9f1b38413cf022",
+    "plain": "edb53adce43aa641de2f84bc5432aefc6604d977cd0c7af641fee78d1eadfa43",
+    "system_cmd": "ddeaa8f7eddd24a5ed19dc1a56ae7c65474f67a58283b91adc9f1b38413cf022",
+    "system_powershell": "ddeaa8f7eddd24a5ed19dc1a56ae7c65474f67a58283b91adc9f1b38413cf022"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "TdY4rtmzIADErBXIWMcgAFzVAK4gAPTTVLMNAAoA",
+     20000
+    ]
+   ],
+   "text_bytes": 700000,
+   "text_sha256": "d1d70b4bb831de01a489b9cfe26d1da3e4459e682eecc1c6b487151b4742912d"
+  },
+  {
+   "body_sha256": "6c8d3e4de32ce040ca1b3182d2704bdf1da8840b89070d4ebb798c8ed5ec9668",
+   "encoding": "mixed",
+   "lossy": false,
+   "name": "large_mixed",
+   "payload_sha256": {
+    "helper": "076a6f778a59c29ef5fafc8d6e85774e5951ba5b016739f6f5615ca1ea075387",
+    "plain": "bf76107146a0a079ea81c1e8e4d32e3a8e9c7d705921e929d58243498e29ec4a",
+    "system_cmd": "076a6f778a59c29ef5fafc8d6e85774e5951ba5b016739f6f5615ca1ea075387",
+    "system_powershell": "076a6f778a59c29ef5fafc8d6e85774e5951ba5b016739f6f5615ca1ea075387"
+   },
+   "stderr": [
+    [
+     "yKux5rW/ILDowaTAxyDH0bHbIMb6tPUNCg==",
+     2000
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642UDQrIq7Hmtb8gsOjBpMDHIMfRsdsgxvq09Q0KTdY4rtmzIADErBXIWMcgAFzVAK4gAPTTVLMNAAoA1k2uOLPZACCsxMgVx1gAINVcrgAAINP0s1QADQAK",
+     8000
+    ]
+   ],
+   "text_bytes": 1190000,
+   "text_sha256": "750305961c88c469a63eacecfcf570d1ab377712e541570fde97914c44f0a9de"
+  },
+  {
+   "body_sha256": "6bab3d8427b8ee4020ef393a34e5ea9c654c018357eb1fe41afbd12347da31ee",
+   "encoding": null,
+   "lossy": false,
+   "name": "large_one_line",
+   "payload_sha256": {
+    "helper": "2ed21acb281dd259eca03cb6cbc41cf091a18529b45c7cd267f53153b166fc55",
+    "plain": "40ccddc52f3fe6dded42fac128c5956b8f7cbe1c6d4d6e98ca2cd019930ff4f7",
+    "system_cmd": "2ed21acb281dd259eca03cb6cbc41cf091a18529b45c7cd267f53153b166fc55",
+    "system_powershell": "2ed21acb281dd259eca03cb6cbc41cf091a18529b45c7cd267f53153b166fc55"
+   },
+   "stderr": [
+    [
+     "",
+     1
+    ]
+   ],
+   "stdout": [
+    [
+     "7ZmN6ri464+ZIOqzhOygleydmCDtlZzquIAg7Y+0642U",
+     30000
+    ]
+   ],
+   "text_bytes": 990000,
+   "text_sha256": "6bab3d8427b8ee4020ef393a34e5ea9c654c018357eb1fe41afbd12347da31ee"
+  },
+  {
+   "body_sha256": "dd6c23e110ad3df4c9f06b5f4ab0d57660e73bed5d14d062781ad7628308e5e7",
+   "encoding": null,
+   "lossy": false,
+   "name": "stream_over_the_envelope",
+   "payload_sha256": {
+    "helper": "3cd54e9a5b3fca069a8064b78407f63929e9afe688c96fc9b067fcebec39cc01",
+    "plain": "6cceec64a506ae7269a687212ab2d32622abe5b97395885f5096376082581de4",
+    "system_cmd": "3cd54e9a5b3fca069a8064b78407f63929e9afe688c96fc9b067fcebec39cc01",
+    "system_powershell": "3cd54e9a5b3fca069a8064b78407f63929e9afe688c96fc9b067fcebec39cc01"
+   },
+   "stderr": [
+    [
+     "ZQ==",
+     3
+    ]
+   ],
+   "stdout": [
+    [
+     "MDEyMzQ1Njc4OWFiY2RlZg==",
+     375001
+    ]
+   ],
+   "text_bytes": 6000019,
+   "text_sha256": "dd6c23e110ad3df4c9f06b5f4ab0d57660e73bed5d14d062781ad7628308e5e7"
+  }
+ ],
+ "endings": [
+  [
+   "ok",
+   null,
+   [
+    "no_exit_code",
+    null
+   ]
+  ],
+  [
+   "ok",
+   0,
+   [
+    "exited",
+    0
+   ]
+  ],
+  [
+   "ok",
+   1,
+   [
+    "exited",
+    1
+   ]
+  ],
+  [
+   "ok",
+   -1,
+   [
+    "exited",
+    -1
+   ]
+  ],
+  [
+   "ok",
+   4294967295,
+   [
+    "exited",
+    4294967295
+   ]
+  ],
+  [
+   "error",
+   null,
+   [
+    "no_exit_code",
+    null
+   ]
+  ],
+  [
+   "error",
+   0,
+   [
+    "exited",
+    0
+   ]
+  ],
+  [
+   "error",
+   1,
+   [
+    "exited",
+    1
+   ]
+  ],
+  [
+   "error",
+   -1,
+   [
+    "exited",
+    -1
+   ]
+  ],
+  [
+   "error",
+   4294967295,
+   [
+    "exited",
+    4294967295
+   ]
+  ],
+  [
+   "cancelled",
+   null,
+   [
+    "cancelled",
+    null
+   ]
+  ],
+  [
+   "cancelled",
+   0,
+   [
+    "cancelled",
+    null
+   ]
+  ],
+  [
+   "cancelled",
+   1,
+   [
+    "cancelled",
+    null
+   ]
+  ],
+  [
+   "cancelled",
+   -1,
+   [
+    "cancelled",
+    null
+   ]
+  ],
+  [
+   "cancelled",
+   4294967295,
+   [
+    "cancelled",
+    null
+   ]
+  ],
+  [
+   "other",
+   null,
+   null
+  ],
+  [
+   "other",
+   0,
+   null
+  ],
+  [
+   "other",
+   1,
+   null
+  ],
+  [
+   "other",
+   -1,
+   null
+  ],
+  [
+   "other",
+   4294967295,
+   null
+  ]
+ ]
+}

@@ -16,7 +16,7 @@ from kagent.local_agent_helper_results import HELPER_FINALS_PATH, completed_help
 from kagent.local_agent_oracle_mesh_executor import (
     POLL_PATH, RESULT_PATH, OracleMeshChannelRefused, OracleMeshExecutor,
 )
-from kagent.local_agent_shell_streams import combine_process_streams
+from padiem_ai_core.pc_result_text import combine_process_streams
 
 SECRET = "fixture-channel-secret-0123456789"
 DISPATCH = "dsp_" + "a" * 32
