@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .helper_child_process import launch_helper_child
-from .helper_file_ops import FILE_OP_DEADLINE_SECONDS
+from .helper_file_ops import _CHECK_EVERY, FILE_OP_DEADLINE_SECONDS
 
 MEDIA = {
     ".pdf": "application/pdf",
@@ -113,10 +113,10 @@ def search_document(source: Any, *, name: str, size: int, query: str, tick: Call
             feeder = threading.Thread(
                 target=_feed, args=(process, _MAGIC + len(header).to_bytes(4, "big") + header, source), daemon=True)
             feeder.start()
-            for _ in range(4 * FILE_OP_DEADLINE_SECONDS):
+            for _ in range(_CHECK_EVERY):
                 tick()
                 try:
-                    process.wait(timeout=0.25)
+                    process.wait(timeout=FILE_OP_DEADLINE_SECONDS / _CHECK_EVERY)
                     break
                 except subprocess.TimeoutExpired:
                     continue

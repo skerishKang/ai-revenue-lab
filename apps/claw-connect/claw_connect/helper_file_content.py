@@ -63,8 +63,7 @@ def _text(path: str, query: str, tick: Callable[[], None], *, whole_line: bool) 
                 end = next((at for at in [text.find("\n", index)] if at >= 0), end)
             shown = text[start:min(end, start + _SHOWN)]
             return Found("matched", line + text.count("\n", 0, index), shown.strip())
-        kept = min(len(query) + (-1 if whole_line else 2), len(text))
-        cut = len(text) - kept
+        cut = max(0, len(text) - len(query) + (1 if whole_line else -2))
         line += text.count("\n", 0, cut)
         tail = text[cut:]
     return NOTHING
