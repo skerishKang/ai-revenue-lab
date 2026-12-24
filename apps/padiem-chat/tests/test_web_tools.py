@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.config import ConfigError, Settings
-from app.tools import TOOL_REGISTRY, get_tool
+from app.tool_presentations import TOOL_REGISTRY, get_tool
 from app.web_tools import (
     FIRECRAWL_ORIGIN,
     MAX_PROVIDER_RESPONSE_BYTES,
