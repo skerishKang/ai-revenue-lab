@@ -33,30 +33,41 @@ def piece_of(payload: Any, offset: int) -> tuple[bytes, int] | None:
     return (content, piece["size"]) if content else None
 
 
-def gather(op: Mapping[str, Any], *, ask: Ask, pause: Callable[[Any], bool]) -> dict[str, bytes]:
-    """All the bytes this change names, payload by payload. ``pause`` waits before the same ask again; True ends the job."""
+def ask_for_all(*, ask: Ask, pause: Callable[[Any], bool], total: int | None = None) -> bytes:
+    """Every byte of one job, in order. ``pause`` waits before the same ask again; True ends the job.
+
+    ``total`` is the size the job names; without one it is the size the first answer says.
+    """
     pieces: list[bytes] = []
-    held, sizes = 0, payload_sizes(op)
-    total = sum(sizes.values())
-    while held < total:
+    held = 0
+    while total is None or held < total:
         word, piece, wait = ask(held)
         if word in ("unreachable", "throttled"):
             if pause(wait):
                 raise FileOpRefused("file_op_stopped")
             continue
-        if word != "piece" or piece is None or piece[1] != total:
+        if word != "piece" or piece is None or piece[1] != (piece[1] if total is None else total):
             raise FileOpRefused("file_data_unavailable")
+        total = piece[1]
         pieces.append(piece[0])
         held += len(piece[0])
         if pause(0):
             raise FileOpRefused("file_op_stopped")
-    whole, data = io.BytesIO(b"".join(pieces)), {}
+    if held != total:
+        raise FileOpRefused("file_data_mismatch")
+    return b"".join(pieces)
+
+
+def gather(op: Mapping[str, Any], *, ask: Ask, pause: Callable[[Any], bool]) -> dict[str, bytes]:
+    """All the bytes this change names, payload by payload."""
+    sizes = payload_sizes(op)
+    whole, data = io.BytesIO(ask_for_all(ask=ask, pause=pause, total=sum(sizes.values()))), {}
     for name, size in sizes.items():
         data[name] = whole.read(size)
     told = {name: base64.b64encode(raw).decode("ascii") for name, raw in data.items()}
-    if held != total or checked_file_data(dict(op), told) is None:
+    if checked_file_data(dict(op), told) is None:
         raise FileOpRefused("file_data_mismatch")
     return data
 
 
-__all__ = ["gather", "piece_of"]
+__all__ = ["ask_for_all", "gather", "piece_of"]

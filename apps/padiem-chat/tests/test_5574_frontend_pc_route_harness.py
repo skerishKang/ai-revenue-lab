@@ -1093,7 +1093,7 @@ def test_mesh_only_pc_turn_reaches_engine_without_broker_devices() -> None:
     assert _has_call(step, "POST", "/api/chat/stream"), step["calls"]
     assert step["generic_error"] is None
     assert step["answer"].strip() != "", step
-    assert step["events"] == ["meta", "delta", "done"]
+    assert step["events"] == ["meta", "progress", "progress", "progress", "delta", "done"]
     assert len(harness.bridge.requests) == 1
     call = harness.bridge.requests[0]
     assert call["tool_arguments"] == {"files": {"device_id": DEVICE_ID}}
@@ -1313,7 +1313,7 @@ def test_stream_route_lane_call_with_budgeted_candidates() -> None:
     assert _has_call(step, "POST", "/api/chat/stream")
     assert not _has_call(step, "POST", "/api/orchestration")
     assert step["answer"].strip() != "", step
-    assert step["events"] == ["meta", "delta", "done"], step["events"]
+    assert step["events"] == ["meta", "progress", "progress", "progress", "delta", "done"], step["events"]
     assert step["conversation_id"] is not None, step
     minted = step["pc_run_id"]
     assert minted

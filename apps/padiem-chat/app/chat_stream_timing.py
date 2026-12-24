@@ -58,6 +58,14 @@ class ChatStreamTiming:
         if value in {"completed", "error", "tool_lane", "cancelled"}:
             self._outcome = value
 
+    def elapsed_ms(self) -> float:
+        """이 요청에 지금까지 쓴 시간. PC 결과를 기다릴 남은 시간을 잰다."""
+        return max(0.0, (perf_counter() - self._started) * 1000.0)
+
+    def ended_code(self) -> str | None:
+        """턴 요약에 적을 끝난 모양. 답을 다 보냈으면 None이다."""
+        return {"error": "stream_error", "cancelled": "stream_cancelled"}.get(self._outcome)
+
     def line(self) -> str:
         fields = []
         for stage, begin, end in STAGES:

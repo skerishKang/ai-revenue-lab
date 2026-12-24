@@ -37,6 +37,7 @@ NOT_FOUND_TEXT = '{"ok":false,"error":{"code":"not_found"}}'
 UNAVAILABLE_TEXT = '{"ok":false,"error":{"code":"pc_helper_door_unavailable"}}'
 JOB_FIELDS = {"dispatch_id", "attempt", "lease_until", "kind", "command_text", "operation",
               "read_only", "expires_at"}
+READS = {"X-Padiem-Device-Cancel": "1", "X-Padiem-Device-Commands-Level": "2"}  # a helper that runs read-only commands
 BODY = "echo staged-command-body"
 PAST = "2026-01-01T00:00:00.000Z"
 AUDIT = "pc_helper_job action="
@@ -67,7 +68,7 @@ def _taken(response, gate, dispatch, *, attempt=1, text=BODY, read_only=False):
     assert set(body) == {"ok", "job", "server_time"} and body["ok"] is True
     assert body["server_time"] == int(gate.now.timestamp())
     job = body["job"]
-    assert set(job) == JOB_FIELDS
+    assert set(job) == JOB_FIELDS | ({"cancel_poll_url", "cancel_token"} if read_only else set())
     assert (job["dispatch_id"], job["attempt"], job["command_text"], job["kind"]) == (
         dispatch, attempt, text, "command")
     assert job["read_only"] is read_only and job["operation"] is None
@@ -90,10 +91,10 @@ def _headers(gate, key, body, *, offset=0, nonce=None, signer=None, message=None
     }
 
 
-async def take(gate, key, node=NODE, **options):
+async def take(gate, key, node=NODE, says=None, **options):
     post = {name: options.pop(name) for name in ("peer", "forwarded") if name in options}
     body = options.pop("body", None) or gate.body(node)
-    return await gate.post_door(_headers(gate, key, body, **options), body, path=TAKE, **post)
+    return await gate.post_door({**_headers(gate, key, body, **options), **(says or {})}, body, path=TAKE, **post)
 
 
 # -- jobs and the executor's side ---------------------------------------------
@@ -293,10 +294,10 @@ def test_a_helper_takes_the_job_assigned_to_its_own_pc(make_gate, capsys):
 
 def test_the_job_carries_its_operation_and_a_read_flag(make_gate):
     async def run():
-        gate, key = await jobs_gate(make_gate)
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
         dispatch = stage(gate, read_only=1, operation={"op": "session"})
         await assign(gate, dispatch)
-        job = (await take(gate, key)).json()["job"]
+        job = (await take(gate, key, says=READS)).json()["job"]
         assert job["operation"] == {"op": "session"} and job["read_only"] is True
         await gate.client.aclose()
 
@@ -776,16 +777,16 @@ def test_a_write_whose_lease_ran_out_is_settled_and_taken_by_nobody_again(make_g
 
 def test_a_read_is_taken_again_as_a_new_attempt_and_the_first_attempt_keeps_its_own_result(make_gate):
     async def run():
-        gate, key = await jobs_gate(make_gate)
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
         dispatch = stage(gate, read_only=1)
         await assign(gate, dispatch)
         link = (await gate.pairing.link_for(user_id=OWNER, mesh_node_id=NODE))["link_id"]
-        _taken(await take(gate, key), gate, dispatch, read_only=True)
+        _taken(await take(gate, key, says=READS), gate, dispatch, read_only=True)
         first_digest = attempt_nonce_sha256(dispatch, 1, link)
         assert claim_of(gate, dispatch)[1] == first_digest
-        _empty(await take(gate, key), gate)
+        _empty(await take(gate, key, says=READS), gate)
         expire(gate, dispatch)
-        _taken(await take(gate, key), gate, dispatch, attempt=2, read_only=True)
+        _taken(await take(gate, key, says=READS), gate, dispatch, attempt=2, read_only=True)
         second_digest = attempt_nonce_sha256(dispatch, 2, link)
         assert claim_of(gate, dispatch)[1] == second_digest != first_digest
         assert row(gate, dispatch)[:3] == ("leased", 2, second_digest)
@@ -814,20 +815,20 @@ def test_a_read_is_taken_again_as_a_new_attempt_and_the_first_attempt_keeps_its_
 @pytest.mark.parametrize("helper_first", [True, False])
 def test_after_a_read_lease_runs_out_the_other_side_may_take_it_and_only_one_does(make_gate, helper_first):
     async def run():
-        gate, key = await jobs_gate(make_gate)
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
         dispatch = stage(gate, read_only=1)
         await assign(gate, dispatch)
-        _taken(await take(gate, key), gate, dispatch, read_only=True)
+        _taken(await take(gate, key, says=READS), gate, dispatch, read_only=True)
         link = row(gate, dispatch)[4]
         assert await executor_claim(gate, dispatch) is False
         expire(gate, dispatch)
         if helper_first:
-            _taken(await take(gate, key), gate, dispatch, attempt=2, read_only=True)
+            _taken(await take(gate, key, says=READS), gate, dispatch, attempt=2, read_only=True)
             assert await executor_claim(gate, dispatch) is False
             assert claim_of(gate, dispatch)[1] == attempt_nonce_sha256(dispatch, 2, link)
         else:
             assert await executor_claim(gate, dispatch) is True
-            _empty(await take(gate, key), gate)
+            _empty(await take(gate, key, says=READS), gate)
             assert row(gate, dispatch)[:2] == ("ended", 1)
             assert claim_of(gate, dispatch)[1] == "e" * 64
         await gate.client.aclose()

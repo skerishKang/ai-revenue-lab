@@ -33,6 +33,8 @@ _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
 _INLINE_COMMAND_BYTES = 7_000
 _INLINE_CWD_CHARS = 240
 _FETCH_KEYS = frozenset({"dispatch_id", "nonce", "marker", "expires", "proof"})
+#: Where the PC helper that received the material itself puts the file it kept it in (#9124).
+INPUT_FILE_MARK = "{padiem-shell-input-file}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +66,11 @@ def shell_input_ref(command) -> ShellInput | None:
 
 def _scope(owner: str, run_id: str, device_id: str, user_mode: bool) -> str:
     return hashlib.sha256(json.dumps([owner, run_id, device_id, user_mode]).encode("utf-8")).hexdigest()
+
+
+def staged_for(marker: ShellInput, row) -> bool:
+    """Whether the marker was made for exactly this row's owner, run, PC and mode."""
+    return marker.scope == _scope(row["user_id"], row["run_id"], row["device_id"], bool(row["user_mode"]))
 
 
 def valid_shell_input_url(url) -> bool:
@@ -124,8 +131,7 @@ async def shell_input_launch(request: Request, dispatch: dict, nonce: str, mesh_
     from .mcp_gateway_shell import build_pc_shell_command, build_pc_shell_user_material
 
     if (dispatch.get("background") is not True or dispatch.get("kind") != "command"
-            or marker.scope != _scope(dispatch["user_id"], dispatch["run_id"],
-                                     dispatch["device_id"], bool(dispatch["user_mode"]))):
+            or not staged_for(marker, dispatch)):
         raise ValueError("shell input scope changed")
     url = _public_url(request)
     if url is None:
@@ -193,6 +199,21 @@ async def fetch_shell_input(request: Request) -> Response:
 
 def shell_input_script(url: str, body: dict, digest: str) -> str:
     # The only literal values here are a server URL, a signed claim and a digest.
+    return _script((
+        "$url=" + ps_literal(url),
+        "$fetch=" + ps_literal(json.dumps(body, separators=(",", ":"))),
+    ), digest, _FETCH_MATERIAL)
+
+
+def helper_shell_input_material(digest: str) -> str:
+    """The same launch for a PC helper that has the material already: it is read from that helper's file."""
+    from .mcp_gateway_shell import build_pc_shell_user_material
+
+    return build_pc_shell_user_material({"shell": "powershell", "command": _script(
+        ("$kept=" + ps_literal(INPUT_FILE_MARK),), digest, _READ_KEPT_MATERIAL)})
+
+
+def _script(source: tuple[str, ...], digest: str, material: str) -> str:
     candidates = []
     for hive, key in GIT_BASH_REGISTRY_KEYS:
         registry_path = ps_literal(hive + ":\\" + key)
@@ -209,22 +230,23 @@ def shell_input_script(url: str, body: dict, digest: str) -> str:
     candidates.extend(f"[Environment]::ExpandEnvironmentVariables({ps_literal(candidate)})"
                       for candidate in GIT_BASH_CANDIDATES)
     return "\n".join((
-        "$url=" + ps_literal(url),
-        "$fetch=" + ps_literal(json.dumps(body, separators=(",", ":"))),
+        *source,
         "$digest=" + ps_literal(digest),
         "$git=(Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source",
         "$gitBash=@(" + ";".join(candidates) + ")",
-        _RUN_SCRIPT,
+        _OPEN_SCRIPT + material + _RUN_SCRIPT,
     ))
 
 
-_RUN_SCRIPT = r"""
+_OPEN_SCRIPT = r"""
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $folder=$null; $file=$null
 try {
   $utf8=New-Object Text.UTF8Encoding $false
-  $request=[Net.WebRequest]::Create($url)
+"""
+#: Where $raw, the material's bytes, comes from: one fetch, or the helper's file, read once.
+_FETCH_MATERIAL = r"""  $request=[Net.WebRequest]::Create($url)
   $request.Method='POST'
   $request.ContentType='application/json'
   $request.AllowAutoRedirect=$false
@@ -239,7 +261,11 @@ try {
     try { $source.CopyTo($bytes,65536) } finally { $source.Dispose() }
     $raw=$bytes.ToArray()
   } finally { $reply.Dispose(); $bytes.Dispose() }
-  $hash=[Security.Cryptography.SHA256]::Create()
+"""
+_READ_KEPT_MATERIAL = r"""  $raw=[IO.File]::ReadAllBytes($kept)
+  [IO.File]::Delete($kept)
+"""
+_RUN_SCRIPT = r"""  $hash=[Security.Cryptography.SHA256]::Create()
   try { $actual=[BitConverter]::ToString($hash.ComputeHash($raw)).Replace('-','') }
   finally { $hash.Dispose() }
   if($actual -ne $digest){ throw 'pc_shell_input_digest_mismatch' }

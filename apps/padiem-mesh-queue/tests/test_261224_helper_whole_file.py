@@ -62,7 +62,7 @@ CASES = {
     "another-account": ({"owner": OTHER}, {}, "no_active_link"),
     "folder-not-approved": ({"root": "D:/비밀"}, {}, "assignment_refused"),
     "a-share": ({"root": "//server/share"}, {}, "not_a_direct_command"),
-    "another-lanes-read": ({"root_ref": "another_root"}, {}, "not_a_direct_command"),
+    "a-named-file-outside-the-folders": ({"root_ref": "another_root", "root": "D:/비밀"}, {}, "assignment_refused"),
     "a-path-that-is-not-below-its-folder": ({"file_path": "D:/비밀/다른.md"}, {}, "not_a_direct_command"),
     "a-path-out-of-the-folder": ({"relative": "../비밀/글.md"}, {}, "not_a_direct_command"),
     "a-name-windows-trims": ({"relative": "하위/글.md."}, {}, "not_a_direct_command"),

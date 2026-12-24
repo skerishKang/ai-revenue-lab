@@ -62,19 +62,26 @@ class ReadPort:
 
 
 class Reader(Pc):
+    #: The read of one file the deployment names (Claw's TXT read) instead of the file lane's own.
+    named = False
+
     async def read(self, relative, *, background=False):
         """Stage one whole-file read the way the file lane does."""
         loop, tag = self.loop, secrets.token_hex(8)
-        if RUN not in loop.recorded:
-            await loop.history.record_claw_run(OWNER, RUN, "test", "terminal", "Test", "running", conversation_id=CONV)
-            loop.recorded.add(RUN)
+        # A named file is its run's only dispatch, so each such read has a run of its own.
+        run_id = "run_" + secrets.token_hex(16) if self.named else RUN
+        if run_id not in loop.recorded:
+            await loop.history.record_claw_run(OWNER, run_id, "test", "terminal", "Test", "running", conversation_id=CONV)
+            loop.recorded.add(run_id)
         ref = RUN + ":read_file:" + tag
         row = await loop.authority.create_oracle_mesh_dispatch(
-            user_id=OWNER, run_id=RUN, command_id="cmd-" + tag, tool_request_ref=ref, request_id="req-" + tag,
+            user_id=OWNER, run_id=run_id, command_id="cmd-" + tag, tool_request_ref=ref, request_id="req-" + tag,
             revision_ref="rev-" + tag, evidence_ref=None, request_fingerprint="print-" + tag, account_ref=OWNER,
             workspace_ref="workspace", device_id=NODE, binding_ref=None, node_ref=NODE,
-            root_ref=_PC_FILES_READ_ROOT_REF, path_relative=relative, file_path=self.folder + "/" + relative,
-            expires_at=FUTURE, kind="read", tool_call_ref=ref, read_only=True,
+            path_relative=relative, expires_at=FUTURE,
+            **(dict(root_ref="documents", file_path=str(self.root / relative)) if self.named else dict(
+                root_ref=_PC_FILES_READ_ROOT_REF, file_path=self.folder + "/" + relative, kind="read",
+                tool_call_ref=ref, read_only=True)),
             **({"background": True, "job_operation": {"op": "read", "path": relative}} if background else {}))
         return row["dispatch_id"]
 
@@ -109,7 +116,8 @@ class Reader(Pc):
         """Everything the server holds about one read: the row, the stored original, the conversation line."""
         cursor = self.loop.queue_db.execute("SELECT * FROM oracle_mesh_dispatch WHERE dispatch_id=?", (job,))
         names = [column[0] for column in cursor.description]
-        row = {name: value for name, value in zip(names, cursor.fetchone()) if name not in _OWN}
+        own_names = _OWN | {"run_id"} if self.named else _OWN
+        row = {name: value for name, value in zip(names, cursor.fetchone()) if name not in own_names}
         own = dict(zip(("command", "revision"), self.loop.queue_db.execute(
             "SELECT command_id, revision_ref FROM oracle_mesh_dispatch WHERE dispatch_id=?", (job,)).fetchone()))
         from app.claw_local_task_result_projection import result_message_id
@@ -144,6 +152,17 @@ def test_every_kind_of_file_leaves_the_same_result_either_way(pc):
             assert seen["큰 글.txt"]["result_sha256"] == hashlib.sha256(FILES["큰 글.txt"]).hexdigest()
             assert [seen[name]["state"] for name in ("문서.docx", "cp949.txt", "없음.txt")] == ["failed"] * 3
             assert seen["오류처럼.txt"]["state"] == "done"            # a file that reads like a refusal is a file
+    run(go())
+
+
+def test_the_read_of_a_named_file_leaves_the_same_result_either_way(pc):
+    pc.named = True
+
+    async def go():
+        async with pc.helper():
+            for name in ("글.md", "bom.txt", "utf16.ini", "cp949.txt", "큰 글.txt", "빈 파일.txt", "없음.txt"):
+                mine, theirs = await pc.kept(await pc.by_helper(name)), await pc.kept(await pc.by_executor(name))
+                assert mine == theirs and mine[0]["root_ref"] == "documents", name
     run(go())
 
 
