@@ -29,6 +29,11 @@ step() {
   bash "$hook.ran" "$PPID"
 }
 if [[ $1 == start || $1 == stop ]]; then step "before_$1_$2"; fi
+# old_pid_<unit>: how many more looks still find the old process.
+if [[ "$1 $3" == "show MainPID" && -s "$FAKE_ROOT/old_pid_$5" ]]; then
+  left=$(cat "$FAKE_ROOT/old_pid_$5")
+  if (( left > 0 )); then echo $((left - 1)) > "$FAKE_ROOT/old_pid_$5"; echo 77; exit 0; fi
+fi
 "$FAKE_SYSTEMCTL_BASE" "$@"
 status=$?
 if [[ $1 == start || $1 == stop ]]; then step "after_$1_$2"; fi
@@ -179,9 +184,19 @@ class CutOffTest(NeverLeftStoppedHarness):
 
 
 class FailedCommandTest(NeverLeftStoppedHarness):
-    def test_the_old_process_never_reports_gone(self) -> None:
-        # Right after the stop: both the deploy and the rollback give up waiting.
-        self.hook(f"after_stop_{UNITS['chat']}", f"echo 77 > \"$FAKE_ROOT/mainpid_{UNITS['chat']}\"")
+    def old_process_stays(self, service: str, looks: int) -> None:
+        # Each wait looks once: the deploy, the rollback and the last try.
+        self.env["PADIEM_COM2_STOP_WAIT_TIMEOUT"] = "0"
+        self.hook(f"after_stop_{UNITS[service]}", f"echo {looks} > \"$FAKE_ROOT/old_pid_{UNITS[service]}\"")
+
+    def test_an_old_process_that_never_goes_gets_no_second_one_beside_it(self) -> None:
+        self.old_process_stays("chat", 1000)
+        self.apply("B", code=1)
+        self.assertEqual(self._started(UNITS["chat"]), 0, self.out)
+        self.assertEqual(len(self.lines("SERVICE_DOWN=chat ")), 1, self.out)
+
+    def test_the_old_process_is_slow_to_go(self) -> None:
+        self.old_process_stays("chat", 2)
         self.apply("B", code=1)
         self.assertEqual(self.summary()["chat"], "ROLLBACK_FAILED", self.out)
         self.assert_all_on()
@@ -212,8 +227,7 @@ class FailedCommandTest(NeverLeftStoppedHarness):
     def test_every_other_rollback_that_cannot_finish(self) -> None:
         for service in ("b14", "p01", "queue", "executor"):
             with self.subTest(service=service):
-                unit = UNITS[service]
-                self.hook(f"after_stop_{unit}", f"echo 77 > \"$FAKE_ROOT/mainpid_{unit}\"")
+                self.old_process_stays(service, 2)
                 self.apply("B", code=1)
                 self.assertEqual(self.summary()[service], "ROLLBACK_FAILED", self.out)
                 self.assert_all_on()

@@ -390,6 +390,8 @@ start_stopped_service() {
   unit=$(service_unit "$service")
   (( ${on_before[$service]:-0} )) || return 0
   if unit_running_or_restarting "$unit"; then return 0; fi
+  # Never a second process beside one that has not gone yet: one more bounded wait.
+  wait_main_pid_gone "${service^^}_LAST_TRY" "$unit" || return 0
   if put_last_good_code "$service"; then
     say "LAST_GOOD_CODE=$service"
   else
