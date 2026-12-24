@@ -51,7 +51,7 @@ def test_the_two_copies_judge_the_fourth_level_the_same(root):  # noqa: F811
     bad += [{**whole, "bytes": -1}, {**whole, "offset": 0}]
     for value in good:
         assert mine.checked_op(value) == wire.checked_file_op(value) == value
-        assert wire.op_level(value) == wire.LEVEL_MOVE == mine.FILES_LEVEL and wire.is_change(value)
+        assert wire.op_level(value) == wire.LEVEL_MOVE <= mine.FILES_LEVEL and wire.is_change(value)
     for value in bad:
         assert mine.checked_op(value) is None and wire.checked_file_op(value) is None, value
     assert mine.CHANGE_OPS == wire.CHANGE_OPS and mine._KEYS == wire._KEYS

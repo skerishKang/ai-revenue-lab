@@ -310,7 +310,17 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-chat/tests/_support/pc_helper_door_take.py", "pc_file_op_wire"),
     ("apps/padiem-chat/tests/test_261224_pc_file_write_direct_chat.py", "pc_file_op_wire"),
     ("apps/padiem-mesh-queue/tests/test_261224_helper_file_writes.py", "pc_file_op_wire"),
-    ("apps/padiem-mesh-queue/tests/test_261224_helper_file_writes_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/_support/queue_helper_pc.py", "pc_file_op_wire"),
+    # #9124: the same rules for one whole file.
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_whole_file.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_whole_file_e2e.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_whole_file.py", "pc_file_op_wire"),
+    # #9124: the same rules for a part of a document and the searches inside files.
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_document_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_source_files.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_large_write_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-chat/tests/test_261224_pc_large_write_door.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_document_parser.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_write.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_move.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_write_powershell_parity.py", "pc_file_op_wire"),

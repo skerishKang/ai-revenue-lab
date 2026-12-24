@@ -31,6 +31,16 @@ job, its reports and its final use #9533, #9292 and the finals route unchanged.
   change is one attempt: a waiting one may still go back to the executor untouched, a taken one
   whose lease ran out ends as ``no_reply`` (#7562) and is never offered again to anybody. It keeps
   the PC's console line while it runs, so changes on one PC stay in their order.
+* A whole file (level 5) is the file lane's own ``kind='read'`` row, which carries no command. What the
+  helper is asked for is said from that row alone (``whole_file_op``): the approved folder, the path
+  below it and the size bound are the ones the executor's poll would name for the same row. The
+  helper reports the file's bytes as they are; the executor that carries the final gives them the
+  shape it gives a file it fetched itself, so the result route sees no difference.
+* A search inside files and the file panel's search by name (level 6) are header-led commands like the
+  other reads.
+* A part of a document (PDF, Excel, Word, HWPX) is asked of the helper as that same whole-file read, so
+  the helper needs no document parser and no level of its own for it. The final says it is a document,
+  and Chat's result route reads the part the command's header names with the server's parser.
 """
 from __future__ import annotations
 
@@ -38,11 +48,14 @@ import json
 from typing import Any
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_ATTACH_COMMIT, decode_file_op, is_change, op_job, op_level, root_key,
+    OP_ATTACH_COMMIT, OP_READ_DOCUMENT, OP_READ_FILE, OP_WRITE_LARGE, checked_file_op, decode_file_op, helper_file_op, is_change,
+    op_job, op_level, root_key,
 )
 
 from app.history import _changed_rows, _now_iso
+from app.oracle_mesh_poll import _oracle_mesh_poll_granted_root, _oracle_mesh_poll_max_bytes
 from app.pc_file_write_direct import staged_write
+from pc_helper_report_store import JOB_BYTES
 
 #: One file read (or change: the last bound value says which). The row must still be unclaimed and not cancelled; the link must be live, and the
 #: header's folders must each be one of its active approved folders (spelled by root_key).
@@ -53,7 +66,7 @@ _ASSIGN_FILE = """
     JOIN pc_device_links AS l ON l.user_id=d.user_id AND l.mesh_node_id=d.node_ref
     JOIN pc_device_keys AS k ON k.link_id=l.link_id
     WHERE d.dispatch_id=? AND d.state='pending' AND d.nonce_sha256 IS NULL
-      AND d.kind='command' AND COALESCE(d.user_mode,0)=0
+      AND d.kind IN ('command', 'read') AND COALESCE(d.user_mode,0)=0
       AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=?
       AND COALESCE(d.termination,'')<>'cancelled'
       AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
@@ -69,25 +82,44 @@ _ASSIGN_FILE = """
 
 #: File work still waiting for a helper: every console-mode row here that is no browser step.
 _WAITING_FILE = """
-    SELECT h.dispatch_id, h.link_id, d.node_ref, d.command_text FROM queue_helper_jobs AS h
+    SELECT h.dispatch_id, h.link_id, d.node_ref, d.kind, d.command_text, d.root_ref, d.path_relative,
+           d.file_path, d.tool_request_ref FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=h.dispatch_id
     WHERE h.state='assigned' AND COALESCE(d.user_mode,0)=0
       AND substr(d.tool_request_ref, 1, 11)<>'pc_browser:'
 """
 
 _COMMAND = """
-    SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND COALESCE(user_mode,0)=0
+    SELECT kind, command_text, root_ref, path_relative, file_path, tool_request_ref
+    FROM oracle_mesh_dispatch WHERE dispatch_id=? AND COALESCE(user_mode,0)=0
 """
 
 _AUDIT_HEAD = "pc_helper_job action=assign"
 
 
+def whole_file_op(row) -> dict[str, Any] | None:
+    """The whole-file read one ``kind='read'`` row stands for, or None (a share, another lane's row)."""
+    root = _oracle_mesh_poll_granted_root(row)
+    if root is None:
+        return None
+    return checked_file_op({"v": 1, "op": OP_READ_FILE, "root": root, "relative": row["path_relative"],
+                            "max_bytes": _oracle_mesh_poll_max_bytes(row)})
+
+
+def _operation(row) -> dict[str, Any] | None:
+    """What a staged row asks for: a read row says it itself, a command says it in its header."""
+    if row["kind"] == "read":
+        return whole_file_op(row)
+    operation = decode_file_op(row["command_text"])
+    return None if operation is None or operation["op"] == OP_READ_FILE else operation
+
+
 def file_read_job(arguments, job_operation) -> dict[str, Any] | None:
-    """The checked operation of a staged command the helper may read for itself, else None."""
-    if (arguments.get("kind") != "command" or arguments.get("user_mode") is True
+    """The checked operation of a staged read the helper may do for itself, else None."""
+    if (arguments.get("kind") not in ("command", "read") or arguments.get("user_mode") is True
             or arguments.get("read_only") is not True):
         return None
-    operation = decode_file_op(arguments.get("command_text"))
+    operation = _operation({"command_text": None, **arguments})
     if operation is None or is_change(operation):
         return None
     if job_operation is not None and job_operation.get("op") != op_job(operation):
@@ -123,22 +155,35 @@ def file_work_of_row(row) -> dict[str, Any]:
     if row["user_mode"] == 0 and not row["read_only"]:
         staged = staged_write(row["command_text"])
         if staged is not None:
-            return {"file_op": staged[0], "file_data": staged[1], "command_text": None}
+            # A large write goes without its bytes; the helper asks for them (pc_helper_job_data).
+            data = {} if staged[0]["op"] == OP_WRITE_LARGE else staged[1]
+            return {"file_op": staged[0], "file_data": data, "command_text": None}
     operation = file_op_of_row(row)
-    return {} if operation is None else {"file_op": operation}
+    if operation is None:
+        return {}
+    if operation["op"] == OP_READ_DOCUMENT:
+        return {"file_op": helper_file_op(operation, most_bytes=JOB_BYTES), "kind": "read", "command_text": None}
+    return {"file_op": operation}
+
+
+def final_kind(row) -> dict[str, str]:
+    """What a finished file job tells the executor about its bytes; nothing for any other job."""
+    operation = file_op_of_row(row) if row["kind"] == "read" or row["command_text"] else None
+    word = {OP_READ_FILE: "read", OP_READ_DOCUMENT: "document"}.get(operation["op"]) if operation else None
+    return {} if word is None else {"kind": word}
 
 
 def file_op_of_row(row) -> dict[str, Any] | None:
     """The operation a taken row names (read-only, console mode, header exact), else None."""
     if row["user_mode"] != 0 or not row["read_only"]:
         return None
-    operation = decode_file_op(row["command_text"])
+    operation = _operation(row)
     return None if operation is None or is_change(operation) else operation
 
 
-def level_of(command_text) -> int:
-    """The level a helper must say for this staged read; a text without a header needs the first."""
-    operation = decode_file_op(command_text)
+def level_of(row) -> int:
+    """The level a helper must say for this staged file work; a text without a header needs the first."""
+    operation = _operation(row)
     return 1 if operation is None else op_level(operation)
 
 
@@ -149,9 +194,17 @@ async def helper_may_take(jobs, *, dispatch_id, link_id) -> bool:
     than the helper that took it first. A read above its level is left for the executor.
     """
     row = await jobs.db.prepare(_COMMAND).bind(dispatch_id).first()
-    if row is None or decode_file_op(row["command_text"]) is None:
+    if row is None or _operation(row) is None:
         return True
-    return jobs.present(link_id, files=level_of(row["command_text"]))
+    return _runs(jobs, link_id, row)
+
+
+def _runs(jobs, link_id, row) -> bool:
+    """Whether this link's helper runs the row's work now: its level, and the switch of that kind of work."""
+    operation = _operation(row)
+    if operation is not None and not (jobs.file_writes if is_change(operation) else jobs.file_jobs):
+        return False
+    return jobs.present(link_id, files=level_of(row))
 
 
 async def assign_file_job(jobs, *, dispatch_id, roots, write=False) -> dict[str, str]:
@@ -172,7 +225,7 @@ async def assign_file_job(jobs, *, dispatch_id, roots, write=False) -> dict[str,
 async def sweep_waiting_files(jobs) -> None:
     """File work still waiting goes back to the executor, untouched, once its helper stops saying it runs it."""
     for row in await jobs.db.prepare(_WAITING_FILE).all():
-        if jobs.present(row["link_id"], files=level_of(row["command_text"])):
+        if _runs(jobs, row["link_id"], row):
             continue
         written = await jobs.db.prepare(
             "UPDATE queue_helper_jobs SET state='ended' "
