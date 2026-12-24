@@ -419,8 +419,9 @@ async def _mcp_pc_tool_intake(
         # The caller chose nothing here; device selection happens per call.
         from .mcp_device_selection import list_owner_devices
         devices = await list_owner_devices(request, owner_id=uid, principal=principal)
+        guidance = next((item["guidance"] + " " for item in devices if "guidance" in item), "")
         return {"status": "completed", "devices": devices,
-                "answer": "연결된 PC 목록입니다. 다른 pc_* 도구의 device 인자에 표시 이름이나 id6를 넣어 PC를 고를 수 있습니다."}, {}
+                "answer": guidance + "연결된 PC 목록입니다. 다른 pc_* 도구의 device 인자에 표시 이름이나 id6를 넣어 PC를 고를 수 있습니다."}, {}
     shell = tool_name in PC_SHELL_TOOL_NAMES
     raw_arguments = dict(arguments) if shell else None
     original_arguments = dict(arguments)
