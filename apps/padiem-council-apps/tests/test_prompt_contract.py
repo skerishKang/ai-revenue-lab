@@ -120,13 +120,14 @@ def test_meeting_prompt_matches_the_shipped_template() -> None:
 
 def test_book_prompt_keeps_the_no_fabrication_boundary() -> None:
     prompt = council.meeting.buildBookPrompt(["[기록: 10월 주민 민원 회의.txt]\n본문"])
-    assert prompt.startswith("다음은 사용자가 선택한 활동 기록 본문입니다. 각 기록의 이름을 출처로 유지하세요.")
+    # #10344 1: 기록 이름은 본문이 아니라 [확인할 곳] 줄에 쓴다.
+    assert prompt.startswith("다음은 사용자가 선택한 활동 기록 본문입니다.\n\n")
     assert "[기록: 10월 주민 민원 회의.txt]\n본문" in prompt
     assert "1. 책/활동집 제목 하나 (첫 줄에 제목만 한 줄로)" in prompt
     assert "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요." in prompt
-    assert "2. 목차 (5-8장)" in prompt
-    assert "3. 각 장별 원고 초안 (200-400자)" in prompt
+    assert "2. 목차 (기록에 있는 만큼의 장. 기록이 적으면 2-4장)" in prompt
+    assert "3. 각 장별 원고 (기록에 있는 내용만큼 짧게. 분량을 채우려고 문장을 만들지 마세요)" in prompt
     assert "4. 마무리 인사" in prompt
     # The boundary wording pinned by apps/padiem-chat tests/test_5785_meeting_tool.py.
     assert "원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요" in prompt
-    assert "각 장 끝에 근거가 된 기록 파일명을 표시하세요" in prompt
+    assert "한 줄에 [확인할 곳] 이라고 쓰고" in prompt
