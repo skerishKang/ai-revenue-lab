@@ -35,6 +35,9 @@ HOOKS = {
     ("ops_alert_delivery.py", "on_startup", "start"): 1,
     ("pc_helper_maintenance_host.py", "on_shutdown", "closure"): 1,
     ("pc_helper_maintenance_host.py", "on_startup", "start"): 1,
+    # #9124 판정: 큐에 남은 도우미 결과를 찾는 루프의 시작과 취소. 스위치가 켜졌을 때만 등록된다.
+    ("pc_helper_result_store.py", "on_startup", "start_looking"): 1,
+    ("pc_helper_result_store.py", "on_shutdown", "stop_looking"): 1,
 }
 
 # 파일별 asyncio.create_task 횟수. 요청 수명 태스크와 시동 루프를 함께 센다.
@@ -54,11 +57,13 @@ TASK_COUNTS = {
     "lovetree_ops_outbox.py": 2,
     "ops_alert_delivery.py": 2,
     "pc_helper_maintenance_host.py": 1,
-    # #9124 판정: 도우미의 끝난 결과 하나를 저장하는 태스크 1개(일감마다 하나, 완료 콜백으로 정리).
+    # #9124 판정: 큐에 남은 결과를 찾는 루프 1개(종료 때 취소, 워커마다 하나)와
+    # 도우미의 끝난 결과 하나를 저장하는 태스크 1개(일감마다 하나, 완료 콜백으로 정리).
     # 서버가 도중에 꺼지면 태스크는 사라지지만 결과는 큐의 받은 보고와 도우미에 남는다. 둘 다 큐가
     # 확정한 뒤에만 지운다. 도우미의 다음 마지막 보고가 처음부터 다시 저장하고, 60초 뒤에는 실행기도
-    # 가져간다. 영수증 키와 메시지 번호가 같아 두 번 저장되지 않는다.
-    "pc_helper_result_store.py": 1,
+    # 가져간다. 도우미도 실행기도 없으면 다시 켜진 서버의 찾는 루프가 저장한다. 영수증 키와 메시지
+    # 번호가 같아 두 번 저장되지 않는다. 루프가 기억하는 것은 없고 무엇이 남았는지는 큐가 안다.
+    "pc_helper_result_store.py": 2,
     # #9565 판정: 등급 해석 단일 비행(single-flight) 태스크 1개. 완료 콜백으로 항목을 정리한다.
     "session_identity_cache.py": 1,
     "worker_cache_generation.py": 1,
