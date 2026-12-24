@@ -35,6 +35,9 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
   a write, an edit, a new folder, a move, a delete or a piece of a chat attachment, made by the helper
   itself in this user session (``helper_file_write``, ``helper_file_move``). Like a browser step it starts only after the strict stop read confirms it
   is not stopped, and is never run twice.
+* More commands (``helper_command_input``). On Windows the helper also says that it runs the server's fixed
+  read-only commands and commands with a large input (``X-Padiem-Device-Commands-Level``). The input's
+  bytes are asked for like those of a large write, and nothing starts before they are whole.
 * Browser steps (#105). On Windows the helper says at every take that it runs browser steps
   (``X-Padiem-Device-Browser: 1``, beside the stop opt-in) and accepts a job that names one
   (``browser_op``). Such a job starts only after the strict stop read confirms it is not stopped,
@@ -60,6 +63,9 @@ from urllib.parse import urlsplit
 from .helper_door_client import (
     CONNECTED, FIRST_WAIT, PROOF_HEADER, PUBLIC_KEY_HEADER, NONCE_HEADER, TIME_HEADER,
     DoorAnswer, HelperDoorClient, Post,
+)
+from .helper_command_input import (
+    COMMANDS_LEVEL, COMMANDS_LEVEL_HEADER, gather_input, input_request, is_read_only_request, serve_with_input,
 )
 from .helper_desktop_jobs import DESKTOP_OPT_IN_HEADER, default_desktop_execute, job_shapes, step_runner
 from .helper_file_wire import FILES_LEVEL, READ_LENGTH_MAX
@@ -110,6 +116,7 @@ _JOB_CANCEL_FIELDS = frozenset({"cancel_poll_url", "cancel_token"})
 _JOB_BROWSER_FIELDS = _JOB_FIELDS | _JOB_CANCEL_FIELDS | {"browser_op"}
 _JOB_FILES_FIELDS = _JOB_FIELDS | _JOB_CANCEL_FIELDS | {"file_op"}
 _JOB_WRITE_FIELDS = _JOB_FILES_FIELDS | {"file_data"}
+_JOB_INPUT_FIELDS = _JOB_FIELDS | _JOB_CANCEL_FIELDS | {"input"}
 _CANCEL_TOKEN = re.compile(r"[0-9a-f]{64}")  # tier-limit-keep: 3 server capability format
 
 
@@ -142,7 +149,7 @@ class JobsDoor:
 
     def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
                  cancel_host: str | None = None, browser: bool = False, files: bool = False,
-                 desktop: bool = False) -> None:
+                 desktop: bool = False, commands: bool = False) -> None:
         self.door = door
         self._key = key
         self._take_post = take_post
@@ -154,6 +161,8 @@ class JobsDoor:
         self._files = files is True
         #: #9124 desktop: this helper runs screen steps, so it says so and takes jobs that carry one.
         self._desktop = desktop is True
+        #: This helper runs the fixed read-only commands and large inputs as well, so it says so.
+        self._commands = commands is True
 
     def _headers(self, message: Callable[[str, str], bytes]) -> dict[str, str]:
         sent_at, nonce = str(self.door.now()), secrets.token_hex(16)
@@ -180,6 +189,8 @@ class JobsDoor:
             headers[FILES_LEVEL_HEADER] = str(FILES_LEVEL)
         if self._desktop:
             headers[DESKTOP_OPT_IN_HEADER] = "1"
+        if self._commands:
+            headers[COMMANDS_LEVEL_HEADER] = str(COMMANDS_LEVEL)
         try:
             answer = self._take_post(JOBS_TAKE_PATH, headers, body)
         except Exception:
@@ -202,7 +213,8 @@ class JobsDoor:
         shapes = ((_JOB_FIELDS, _JOB_FIELDS | _JOB_CANCEL_FIELDS)
                   + ((_JOB_BROWSER_FIELDS,) if self._browser else ())
                   + ((_JOB_FILES_FIELDS, _JOB_WRITE_FIELDS) if self._files else ())
-                  + (job_shapes(_JOB_FIELDS | _JOB_CANCEL_FIELDS) if self._desktop else ()))
+                  + (job_shapes(_JOB_FIELDS | _JOB_CANCEL_FIELDS) if self._desktop else ())
+                  + ((_JOB_INPUT_FIELDS,) if self._commands else ()))
         if type(job) is not dict or set(job) not in shapes:
             return "refused", None, None
         return "job", job, None
@@ -311,13 +323,15 @@ def build_request(job: dict, secret: bytes):
     from .user_session_helper import parse_request, request_nonce
 
     if (not isinstance(job.get("dispatch_id"), str) or not _DISPATCH.fullmatch(job["dispatch_id"])
-            or job.get("kind") != "command" or job.get("read_only") is not False):
+            or job.get("kind") != "command" or type(job.get("read_only")) is not bool):
         return None
     try:
         material = json.loads(job.get("command_text") or "")
     except (TypeError, ValueError):
         return None
     if type(material) is not dict or set(material) != _MATERIAL or material["shell"] not in HELPER_SHELLS:
+        return None
+    if job["read_only"] and not is_read_only_request(material):
         return None
     payload = {"request_id": "req_" + job["dispatch_id"][4:], "nonce": "",
                "shell": material["shell"], "cwd": material["cwd"], "command": material["command"],
@@ -685,6 +699,14 @@ class DirectHelper:
                          request=file_op, wait=self._job_wait or stop.wait, clock=self.door.now)
             self._launch(run)
             return
+        if "input" in job:
+            large = self._once(job, input_request(job, lambda whole: build_request(whole, self._secret)))
+            run = JobRun(job, jobs=self.jobs, execute=serve_with_input if large else _refuse,
+                         request=large, wait=self._job_wait or stop.wait, clock=self.door.now)
+            if large is not None:
+                large.update(execute=self._execute, gather=lambda: gather_input(**self._asking(job, run.stop)))
+            self._launch(run)
+            return
         request = build_request(job, self._secret)
         phone_request = None
         if request is None and self._phone_execute is not None:
@@ -715,16 +737,20 @@ class DirectHelper:
             self._count_places()
         self._write_status()
 
-    def _gather(self, job: dict, op: dict, stopped: threading.Event) -> dict[str, bytes]:
-        """The bytes of one large write, asked for until they are here, the job is stopped or its time is up."""
-        from .helper_change_data import gather
-
+    def _asking(self, job: dict, stopped: threading.Event) -> dict[str, Callable]:
+        """How one job's bytes are asked for: until they are here, the job is stopped or its time is up."""
         expires = _epoch(job["expires_at"]) or 0
 
         def pause(seconds: Any) -> bool:
             return stopped.wait(seconds if seconds is not None else SOON_TAKE) or self.door.now() > expires
 
-        return gather(op, ask=lambda offset: self.jobs.data(job, offset), pause=pause)
+        return {"ask": lambda offset: self.jobs.data(job, offset), "pause": pause}
+
+    def _gather(self, job: dict, op: dict, stopped: threading.Event) -> dict[str, bytes]:
+        """The bytes of one large write."""
+        from .helper_change_data import gather
+
+        return gather(op, **self._asking(job, stopped))
 
     def _launch(self, run: JobRun) -> None:
         run.on_told = self._told
@@ -905,7 +931,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     door = HelperDoorClient(key=key, post=door_post)
     jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=make_post(settings.report_host),
                     cancel_host=settings.report_host, browser=browser_execute is not None,
-                    files=file_execute is not None, desktop=desktop_execute is not None)
+                    files=file_execute is not None, desktop=desktop_execute is not None,
+                    commands=sys.platform == "win32")
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,
                           execute=execute, status_path=status_path(),

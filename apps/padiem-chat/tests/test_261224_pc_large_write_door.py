@@ -75,3 +75,25 @@ def test_a_name_that_is_not_checked_is_no_large_write():
     for change in ({"bytes": -1}, {"bytes": True}, {"sha256": "A" * 64}, {"relative": "../밖.txt"}, {"relative": "CON"},
                    {"root": "//server/share"}, {"content": "x"}):
         assert wire.checked_file_op({**LARGE, **change}) is None, change
+
+
+EDIT = {"v": 1, "op": "edit_large", "root": "D:/문서", "relative": "글.txt", "backup_day": "2026-12-24",
+        "backup_keep_days": 7, "replace_all": False, "preview_bytes": 2048, "old_bytes": 10, "old_sha256": "a" * 64,
+        "new_bytes": 900_000, "new_sha256": "b" * 64}
+
+
+@pytest.mark.parametrize("writes,said,level,given", [
+    ("on", "8", 8, True), ("on", "7", 7, False), ("off", "8", 6, False)])
+def test_a_large_edit_needs_the_level_after_and_the_same_switch(writes, said, level, given):
+    queue = Queue({"file_op": EDIT, "file_data": {}, "read_only": False})
+    status, answer = take("on", {**FILES, FILES_LEVEL_HEADER: said}, queue, **{WRITES: writes})
+    assert status == 200 and queue.calls[0][1].get("files_level") == level
+    assert (answer["job"].get("file_op") == EDIT) is given
+
+
+def test_a_large_edit_names_two_texts_in_one_order():
+    assert wire.checked_file_op(EDIT) == EDIT and wire.op_job(EDIT) == "edit" and wire.is_change(EDIT)
+    assert list(wire.payload_sizes(EDIT).items()) == [("old", 10), ("new", 900_000)]
+    assert wire.payload_sizes(LARGE) == {"content": 1_200_000}
+    for change in ({"old_bytes": 0}, {"new_bytes": -1}, {"new_sha256": "x"}, {"replace_all": 1}, {"bytes": 1}):
+        assert wire.checked_file_op({**EDIT, **change}) is None, change

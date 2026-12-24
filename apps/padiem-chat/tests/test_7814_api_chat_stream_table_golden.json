@@ -166,14 +166,14 @@
       "status": 422,
       "body": {
         "error": {
-          "code": "pc_session_chat_route_required",
-          "message": "PC 세션 요청은 Chat의 실시간 대화 또는 Claw에서 보내 주세요."
+          "code": "pc_session_bad_request",
+          "message": "PC 세션 요청을 확인하지 못했습니다. 같은 대화에서 다시 확인해 주세요."
         }
       },
       "headers": [
         [
           "content-length",
-          "144"
+          "153"
         ],
         [
           "content-type",

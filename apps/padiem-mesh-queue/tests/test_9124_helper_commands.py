@@ -361,7 +361,7 @@ def test_a_background_shell_job_goes_to_the_helper_as_well(make_loop):
 
 # -- what stays with the Mesh executor --------------------------------------------------
 @pytest.mark.parametrize("staged", [
-    {"read_only": True},                                      # a read may be offered twice
+    {"read_only": True},                                      # only the two fixed texts are read-only
     {"background": True, "operation": {"op": "session"}},     # a session lives in the helper's memory
     {"text": _material(shell="whoami")},                      # not one of the three shells
     {"text": "pc-shell-input:v1:" + "a" * 64},                # a large input passed by reference

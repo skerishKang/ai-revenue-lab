@@ -91,6 +91,15 @@ class PcShellInputStore:
             return None
         return await asyncio.to_thread(self._locked, self._take, path, marker.marker())
 
+    async def material_for_helper(self, command_text):
+        """The bytes a PC helper asks for piece by piece; they stay until the job is over (#9124)."""
+        marker = shell_input_ref(command_text)
+        path = self._path(marker.ref, marker.scope) if marker is not None else None
+        record = await asyncio.to_thread(self._read, path) if path is not None else None
+        material = record.get("material") if isinstance(record, dict) and record.get("marker") == command_text else None
+        data = material.encode("utf-8") if isinstance(material, str) else b""
+        return data if marker is not None and hashlib.sha256(data).hexdigest() == marker.digest else None
+
     async def discard_shell_input(self, *, ref, scope):
         path = self._path(ref, scope)
         if path is not None and self.directory.is_dir():

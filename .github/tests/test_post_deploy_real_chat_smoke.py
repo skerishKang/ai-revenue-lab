@@ -147,6 +147,58 @@ def test_the_engine_lane_signs_in_then_uses_the_browser_orchestration_lane(monke
     ]
 
 
+STREAMED = {"status": 200, "delta_events": 2, "answer_chars": 9, "done": True,
+            "conversation_id": "chat_" + "a" * 32, "error_code": None}
+
+
+@pytest.mark.parametrize(("change", "verdict", "code"), [
+    ({}, "PASS", "none"),
+    ({"answer_chars": 0}, "FAIL", "empty_answer"),
+    ({"done": False}, "FAIL", "stream_ended_without_done"),
+    ({"error_code": "stream_error"}, "FAIL", "stream_error"),
+    ({"error_code": "upstream_busy"}, "PASS_PROVIDER_LIMIT", "upstream_busy"),
+    ({"status": 503, "error_code": "history_unavailable", "done": False}, "FAIL", "history_unavailable"),
+])
+def test_a_streamed_turn_is_judged_by_the_same_rules(change, verdict, code) -> None:
+    assert smoke.decide(*smoke.streamed_turn({**STREAMED, **change})) == (verdict, code)
+
+
+def test_the_stream_lane_signs_in_sends_the_same_turn_and_cleans_up(monkeypatch, capsys) -> None:
+    fake = _install(monkeypatch, {
+        ("POST", smoke.LOGIN): (200, {"ok": True}),
+        ("GET", smoke.STATUS): (200, {"authenticated": True}),
+        ("DELETE", smoke.CONVERSATION + "chat_" + "a" * 32): (200, {"deleted": True}),
+    })
+    sent = []
+    monkeypatch.setattr(smoke, "bounded_stream_call", lambda opener, path, *, payload: (
+        sent.append((path, payload)), STREAMED)[1])
+    monkeypatch.setenv(smoke.QA_USERNAME_ENV, "synthetic-qa")
+    monkeypatch.setenv(smoke.QA_PASSWORD_ENV, "synthetic-password")
+    assert smoke.main(["--lane", "stream"]) == 0
+    assert sent == [("/api/chat/stream", smoke.turn_payload())]
+    assert [method for method, _ in fake.calls] == ["POST", "GET", "DELETE"]
+    assert "REAL_CHAT=PASS lane=stream code=none" in capsys.readouterr().out
+
+
+def test_the_stream_probe_is_pinned_to_the_staged_version(monkeypatch) -> None:
+    import b62_live_long_context_canary as transport
+
+    monkeypatch.setenv("B62_STAGED_VERSION_HEADER", "X-Staged")
+    monkeypatch.setenv("B62_STAGED_VERSION_ID", "synthetic-version")
+    seen = []
+
+    class Opener:
+        def open(self, request, timeout=None):
+            seen.append(request.get_header("X-staged"))
+            raise OSError("stop here")
+
+    for call in (lambda: transport.bounded_stream_call(Opener(), "/api/chat/stream", payload={}),
+                 lambda: transport.bounded_call(Opener(), "/api/chat", method="POST", payload={})):
+        with pytest.raises(transport.CanaryError):
+            call()
+    assert seen == ["synthetic-version"] * 2
+
+
 def test_a_missing_qa_credential_is_a_failure_never_a_silent_skip(monkeypatch, capsys) -> None:
     fake = _install(monkeypatch, {})
     monkeypatch.delenv(smoke.QA_USERNAME_ENV, raising=False)

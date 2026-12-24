@@ -46,7 +46,7 @@ from .helper_file_ops import (
 )
 from .helper_file_wire import (
     CHANGE_OPS, MOVE_OPS, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT, OP_DELETE, OP_EDIT, OP_MKDIR, OP_MOVE, OP_WRITE,
-    OP_WRITE_LARGE, checked_file_data, checked_op,
+    LARGE_FORMS, LARGE_OPS, checked_file_data, checked_op,
 )
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -76,7 +76,7 @@ def write_request(job: Any) -> dict[str, Any] | None:
     op = checked_op(job.get("file_op"))
     if op is None or op["op"] not in CHANGE_OPS:
         return None
-    if op["op"] == OP_WRITE_LARGE:
+    if op["op"] in LARGE_OPS:
         return {"op": op, "data": None} if job.get("file_data") == {} else None
     data = checked_file_data(op, job.get("file_data"))
     return None if data is None else {"op": op, "data": data}
@@ -421,8 +421,7 @@ def run_file_write(op: Mapping[str, Any], data: Mapping[str, bytes], *, stop: An
         raise FileOpRefused("file_op_invalid")
     if sys.platform == "win32" and running_as_system(env):
         raise FileOpRefused("file_op_not_user_session")
-    if checked["op"] == OP_WRITE_LARGE:
-        checked = {**checked, "op": OP_WRITE}     # its bytes are here: from now on it is a write like any other
+    checked = _plain(checked)                     # its bytes are here: from now on it is a change like any other
     deadline = clock() + FILE_OP_DEADLINE_SECONDS
 
     def tick() -> None:
@@ -436,9 +435,14 @@ def run_file_write(op: Mapping[str, Any], data: Mapping[str, bytes], *, stop: An
     return change.account()
 
 
+def _plain(op: Mapping[str, Any]) -> dict[str, Any]:
+    """A large change under the name of the change it is."""
+    return {**op, "op": {large: plain for plain, large in LARGE_FORMS.items()}.get(op["op"], op["op"])}
+
+
 def not_made(op: Mapping[str, Any]) -> bytes:
-    """The account of a large write whose bytes never came whole: nothing on this PC was touched."""
-    return _Change({**op, "op": OP_WRITE}, {}, lambda: None).account()
+    """The account of a large change whose bytes never came whole: nothing on this PC was touched."""
+    return _Change(_plain(op), {}, lambda: None).account()
 
 
 def _gathered(request: Mapping[str, Any], stop: Any) -> dict[str, bytes] | None:

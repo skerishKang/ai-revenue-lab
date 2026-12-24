@@ -46,7 +46,11 @@ helper that says either is also given a change staged before the changes switch 
 
 ``7`` adds the writes too long for one answer: such a job names ``write_large`` with an empty
 ``"file_data"``, and the same signed request with the job named in its body asks for the bytes, a piece
-at a time (pc_helper_job_data_door).
+at a time (pc_helper_job_data_door). ``8`` adds the edits too long for one answer (``edit_large``), the same way.
+
+``X-Padiem-Device-Commands-Level: 2`` beside the stop opt-in says the helper also runs the server's two
+fixed read-only commands and commands with a large input. The latter carry ``"input"`` with the digest of
+the material, and the helper asks for its bytes like those of a large write.
 
 Screen steps have a switch and a header of their own on the same ground: pc_helper_desktop_door.
 
@@ -68,8 +72,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from padiem_ai_core.pc_file_op_wire import (
-    LEVEL_CONTENT, LEVEL_FILE, LEVEL_FIRST, LEVEL_LARGE, LEVEL_MOVE, LEVEL_SEARCH, files_level_under,
-    OP_WRITE_LARGE, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
+    LEVEL_CONTENT, LEVEL_FILE, LEVEL_FIRST, LEVEL_LARGE, LEVEL_LARGE_EDIT, LEVEL_MOVE, LEVEL_SEARCH,
+    files_level_under, LARGE_OPS, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
     checked_file_data, checked_file_op, is_change, op_level,
 )
 
@@ -90,6 +94,8 @@ CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
 BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
 FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
 FILES_LEVEL_HEADER = "X-Padiem-Device-Files-Level"
+COMMANDS_LEVEL_HEADER = "X-Padiem-Device-Commands-Level"
+MORE_COMMANDS = 2
 WAIT_HEADER = "X-Padiem-Device-Wait"
 PC_HELPER_JOBS_TAKE_PATH = JOBS_TAKE_PATH
 _JOB_FIELDS = (
@@ -98,7 +104,7 @@ _JOB_FIELDS = (
 )
 
 __all__ = [
-    "BROWSER_OPT_IN_HEADER", "FILES_LEVEL_HEADER", "FILES_OPT_IN_HEADER", "HELPER_BROWSER_ENV", "HELPER_FILES_ENV",
+    "BROWSER_OPT_IN_HEADER", "COMMANDS_LEVEL_HEADER", "FILES_LEVEL_HEADER", "FILES_OPT_IN_HEADER", "HELPER_BROWSER_ENV", "HELPER_FILES_ENV",
     "HELPER_JOBS_ENV", "PC_HELPER_JOBS_TAKE_PATH",
     "WAIT_HEADER", "helper_jobs_requested",
     "install_pc_helper_jobs", "pc_helper_take",
@@ -135,7 +141,8 @@ def _files_level(request: Request) -> int:
     if request.headers.get(FILES_OPT_IN_HEADER) != "1":
         return 0
     levels = {str(level): level for level in (
-        LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE, LEVEL_CONTENT, LEVEL_LARGE)}
+        LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE, LEVEL_CONTENT, LEVEL_LARGE,
+        LEVEL_LARGE_EDIT)}
     return files_level_under(
         levels.get(request.headers.get(FILES_LEVEL_HEADER), LEVEL_FIRST),
         reads=getattr(request.app.state, "pc_helper_files_enabled", False) is True,
@@ -157,8 +164,14 @@ def _job(value: Any) -> dict[str, Any] | None:
     return job
 
 
+def _input(value: Any) -> dict[str, str] | None:
+    """A large input as the helper is told of it: its digest and nothing else."""
+    digest = value.get("sha256") if isinstance(value, dict) and set(value) == {"sha256"} else None
+    return {"sha256": digest} if isinstance(digest, str) and hex_32_bytes(digest) else None
+
+
 def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False,
-            files_level: int = 0, desktop_opt_in: bool = False) -> JSONResponse:
+            files_level: int = 0, desktop_opt_in: bool = False, more_commands: bool = False) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
     waiting = waiting_answer(outcome)
@@ -179,6 +192,11 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                 job.update(cancel_poll_url=url, cancel_token=token)
         if browser_opt_in and outcome["job"].get("browser_op") in PC_BROWSER_CLAIMED_OPS:
             job["browser_op"] = outcome["job"]["browser_op"]
+        if "input" in outcome["job"]:
+            told = _input(outcome["job"]["input"]) if more_commands else None
+            if told is None:
+                return _error(404, "not_found")
+            job["input"] = told
         if files_level:
             file_op = checked_file_op(outcome["job"].get("file_op"))
             if file_op is not None and op_level(file_op) <= files_level:
@@ -186,7 +204,7 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                 if is_change(file_op):
                     data = outcome["job"].get("file_data")
                     # A change without exactly the bytes it names is no job for anybody.
-                    if (data != {} if file_op["op"] == OP_WRITE_LARGE else checked_file_data(file_op, data) is None):
+                    if (data != {} if file_op["op"] in LARGE_OPS else checked_file_data(file_op, data) is None):
                         return _error(404, "not_found")
                     job.update(file_data=data, command_text=None)
         if job["kind"] == "desktop":
@@ -248,8 +266,11 @@ async def pc_helper_take(request: Request) -> JSONResponse:
                       and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
     files_level = _files_level(request) if cancel_opt_in else 0
     desktop_opt_in = cancel_opt_in and desktop_asked(request)
+    more_commands = cancel_opt_in and request.headers.get(COMMANDS_LEVEL_HEADER) == str(MORE_COMMANDS)
     try:
         options = {"cancel_opt_in": True} if cancel_opt_in else {}
+        if more_commands:
+            options["commands_level"] = MORE_COMMANDS
         if browser_opt_in:
             options["browser_opt_in"] = True
         if files_level:
@@ -266,4 +287,4 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
     return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in,
-                   files_level=files_level, desktop_opt_in=desktop_opt_in)
+                   files_level=files_level, desktop_opt_in=desktop_opt_in, more_commands=more_commands)
