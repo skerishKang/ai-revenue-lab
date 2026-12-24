@@ -40,8 +40,9 @@ padiem_ai_core.pc_file_op_wire). Off, the header is never passed on and the answ
 helper that does not send it is given the first slice's two only. ``3`` adds the changes (write, edit,
 new folder), ``4`` the moves, deletes and chat attachments, and only while MESH_QUEUE_PC_HELPER_FILE_WRITES=on in the Chat host too: such a job
 carries ``"file_op"``, the bytes it names in ``"file_data"``, and no command text. ``5`` adds one whole
-file and is a read, so it goes by the reads switch: a job of kind ``read`` with its ``"file_op"``. A
-helper that says it is also given a change staged before the changes switch went off.
+file and is a read, so it goes by the reads switch: a job of kind ``read`` with its ``"file_op"``. ``6``
+adds the searches inside files and the file panel's search by name, reads as well. A
+helper that says either is also given a change staged before the changes switch went off.
 """
 from __future__ import annotations
 
@@ -54,7 +55,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from padiem_ai_core.pc_file_op_wire import (
-    LEVEL_FILE, LEVEL_FIRST, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
+    LEVEL_CONTENT, LEVEL_FILE, LEVEL_FIRST, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
     checked_file_data, checked_file_op, is_change, op_level,
 )
 
@@ -113,11 +114,12 @@ def _files_level(request: Request) -> int:
     """The level of file work this ask may be given: the helper's own word under this host's switches."""
     if request.headers.get(FILES_OPT_IN_HEADER) != "1":
         return 0
-    levels = {str(level): level for level in (LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE)}
+    levels = {str(level): level for level in (
+        LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE, LEVEL_CONTENT)}
     said = levels.get(request.headers.get(FILES_LEVEL_HEADER), LEVEL_FIRST)
     reads = getattr(request.app.state, "pc_helper_files_enabled", False) is True
     if said >= LEVEL_FILE and reads:
-        return LEVEL_FILE
+        return said
     if said >= LEVEL_WRITE and getattr(request.app.state, "pc_helper_file_writes_enabled", False) is True:
         return min(said, LEVEL_MOVE)
     return min(said, LEVEL_SEARCH) if reads else 0

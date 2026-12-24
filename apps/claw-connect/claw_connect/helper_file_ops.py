@@ -27,6 +27,7 @@ import base64
 import functools
 import json
 import logging
+import math
 import os
 import stat
 import sys
@@ -35,7 +36,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .helper_file_wire import OP_LIST, OP_READ_CHUNK, OP_READ_FILE, OP_SEARCH_PAGE, OP_WALK, checked_op
+from .helper_file_wire import (
+    OP_FIND_NAMES, OP_LIST, OP_READ_CHUNK, OP_READ_FILE, OP_SEARCH_CONTENT, OP_WALK_CONTENT, SEARCH_OPS, WALK_OPS,
+    checked_op,
+)
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -330,7 +334,7 @@ def _runner(name: str) -> Callable[..., bytes]:
         return _list
     if name == OP_READ_CHUNK:
         return _read
-    if name in (OP_WALK, OP_SEARCH_PAGE):
+    if name in WALK_OPS or name in SEARCH_OPS:
         from . import helper_file_walk
 
         return helper_file_walk.RUNNERS[name]
@@ -338,6 +342,10 @@ def _runner(name: str) -> Callable[..., bytes]:
         from .helper_file_whole import read_file
 
         return read_file
+    if name == OP_FIND_NAMES:
+        from . import helper_file_find
+
+        return helper_file_find.RUNNERS[name]
     from . import helper_file_more
 
     return helper_file_more.RUNNERS[name]
@@ -353,7 +361,10 @@ def run_file_op(op: Mapping[str, Any], *, stop: Any = None,
         raise FileOpRefused("file_op_invalid")
     if sys.platform == "win32" and running_as_system(env):
         raise FileOpRefused("file_op_not_user_session")
-    deadline = clock() + FILE_OP_DEADLINE_SECONDS
+    # A search that looks inside files ends its own pages, and one below a whole folder has no page to
+    # end: both go on until they are done or stopped, as the server's commands do.
+    patient = checked["op"] in (OP_WALK_CONTENT, OP_SEARCH_CONTENT, OP_FIND_NAMES)
+    deadline = math.inf if patient else clock() + FILE_OP_DEADLINE_SECONDS
 
     def tick() -> None:
         if stop is not None and stop.is_set():

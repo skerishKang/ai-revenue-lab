@@ -30,8 +30,13 @@ from queue_helper_pc import Pc, run  # noqa: E402
 from app import document_read_process  # noqa: E402
 from app.claw_local_task_result_projection import result_message_id  # noqa: E402
 from app.claw_pc_read_command import pc_read_chunk_command  # noqa: E402
+from app.oracle_mesh_pc_walk import search_pc_page  # noqa: E402
+from app.pc_file_direct import find_header  # noqa: E402
+from app.pc_file_exchange_routes import _seed_search_command, _sweep_command  # noqa: E402
+from claw_connect import helper_document_parser as parser  # noqa: E402
 from claw_connect import helper_file_whole as whole  # noqa: E402
 from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
+from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the helper reads files on a local Windows drive")
 SOURCES = (REPO / "packages" / "padiem-ai-core", REPO / "apps" / "korean-ai-code-agent" / "src")
@@ -192,6 +197,45 @@ def test_a_parser_that_dies_over_the_file_is_said_and_the_next_read_works(pc, mo
             assert json.loads(await pc.answered(command)) == {"ok": False, "error": "parse_failed"}
             monkeypatch.setattr(document_read_process.DocumentRead, "run", real)
             assert json.loads(await pc.answered(command))["pages"][0]["text"] == "Page one"
+    run(go())
+
+
+def _with_a_note(pc):
+    (pc.root / "하위").mkdir()
+    (pc.root / "하위" / "메모.txt").write_bytes("첫 줄\n여기 Page two 가 있다\n".encode("utf-8"))
+    return [{"label": "문서", "path": pc.folder}]
+
+
+@pytest.mark.parametrize("limits", [ADMIN_LIMITS, MEMBER_LIMITS], ids=["admin", "member"])
+def test_a_search_inside_files_goes_the_whole_way(pc, monkeypatch, limits):
+    monkeypatch.setattr(parser, "parser_command", lambda: [sys.executable, "-P", "-m", "kagent.pc_document_binary_wire"])
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, SOURCES)))
+    monkeypatch.setattr("claw_connect.helper_file_walk.HIDDEN_SYSTEM_LINK", 0x400)      # the test folder lies in a hidden one
+    roots = _with_a_note(pc)
+    command = search_pc_page(payload={}, roots=roots, query="page two", mode="content", limits=limits, owner=OWNER,
+                             device="d", legacy_device="d", request_ref="r", approved=roots)
+
+    async def go():
+        async with pc.helper():
+            page = json.loads(await pc.answered(command))
+            assert {row["path"]: row["line"] for row in page["entries"] if row["content_state"] == "matched"} == {
+                "보고서.pdf": None, "하위\\메모.txt": 2}
+            assert page["office"] == "parser" and page["truncation_reason"] == "content_deferred"
+    run(go())
+
+
+def test_the_panels_search_goes_the_whole_way(pc):
+    roots = _with_a_note(pc)
+
+    async def go():
+        async with pc.helper():
+            first = json.loads(await pc.answered(
+                find_header(roots=roots, folder=None, term="메모") + _seed_search_command(roots, "메모")))
+            assert [(row["Name"], row["PSIsContainer"]) for row in first] == [("하위", True)]
+            below = pc.folder + "/하위"
+            rows = json.loads(await pc.answered(
+                find_header(roots=roots, folder=below, term="메모") + _sweep_command(below, "메모")))
+            assert [row["FullName"] for row in rows] == [str(pc.root / "하위" / "메모.txt")]
     run(go())
 
 

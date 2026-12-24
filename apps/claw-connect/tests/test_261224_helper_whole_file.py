@@ -45,7 +45,7 @@ def _refused(op, **more):
 def test_the_two_copies_judge_a_whole_file_the_same(root):
     good = _op(root)
     assert mine.checked_op(good) == wire.checked_file_op(good) == good
-    assert wire.op_level(good) == wire.LEVEL_FILE == mine.FILES_LEVEL and not wire.is_change(good)
+    assert wire.op_level(good) == wire.LEVEL_FILE <= mine.FILES_LEVEL and not wire.is_change(good)
     for change in ({"relative": ""}, {"relative": "../밖.txt"}, {"relative": "글.txt."}, {"relative": "a:b"},
                    {"root": "//server/share"}, {"max_bytes": 0}, {"max_bytes": True}, {"max_bytes": None}, {"offset": 0}):
         assert mine.checked_op({**good, **change}) is None and wire.checked_file_op({**good, **change}) is None, change

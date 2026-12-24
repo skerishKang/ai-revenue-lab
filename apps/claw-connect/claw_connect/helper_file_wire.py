@@ -18,6 +18,11 @@ OP_LIST_DEEP = "list_deep"
 OP_READ_LINES = "read_lines"
 OP_WALK = "walk"
 OP_SEARCH_PAGE = "search_page"
+#: Level 6: the two paged searches looking inside files, and the file panel's own search by name.
+OP_WALK_CONTENT, OP_SEARCH_CONTENT = "walk_content", "search_content"
+OP_FIND_NAMES = "find_names"
+WALK_OPS = (OP_WALK, OP_WALK_CONTENT)
+SEARCH_OPS = (OP_SEARCH_PAGE, OP_SEARCH_CONTENT)
 OP_WRITE, OP_EDIT, OP_MKDIR = "write", "edit", "mkdir"
 WRITE_OPS = (OP_WRITE, OP_EDIT, OP_MKDIR)
 OP_MOVE, OP_DELETE = "move", "delete"
@@ -28,8 +33,9 @@ CHANGE_OPS = WRITE_OPS + MOVE_OPS
 #: says it from the staged read's own row.
 OP_READ_FILE = "read_file"
 #: Level 1 is the first slice (list, read_chunk); level 2 adds the other reads, level 3 the
-#: writes, edits and new folders, level 4 the moves, deletes and chat attachments, level 5 a whole file.
-FILES_LEVEL = 5
+#: writes, edits and new folders, level 4 the moves, deletes and chat attachments, level 5 a whole
+#: file, level 6 the searches inside files and the file panel's search by name.
+FILES_LEVEL = 6
 #: Copies of the server's limits (see the module text); they bound what an operation may ask.
 LIST_PAGE_ROWS_MAX = 2000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 목록 명령의 쪽 크기와 같은 값
 READ_LENGTH_MAX = 1_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 범위 크기와 같은 값
@@ -67,6 +73,9 @@ _KEYS = {
     OP_ATTACH_CHUNK: _WRITE_KEYS | {"token", "offset", "bytes", "sha256"},
     OP_ATTACH_COMMIT: _WRITE_KEYS | {"token", "bytes", "sha256"},
 }
+_KEYS[OP_WALK_CONTENT] = _KEYS[OP_WALK] | {"content_max_bytes"}
+_KEYS[OP_SEARCH_CONTENT] = _KEYS[OP_SEARCH_PAGE] | {"content_max_bytes"}
+_KEYS[OP_FIND_NAMES] = frozenset({"v", "op", "roots", "term", "deep"})
 _DRIVE = re.compile(r"[A-Za-z]:")
 _SEGMENT_BAD = re.compile(r'[<>:"|?*\x00-\x1f\x7f\\]')
 _BINDING = re.compile(r"[0-9a-f]{64}")
@@ -139,7 +148,18 @@ def _query_ok(value: Any) -> bool:
     return _plain(value, limit=QUERY_CHARS_MAX) and value != "" and value == value.strip()
 
 
+def _find_ok(value: dict[str, Any]) -> bool:
+    """A name to look for in one level of some folders, or everywhere below one."""
+    roots = value["roots"]
+    return (isinstance(roots, list) and _int(len(roots), 1, WALK_ROOTS_MAX)
+            and all(isinstance(entry, dict) and set(entry) == {"root", "relative"} and _valid_root(entry["root"])
+                    and _valid_relative(entry["relative"], allow_empty=True) for entry in roots)
+            and type(value["deep"]) is bool and _plain(value["term"], limit=PATH_CHARS_MAX) and value["term"] != "")
+
+
 def _walk_ok(value: dict[str, Any]) -> bool:
+    if value["op"] == OP_WALK_CONTENT and not _maybe(value["content_max_bytes"]):
+        return False
     roots = value["roots"]
     if not isinstance(roots, list) or not 1 <= len(roots) <= WALK_ROOTS_MAX:  # tier-limit-keep: 1 security: 폴더 수 상한 검사
         return False
@@ -148,10 +168,11 @@ def _walk_ok(value: dict[str, Any]) -> bool:
                 or not _plain(entry["label"], limit=LABEL_CHARS_MAX) or not _valid_root(entry["root"])
                 or not _valid_relative(entry["relative"], allow_empty=True)):
             return False
-    if value["mode"] == "list":
+    if value["mode"] == "list" and value["op"] == OP_WALK:
         shape = value["query"] == "" and _int(value["depth"], 2, COUNT_MAX) and len(roots) == 1
     else:
-        shape = value["mode"] == "name" and _query_ok(value["query"]) and value["depth"] == 1
+        looked_at = "name" if value["op"] == OP_WALK else "content"
+        shape = value["mode"] == looked_at and _query_ok(value["query"]) and value["depth"] == 1
     return (shape and type(value["depth"]) is int and _int(value["slice_ms"], 1, COUNT_MAX)
             and _page_ok(value, "walk_"))
 
@@ -164,9 +185,9 @@ def _shape_ok(op: str, value: dict[str, Any]) -> bool:
         return _int(value["max_bytes"], 1, OFFSET_MAX)
     if op == OP_READ_LINES:
         return _int(value["start_line"], 1, OFFSET_MAX) and _int(value["line_count"], 1, LINE_COUNT_MAX)
-    if op == OP_SEARCH_PAGE:
-        return (_query_ok(value["query"]) and _maybe(value["page_scan_cap"]) and _maybe(value["page_ms"])
-                and _page_ok(value, ""))
+    if op in SEARCH_OPS:
+        return (_maybe(value.get("content_max_bytes")) and _query_ok(value["query"])
+                and _maybe(value["page_scan_cap"]) and _maybe(value["page_ms"]) and _page_ok(value, ""))
     if not _int(value["offset"], 0, OFFSET_MAX):
         return False
     if op == OP_READ_CHUNK:
@@ -237,7 +258,9 @@ def checked_op(value: Any) -> dict[str, Any] | None:
     keys = _KEYS.get(op) if isinstance(op, str) else None
     if keys is None or set(value) != keys:
         return None
-    if op == OP_WALK:
+    if op == OP_FIND_NAMES:
+        return copy.deepcopy(value) if _find_ok(value) else None
+    if op in WALK_OPS:
         return copy.deepcopy(value) if _walk_ok(value) else None
     if not _valid_root(value["root"]) or not _valid_relative(
             value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, OP_READ_FILE, *CHANGE_OPS)):

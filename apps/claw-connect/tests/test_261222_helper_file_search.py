@@ -598,7 +598,7 @@ def test_the_two_copies_hold_the_same_limits_and_this_helper_runs_the_second_lev
     assert mine._KEYS == wire._KEYS
     assert max(wire.op_level({"op": name}) for name in wire.FILE_OPS) == 2
     assert max(wire.op_level({"op": name}) for name in wire.CHANGE_OPS) == 4
-    assert mine.FILES_LEVEL == wire.op_level({"op": wire.OP_READ_FILE}) == 5
+    assert mine.FILES_LEVEL == wire.op_level({"op": wire.OP_FIND_NAMES}) == wire.LEVEL_CONTENT == 6
 
 
 def test_the_take_says_the_level_only_when_file_reads_are_run(tree):

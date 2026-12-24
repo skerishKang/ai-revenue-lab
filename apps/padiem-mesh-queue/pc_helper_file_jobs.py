@@ -36,6 +36,8 @@ job, its reports and its final use #9533, #9292 and the finals route unchanged.
   below it and the size bound are the ones the executor's poll would name for the same row. The
   helper reports the file's bytes as they are; the executor that carries the final gives them the
   shape it gives a file it fetched itself, so the result route sees no difference.
+* A search inside files and the file panel's search by name (level 6) are header-led commands like the
+  other reads.
 * A part of a document (PDF, Excel, Word, HWPX) is asked of the helper as that same whole-file read, so
   the helper needs no document parser and no level of its own for it. The final says it is a document,
   and Chat's result route reads the part the command's header names with the server's parser.

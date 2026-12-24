@@ -61,7 +61,7 @@ from app.claw_pc_browser_command import browser_step_op
 from app.history import _changed_rows, _now_iso
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_FAIR_ORDER_SQL
 from app.mcp_device_selection import device_id6
-from padiem_ai_core.pc_file_op_wire import LEVEL_FILE, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
+from padiem_ai_core.pc_file_op_wire import LEVEL_CONTENT, LEVEL_FILE, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
@@ -266,11 +266,11 @@ class PcHelperJobStore:
     def _files_said(self, level) -> int:
         """The level of file work an ask counts for under this queue's own two switches.
 
-        Level 5 is a read, so it counts under the reads switch; a change it would also cover is
+        Levels 5 and 6 are reads, so they count under the reads switch; a change it would also cover is
         still only ever offered while the changes switch is on.
         """
         if level >= LEVEL_FILE and self.file_jobs:
-            return LEVEL_FILE
+            return min(level, LEVEL_CONTENT)
         if level >= LEVEL_WRITE and self.file_writes:
             return min(level, LEVEL_MOVE)
         return min(level, LEVEL_SEARCH) if self.file_jobs else 0

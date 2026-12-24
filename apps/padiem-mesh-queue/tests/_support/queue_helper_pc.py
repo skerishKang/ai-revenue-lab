@@ -72,7 +72,7 @@ class Pc:
     async def landed(self, job, ends=("done", "exited")):
         """Carry finished jobs to the result route, as the executor does, until this one is there."""
         executor = self.loop.executor(asyncio.get_running_loop())
-        for _ in range(200):
+        for _ in range(400):
             await asyncio.to_thread(executor.run_once)
             if self.loop.dispatch(job)[0] != "pending":
                 break

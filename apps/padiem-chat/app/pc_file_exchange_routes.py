@@ -928,6 +928,9 @@ async def pc_file_exchange_find(request: Request) -> JSONResponse:
         return run
     command = (_seed_search_command(link["roots"], name) if folder is None
                else _sweep_command(folder, name))
+    from .pc_file_direct import find_header
+    # #9124: the search may also say what it asks for, so a helper can do it itself (empty unless switched on).
+    command = find_header(roots=link["roots"], folder=folder, term=name) + command
     sweep_roots = ([{"path": folder}] if folder is not None else link["roots"])
     answer = await dispatch_oracle_mesh_command_intent(
         request,

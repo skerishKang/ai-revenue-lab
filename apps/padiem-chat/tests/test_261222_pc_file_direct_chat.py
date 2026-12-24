@@ -158,13 +158,28 @@ def test_the_header_does_not_change_how_the_server_judges_the_command(on):
 @pytest.mark.parametrize("make", [
     lambda: _page(root="//server/share", relative=""),                    # a network share
     lambda: _page(root="D:/문서/../x"),                                    # not a clean folder
-    lambda: pc_read_chunk_command(root=ROOT_DIR, relative="a.docx", offset=0, length=10),
-    lambda: pc_read_chunk_command(root=ROOT_DIR, relative="a.pdf", page=1, page_count=1),
-    lambda: pc_read_chunk_command(root=ROOT_DIR, relative="a.xlsx", xlsx_list=True),
+    lambda: pc_read_chunk_command(root="//server/share", relative="a.docx", offset=0, length=10),
+    lambda: pc_read_chunk_command(root="//server/share", relative="a.pdf", page=1, page_count=1),
+    lambda: pc_read_chunk_command(root="//server/share", relative="a.xlsx", xlsx_list=True),
     lambda: pc_read_chunk_command(root="//server/share", relative="a.txt", offset=0, length=10),
-], ids=["share", "dirty-root", "office", "pdf", "xlsx-list", "share-read"])
+], ids=["share", "dirty-root", "share-office", "share-pdf", "share-xlsx-list", "share-read"])
 def test_on_what_a_header_cannot_say_stays_a_plain_command(on, make):
     assert not make().startswith(wire.HEADER_OPEN)
+
+
+@pytest.mark.parametrize("name,part,select", [
+    ("a.docx", {"offset": 0, "length": 10}, {"mode": "extract", "offset": 0, "length": 10}),
+    ("a.pdf", {"page": 2, "page_count": 3}, {"mode": "select", "page": 2, "page_count": 3}),
+    ("a.xlsx", {"sheet": "표", "cell_range": "A1:B2"}, {"mode": "select", "sheet": "표", "range": "A1:B2"}),
+    ("a.xlsx", {"xlsx_list": True}, {"mode": "sheets"})])
+def test_on_a_document_read_says_which_part_and_how_large_a_file(on, name, part, select):
+    for more, bound, kept in (({}, 20_000_000, select), ({"source_max_bytes": None}, None, select)):
+        operation = wire.decode_file_op(pc_read_chunk_command(root=ROOT_DIR, relative=name, **part, **more))
+        assert operation == {"v": 1, "op": "read_document", "root": ROOT_DIR, "relative": name, "max_bytes": bound,
+                             "select": kept}
+        assert wire.op_level(operation) == 5 and wire.op_job(operation) == "read_chunk"
+        assert wire.helper_file_op(operation, most_bytes=99) == {
+            "v": 1, "op": "read_file", "root": ROOT_DIR, "relative": name, "max_bytes": 99}
 
 
 # -- the file panel's folder listing -------------------------------------------------------------

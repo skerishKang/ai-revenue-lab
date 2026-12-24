@@ -4,7 +4,7 @@ Only the part of the file lane that builds its command asks this module for a he
 an empty text unless MESH_QUEUE_PC_HELPER_FILES=on in the Chat host AND the operation is one the
 header can say (see padiem_ai_core.pc_file_op_wire: listings, name searches and text ranges on a
 local approved drive). An empty text means the command is exactly the command it always was; that
-is the only thing a switch that is off, a share or a search inside files gets.
+is the only thing a switch that is off or a share gets.
 
 A search page goes back to the lane its cursor came from: the first page may carry a header, and a
 later one only when its cursor is one a helper gave out for this very search.
@@ -21,7 +21,8 @@ import os
 from typing import Any, Iterable, Mapping
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_LIST, OP_LIST_DEEP, OP_LIST_NAMED, OP_READ_CHUNK, OP_READ_DOCUMENT, OP_READ_LINES, OP_SEARCH_PAGE, OP_WALK,
+    OP_FIND_NAMES, OP_LIST, OP_LIST_DEEP, OP_LIST_NAMED, OP_READ_CHUNK, OP_READ_DOCUMENT, OP_READ_LINES, OP_SEARCH_CONTENT, OP_SEARCH_PAGE,
+    OP_WALK, OP_WALK_CONTENT,
     SWITCH_ENV, checked_file_op, file_op_header,
 )
 from padiem_ai_core.pc_tool_limits import PcToolLimits
@@ -102,10 +103,31 @@ def _ms(seconds: int | None) -> int | None:
     return None if seconds is None else seconds * 1000
 
 
+def _content_bound(mode: str, limits: PcToolLimits | None) -> dict[str, int | None]:
+    """How large a file a search inside files looks into; nothing for any other search."""
+    return {"content_max_bytes": limits.search_max_content_file_bytes} if mode == "content" else {}
+
+
+def find_header(*, roots: Iterable[Any], folder: str | None, term: str) -> str:
+    """The header of the file panel's search by name, or an empty text.
+
+    Without a folder it is the first look at the approved folders themselves, else everything below that one.
+    """
+    if not files_switch_on():
+        return ""
+    approved = list(roots)
+    parts = [_approved_part(path, approved) for path in (
+        [str(entry["path"]) for entry in approved] if folder is None else [folder])]
+    if None in parts:
+        return ""
+    return _header({"v": 1, "op": OP_FIND_NAMES, "term": term, "deep": folder is not None,
+                    "roots": [{"root": root, "relative": relative} for root, relative in parts]})
+
+
 def walk_header(*, roots: Iterable[tuple[str, str]], approved: Iterable[Any], mode: str, query: str,
                 depth: int, page_size: int, cursor: str | None, cancel: bool, owner: str, device: str,
                 slice_ms: int, limits: PcToolLimits | None) -> str:
-    """The header of one page of a deep listing or a name search below folders, or an empty text."""
+    """The header of one page of a deep listing or a search below folders, or an empty text."""
     if not files_switch_on():
         return ""
     approved = list(approved)
@@ -115,10 +137,11 @@ def walk_header(*, roots: Iterable[tuple[str, str]], approved: Iterable[Any], mo
         if part is None:
             return ""
         folders.append({"label": label, "root": part[0], "relative": part[1]})
+    operation = OP_WALK_CONTENT if mode == "content" else OP_WALK
     return _header({
-        "v": 1, "op": OP_WALK, "roots": folders, "mode": mode, "query": query, "depth": depth,
+        "v": 1, "op": operation, "roots": folders, **_content_bound(mode, limits), "mode": mode, "query": query, "depth": depth,
         "page_size": page_size, "cursor": cursor, "cancel": cancel,
-        "binding": _binding(OP_WALK, owner, device, folders, mode, query, depth), "slice_ms": slice_ms,
+        "binding": _binding(operation, owner, device, folders, mode, query, depth), "slice_ms": slice_ms,
         "max_results": None if limits is None else limits.search_max_results,
         "total_scan_cap": None if limits is None else limits.search_total_scan_cap,
         "session_ms": None if limits is None else _ms(limits.search_session_seconds)})
@@ -127,14 +150,15 @@ def walk_header(*, roots: Iterable[tuple[str, str]], approved: Iterable[Any], mo
 def search_page_header(*, path: str, approved: Iterable[Any], mode: str, query: str, page_size: int,
                        cursor: str | None, cancel: bool, owner: str, device: str,
                        limits: PcToolLimits) -> str:
-    """The header of one page of a name search below one folder, or an empty text."""
-    part = _approved_part(path, approved) if files_switch_on() and mode == "name" else None
+    """The header of one page of a search below one folder, or an empty text."""
+    part = _approved_part(path, approved) if files_switch_on() else None
     if part is None:
         return ""
+    operation = OP_SEARCH_CONTENT if mode == "content" else OP_SEARCH_PAGE
     return _header({
-        "v": 1, "op": OP_SEARCH_PAGE, "root": part[0], "relative": part[1], "query": query,
+        "v": 1, "op": operation, **_content_bound(mode, limits), "root": part[0], "relative": part[1], "query": query,
         "page_size": page_size, "cursor": cursor, "cancel": cancel,
-        "binding": _binding(OP_SEARCH_PAGE, owner, device, part, query),
+        "binding": _binding(operation, owner, device, part, query),
         "page_scan_cap": limits.search_page_scan_cap, "total_scan_cap": limits.search_total_scan_cap,
         "max_results": limits.search_max_results, "page_ms": _ms(limits.search_page_seconds),
         "session_ms": _ms(limits.search_session_seconds)})
