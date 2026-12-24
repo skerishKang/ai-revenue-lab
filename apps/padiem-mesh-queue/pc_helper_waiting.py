@@ -22,7 +22,7 @@ from pc_helper_door_store import BUDGET_WINDOW_SECONDS
 
 #: The longest a request is held: a third of the lease in which its ask counts the helper as
 #: present, so a helper that waits, is cut off and asks again is still present all along. It is
-#: also well inside the hundred seconds the public tunnel's edge waits for an answer to begin.
+#: also well inside the two minutes the public tunnel's edge waits for an answer (125 seconds).
 HOLD_SECONDS = ORACLE_MESH_CLAIM_LEASE_SECONDS // 3
 
 

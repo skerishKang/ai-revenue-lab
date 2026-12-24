@@ -632,10 +632,14 @@ class DirectHelper:
                 if outcome == "empty" and pause_for(IDLE_TAKE):
                     break
                 continue
-            connected = False
             _LOG.info("helper_direct state=waiting reason=take_%s", outcome)
-            if outcome == "throttled" and retry and pause_for(retry):
-                break
+            if outcome == "throttled" and retry:
+                # The door knows this helper and named the time: wait it out and ask again. Knocking
+                # first would spend the connect door's much smaller budget and wait minutes there.
+                if pause_for(retry):
+                    break
+                continue
+            connected = False
         self.stop_runs()
 
     def stop_runs(self) -> None:

@@ -323,7 +323,9 @@ class QueueStoreClient:
 
         A waiting call keeps its connection for as long as a PC helper waits for a job, so those
         calls have a pool of their own without the usual size: they never take a connection
-        another call needs."""
+        another call needs. A finished one is closed, not kept: looking through hundreds of idle
+        connections at every answer costs more than opening one, and a kept one may be closed by
+        the queue just as it is used again."""
         loop = asyncio.get_running_loop()
         timeout = self._timeout if timeout_seconds is None else timeout_seconds
         loop_key = (id(loop), timeout)
@@ -338,7 +340,7 @@ class QueueStoreClient:
             client = httpx.AsyncClient(
                 timeout=httpx.Timeout(self._timeout, connect=3.0),
                 follow_redirects=False,
-                **({"limits": httpx.Limits(max_connections=None)} if waiting else {}),
+                **({"limits": httpx.Limits(max_connections=None, max_keepalive_connections=0)} if waiting else {}),
             )
             _set_total_timeout(client._timeout, timeout)
             self._clients[loop_key] = (loop, client)

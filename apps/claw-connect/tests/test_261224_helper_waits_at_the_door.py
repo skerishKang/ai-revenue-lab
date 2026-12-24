@@ -93,6 +93,13 @@ def test_a_wait_lost_on_the_way_is_followed_by_a_new_one_at_once(lost):
     assert Rig(lost, AGAIN).run() == ["knock", "ask", "knock", "ask"]
 
 
+def test_a_full_minutes_budget_is_waited_out_at_the_same_door():
+    limited = DoorAnswer(429, {"retry-after": "7"}, b"{}")
+    assert Rig(limited, limited, AGAIN).run() == ["knock", "ask", 7, "ask", 7, "ask"]
+    # Without a time the door said nothing to wait for: connect again, as before.
+    assert Rig(DoorAnswer(429, {}, b"{}"), AGAIN).run() == ["knock", "ask", "knock", "ask"]
+
+
 def test_the_waiting_connection_gets_the_wait_on_top_of_its_usual_time(monkeypatch):
     asked = []
 
