@@ -26,6 +26,7 @@ from .mcp_gateway_shell import (
 )
 from .claw_pc_read_command import PC_READ_CHUNK_MAX_BYTES as _PC_READ_CHUNK_MAX_BYTES
 from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
+from .connector_token_account import resolve_connector_owner
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
 from .swallowed_failure_log import log_swallowed_failure
@@ -835,7 +836,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         return {"status": "tool_not_enabled", "answer": "이 모드는 현재 환경에서 사용할 수 없습니다.",
                 "deny_reason": "pc_shell_user_mode_disabled"}
 
-    session, subject_id, workspace_id = await _resolve_chat_owner(request, uid)
+    session, subject_id, workspace_id = await resolve_connector_owner(request, uid, _resolve_chat_owner)
     if session is None or not subject_id:
         raise ChatPCDriveError("chat_pc_identity_unavailable", "사용자 정보를 확인하지 못했습니다.")
     bridge = getattr(request.app.state, "orchestration_bridge", None)

@@ -358,8 +358,20 @@
     } catch (_) {}
     return "";
   }
+  // A connected AI keeps working after a web sign-out. Asked while the member is
+  // still signed in; no answer in time means no notice, never a blocked sign-out.
+  async function connectedAiNotice() {
+    try {
+      const response = await fetch("/api/account/mcp/tokens", { headers: { "Accept": "application/json" }, cache: "no-store", signal: AbortSignal.timeout(3000) });
+      const body = response.ok ? await response.json() : null;
+      return body && body.works_after_logout === true ? deps.uiT("logout-connected-ai") : "";
+    } catch (_) {
+      return "";
+    }
+  }
   async function signOutCurrentAccount() {
     let revocationNote = "";
+    const connectedNote = await connectedAiNotice();
     // #9565 PR1: 로그아웃 쓰기의 순간에 상태 공유 캐시를 버린다. 로그아웃 직후
     // 1초 안의 읽기라도 로그아웃 상태를 새로 읽어야 한다.
     window.PadiemAuthStatusRead?.invalidate();
@@ -382,6 +394,7 @@
       deps.clearProjectsUI();
       await deps.loadAuthStatus();
       if (revocationNote) deps.setNote(revocationNote, "error");
+      else if (connectedNote && deps.authState.authenticated !== true) deps.setNote(connectedNote);
     }
   }
   function invalidateClawApprovalSession() {

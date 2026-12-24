@@ -15,6 +15,7 @@ from padiem_ai_core.pc_device_identity import is_pc_device_id
 from . import oracle_mesh_read_return_routes as mesh
 from .pc_dispatch_ttl import chat_pc_dispatch_ttl
 from .connector_account_shadow import mode_connector_read
+from .connector_token_account import granted_account
 from .claw_pc_browser_command import (
     BROWSER_CALL_REF, PC_BROWSER_OPS, PcBrowserCommandError, browser_scope_claim, pc_browser_command,
 )
@@ -192,7 +193,8 @@ async def _browser_call(request: Request, *, product: str):
                                   or type(payload["length"]) is not int or not 0 <= payload["length"] <= 65536):  # tier-limit-keep: 3 받는 쪽 한계(이어 읽기)
         return mesh._error(422, "pc_output_range_invalid")
     uid, session, error = await mesh._engine_pc_files_owner(request, product=product,
-                                                         subject_id=payload["subject_id"])
+                                                         subject_id=payload["subject_id"],
+                                                         run_id=payload["run_id"])
     if error is not None:
         return error
     store = getattr(request.app.state, "history_store", None)
@@ -281,6 +283,9 @@ async def _browser_call(request: Request, *, product: str):
         workspace = await mesh._resolve_memory_workspace(request, uid)
     except Exception:
         workspace = None
+    if not workspace and (granted := granted_account(owner_id=uid)) is not None:
+        # The memory pointer needs the web login; a connector-proved run has its tenant.
+        workspace = granted.tenant_id
     if not workspace:
         return mesh._error(503, "oracle_mesh_workspace_unavailable")
     response = await mesh.dispatch_oracle_mesh_command_intent(request, command=command,

@@ -272,13 +272,15 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
         default_device = token_device
     from .chat_pc_drive import _resolve_chat_owner, pc_execution_readiness
     from .chat_pc_errors import ChatPCDriveError
+    from .connector_token_account import resolve_connector_owner
     from .pc_work_context import resolve_pc_work_context
 
     session = None
     workspace = None
     login_refusal = None
     try:
-        session, _subject, workspace = await _resolve_chat_owner(request, owner_id)
+        session, _subject, workspace = await resolve_connector_owner(
+            request, owner_id, _resolve_chat_owner)
     except ChatPCDriveError as exc:
         # 401 is only the ended login; its message says what to do. Any other
         # refusal stays ``owner_unverified``: signing in again would not help.

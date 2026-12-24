@@ -906,6 +906,12 @@ class RunStore(StoreCore):
         }
 
 
+def connector_conversation_id(user_id: str, scope_key: str, day: str) -> str:
+    """The one conversation of one account, connector token and UTC day."""
+    ref = "chat-pc-drive-conversation:" + user_id + ":" + scope_key + ":" + day
+    return validate_conversation_id("chat_" + hashlib.sha256(ref.encode("utf-8")).hexdigest()[:32])
+
+
 async def _ensure_chat_pc_drive_conversation(
     store: "RunStore", *, user_id: str, scope_key: str, day: str, title: str,
 ) -> str:
@@ -924,10 +930,7 @@ async def _ensure_chat_pc_drive_conversation(
     if not isinstance(scope_key, str) or not scope_key:
         raise HistoryError("scope_key is required")
     day_ref = day if isinstance(day, str) and len(day) == 10 else ""
-    digest = hashlib.sha256(
-        ("chat-pc-drive-conversation:" + user_id + ":" + scope_key + ":" + day_ref).encode("utf-8")
-    ).hexdigest()
-    conversation_id = validate_conversation_id("chat_" + digest[:32])
+    conversation_id = connector_conversation_id(user_id, scope_key, day_ref)
     # Every connector tool call passes here; the day's conversation holds every
     # PC result so far, so only its existence is read.
     if await store.conversation_exists(
