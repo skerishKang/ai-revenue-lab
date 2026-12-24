@@ -539,6 +539,7 @@ class PcConnectorCanaryStreamRouteTests(unittest.TestCase):
 
     def test_only_the_known_names_choose_a_route(self) -> None:
         import contextlib
+        import io
         import unittest.mock as mock
 
         asked = []
