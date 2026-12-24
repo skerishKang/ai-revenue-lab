@@ -14,11 +14,13 @@ import os
 import sys
 from typing import Any
 
+from .helper_file_ops import open_handle
+
 _S_OK, _E_ABORT, _E_NOINTERFACE = 0, -2147467260, -2147467262
 _RECYCLED = 0x80  # TSF_DELETE_RECYCLE_IF_POSSIBLE: "this entry goes to the Recycle Bin"
 #: No window of any kind; recycle on delete; stop at the first failure.
 _FLAGS = 0x4 | 0x10 | 0x200 | 0x400 | 0x40 | 0x80000 | 0x100000
-_DELETE, _SHARE_ALL, _OPEN_EXISTING, _BACKUP_SEMANTICS, _OPEN_LINK = 0x10000, 0x7, 3, 0x02000000, 0x00200000
+_DELETE, _BACKUP_SEMANTICS, _OPEN_LINK = 0x10000, 0x02000000, 0x00200000
 
 
 class RecycleUnavailable(OSError):
@@ -92,16 +94,8 @@ class _Listener:
 
 def _may_delete(path: str) -> None:
     """OSError with Windows' own word when this user may not delete the entry or it is in use."""
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateFileW.restype = ctypes.c_void_p
-    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
-                                   ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
-    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-    handle = kernel.CreateFileW(path, _DELETE, _SHARE_ALL, None, _OPEN_EXISTING,
-                                _BACKUP_SEMANTICS | _OPEN_LINK, None)
-    if handle in (None, ctypes.c_void_p(-1).value):
-        raise ctypes.WinError(ctypes.get_last_error())
-    kernel.CloseHandle(handle)
+    handle = open_handle(path, _DELETE, _BACKUP_SEMANTICS | _OPEN_LINK)
+    ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
 
 
 def recycle(path: str) -> None:

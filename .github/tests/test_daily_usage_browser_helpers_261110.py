@@ -39,7 +39,7 @@ class ConsoleAllowlistTest(unittest.TestCase):
             "https://chat.padiem.net/api/orchestration",
             "https://chat.padiem.net/api/auth/status",
             "https://chat.padiem.net/app.js",
-            "https://chat.padiem.net/api/claw/general",
+            "https://chat.padiem.net/api/claw/runs",
         ]
         for url in blocked:
             self.assertIsNone(checks.console_allow_reason(url), url)

@@ -8,9 +8,8 @@ from the applied route row itself.
 """
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
-import pytest
 from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
@@ -165,75 +164,6 @@ def test_claw_model_list_reports_a_disabled_applied_route_instead_of_falling_bac
     body = response.json()
     assert body["error"]["code"] == "tier_unavailable"
     assert "model_choices" not in body
-
-
-class _AuthStore:
-    async def get_user(self, user_id):
-        return None
-
-    async def get_conversation(self, user_id, conversation_id):
-        return None
-
-
-def _claw_dispatch_client(adapter, *, routes, rows):
-    settings = Settings.from_values(
-        runtime_mode="mock", auth_mode="google", public_base_url=BASE,
-        google_client_id="route-projection-test.apps.googleusercontent.com",
-        google_client_secret="synthetic-not-real",
-        session_secret="synthetic-secret-for-tests-only-not-real",
-        session_max_age_seconds=3600,
-    )
-    app = create_app(
-        settings=settings, history_store=_AuthStore(), claw_p01_adapter=adapter,
-        central_model_route_store=routes,
-    )
-    app.state.b14_model_choice_resolver = _Catalog(rows)
-    client = TestClient(app, base_url=BASE)
-    client.cookies.set(
-        SESSION_COOKIE, create_session_token(settings, USER, canonical_session_id="session_test_a"),
-        domain="chat.example.test", path="/",
-    )
-    return client
-
-
-def _adapter():
-    mock = MagicMock()
-    mock.subject_identity_lane = False
-    projection = MagicMock()
-    projection.status.value = "completed"
-    projection.run_id = "run_route_projection"
-    outcome = MagicMock()
-    outcome.projection = projection
-    outcome.answer = "applied route answer"
-    outcome.p01_run_id = "p01_route_projection"
-    outcome.p01_event_count = 1
-    mock.execute = AsyncMock(return_value=outcome)
-    return mock
-
-
-def test_claw_dispatch_uses_the_applied_route_and_rejects_legacy_mismatch():
-    """The applied route is authoritative; a mismatched legacy claim is rejected."""
-    routes = _RouteStore(TierRouteSnapshot("padiem-global", 6, (
-        TierRoute("claw", "FREE", APPLIED, None, True),
-    )))
-    rows = [
-        {"model_id": APPLIED, "name": "Applied"},
-        {"model_id": free_primary_model_id(), "name": "Static free"},
-    ]
-    adapter = _adapter()
-    with _claw_dispatch_client(adapter, routes=routes, rows=rows) as client:
-        applied = client.post("/api/claw/general", json={
-            "tier": "free", "model_id": APPLIED,
-            "messages": [{"role": "user", "content": "안녕하세요"}],
-        })
-        replaced = client.post("/api/claw/general", json={
-            "tier": "free", "model_id": free_primary_model_id(),
-            "messages": [{"role": "user", "content": "안녕하세요"}],
-        })
-    assert applied.status_code == 200
-    assert adapter.execute.await_args.kwargs["central_route_model_id"] == APPLIED
-    assert replaced.status_code == 400
-    assert replaced.json()["error"]["code"] == "invalid_model_id"
 
 
 class _QuoteStore:

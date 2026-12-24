@@ -22,7 +22,7 @@ import json
 
 import pytest
 
-from app import claw_general_routes as claw
+from app import claw_general_pc_intent as claw
 from app import oracle_mesh_read_return_routes as routes
 from app.history import HistoryError, MAX_HISTORY_MESSAGE_CHARS
 from test_4139_mesh_command import (

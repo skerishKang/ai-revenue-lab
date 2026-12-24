@@ -46,7 +46,7 @@ from .helper_file_ops import (
 )
 from .helper_file_wire import (
     CHANGE_OPS, MOVE_OPS, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT, OP_DELETE, OP_EDIT, OP_MKDIR, OP_MOVE, OP_WRITE,
-    checked_file_data, checked_op,
+    OP_WRITE_LARGE, checked_file_data, checked_op,
 )
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -66,13 +66,18 @@ class _Stop(Exception):
 
 
 def write_request(job: Any) -> dict[str, Any] | None:
-    """The checked change of a taken job (its operation and its bytes), else None."""
+    """The checked change of a taken job (its operation and its bytes), else None.
+
+    A large write comes without its bytes: ``data`` is None until they are asked for (helper_change_data).
+    """
     if (not isinstance(job, dict) or job.get("kind") != "command" or job.get("read_only") is not False
             or job.get("command_text") is not None):
         return None
     op = checked_op(job.get("file_op"))
     if op is None or op["op"] not in CHANGE_OPS:
         return None
+    if op["op"] == OP_WRITE_LARGE:
+        return {"op": op, "data": None} if job.get("file_data") == {} else None
     data = checked_file_data(op, job.get("file_data"))
     return None if data is None else {"op": op, "data": data}
 
@@ -416,6 +421,8 @@ def run_file_write(op: Mapping[str, Any], data: Mapping[str, bytes], *, stop: An
         raise FileOpRefused("file_op_invalid")
     if sys.platform == "win32" and running_as_system(env):
         raise FileOpRefused("file_op_not_user_session")
+    if checked["op"] == OP_WRITE_LARGE:
+        checked = {**checked, "op": OP_WRITE}     # its bytes are here: from now on it is a write like any other
     deadline = clock() + FILE_OP_DEADLINE_SECONDS
 
     def tick() -> None:
@@ -429,11 +436,31 @@ def run_file_write(op: Mapping[str, Any], data: Mapping[str, bytes], *, stop: An
     return change.account()
 
 
+def not_made(op: Mapping[str, Any]) -> bytes:
+    """The account of a large write whose bytes never came whole: nothing on this PC was touched."""
+    return _Change({**op, "op": OP_WRITE}, {}, lambda: None).account()
+
+
+def _gathered(request: Mapping[str, Any], stop: Any) -> dict[str, bytes] | None:
+    """The bytes a large write names, or None when they could not be had (a stop goes on to the caller)."""
+    try:
+        return request["gather"](stop)
+    except FileOpRefused as refused:
+        if refused.code == "file_op_stopped":
+            raise
+        _LOG.warning("helper_file_write stage=gather code=%s", refused.code)
+        return None
+
+
 def serve_file_write(request: Mapping[str, Any], sink: Any) -> None:
     """Make one change through the direct helper's frame sink (``JobRun.send``)."""
     sink.send({"status": "started"})
     try:
-        output = run_file_write(request["op"], request["data"], stop=getattr(sink, "stop", None))
+        stop = getattr(sink, "stop", None)
+        data = request["data"]
+        if data is None:
+            data = _gathered(request, stop)
+        output = not_made(request["op"]) if data is None else run_file_write(request["op"], data, stop=stop)
     except FileOpRefused as refused:
         # Raised only before the swap: nothing on the PC changed.
         if refused.code == "file_op_stopped":

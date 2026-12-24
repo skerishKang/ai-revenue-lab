@@ -9,6 +9,7 @@ answered by resending the bytes it already holds.
 """
 from __future__ import annotations
 from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
+from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
 from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
     USER_SESSION_UNAVAILABLE,
@@ -1495,6 +1496,16 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 termination="exited", exit_code=1,
                 body=PC_FILE_TOO_LARGE_MARKER.encode("utf-8"),
             )
+        return self._shape_read(dispatch, raw, started, preview=self._read_image_preview_fallback)
+
+    def _shape_read(
+        self, dispatch: OracleMeshDispatch, raw: bytes, started: float, *, preview=None,
+    ) -> OracleMeshExecutionOutcome:
+        """The outcome of one file's bytes, whoever read them: text, a picture, or a refused binary.
+
+        ``preview`` asks the PC for a small picture where no codec is here. A file the PC helper read
+        itself has none: the PC is not asked again over the console for bytes that already arrived.
+        """
         bom_text = _bom_decoded_text(raw)
         if bom_text is not None:
             body, encoding = bom_text
@@ -1522,9 +1533,9 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 # The optional in-process codec is absent: use the already
                 # authorized PC preview path, never send an oversized original
                 # merely because Pillow is not installed in the agent.
-                preview = self._read_image_preview_fallback(dispatch)
-                if preview is not None:
-                    wire_bytes, wire_mime = preview, "image/jpeg"
+                small = preview(dispatch) if preview is not None else None
+                if small is not None:
+                    wire_bytes, wire_mime = small, "image/jpeg"
             encoded = base64.b64encode(wire_bytes).decode("ascii")
             envelope = (PC_IMAGE_ENVELOPE_PREFIX + wire_mime + ":" + encoded).encode("utf-8")
             self._trace_read(dispatch, "read_ok_image", started, mime=wire_mime,
@@ -2245,7 +2256,9 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         if body:
             payload["content_blob_sha256"] = hashlib.sha256(body).hexdigest()
             payload["content_blob_bytes"] = len(body)
-            payload["content_blob_media_type"] = "image/jpeg"
+            # #9124: a document the PC helper fetched rides in the same frame, under its own name.
+            payload["content_blob_media_type"] = (
+                DOCUMENT_SOURCE_MEDIA if dispatch.kind == "document" else "image/jpeg")
             # #4379: the screenshot is the body, not a base64 field. Removing
             # the 4/3 inflation also removes the metadata-only envelope refusal
             # for a JPEG that fits the same byte budget.
@@ -2346,7 +2359,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         held outcome so the caller can drive the retry without touching
         either port.
         """
-        if dispatch.kind == "desktop":
+        if dispatch.kind in ("desktop", "document"):
             return self._submit_desktop(dispatch, outcome)
         payload = result_payload(dispatch, outcome)
         if payload is None:

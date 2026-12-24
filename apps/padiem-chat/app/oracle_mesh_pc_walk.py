@@ -36,7 +36,7 @@ def search_pc_page(
     # folder operation, so the connector can time the share call. The walk
     # lane carries the same declaration as the one-shot command it replaces.
     prefix = share_command_prefix(roots)
-    # #9124: a name search may also say what it asks for, so a helper can do the page itself
+    # #9124: a search may also say what it asks for, so a helper can do the page itself
     # (``approved`` is the account's own approved folders, which the queue checks again).
     asked = {"approved": approved or roots, "mode": mode, "query": query, "page_size": size,
              "cursor": cursor, "cancel": cancel, "owner": owner}
@@ -44,7 +44,7 @@ def search_pc_page(
             and (cursor is None or WALK_CURSOR.fullmatch(cursor))):
         seconds = limits.search_session_seconds
         header = walk_header(roots=pairs, depth=1, device=device, slice_ms=PC_WALK_SLICE_MS,
-                             limits=limits, **asked) if mode == "name" else ""
+                             limits=limits, **asked)
         return prefix + header + pc_walk_command(
             roots=pairs, mode=mode, query=query, owner=owner, device=device, request_ref=request_ref,
             cursor=cursor, page_size=size, cancel=cancel, parser_ready=parser_ready,

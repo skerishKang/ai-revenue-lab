@@ -68,7 +68,7 @@ test('an application retryable JSON error passes through before any edge error p
       headers: { "content-type": "application/json; charset=utf-8" },
     }),
   });
-  const response = await handle(new Request("https://chat.padiem.net/api/claw/general", {
+  const response = await handle(new Request("https://chat.padiem.net/api/chat/stream", {
     method: "POST",
     headers: { "content-type": "application/json", accept: "text/event-stream" },
     body: "{}",

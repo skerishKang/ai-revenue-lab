@@ -1,17 +1,16 @@
-"""#8061 13차: shared setup for the Claw live SSE relay contract tests."""
+"""#8061 13차: a P01 adapter stand-in that reports verified run events."""
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from padiem_ai_core.orchestration_events import (
     OrchestrationEventKind, public_orchestration_event,
 )
 from _support.claw_general_routing import (
-    _client, _make_adapter, _make_outcome, _payload,
+    _make_adapter, _make_outcome,
 )
 
-HEADERS = {"X-Padiem-Claw-Live": "p01-events-v1"}
 SUBJECT = "sub_" + "9" * 32
 
 
@@ -44,12 +43,3 @@ def _streaming_adapter(status="completed", error=None):
 
     adapter.execute = AsyncMock(side_effect=execute)
     return adapter
-
-
-def _call(adapter, headers=HEADERS, enabled=True, payload=None):
-    with patch("app.b54_canonical_session.resolve_current_b54_canonical_session",
-               new=AsyncMock(return_value=SimpleNamespace(auth_session=SimpleNamespace(subject=SimpleNamespace(subject_id=SUBJECT))))):
-        with _client(adapter) as client:
-            client.app.state.claw_live_sse_enabled = enabled
-            result = client.post("/api/claw/general", json=payload or _payload(), headers=headers)
-    return result

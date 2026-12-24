@@ -132,18 +132,3 @@ def test_claw_factory_and_client_preserve_policy_and_reject_non_pc_authority():
         client._build_payload(replace(bundle.orchestration_request, agent_plan=None))
     ordinary = factory.build(run, subject_id="sub_" + "b" * 32, selected_model_id="fixture/model")
     assert "pc_delegation" not in client._build_payload(ordinary.orchestration_request)
-
-
-def test_live_claw_loads_owner_policy_before_adapter_dispatch(monkeypatch):
-    import app.pc_delegation_routes as settings
-    from _support.live_sse_relay import _streaming_adapter
-    from test_5015_live_staged_run_settle import OWNER, _drive_call, _tracking_store
-
-    loader = AsyncMock(return_value=POLICY)
-    monkeypatch.setattr(settings, "load_pc_delegation", loader)
-    adapter = _streaming_adapter()
-    response = _drive_call(adapter, _tracking_store())
-    assert response.status_code == 200 and "event: done" in response.text
-    assert loader.await_count == 1
-    assert loader.await_args.args[1] == OWNER
-    assert adapter.execute.await_args.kwargs["pc_delegation"] == POLICY

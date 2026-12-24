@@ -23,7 +23,7 @@ chat.padiem.net은 Cloudflare Worker **padiem-chat-front**(`apps/padiem-chat-fro
 |---|---|
 | 정적 파일(`/`, `/static/*`, 단일 세그먼트 js·css·이미지·폰트; GET/HEAD) | front `[assets]`가 직접 서빙 — 컴2 미경유(`worker.mjs:257-262`) |
 | `/api/mcp`(POST) | 프록시 → 컴2(MCP 전용 타임아웃, `worker.mjs:284`) |
-| `/api/orchestration`, `/api/orchestration/resume`, `/api/chat`, `/api/chat/stream`, `/api/claw/general`, `/api/claw/manual-intake/*`, `/api/b66/ai/chat`(POST) | 프록시 → 컴2, 답변 8경로 60s 전체 예산 + TTFB/총시간 로그(`worker.mjs:42-50, 283-329`) |
+| `/api/orchestration`, `/api/orchestration/resume`, `/api/chat`, `/api/chat/stream`, `/api/claw/manual-intake/*`, `/api/b66/ai/chat`(POST) | 프록시 → 컴2, 답변 8경로 60s 전체 예산 + TTFB/총시간 로그(`worker.mjs:42-50, 283-329`) |
 | `/api/connectors/*` | 프록시 → 컴2(일반 읽기/쓰기 예산; github status·callback 포함 — #7118의 503도 이 경로) |
 | `/api/auth/*` 쓰기, `/auth/shared/callback` | 프록시 → 컴2(로그인 쓰기 30s 예산, `worker.mjs:269-271`) |
 | Google OAuth 콜백 `/auth/google/callback` | 일반 프록시 → 컴2(redirect URI는 호스트 `PADIEM_CHAT_PUBLIC_BASE_URL` 파생, `apps/padiem-chat/app/auth.py:322-325`) |

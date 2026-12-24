@@ -35,7 +35,7 @@ from app.workspace_storage import (
     WorkspaceDocumentStore,
 )
 
-from test_b54_claw_general_p01_routing import _make_adapter, _settings
+from _support.claw_general_routing import _make_adapter, _settings
 
 USER_A = "usr_" + "a" * 32
 USER_B = "usr_" + "b" * 32

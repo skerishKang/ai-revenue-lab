@@ -29,7 +29,7 @@ from app.auth import SESSION_COOKIE, create_session_token
 from app.b14_client import B14Client
 from app.calendar_store import InMemoryCalendarStore
 from app.model_policy import MAX_HOLD_MODEL_ID
-from test_b54_claw_general_p01_routing import SIGNED_IN_USER_ID, _settings
+from _support.claw_general_routing import SIGNED_IN_USER_ID, _settings
 
 CONNECTED = ("connected", None)
 NOT_CONNECTED = ("not_connected", None)

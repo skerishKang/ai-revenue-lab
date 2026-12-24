@@ -10,7 +10,9 @@ import re
 import time
 from typing import Any, Mapping
 
-from padiem_ai_core.pc_action_verification import PC_ACCESS_DENIED_ANSWER, PC_RECYCLE_UNAVAILABLE_ANSWER
+from padiem_ai_core.pc_action_verification import (
+    PC_ACCESS_DENIED_ANSWER, PC_READ_CHANGED_ANSWER, PC_READ_DENIED_ANSWER, PC_RECYCLE_UNAVAILABLE_ANSWER,
+)
 from padiem_ai_core.tool_runtime import ToolHandlerError
 
 from kagent.pc_query_adapter import (
@@ -371,6 +373,8 @@ _PC_REFUSAL_HINTS = {
     "pc_file_not_found": (
         "PC\uac00 \uc694\uccad\ud55c \ud30c\uc77c\uc744 \ucc3e\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uc774\ub984\uacfc \uc704\uce58\ub97c \ud655\uc778\ud558\uc138\uc694."
     ),
+    "pc_file_access_denied": PC_READ_DENIED_ANSWER,
+    "pc_file_changed_during_read": PC_READ_CHANGED_ANSWER,
     "pc_file_too_large": (
         "파일이 한 번에 읽는 크기를 넘었습니다. 구간 읽기로 이어가야 합니다. "
         "실행 결과를 추정하거나 같은 작업을 재전송하지 마세요."

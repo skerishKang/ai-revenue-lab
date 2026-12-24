@@ -2041,19 +2041,6 @@
    ]
   ],
   [
-   "/api/claw/general/capabilities",
-   [
-    "GET",
-    "HEAD"
-   ]
-  ],
-  [
-   "/api/claw/general",
-   [
-    "POST"
-   ]
-  ],
-  [
    "/api/chat/pc/session",
    [
     "POST"

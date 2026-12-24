@@ -1234,7 +1234,7 @@ async def test_custom_endpoint_chat_uses_the_bound_host_and_owner_key():
 
 
 @pytest.mark.asyncio
-async def test_claw_and_b66_use_a_non_opencode_provider_without_b14():
+async def test_chat_and_b66_use_a_non_opencode_provider_without_b14():
     from test_5121_byok_claw_b66_product_e2e import (
         Harness,
         TURN_TOKEN,
@@ -1246,20 +1246,18 @@ async def test_claw_and_b66_use_a_non_opencode_provider_without_b14():
     harness.app.state.test_provider_recorder = harness.recorder
     await save_provider_key(harness.app, "anthropic")
 
-    claw = await request(
+    turn = await request(
         harness.app,
         "POST",
-        "/api/claw/general",
+        "/api/chat",
         uid=OWNER,
         json_body={
-            "messages": [{"role": "user", "content": "Claw 질문"}],
+            "messages": [{"role": "user", "content": "Chat 질문"}],
             "custom": custom,
         },
     )
-    assert claw.status_code == 200, claw.text
-    events = sse_events(claw.text)
-    assert [name for name, _ in events] == ["delta", "done"]
-    assert events[0][1] == {"delta": DEFAULT_ANSWER}
+    assert turn.status_code == 200, turn.text
+    assert turn.json()["answer"] == DEFAULT_ANSWER
     assert harness.recorder.requests[0].headers["x-api-key"] == API_KEY
 
     skill_id = await seed_saved_skill(harness.skill_store, OWNER)
