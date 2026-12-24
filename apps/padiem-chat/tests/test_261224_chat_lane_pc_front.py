@@ -233,6 +233,10 @@ def test_the_device_id_the_screen_always_sends_is_not_a_pc_request(front, text):
     (("안녕하세요",), "auto", False),
     (("내 PC 바탕화면 파일 목록 보여줘",), "required", False),
     (("PC에 저장해줘", "PC 바탕화면에 notes.txt 파일을 저장할까요?", "네"), "required", True),
+    # 이미 답한 카드의 "네"는 다른 PC 일을 시키지 않는다.
+    ((CARD, "PC 명령 확인: 다음 명령을 실행할까요? 실행하려면 '네'라고 답해 주세요. `Remove-Item a`", "네"), "auto", False),
+    (("PC 세션 시작", "PC 세션 확인: `python`을 전달하려면 '네'라고 답해 주세요.", "네"), "auto", False),
+    (("PC에 저장해줘", "`D:/a.txt`에 첨부를 저장할까요? 저장하려면 '네'라고 답해 주세요.", "네"), "auto", False),
     (("커피 마실래?", "좋아요, 더 이야기할까요?", "네"), "auto", False),
 ])
 def test_clear_pc_work_presses_for_a_tool(front, monkeypatch, lines, choice, writes):
