@@ -103,6 +103,11 @@ def test_a_cut_answer_is_kept_as_partial_and_can_be_continued(lane, cut):
     assert reply["continuable"] is True
     assert reply["conversation_id"] == db.execute("SELECT id FROM conversations").fetchone()["id"]
     assert reply["turn_status"] == "incomplete"
+    # 끝 신호가 없었으면 완료 신호를 보내지 않는다.
+    if lane != "model-first-json":
+        ended = cut in ("length", "max-tokens")
+        assert reply.get("frame", reply.get("type")) == ("done" if ended else "error")
+        assert reply.get("done", False) is ended
     assert model.calls == 1
 
 

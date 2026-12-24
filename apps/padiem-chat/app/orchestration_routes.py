@@ -82,7 +82,9 @@ from .card_guides import declared_card_guide
 from .pc_correlation import run_hash
 from .usage_gate import UsageGate
 from .swallowed_failure_log import log_swallowed_failure
-from .answer_save_truth import answer_cut_short, answer_not_saved, ended_without_mark, keep_cut_answer
+from .answer_save_truth import (
+    NO_END_MARK_CODE, answer_cut_short, answer_not_saved, ended_without_mark, keep_cut_answer,
+)
 
 from .journal_host import ensure_journal_visible
 
@@ -1498,7 +1500,7 @@ async def _model_first_json(
                     last_event = event
                     break
         except ChatRuntimeError as exc:
-            if not ended_without_mark(exc, parts):
+            if not ended_without_mark(exc.code, parts):
                 raise
         finally:
             await _close_model_first_stream(stream)
@@ -1751,7 +1753,7 @@ async def _model_first_ndjson(
                     last_event = event
                     break
         except ChatRuntimeError as exc:
-            if not ended_without_mark(exc, parts):
+            if not ended_without_mark(exc.code, parts):
                 raise
         finally:
             await _close_model_first_stream(stream)
@@ -1903,7 +1905,10 @@ async def _model_first_ndjson(
             timing.mark("engine")
             cut = await keep_cut_answer(guard, answer)
             timing.mark("save")
-            yield line({**_model_first_done_frame(None, grounding_notice, grounded_evidence), **cut})
+            # 끝 신호가 없었으면 완료 신호를 지어내지 않는다.
+            ending = (_model_first_done_frame(None, grounding_notice, grounded_evidence)
+                      if last_event is not None else {"type": "error", "code": NO_END_MARK_CODE})
+            yield line({**ending, **cut})
             return
         guard.settled = True
         timing.mark("engine")

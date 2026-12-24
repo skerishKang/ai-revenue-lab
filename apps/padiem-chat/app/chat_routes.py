@@ -60,7 +60,7 @@ from .card_guides import declared_card_guide
 from .request_telemetry import emit_stage_event
 from .pc_dispatch_wait_window import request_language
 from .swallowed_failure_log import log_swallowed_failure
-from .answer_save_truth import answer_cut_short, answer_not_saved, ended_without_mark, keep_cut_answer
+from .answer_save_truth import answer_cut_short, answer_not_saved, cut_answer_fields, keep_cut_answer
 from .tool_presentations import get_tool_presentation
 from .usage_gate import UsageGate
 from .web_tools import WebToolError
@@ -1183,9 +1183,10 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                 answer_parts: list[str] = []
 
                 async def _fail(code: str, *, started: bool, message=None):
-                    return await failed_stream_turn_payload(
+                    payload = await failed_stream_turn_payload(
                         guard, code, started=started,
                         answer_parts=answer_parts, message=message)
+                    return {**payload, **cut_answer_fields(guard, code, answer_parts, payload.get("conversation_id"))}
                 try:
                     round_messages = list(messages)
                     continuations_done = 0
@@ -1299,7 +1300,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                         if _continued:
                             continue
-                        yield _public_sse("done", {"done": True, **await keep_cut_answer(guard, "".join(answer_parts))})
+                        yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
                         return
                     if tool_call is not None:
                         guard.settled = True  # #9673: PC·커넥터 레인은 자기 결과를 스스로 저장한다
@@ -1423,10 +1424,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                 except ChatRuntimeError as exc:
                     timing.set_outcome("error")
-                    if ended_without_mark(exc, answer_parts):
-                        yield _public_sse("done", {"done": True, **await keep_cut_answer(guard, "".join(answer_parts))})
-                    else:
-                        yield _public_sse("error", await _fail(exc.code, started=True, message=exc.user_message))
+                    yield _public_sse("error", await _fail(exc.code, started=True, message=exc.user_message))
 
                 except (asyncio.CancelledError, GeneratorExit) as exc:
                     timing.set_outcome("cancelled")

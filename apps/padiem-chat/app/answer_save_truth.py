@@ -31,19 +31,12 @@ def answer_cut_short(last_event: Any) -> bool:
     return isinstance(reason, str) and reason.lower() in CUT_FINISH_REASONS
 
 
-def ended_without_mark(exc: BaseException, parts: list[str]) -> bool:
+def ended_without_mark(code: Any, parts: list[str]) -> bool:
     """받은 글이 있는데 끝 신호 없이 끝난 흐름인가."""
-    return getattr(exc, "code", None) == NO_END_MARK_CODE and bool("".join(parts).strip())
+    return code == NO_END_MARK_CODE and bool("".join(parts).strip())
 
 
-async def keep_cut_answer(guard: Any, answer: str, sources: Any = None) -> dict[str, Any]:
-    """받은 글을 일부 답으로 남기고, 화면이 알릴 칸을 돌려준다.
-
-    일부 답이 저장된 대화에서만 이어서 받을 수 있다. 저장하지 못했으면 저장 실패 안내가 붙는다.
-    """
-    if sources:
-        guard.assistant_sources = sources
-    saved = await guard.fail(COPY_INTERRUPTED, partial=strip_turn_status_footer(answer))
+def _cut_fields(guard: Any, saved: str | None) -> dict[str, Any]:
     notice = dict(guard.save_notice_fields)
     fields: dict[str, Any] = {
         "answer_incomplete": True,
@@ -56,10 +49,32 @@ async def keep_cut_answer(guard: Any, answer: str, sources: Any = None) -> dict[
     return fields
 
 
+def cut_answer_fields(guard: Any, code: Any, parts: list[str], saved: str | None) -> dict[str, Any]:
+    """이미 남긴 실패가 끝 신호 없이 멈춘 답이면, 오류 신호에 일부 답 표시를 더한다.
+
+    흐름이 끝나지 않았으므로 완료 신호는 보내지 않는다.
+    """
+    return _cut_fields(guard, saved) if ended_without_mark(code, parts) else {}
+
+
+async def keep_cut_answer(guard: Any, answer: str, sources: Any = None) -> dict[str, Any]:
+    """받은 글을 일부 답으로 남기고, 화면이 알릴 칸을 돌려준다.
+
+    일부 답이 저장된 대화에서만 이어서 받을 수 있다. 저장하지 못했으면 저장 실패 안내가 붙는다.
+    """
+    if sources:
+        guard.assistant_sources = sources
+    return _cut_fields(
+        guard, await guard.fail(COPY_INTERRUPTED, partial=strip_turn_status_footer(answer)))
+
+
 def answer_not_saved(request: Any, exc: BaseException, *, stage: str) -> dict[str, str]:
     """저장하지 못한 까닭을 기록하고, 답에 붙일 안내를 돌려준다."""
     log_swallowed_failure(_LOG, event="answer_save_truth", stage=stage, exc=exc)
     return save_failed_notice_fields(request=request)
 
 
-__all__ = ["answer_cut_short", "answer_not_saved", "ended_without_mark", "keep_cut_answer"]
+__all__ = [
+    "NO_END_MARK_CODE", "answer_cut_short", "answer_not_saved", "cut_answer_fields",
+    "ended_without_mark", "keep_cut_answer",
+]

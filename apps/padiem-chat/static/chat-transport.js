@@ -205,6 +205,10 @@
           if (data.type === "error") {
             const payload = { error: { code: data.code } };
             if (typeof data.save_notice === "string" && data.save_notice) payload.save_notice = data.save_notice;
+            if (data.answer_incomplete === true) {
+              const { continuable, conversation_id, turn_status } = data;
+              Object.assign(payload, { answer_incomplete: true, continuable, conversation_id, turn_status });
+            }
             return { event: "error", data: JSON.stringify(payload) };
           }
           if (data.type === "event") {

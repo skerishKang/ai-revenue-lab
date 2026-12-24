@@ -49,7 +49,8 @@ class EndingModel(ScriptedModel):
         self.calls += 1
         text, reason = self.turns.pop(0)
         yield ChatStreamEvent(delta_content=text)
-        yield ChatStreamEvent(done=True, finish_reason=reason)
+        if reason != "silent":
+            yield ChatStreamEvent(done=True, finish_reason=reason)
 
 
 @pytest.fixture
@@ -115,9 +116,10 @@ def _route(route):
             "ok": True, "projects": [], "has_more": False}))
 
 
-@pytest.mark.parametrize(("width", "language"), [(390, "ko"), (1440, "ko"), (1440, "en")])
-def test_a_cut_answer_says_so_and_the_existing_button_finishes_it(screen, width, language):
-    model = EndingModel((PART, "length"), (REST, "length"), (ANSWER, "stop"))
+@pytest.mark.parametrize(("width", "language", "ending"), [
+    (390, "ko", "length"), (1440, "ko", "silent"), (1440, "en", "length")])
+def test_a_cut_answer_says_so_and_the_existing_button_finishes_it(screen, width, language, ending):
+    model = EndingModel((PART, ending), (REST, "length"), (ANSWER, "stop"))
     page, db = screen(model, width=width, language=language)
     notice, button_name, _ = COPY[language]
     article = page.locator(".assistant-message")

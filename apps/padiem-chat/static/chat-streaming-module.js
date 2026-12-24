@@ -503,7 +503,8 @@
           }
           return false;
         }
-        if (frame.event === "error") {
+        const cutShort = frame.event === "error" && data?.answer_incomplete === true && Boolean(paragraph);
+        if (frame.event === "error" && !cutShort) {
           disarmDelayNotice();
           stopStallNotice();
           window.PadiemWaitingGuidance?.stop?.(article);
@@ -555,7 +556,7 @@
           showVerifiedClawRecovery(verifiedClawRecovery.state());
           return true;
         }
-        if (!data || data.done !== true || !paragraph || !answer) throw new Error(deps.uiT("stream-complete-invalid"));
+        if (!data || (data.done !== true && !cutShort) || !paragraph || !answer) throw new Error(deps.uiT("stream-complete-invalid"));
         if (done) throw new Error(deps.uiT("stream-done-duplicate"));
         done = true;
         disarmDelayNotice();
