@@ -40,17 +40,21 @@ def tool_call(name="files_list"):
 
 
 class PcModel:
-    """차례마다 준비한 사건을 흘린다. 도구를 받지 않은 차례에는 글로 답한다."""
+    """차례마다 준비한 사건을 흘린다. 도구를 받지 않은 차례에는 글로 답한다.
+
+    그냥 "네"라고만 하면, 도구를 꼭 부르라고 한 때에만 도구를 부른다.
+    """
 
     def __init__(self, *turns):
         self.turns = list(turns)
         self.calls = 0
         self.offered: list[list[str]] = []
 
-    async def stream_text_auto(self, _messages, *, tools=(), **_options):
+    async def stream_text_auto(self, messages, *, tools=(), tool_choice="auto", **_options):
         self.calls += 1
         self.offered.append([tool.name for tool in tools])
-        events = self.turns.pop(0) if self.turns and tools else (event(delta_content=ANSWER), event(done=True))
+        asked = tool_choice == "required" or messages[-1]["content"] != "네"
+        events = self.turns.pop(0) if self.turns and tools and asked else (event(delta_content=ANSWER), event(done=True))
         for item in events:
             yield item
 

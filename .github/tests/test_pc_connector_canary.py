@@ -508,6 +508,48 @@ class PcConnectorCanaryStreamTests(unittest.TestCase):
         self.assertFalse(outcome["stream_stopped"])
 
 
+class PcConnectorCanaryStreamRouteTests(unittest.TestCase):
+    """The lane that stays: the same turn, the same reading, asked only by name."""
+
+    def test_the_stream_route_counts_tools_and_reads_the_waiting_end(self) -> None:
+        opener = _FakeOpener(_FakeResponse(200, sse(
+            ("meta", '{"stream":true}'),
+            ("progress", '{"type":"progress","kind":"tool_started","sequence":1,"label":"x"}'),
+            ("delta", '{"delta":"x"}'),
+            ("done", '{"done":true,"turn_status":"in_progress","pc_pending":true,'
+                     f'"run_id":"{RUN_ID}","conversation_id":"{CONVERSATION_ID}"}}'),
+        )))
+        asked = []
+        real_open = opener.open
+        opener.open = lambda request, timeout=None: (asked.append(request), real_open(request))[1]
+        outcome = canary.read_pc_turn_stream(opener, canary.turn_payload(RUN_ID), route=canary.STREAM)
+        self.assertEqual(asked[0].full_url, canary.ORIGIN + "/api/chat/stream")
+        self.assertEqual(asked[0].get_header("Accept"), "text/event-stream")
+        self.assertEqual((outcome["tool_frames"], outcome["done"], outcome["pc_pending"]), (1, True, True))
+        self.assertEqual(outcome["conversation_id"], CONVERSATION_ID)
+
+    def test_a_pause_is_named_and_not_called_done(self) -> None:
+        opener = _FakeOpener(_FakeResponse(200, sse(
+            ("orchestration_pause", '{"orchestration":{},'
+                                    f'"conversation_id":"{CONVERSATION_ID}"}}'),
+        )))
+        outcome = canary.read_pc_turn_stream(opener, canary.turn_payload(RUN_ID), route=canary.STREAM)
+        self.assertEqual((outcome["error_code"], outcome["done"]), ("orchestration_pause", False))
+        self.assertEqual(outcome["conversation_id"], CONVERSATION_ID)
+
+    def test_only_the_known_names_choose_a_route(self) -> None:
+        import contextlib
+        import unittest.mock as mock
+
+        asked = []
+        with mock.patch.object(canary, "run", lambda route="orchestration": asked.append(route) or 0):
+            self.assertEqual(canary.main([]), 0)
+            self.assertEqual(canary.main(["--chat-route", "stream"]), 0)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(canary.main(["--chat-route", "other"]), 2)
+        self.assertEqual(asked, ["orchestration", "stream"])
+
+
 class PcConnectorCanarySignInTests(unittest.TestCase):
     """The 2026-11-13 refusal, fixed: sign-in rides the existing common login.
 
