@@ -180,7 +180,8 @@ _QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input
 #: #9124: one signed report from a PC helper, handed to the inbox beside the dispatch rows.
 _QUEUE_HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
 #: #9124: a helper knocking at its own door with its device key, answered by the queue.
-_QUEUE_HELPER_DOOR_METHODS = frozenset({"connect_pc_helper", "take_pc_helper_job", "read_pc_helper_job_data"})
+_QUEUE_HELPER_DOOR_METHODS = frozenset({
+    "connect_pc_helper", "take_pc_helper_job", "read_pc_helper_job_data", "report_pc_helper_status"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "append_pc_output_parts", "finish_pc_output",
     "read_pc_output", "search_pc_output",

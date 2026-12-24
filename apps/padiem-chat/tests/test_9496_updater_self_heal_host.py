@@ -296,6 +296,23 @@ def test_a_pc_that_never_reported_is_sent_to_once_and_a_current_pc_never(rig):
     assert len(history.rows) == 1
 
 
+def test_a_helper_that_cannot_read_the_updater_is_not_a_reason_to_send(rig):
+    # #9124: the helper reports as the signed-in user. What it may not look at is not known, and
+    # not known from it says nothing about the updater; a fact it did read still decides.
+    app, queue, history, flags, store, conn = rig
+    queue.state = {"helper_status_present": True, "helper_sha256": "b" * 64, "helper_version": "0.3.0-rc15",
+                   "reported_by": "helper"}
+    _rounds(app, store, queue, 3, step=timedelta(hours=2))
+    assert history.rows == [] and queue.asked == []
+    assert app.state.pc_self_heal_waiting[DEVICE] == "updater_unreadable"
+    queue.state.update(updater_source_present=True, updater_source_sha256=SOURCE_SHA256)
+    _rounds(app, store, queue, 2, step=timedelta(hours=2))
+    assert history.rows == []  # the pinned file, and a task it could not see
+    queue.state.update(updater_source_sha256=OLD)
+    _rounds(app, store, queue, 1)
+    assert len(history.rows) == 1
+
+
 def test_a_report_that_says_current_or_not_installed_sends_nothing(rig):
     app, queue, history, flags, store, conn = rig
     queue.state.update(updater_source_sha256=SOURCE_SHA256)

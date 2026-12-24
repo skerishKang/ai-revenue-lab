@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from padiem_ai_core.pc_helper_ready import REPORTED_BY_HELPER
+
 from .pc_helper_auto_update import self_heal_enabled
 from .pc_helper_maintenance import MaintenanceIntent, verified_mesh_slot
 from .pc_helper_registration import SOURCE_SHA256, registration_command
@@ -102,7 +104,9 @@ def evidence(observation: Any, device_id: str, *, newer_than: datetime | None = 
     ``current``: the pinned file and a task. ``defect``: a missing task or file, or a
     file that is not the pinned one. ``not_installed``: the report says no helper is
     installed. Anything else, including no report, is ``unknown``. No fresh report is
-    needed: the PC re-checks everything itself when the command runs.
+    needed: the PC re-checks everything itself when the command runs. ``unreadable`` is the
+    helper's own report without those facts: it runs as the signed-in user and may not be allowed
+    to look, which says nothing about the updater, so nothing is sent for it.
 
     Reports are read only when somebody looks, so one can be older than a repair the PC
     proved since. With ``newer_than`` (the time of that proof) a defect in an older report
@@ -118,7 +122,7 @@ def evidence(observation: Any, device_id: str, *, newer_than: datetime | None = 
         return "current"
     if not (state.get("updater_task_present") is False or state.get("updater_source_present") is False
             or (isinstance(digest, str) and digest and digest != SOURCE_SHA256)):
-        return "unknown"
+        return "unreadable" if state.get("reported_by") == REPORTED_BY_HELPER else "unknown"
     if newer_than is not None:
         seen_at = _time(observation.get("received_at"))
         if seen_at is None or seen_at <= newer_than:
@@ -218,8 +222,10 @@ def admit_self_heal(*, env, device_id, unmanaged, accounts, links, preferences, 
         return None, "helper_not_installed"
     if seen == "current":
         return None, "already_current"
-    if seen == "unknown" and verified_at is not None:
+    if seen in ("unknown", "unreadable") and verified_at is not None:
         return None, "already_verified"
+    if seen == "unreadable":
+        return None, "updater_unreadable"
     if type(ordinal) is not int or not 1 <= ordinal <= MAX_ATTEMPTS:
         return None, "attempts_exhausted"
     return MaintenanceIntent(device_id, owner, link_id, "refresh", attempt_key(ordinal),
