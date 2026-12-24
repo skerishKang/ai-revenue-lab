@@ -29,7 +29,7 @@ import logging
 from typing import Any, Mapping
 
 from .history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
-from .mesh_presence_rule import MESH_PRESENCE_MAX_AGE_SECONDS
+from .mesh_presence_rule import presence_online
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -51,10 +51,9 @@ _OFFLINE_ANSWER = (
     "다시 붙으면 같은 job_id로 이어서 받아요."
 )
 
-# Reused windows: the claim lease the executor renews (its remaining value is
-# the liveness witness, so only its name is referenced here) and the presence
-# freshness window. Neither value is created in this module.
-_PRESENCE_AGE_SECONDS = MESH_PRESENCE_MAX_AGE_SECONDS
+# Reused window: the claim lease the executor renews (its remaining value is the
+# liveness witness, so only its name is referenced here). The presence side is
+# the shared online rule itself, not a second reading of the receipt.
 _CLAIM_LEASE_SECONDS_REF = ORACLE_MESH_CLAIM_LEASE_SECONDS
 
 
@@ -78,15 +77,7 @@ def _lease_alive(dispatch: Mapping, now: datetime) -> bool | None:
 
 def _beat_fresh(beat: Any, *, device_id: str, now: datetime) -> tuple[bool, str | None]:
     """(fresh, received_at) for one presence beat; anything unreadable is stale."""
-    if not isinstance(beat, Mapping):
-        return False, None
-    if beat.get("device_id") != device_id or beat.get("connected") is not True:
-        return False, None
-    seen = _instant(beat.get("received_at") or beat.get("observed_at"))
-    if seen is None:
-        return False, None
-    age = (now - seen).total_seconds()
-    if not 0 <= age <= _PRESENCE_AGE_SECONDS:
+    if not isinstance(beat, Mapping) or not presence_online(beat, device_id=device_id, now=now):
         return False, None
     return True, beat.get("received_at") or beat.get("observed_at")
 
