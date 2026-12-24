@@ -36,13 +36,13 @@ def run(coro):
 class Pc:
     """One approved folder on this PC, a real helper on it, and the real server around both."""
 
-    def __init__(self, make_loop, tmp_path, monkeypatch, *, files=False):
+    def __init__(self, make_loop, tmp_path, monkeypatch, *, files=False, results=False):
         self.root = tmp_path / "승인 폴더"
         self.root.mkdir()
         (self.root / "글.txt").write_bytes(OLD)
         self.folder = str(self.root).replace("\\", "/")
         self.day = _pc_backup_dir(self.folder, "2026-12-24")
-        self.loop = make_loop(cancel_poll=True, writes=True, files=files)
+        self.loop = make_loop(cancel_poll=True, writes=True, files=files, results=results)
         self.shown = threading.Event()
         self.changed = threading.Event()
         self.line_cut = False

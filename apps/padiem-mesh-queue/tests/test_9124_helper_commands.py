@@ -102,7 +102,7 @@ def _step(op="browser_open"):
 class Loop:
     def __init__(self, tmp_path, queue_db, chat_db, *, commands=True, jobs=True, report=True,
                  cancel_poll=False, browser=False, chat_browser=None, writes=False,
-                 files=False):
+                 files=False, results=False):
         self.queue_db, self.chat_db = queue_db, chat_db
         self.now = datetime.now(timezone.utc).replace(microsecond=0)
         self.channel = secrets.token_hex(32)
@@ -146,11 +146,30 @@ class Loop:
         install_pc_helper_jobs(self.chat, {**SWITCHES, **(
             {"MESH_QUEUE_PC_HELPER_BROWSER": "on"} if chat_browser else {}), **(
             {"MESH_QUEUE_PC_HELPER_FILE_WRITES": "on"} if writes else {}), **(
-            {"MESH_QUEUE_PC_HELPER_FILES": "on"} if files else {})})
+            {"MESH_QUEUE_PC_HELPER_FILES": "on"} if files else {}), **(
+            {"MESH_QUEUE_PC_HELPER_RESULTS": "on"} if results else {})})
         self.door = DirectDoorMiddleware(
             self.chat, port=DOOR_PORT, doors={DOOR_HOST: {CONNECT_PATH, PC_HELPER_JOBS_TAKE_PATH}})
         self.asked: list[str] = []
         self.recorded: set[str] = set()
+
+    @property
+    def by_chat(self):
+        """Whether the Chat host stores the helpers' results itself (its switch, #9124)."""
+        return getattr(self.chat.state, "pc_helper_results", None) is not None
+
+    async def landed(self, answers, executor):
+        """One reported job's result is stored, by the host in its last answer or by the executor's one round."""
+        said = [answer.json() for answer in answers]
+        assert [one["received"] for one in said[:-1]] == ["accepted"] * (len(said) - 1)
+        report = await asyncio.to_thread(executor.run_once)
+        if self.by_chat:
+            assert said[-1] == {"ok": True, "released": True}
+            assert report is None and RESULT_PATH not in self.asked
+        else:
+            assert said[-1]["received"] == "accepted" and said[-1]["released"] is False
+            assert report["ok"] is True, report
+            assert self.asked == [HELPER_FINALS_PATH, RESULT_PATH]
 
     # -- the wire ---------------------------------------------------------------
     async def _post(self, app, base, path, *, peer, headers, content):
@@ -303,10 +322,11 @@ def make_loop(tmp_path):
 
 
 # -- the whole round ------------------------------------------------------------------
-def test_a_command_goes_to_the_helper_runs_and_its_result_lands_once(make_loop):
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_a_command_goes_to_the_helper_runs_and_its_result_lands_once(make_loop, results):
     async def run():
         aloop = asyncio.get_running_loop()
-        loop = make_loop()
+        loop = make_loop(results=results)
         key = await loop.enrolled()
         assert await loop.take(key) is None          # the helper is there, nothing to do yet
         dispatch_id = await loop.stage()
@@ -320,15 +340,12 @@ def test_a_command_goes_to_the_helper_runs_and_its_result_lands_once(make_loop):
         loop.queue_db.execute("UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?",
                               ((datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat(), dispatch_id))
         answers, seq, final = await loop.run_job(key, dispatch_id)
-        assert [answer.json()["received"] for answer in answers] == ["accepted"] * len(answers)
         renewed = datetime.fromisoformat(loop.dispatch(dispatch_id)[3].replace("Z", "+00:00"))
         assert renewed > datetime.now(timezone.utc) + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS - 10)
         assert loop.helper_row(dispatch_id)[2] == loop.dispatch(dispatch_id)[3]
-        # The executor carries it to the result route, through its own submit.
+        # The executor carries it to the result route, through its own submit, or the host has stored it.
         executor = loop.executor(aloop)
-        report = await asyncio.to_thread(executor.run_once)
-        assert report["ok"] is True, report
-        assert loop.asked == [HELPER_FINALS_PATH, RESULT_PATH]
+        await loop.landed(answers, executor)
         state, termination, nonce_sha256, _ = loop.dispatch(dispatch_id)
         assert (state, termination) == ("done", "exited")
         link = loop.queue_db.execute("SELECT link_id FROM queue_helper_jobs WHERE dispatch_id=?",
@@ -476,15 +493,24 @@ def test_a_report_for_a_job_the_executor_runs_renews_nothing(make_loop):
 
 
 # -- the finals route ---------------------------------------------------------------------
-def test_a_final_is_handed_out_once_a_lease_and_only_whole(make_loop):
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_a_final_is_handed_out_once_a_lease_and_only_whole(make_loop, results):
     async def run():
-        loop = make_loop()
+        loop = make_loop(results=results)
+
+        async def away(**_):
+            raise RuntimeError("the host cannot store it")
+
+        loop.history.store_oracle_mesh_command_result = away     # so what is left is the executor's
         key = await loop.enrolled()
         await loop.take(key)
         dispatch_id = await loop.stage()
         await loop.take(key)
         assert await loop.commands.next_final() is None          # nothing reported yet
         _, _, final = await loop.run_job(key, dispatch_id, stderr=b"oops", status="error", exit_code=3)
+        if loop.by_chat:                                         # the host has read it: one lease is its own
+            assert await loop.commands.next_final() is None
+            loop.now += timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS + 1)
         job = await loop.commands.next_final()
         assert (job["dispatch_id"], job["status"], job["exit_code"]) == (dispatch_id, "error", 3)
         assert base64.b64decode(job["stdout_b64"]) == OUTPUT and base64.b64decode(job["stderr_b64"]) == b"oops"
@@ -587,10 +613,11 @@ def _console_released(loop, dispatch_id):
     return bool(row[0]) if row is not None and row[0] is not None else False
 
 
-def test_a_browser_step_goes_to_a_helper_that_runs_them_and_its_result_lands_once(make_loop):
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_a_browser_step_goes_to_a_helper_that_runs_them_and_its_result_lands_once(make_loop, results):
     async def run():
         aloop = asyncio.get_running_loop()
-        loop = make_loop(cancel_poll=True, browser=True)
+        loop = make_loop(cancel_poll=True, browser=True, results=results)
         key = await loop.enrolled()
         assert await loop.take(key, headers=BROWSER) is None
         dispatch_id = await stage_step(loop, "browser_act")
@@ -609,11 +636,8 @@ def test_a_browser_step_goes_to_a_helper_that_runs_them_and_its_result_lands_onc
         # A step keeps the PC's console line: one browser step per PC at a time, as on the console.
         assert _console_released(loop, dispatch_id) is False
         answers, seq, final = await loop.run_job(key, dispatch_id, stdout=REPLY)
-        assert [answer.json()["received"] for answer in answers] == ["accepted"] * len(answers)
         executor = loop.executor(aloop)
-        report = await asyncio.to_thread(executor.run_once)
-        assert report["ok"] is True, report
-        assert loop.asked == [HELPER_FINALS_PATH, RESULT_PATH]
+        await loop.landed(answers, executor)
         assert loop.dispatch(dispatch_id)[:2] == ("done", "exited")
         # The browser route reads the stored original exactly as for a console step.
         owned = await loop.chat.state.history_store.get_oracle_mesh_dispatch_for_owner(
