@@ -50,13 +50,25 @@ def _error(code, status=422):
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
 
-def legacy_turn_error(request, raw):
-    """Completed/custom model routes cannot receive reserved session inputs."""
+def _reserved_text(request, raw):
     if not enabled(request) or not isinstance(raw, dict) or not isinstance(raw.get("messages"), list):
         return None
     text = next((m.get("content") for m in reversed(raw["messages"])
                  if isinstance(m, dict) and m.get("role") == "user"), None)
-    return _error("pc_session_chat_route_required") if reserves_turn(request, text) else None
+    return text if reserves_turn(request, text) else None
+
+
+def legacy_turn_error(request, raw):
+    """Completed/custom model routes cannot receive reserved session inputs."""
+    return _error("pc_session_chat_route_required") if _reserved_text(request, raw) is not None else None
+
+
+def malformed_turn_error(request, raw):
+    """Refuse unusable session text before any validation reads it: it may hold a secret."""
+    text = _reserved_text(request, raw)
+    if text is None or _valid_operation(parse_owner_turn(text)):
+        return None
+    return _error("pc_session_bad_request")
 
 
 def parse_owner_turn(text):
@@ -269,7 +281,7 @@ def _needs_confirmation(operation, user_text):
     return bool(value) and not direct_command_eligible(user_text, value)
 
 
-async def _call(request, *, owner, operation, conversation_id, device, user_text, record_user_turn=True):
+async def _call(request, *, owner, operation, conversation_id, device, user_text, record_user_turn=True, run_id=None):
     uid, session, workspace = owner
     args = {k: v for k, v in operation.items() if k != "op"}
     if operation["op"] == "status":
@@ -277,7 +289,7 @@ async def _call(request, *, owner, operation, conversation_id, device, user_text
     return await transport.execute_authorized_session(request, tool_name=_METHODS[operation["op"]],
         arguments=args, identity={"user_id": uid, "device_id": device}, session=session,
         workspace_id=workspace, conversation_id=conversation_id, history_text=user_text,
-        record_user_turn=record_user_turn)
+        record_user_turn=record_user_turn, **({"run_id": run_id} if run_id is not None else {}))
 
 
 async def _secret_capability(request, *, owner, operation, conversation_id, device):
@@ -374,12 +386,12 @@ async def _pending(request, *, owner, conversation_id):
         return None
 
 
-async def _execute(request, *, owner, operation, conversation_id, device, user_text):
+async def _execute(request, *, owner, operation, conversation_id, device, user_text, run_id=None):
     if operation.get("secret") is True:
         text = operation.get("text", "")
         user_text = "PC 세션 비밀 입력: " + str(len(text)) + "자, " + str(len(text.encode())) + "바이트"
     result = await _call(request, owner=owner, operation=operation, conversation_id=conversation_id,
-                         device=device, user_text=user_text)
+                         device=device, user_text=user_text, run_id=run_id)
     cid = result.get("conversation_id", conversation_id)
     if operation["op"] == "start" and result.get("ok") is True and shell._valid_job_id(result.get("job_id")):
         job, run_id = result["job_id"], result.get("run_id")
@@ -394,6 +406,16 @@ async def _execute(request, *, owner, operation, conversation_id, device, user_t
     return _response(result, conversation_id=cid, job_id=operation.get("job_id"))
 
 
+def _resend_guard(client_run_id):
+    from .chat_pc_drive import _client_lane_run_id
+    return _client_lane_run_id(client_run_id)
+
+
+def _already_sent():
+    return JSONResponse({"error": {"code": "chat_pc_run_id_conflict",
+                                   "message": "이미 사용한 PC 작업 실행 ID입니다."}}, status_code=409)
+
+
 def _transport_enabled(request):
     settings = getattr(request.app.state, "settings", None)
     return (enabled(request) and transport.pc_session_enabled(request)
@@ -402,8 +424,13 @@ def _transport_enabled(request):
 
 
 async def handle_owner_turn(request, *, user_text, conversation_id=None, selected_device=None,
-                            owner_turn=True, has_attachments=False):
-    """Before model dispatch; None leaves unrelated owner text unchanged."""
+                            owner_turn=True, has_attachments=False, client_run_id=None):
+    """Before model dispatch; None leaves unrelated owner text unchanged.
+
+    ``client_run_id`` is the browser's handle for this one request. A start, input or
+    stop that runs straight away is recorded under it, so a resent request finds the
+    first run and executes nothing.
+    """
     if not enabled(request):
         return None
     operation = parse_owner_turn(user_text)
@@ -460,8 +487,11 @@ async def handle_owner_turn(request, *, user_text, conversation_id=None, selecte
         if _needs_confirmation(operation, user_text):
             return await _stage(request, owner=owner, operation=operation, conversation_id=cid,
                                 device=device, user_text=user_text)
+        run_id = _resend_guard(client_run_id) if operation["op"] in {"start", "input", "stop"} else None
+        if run_id is not None and await history.get_claw_run(owner[0], run_id) is not None:
+            return _already_sent()
         return await _execute(request, owner=owner, operation=operation, conversation_id=cid,
-                              device=device, user_text=user_text)
+                              device=device, user_text=user_text, run_id=run_id)
     except Exception:
         code = "pc_session_input_uncertain" if isinstance(operation, dict) and operation.get("op") == "input" else "pc_session_unavailable"
         return _error(code, 503)

@@ -49,6 +49,8 @@ class Pc:
         #: A test's own hand on the asks for a large write's bytes: (the real ask, what was asked) -> the answer.
         self.data_door = None
         self.printed: list[bytes] = []
+        #: What runs a user command here, for the tests of commands; None is a helper without that word.
+        self.execute = None
         monkeypatch.setattr(backups, "backup_place", lambda _root: tmp_path / "backup")
         monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
         # The door holds an ask for the next job as it really does, only not so long that a test's end waits for it.
@@ -81,7 +83,7 @@ class Pc:
             if self.loop.dispatch(job)[0] != "pending":
                 break
             await asyncio.sleep(0.05)
-        assert self.loop.dispatch(job)[:2] == ends
+        assert self.loop.dispatch(job)[:2] == ends, self.loop.dispatch(job)
 
     def accounts(self):
         """The account lines the helper printed (a long one is only previewed in the conversation)."""
@@ -124,9 +126,11 @@ class Pc:
             serve_file_op(request, sink)
             self.shown.set()
 
-        jobs = helper.JobsDoor(door=door, key=key, take_post=knock, report_post=report, files=True)
+        jobs = helper.JobsDoor(door=door, key=key, take_post=knock, report_post=report, files=True,
+                               commands=self.execute is not None)
         stop = threading.Event()
-        direct = helper.DirectHelper(door=door, jobs=jobs, secret=SECRET, limit=4, execute=helper._refuse,
+        direct = helper.DirectHelper(door=door, jobs=jobs, secret=SECRET, limit=4,
+                                     execute=self.execute or helper._refuse,
                                      write_execute=change, file_execute=read,
                                      job_wait=lambda seconds: stop.wait(0.2))
         thread = threading.Thread(target=direct.run, args=(stop,),

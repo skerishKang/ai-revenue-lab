@@ -15,6 +15,8 @@ This step is the missing proof, in the order the browser actually walks it:
     /api/auth/status the session read that answers for the whole UI
     /api/conversations
     /api/orchestration   one real signed-in turn
+                     (``--chat-route stream`` asks /api/chat/stream instead, the
+                     lane that stays; no gate passes it yet)
 
 Any 5xx, any non-200 on a session read, a session that does not report itself
 authenticated, or an empty answer is a failure and the gate stays red. Like the
@@ -30,6 +32,7 @@ still red. That is the whole retry rule; see
 No credential, no answer text and no response body is ever printed.
 """
 from __future__ import annotations
+import argparse
 import json
 import os
 import sys
@@ -47,7 +50,9 @@ from b62_live_long_context_canary import (  # noqa: E402
     CONVERSATION,
     ORIGIN,
     STATUS,
+    STREAM,
     _ID as CONVERSATION_ID,
+    bounded_stream_call,
 )
 from post_deploy_real_chat_smoke import (  # noqa: E402
     ORCHESTRATION,
@@ -57,6 +62,7 @@ from post_deploy_real_chat_smoke import (  # noqa: E402
     conversation_id,
     decide,
     error_code,
+    streamed_turn,
     turn_payload,
 )
 from shared_login_client import (  # noqa: E402
@@ -167,16 +173,25 @@ def _call_once_more_without_an_answer(opener, path: str, *, method: str = "GET",
     case this is: the second missing answer is still failure, and any HTTP response -
     5xx included - is judged immediately with no second try, because Chat answered.
     """
+    return _once_more(lambda: _call(opener, path, method=method, payload=payload), sleeper)
+
+
+def _once_more(ask, sleeper=time.sleep):
     try:
-        return _call(opener, path, method=method, payload=payload)
+        return ask()
     except CanaryError as failure:
         if str(failure) != TRANSPORT_FAILURE:
             raise
         sleeper(TRANSPORT_RETRY_WAIT_SECONDS)
-        return _call(opener, path, method=method, payload=payload)
+        return ask()
 
 
-def run() -> int:
+def _streamed_turn(opener):
+    """The same turn on the stream lane, judged by the same rules."""
+    return streamed_turn(bounded_stream_call(opener, STREAM, payload=turn_payload()))
+
+
+def run(chat_route: str = "orchestration") -> int:
     username = os.environ.get(QA_USERNAME_ENV, "")
     password = os.environ.get(QA_PASSWORD_ENV, "")
     if not username or not password:
@@ -210,9 +225,12 @@ def run() -> int:
         results.append(("auth_status", *_call_once_more_without_an_answer(opener, STATUS)))
         results.append(("conversations", *_call_once_more_without_an_answer(
             opener, CONVERSATION.rstrip("/"))))
-        status, payload = _call_once_more_without_an_answer(
-            opener, ORCHESTRATION, method="POST", payload=turn_payload(),
-        )
+        if chat_route == "stream":
+            status, payload = _once_more(lambda: _streamed_turn(opener))
+        else:
+            status, payload = _call_once_more_without_an_answer(
+                opener, ORCHESTRATION, method="POST", payload=turn_payload(),
+            )
         saved = conversation_id(payload)
         results.append(("chat", status, payload))
     except CanaryError as failure:
@@ -236,7 +254,9 @@ def run() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return run()
+    parser = argparse.ArgumentParser(description="signed-in Chat path after a deploy")
+    parser.add_argument("--chat-route", choices=("orchestration", "stream"), default="orchestration")
+    return run(parser.parse_args(argv).chat_route)
 
 
 if __name__ == "__main__":

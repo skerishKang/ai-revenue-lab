@@ -55,6 +55,13 @@ class CanaryError(Exception):
         self.public_code = public_code
 
 
+def _staged_version_header() -> dict[str, str]:
+    """#5895 staged rollout: pin these probes to the version under test."""
+    name = os.environ.get("B62_STAGED_VERSION_HEADER", "")
+    version = os.environ.get("B62_STAGED_VERSION_ID", "")
+    return {name: version} if name and version else {}
+
+
 def bounded_call(opener, path: str, *, method: str = "GET", payload=None, timeout=25, origin=None):
     assert path.startswith("/") and not path.startswith("//")
     target = ORIGIN if origin is None else origin
@@ -63,11 +70,7 @@ def bounded_call(opener, path: str, *, method: str = "GET", payload=None, timeou
         "User-Agent": "PADIEM-B62-owner-long-context-canary/1.0",
         "Cache-Control": "no-store",
     }
-    _version_header = os.environ.get("B62_STAGED_VERSION_HEADER", "")
-    _version_id = os.environ.get("B62_STAGED_VERSION_ID", "")
-    if _version_header and _version_id:
-        # #5895 staged rollout: pin these probes to the version under test.
-        headers[_version_header] = _version_id
+    headers.update(_staged_version_header())
     if method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
         base = urlsplit(target)
         if base.scheme not in {"http", "https"} or not base.netloc or base.username or base.password:
@@ -177,6 +180,7 @@ def bounded_stream_call(opener, path: str, *, payload, timeout=CHAT_TIMEOUT_SECO
         "Cache-Control": "no-store",
         "Origin": ORIGIN,
         "Referer": ORIGIN + "/",
+        **_staged_version_header(),
     }
     req = Request(ORIGIN + path, method="POST", data=data, headers=headers)
     try:

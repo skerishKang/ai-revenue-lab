@@ -275,7 +275,6 @@ assert(fnStart>=0&&fnEnd>fnStart,"renderer located");
 // Keep the transport's real errorFor (it owns the closed code); replace only I/O.
 let sent=[];
 ctx.chatTransport=Object.assign({},win.PadiemChatTransport,{
-  requestClawGeneral:async()=>({}),
   requestStreaming:async()=>({}),
   readSseEvents:async(_r,fn)=>{for(const f of sent){if(await fn(f))break}},
 });
