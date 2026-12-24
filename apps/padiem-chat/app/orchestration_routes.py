@@ -670,7 +670,7 @@ async def _answer_orchestration_intake(
                     "이 요청은 커넥터 도구가 있는 기존 채팅 경로에서 처리합니다.",
                     409,
                 ), {}
-            if calendar_store_answers(request, raw, latest_turn_text, connector_named=explicit_intent):
+            if calendar_store_answers(request, raw, messages, connector_named=explicit_intent):
                 return _error(
                     "orchestration_not_applicable",
                     "일정은 달력을 쓰는 기존 채팅 경로에서 처리합니다.",

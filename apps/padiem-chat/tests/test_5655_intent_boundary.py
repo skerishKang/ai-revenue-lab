@@ -194,7 +194,7 @@ def test_chat_route_calendar_create_still_works():
             headers={"Origin": "https://chat.example.test"},
         )
         assert r.status_code == 200, r.text
-        assert "일정이 등록" in r.text
+        assert "일정을 등록" in r.text
 
 
 # ── #5655 residual: the shipped meeting template carries the noun "일정" in its
@@ -306,4 +306,4 @@ def test_absent_util_scope_keeps_today_plain_chat_behaviour():
             headers={"Origin": "https://chat.example.test"},
         )
         assert r.status_code == 200, r.text
-        assert "일정이 등록" in r.text
+        assert "일정을 등록" in r.text

@@ -1,0 +1,97 @@
+"""화면처럼 작업 길에 먼저 보내고 넘기라는 답이면 채팅 길에 보내는 시험 도구."""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+from _support.turn_save import (
+    ANSWER, OWNER, ScriptedBridge, ScriptedModel, chat_app, last_sse, open_store,
+    orchestration_request, post, sign_in,
+)
+from app import (
+    chat_connector_tools, claw_general_run_history, native_calendar_adapter, orchestration_routes,
+)
+from app import history_reference as history_reference_module
+from app.calendar_store import D1CalendarStore
+from app.d1_sqlite import SqliteD1
+
+HANDED = "orchestration_not_applicable"
+
+
+class CountingGate:
+    """이용 한도를 센 횟수만 기억한다."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def authorize(self, **_who):
+        self.calls += 1
+        return SimpleNamespace(allowed=True)
+
+
+class Screen:
+    """화면처럼 작업 길에 먼저 보내고, 넘기라는 답이면 같은 요청을 채팅 길에 보낸다."""
+
+    def __init__(self):
+        self.store, self.db = open_store()
+        self.calendar = D1CalendarStore(SqliteD1(self.db))
+        self.gate = CountingGate()
+        self.model = ScriptedModel(*[(ANSWER, "done")] * 6)
+        self.bridge = ScriptedBridge(*[(ANSWER, "done")] * 6)
+        self.lanes: list[str] = []
+
+    async def work(self, payload, *, ndjson=True, model=True):
+        request = orchestration_request(
+            self.store, self.bridge, payload, ndjson=ndjson, model=self.model if model else None)
+        state = request.app.state
+        state.calendar_store = self.calendar
+        state.usage_gate_enforced, state.usage_gate = True, self.gate
+        response = await orchestration_routes.api_orchestration(request)
+        if not hasattr(response, "body_iterator"):
+            return response.status_code, json.loads(response.body)
+        frames = [json.loads(chunk) async for chunk in response.body_iterator]
+        return response.status_code, frames[-1]
+
+    async def chat(self, payload):
+        app = chat_app(self.store, self.model)
+        app.state.calendar_store = self.calendar
+        app.state.usage_gate_enforced, app.state.usage_gate = True, self.gate
+        return await post(app, "/api/chat/stream", payload)
+
+    async def send(self, payload):
+        # 화면은 시간대를 채팅 길에만 싣는다(static/chat-transport.js).
+        first = {key: value for key, value in payload.items() if key != "timezone"}
+        status, reply = await self.work(first)
+        if (reply.get("error") or {}).get("code") != HANDED:
+            self.lanes.append("work")
+            return reply
+        assert status == 409
+        assert (self.model.calls, self.bridge.calls) == (0, 0) or self.lanes
+        self.lanes.append("chat")
+        status, text = await self.chat(payload)
+        return last_sse(text)[1] if text.startswith("event:") else json.loads(text)
+
+    def appointments(self):
+        return [row["title"] for row in self.db.execute("SELECT title FROM padiem_calendar_appointment")]
+
+
+def open_screen(monkeypatch) -> Screen:
+    sign_in(monkeypatch)
+
+    async def workspace(_request, _uid):
+        return "ws_261224"
+
+    monkeypatch.setattr(native_calendar_adapter, "_require_owner", lambda request: OWNER)
+    monkeypatch.setattr(native_calendar_adapter, "_resolve_memory_workspace", workspace)
+    for module in (history_reference_module, claw_general_run_history):
+        monkeypatch.setattr(module, "auth_ready", lambda request: True)
+        monkeypatch.setattr(module, "current_user_id", lambda request: OWNER)
+    return Screen()
+
+
+def google_calendar(monkeypatch, *, connected: bool):
+    async def decide(_request, *, uid):
+        reason = chat_connector_tools.GRANT_REASON_GRANTED if connected else "not_connected"
+        return SimpleNamespace(reason=reason, calendar=connected, drive=False, gmail=False, unchecked=()), 0.0, False
+
+    monkeypatch.setattr(chat_connector_tools, "_bounded_grant_decision", decide)
