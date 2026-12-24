@@ -56,6 +56,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -68,6 +69,7 @@ from .helper_command_input import (
     COMMANDS_LEVEL, COMMANDS_LEVEL_HEADER, gather_input, input_request, is_read_only_request, serve_with_input,
 )
 from .helper_file_wire import FILES_LEVEL, READ_LENGTH_MAX
+from .helper_session_ops import SESSIONS_LEVEL, serve_session, session_request
 from .phone_files import build_phone_request
 from .swallowed_failure_log import log_and_return
 
@@ -148,7 +150,7 @@ class JobsDoor:
 
     def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
                  cancel_host: str | None = None, browser: bool = False, files: bool = False,
-                 commands: bool = False) -> None:
+                 commands: bool = False, sessions: bool = False) -> None:
         self.door = door
         self._key = key
         self._take_post = take_post
@@ -160,6 +162,8 @@ class JobsDoor:
         self._files = files is True
         #: This helper runs the fixed read-only commands and large inputs as well, so it says so.
         self._commands = commands is True
+        #: ... and the interactive sessions, from the store it shares with the pipe.
+        self._sessions = sessions is True
 
     def _headers(self, message: Callable[[str, str], bytes]) -> dict[str, str]:
         sent_at, nonce = str(self.door.now()), secrets.token_hex(16)
@@ -185,7 +189,7 @@ class JobsDoor:
             # Beside the first slice's word, which an older server still understands on its own.
             headers[FILES_LEVEL_HEADER] = str(FILES_LEVEL)
         if self._commands:
-            headers[COMMANDS_LEVEL_HEADER] = str(COMMANDS_LEVEL)
+            headers[COMMANDS_LEVEL_HEADER] = str(SESSIONS_LEVEL if self._sessions else COMMANDS_LEVEL)
         try:
             answer = self._take_post(JOBS_TAKE_PATH, headers, body)
         except Exception:
@@ -694,6 +698,12 @@ class DirectHelper:
                 large.update(execute=self._execute, gather=lambda: gather_input(**self._asking(job, run.stop)))
             self._launch(run)
             return
+        if (session := session_request(job)) is not None:
+            once = self._once(job, session) if self.sessions is not None else None
+            run = JobRun(job, jobs=self.jobs, execute=partial(serve_session, self.sessions) if once else _refuse,
+                         request=once, wait=self._job_wait or stop.wait, clock=self.door.now)
+            self._launch(run)
+            return
         request = build_request(job, self._secret)
         phone_request = None
         if request is None and self._phone_execute is not None:
@@ -915,7 +925,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     door = HelperDoorClient(key=key, post=door_post)
     jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=make_post(settings.report_host),
                     cancel_host=settings.report_host, browser=browser_execute is not None,
-                    files=file_execute is not None, commands=sys.platform == "win32")
+                    files=file_execute is not None, commands=sys.platform == "win32",
+                    sessions=sessions is not None)
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,
                           execute=execute, status_path=status_path(),

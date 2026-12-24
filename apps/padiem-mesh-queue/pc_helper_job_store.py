@@ -76,7 +76,7 @@ from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
 from padiem_ai_core.pc_file_op_wire import files_level_under
 from pc_helper_job_data import job_data
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
-from pc_helper_more_commands import LEVEL_PLAIN, command_level, command_work_of_row, sweep_waiting_commands
+from pc_helper_more_commands import LEVEL_MORE, LEVEL_PLAIN, command_level, command_work_of_row, sweep_waiting_commands
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job", "read_pc_helper_job_data"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
@@ -215,6 +215,8 @@ class PcHelperJobStore:
         self.file_jobs = False
         #: #9124 files level 3: the same for the changes, under their own switch.
         self.file_writes = False
+        #: Interactive sessions: set only while the sessions switch is on (and the stop read with it).
+        self.sessions = False
         #: #105: set only while the helper browser switch is on (and the stop read with it).
         self.browser_jobs = False
         #: Step six: a job the helper runs itself never holds the PC's console, so its take marks
@@ -350,6 +352,8 @@ class PcHelperJobStore:
         files = self._files_said(files_level) if (
             files_opt_in and cancel_opt_in and self.cancel_fields is not None) else 0
         commands = commands_level if cancel_opt_in and self.cancel_fields is not None else LEVEL_PLAIN
+        if not self.sessions:
+            commands = min(commands, LEVEL_MORE)
         held, knock = None, Knock()
 
         def taken(link_id, job, epoch):

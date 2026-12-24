@@ -52,6 +52,9 @@ at a time (pc_helper_job_data_door). ``8`` adds the edits too long for one answe
 fixed read-only commands and commands with a large input. The latter carry ``"input"`` with the digest of
 the material, and the helper asks for its bytes like those of a large write.
 
+``3`` says it serves the interactive sessions as well: such a job is a command whose text names
+``"shell":"session"`` and the operation, and only a queue with MESH_QUEUE_PC_HELPER_SESSIONS=on hands one over.
+
 A helper that sends ``X-Padiem-Device-Wait: <seconds>`` waits for its next job: with none there
 the request is held until one is assigned to its PC, for at most that long and never longer than
 the queue holds one. An empty answer then carries ``"ask_again": true`` when the helper should ask
@@ -93,6 +96,8 @@ FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
 FILES_LEVEL_HEADER = "X-Padiem-Device-Files-Level"
 COMMANDS_LEVEL_HEADER = "X-Padiem-Device-Commands-Level"
 MORE_COMMANDS = 2
+#: ... and the interactive sessions, whichever way they were opened.
+SESSION_COMMANDS = 3
 WAIT_HEADER = "X-Padiem-Device-Wait"
 PC_HELPER_JOBS_TAKE_PATH = JOBS_TAKE_PATH
 _JOB_FIELDS = (
@@ -167,7 +172,7 @@ def _input(value: Any) -> dict[str, str] | None:
 
 
 def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False,
-            files_level: int = 0, more_commands: bool = False) -> JSONResponse:
+            files_level: int = 0, commands_level: int = 0) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
     waiting = waiting_answer(outcome)
@@ -189,7 +194,7 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
         if browser_opt_in and outcome["job"].get("browser_op") in PC_BROWSER_CLAIMED_OPS:
             job["browser_op"] = outcome["job"]["browser_op"]
         if "input" in outcome["job"]:
-            told = _input(outcome["job"]["input"]) if more_commands else None
+            told = _input(outcome["job"]["input"]) if commands_level >= MORE_COMMANDS else None
             if told is None:
                 return _error(404, "not_found")
             job["input"] = told
@@ -256,11 +261,12 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     browser_opt_in = (cancel_opt_in and request.headers.get(BROWSER_OPT_IN_HEADER) == "1"
                       and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
     files_level = _files_level(request) if cancel_opt_in else 0
-    more_commands = cancel_opt_in and request.headers.get(COMMANDS_LEVEL_HEADER) == str(MORE_COMMANDS)
+    commands_level = {str(level): level for level in (MORE_COMMANDS, SESSION_COMMANDS)}.get(
+        request.headers.get(COMMANDS_LEVEL_HEADER), 0) if cancel_opt_in else 0
     try:
         options = {"cancel_opt_in": True} if cancel_opt_in else {}
-        if more_commands:
-            options["commands_level"] = MORE_COMMANDS
+        if commands_level:
+            options["commands_level"] = commands_level
         if browser_opt_in:
             options["browser_opt_in"] = True
         if files_level:
@@ -275,4 +281,4 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
     return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in,
-                   files_level=files_level, more_commands=more_commands)
+                   files_level=files_level, commands_level=commands_level)
