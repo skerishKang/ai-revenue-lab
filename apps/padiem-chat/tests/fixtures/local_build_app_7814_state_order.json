@@ -1746,7 +1746,21 @@
    [
     "/api/account/mcp/approvals/{approval_id}",
     [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/api/account/mcp/approvals/{approval_id}",
+    [
      "POST"
+    ]
+   ],
+   [
+    "/approval/{approval_id}",
+    [
+     "GET",
+     "HEAD"
     ]
    ],
    [
@@ -4734,7 +4748,21 @@
    [
     "/api/account/mcp/approvals/{approval_id}",
     [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/api/account/mcp/approvals/{approval_id}",
+    [
      "POST"
+    ]
+   ],
+   [
+    "/approval/{approval_id}",
+    [
+     "GET",
+     "HEAD"
     ]
    ],
    [

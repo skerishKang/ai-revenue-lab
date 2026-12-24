@@ -14,6 +14,8 @@
     recommendedEndpoint: "",
     issued: "", ready: false, busy: false, epoch: 0,
     status: "mcp-settings-loading", clientsReady: false,
+    focusApprovalId: "", approvalMessage: "",
+    approvalsRead: false, authOwner: "", authAuthenticated: false,
   };
   let nodes;
   const copy = (key, variables) => root.__padiemLocale?.text(key, variables) || key;
@@ -27,7 +29,8 @@
     if (!iso) return copy("mcp-settings-never");
     try {
       const d = new Date(iso);
-      return d.toLocaleString("ko-KR", {
+      const locale = root.document.documentElement.lang === "en" ? "en-US" : "ko-KR";
+      return d.toLocaleString(locale, {
         year: "numeric", month: "2-digit", day: "2-digit",
         hour: "2-digit", minute: "2-digit",
       });
@@ -316,34 +319,157 @@
     state.status = "mcp-settings-revoked";
     paint();
   }
+  function utf8Bytes(value) {
+    let bytes = 0;
+    for (const character of String(value)) {
+      const code = character.codePointAt(0);
+      bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+    }
+    return bytes;
+  }
+  const TOOL_LABEL_KEYS = {
+    pc_write: "mcp-tool-pc-write",
+    pc_write_attachment: "mcp-tool-pc-write-attachment",
+    pc_edit: "mcp-tool-pc-edit",
+    pc_move: "mcp-tool-pc-move",
+    pc_delete: "mcp-tool-pc-delete",
+    pc_mkdir: "mcp-tool-pc-mkdir",
+  };
+  function approvalToolLabel(toolName) {
+    const key = TOOL_LABEL_KEYS[toolName];
+    return key ? copy(key) : toolName;
+  }
+  function splitTargetPath(path) {
+    const normalized = String(path).replace(/\\/g, "/");
+    const cut = normalized.lastIndexOf("/");
+    const fileName = cut >= 0 ? normalized.slice(cut + 1) : normalized;
+    const folder = cut > 0 ? normalized.slice(0, cut) : copy("mcp-settings-folder-current");
+    return { fileName, folder };
+  }
+  function approvalSizeText(size) {
+    if (!Number.isFinite(size) || size < 0) return copy("mcp-settings-size-unknown");
+    if (size < 1024) return copy("mcp-settings-size-short", { count: size });
+    if (size < 1024 * 1024) {
+      const value = size / 1024;
+      return copy("mcp-settings-size-kb", { count: value.toFixed(value < 10 ? 1 : 0) });
+    }
+    const value = size / (1024 * 1024);
+    return copy("mcp-settings-size-mb", { count: value.toFixed(value < 10 ? 1 : 0) });
+  }
+  function approvalSaveFacts(approval) {
+    const args = approval.arguments || {};
+    const tool = approval.tool_name;
+    const remaining = approvalRemaining(approval.expires_at);
+    if (tool === "pc_move") {
+      const source = args.path || args.source_path || args.source;
+      const destination = args.destination || args.destination_path;
+      if (typeof source !== "string" || !source) return null;
+      return { kind: "move", source, destination: typeof destination === "string" ? destination : "", remaining };
+    }
+    if (!["pc_write", "pc_write_attachment", "pc_edit"].includes(tool)) return null;
+    if (typeof args.path !== "string" || !args.path) return null;
+    const target = splitTargetPath(args.path);
+    const fileName = target.fileName || approval.attachment_name || copy("mcp-settings-size-unknown");
+    if (tool === "pc_write_attachment") {
+      const size = Number.isInteger(approval.attachment_size) ? approval.attachment_size : null;
+      return { kind: "save", fileName, folder: target.folder,
+        mode: copy("mcp-settings-write-attachment"),
+        size: approvalSizeText(size), remaining };
+    }
+    if (tool === "pc_edit") {
+      const size = typeof args.new_text === "string" ? utf8Bytes(args.new_text) : null;
+      return { kind: "save", fileName, folder: target.folder,
+        sizeLabel: "mcp-settings-edit-size", size: approvalSizeText(size), remaining };
+    }
+    const size = typeof args.content === "string" ? utf8Bytes(args.content) : null;
+    const mode = args.mode === "append"
+      ? copy("mcp-settings-write-append")
+      : copy("mcp-settings-write-new-or-overwrite");
+    return { kind: "save", fileName, folder: target.folder, mode,
+      size: approvalSizeText(size), remaining };
+  }
+  function approvalRemaining(expiresAt) {
+    const expires = Date.parse(expiresAt);
+    if (!Number.isFinite(expires)) return copy("mcp-settings-remaining-unknown");
+    const milliseconds = expires - Date.now();
+    if (milliseconds <= 0) return copy("mcp-settings-expired");
+    const totalMinutes = Math.floor(milliseconds / 60000);
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const minutes = totalMinutes % 60;
+    if (days > 0) return copy("mcp-settings-remaining-days", { days, hours });
+    if (hours > 0) return copy("mcp-settings-remaining-hours", { hours, minutes });
+    if (minutes > 0) return copy("mcp-settings-remaining-minutes", { minutes });
+    return copy("mcp-settings-remaining-under-minute");
+  }
+  function announceApprovals() {
+    if (!state.approvalsRead || typeof root.dispatchEvent !== "function") return;
+    const pending = state.approvals.filter((entry) => entry && entry.status === "pending");
+    root.dispatchEvent(new CustomEvent("padiem:mcp-approvals-changed", { detail: {
+      count: pending.length,
+      approval_id: pending.length ? pending[0].id : "",
+    } }));
+  }
+  function clearApprovalsNotice() {
+    if (typeof root.dispatchEvent !== "function") return;
+    root.dispatchEvent(new CustomEvent("padiem:mcp-approvals-changed", { detail: {
+      count: 0, approval_id: "", clear: true,
+    } }));
+  }
   function paintApprovals() {
     nodes.approvals.replaceChildren();
     const block = nodes.approvalsblock;
-    if (block) block.hidden = state.approvals.length === 0;
+    const messageKey = state.approvalMessage;
+    if (nodes.approvalMessage) {
+      nodes.approvalMessage.textContent = messageKey ? copy(messageKey) : "";
+      nodes.approvalMessage.hidden = !messageKey;
+    }
+    if (block) block.hidden = state.approvals.length === 0 && !messageKey;
     if (!state.approvals.length) return;
+    let focused = null;
     for (const approval of state.approvals) {
       const item = element("li", "mcp-settings-card mcp-settings-approval");
-      field(item, "mcp-settings-connection", approval.token_name);
-      field(item, "mcp-settings-device", pcName(approval.device_id));
-      field(item, "mcp-settings-tool", approval.tool_name);
-      field(item, "mcp-settings-expires", approval.expires_at);
-      const args = approval.arguments || {};
-      const labels = { path: "mcp-settings-path", source: "mcp-settings-source", source_path: "mcp-settings-source",
-        destination: "mcp-settings-destination", destination_path: "mcp-settings-destination", content: "mcp-settings-content" };
-      for (const [key, value] of Object.entries(args)) {
-        if (labels[key] && typeof value === "string") field(item, labels[key], value);
+      item.dataset.approvalId = approval.id;
+      const facts = approvalSaveFacts(approval);
+      if (facts && facts.kind === "move") {
+        field(item, "mcp-settings-source", facts.source);
+        if (facts.destination) field(item, "mcp-settings-destination", facts.destination);
+        field(item, "mcp-settings-remaining", facts.remaining);
+      } else if (facts) {
+        field(item, "mcp-settings-file-name", facts.fileName);
+        field(item, "mcp-settings-folder", facts.folder);
+        if (facts.mode) field(item, "mcp-settings-write-mode", facts.mode);
+        if (facts.size) field(item, facts.sizeLabel || "mcp-settings-size", facts.size);
+        field(item, "mcp-settings-remaining", facts.remaining);
       }
-      const details = element("details", "mcp-settings-arguments");
-      details.open = true;
-      details.append(element("summary", "", copy("mcp-settings-exact-request")), element("pre", "", JSON.stringify(args, null, 2)));
-      item.append(details);
       if (approval.status === "pending") {
         const actions = element("div", "mcp-settings-actions");
         actions.append(actionButton("mcp-settings-approve", () => { void decide(approval, "approve"); }),
           actionButton("mcp-settings-deny", () => { void decide(approval, "deny"); }));
         item.append(actions);
-      } else item.append(element("p", "", copy(approval.status === "approved" ? "mcp-settings-approved" : "mcp-settings-denied")));
+      }
+      field(item, "mcp-settings-connection", approval.token_name);
+      field(item, "mcp-settings-device", pcName(approval.device_id));
+      field(item, "mcp-settings-tool", approvalToolLabel(approval.tool_name));
+      field(item, "mcp-settings-expires", formatDateTime(approval.expires_at));
+      const args = approval.arguments || {};
+      const labels = { path: "mcp-settings-path", source: "mcp-settings-source", source_path: "mcp-settings-source",
+        destination: "mcp-settings-destination", destination_path: "mcp-settings-destination", content: "mcp-settings-content" };
+      const skipLabels = facts && facts.kind === "move" ? new Set(["path", "destination", "source_path", "destination_path"]) : new Set();
+      for (const [key, value] of Object.entries(args)) {
+        if (!skipLabels.has(key) && labels[key] && typeof value === "string") field(item, labels[key], value);
+      }
+      const details = element("details", "mcp-settings-arguments");
+      details.open = true;
+      details.append(element("summary", "", copy("mcp-settings-exact-request")), element("pre", "", JSON.stringify(args, null, 2)));
+      item.append(details);
+      if (approval.status !== "pending") item.append(element("p", "", copy(approval.status === "approved" ? "mcp-settings-approved" : "mcp-settings-denied")));
       nodes.approvals.append(item);
+      if (approval.id === state.focusApprovalId) focused = item;
+    }
+    if (focused) {
+      if (typeof focused.scrollIntoView === "function") focused.scrollIntoView({ block: "center" });
+      if (typeof focused.focus === "function") focused.focus({ preventScroll: true });
     }
   }
   function paint() { paintDevices(); paintPcLinks(); paintClients(); paintTokens(); paintApprovals(); paintEndpoint(); controls(); }
@@ -353,8 +479,18 @@
     state.ready = false; state.busy = false; state.clientsReady = false;
     state.status = "mcp-settings-login";
     state.recommendedEndpoint = "";
+    state.focusApprovalId = ""; state.approvalMessage = "";
+    state.approvalsRead = false;
     nodes.name.value = "";
     clearIssued(); paint();
+  }
+  function approvalMessageKey(status, body) {
+    const code = body && body.error && body.error.code;
+    if (code === "mcp_approval_not_found") return "mcp-approval-not-found";
+    if (code === "mcp_approval_expired") return "mcp-approval-expired";
+    if (code === "mcp_approval_finished") return "mcp-approval-finished";
+    if (status === 401) return "mcp-settings-login";
+    return "mcp-approval-load-error";
   }
   async function readPairings() {
     const flow = root.PadiemPcConnectFlow;
@@ -379,7 +515,23 @@
           || approvals.status !== 200 || approvals.body?.ok !== true || !Array.isArray(approvals.body.approvals)) {
         state.status = "mcp-settings-load-error";
       } else {
-        state.tokens = tokens.body.tokens; state.approvals = approvals.body.approvals;
+        state.tokens = tokens.body.tokens;
+        let approvalsList = approvals.body.approvals;
+        state.approvalMessage = "";
+        const focusId = state.focusApprovalId;
+        if (focusId && !approvalsList.some((entry) => entry && entry.id === focusId)) {
+          const detail = await request(API + "/approvals/" + encodeURIComponent(focusId));
+          if (epoch !== state.epoch) return;
+          if (detail.status === 200 && detail.body?.ok === true && detail.body.approval
+              && detail.body.approval.id === focusId) {
+            approvalsList = [detail.body.approval, ...approvalsList];
+          } else {
+            state.approvalMessage = approvalMessageKey(detail.status, detail.body);
+          }
+        }
+        state.approvals = approvalsList;
+        state.approvalsRead = true;
+        announceApprovals();
         state.links = pairings?.status === 200 && pairings.body?.ok === true && Array.isArray(pairings.body.links)
           ? pairings.body.links.filter((link) => link && typeof link.mesh_node_id === "string" && link.mesh_node_id) : [];
         state.recommendedEndpoint = typeof tokens.body.recommended_endpoint === "string"
@@ -447,7 +599,9 @@
     await mutate(API + "/tokens/" + encodeURIComponent(id), "DELETE", undefined, () => {
       state.tokens = state.tokens.filter((token) => token.id !== id);
       state.approvals = state.approvals.filter((approval) => approval.token_id !== id);
+      state.approvalsRead = true;
       state.status = "mcp-settings-revoked";
+      announceApprovals();
       return true;
     });
   }
@@ -456,7 +610,9 @@
       if (!body.approval || body.approval.id !== approval.id || body.approval.request_digest !== approval.request_digest
           || body.approval.status !== (decision === "approve" ? "approved" : "denied")) return false;
       state.approvals = state.approvals.map((entry) => entry.id === approval.id ? body.approval : entry);
+      state.approvalsRead = true;
       state.status = decision === "approve" ? "mcp-settings-approved" : "mcp-settings-denied";
+      announceApprovals();
       return true;
     });
   }
@@ -493,6 +649,7 @@
     if (!byId("mcpGatewaySettings")) return;
     nodes = { section: byId("mcpGatewaySettings"),
       approvalsblock: byId("mcpGatewayApprovalsBlock"), pclinks: byId("mcpGatewayPcLinks"),
+      approvalMessage: byId("mcpGatewayApprovalMessage"),
       clients: byId("mcpGatewayClientsList"), status: byId("mcpGatewayStatus"),
       list: byId("mcpGatewayList"),
       refresh: byId("mcpGatewayRefresh"),
@@ -522,8 +679,33 @@
     });
     root.addEventListener("padiem:advanced-settings-open", () => { void load(); });
     root.addEventListener("padiem:advanced-settings-close", () => { reset(); });
+    root.addEventListener("padiem:mcp-approval-focus", (event) => {
+      const id = event && event.detail && event.detail.approval_id;
+      state.focusApprovalId = typeof id === "string" ? id : "";
+      state.approvalMessage = "";
+      const view = byId("advancedSettingsView");
+      if (view && !view.hidden && !state.busy) void load();
+      else paint();
+    });
     root.addEventListener("padiem:localechange", paint);
-    root.addEventListener("padiem:auth-state", () => { reset(); });
+    root.addEventListener("padiem:auth-state", async (event) => {
+      const detail = event && event.detail ? event.detail : {};
+      const authenticated = detail.authenticated === true;
+      const auth = root.PadiemAuthSession?.get?.();
+      const owner = auth && typeof auth.ownerKey === "string" ? auth.ownerKey : "";
+      const leftAccount = state.authAuthenticated === true && !authenticated;
+      const switched = Boolean(state.authOwner && owner && state.authOwner !== owner);
+      state.authAuthenticated = authenticated;
+      state.authOwner = owner;
+      reset();
+      if (switched) { clearApprovalsNotice(); return; }
+      if (!leftAccount) return;
+      // The event only says "not signed in"; the last status answer already
+      // held tells a real sign-out from a failed read, without a new request.
+      const answer = await root.PadiemAuthStatusRead?.read?.({ last: true });
+      const status = answer && answer.ok === true ? answer.data : null;
+      if (status && status.ready === true && status.authenticated !== true) clearApprovalsNotice();
+    });
     paint();
   }
   if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", boot, { once: true });

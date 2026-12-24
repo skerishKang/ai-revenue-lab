@@ -488,6 +488,18 @@ class D1McpGatewayStore:
                                 approval_id, _owner(user_id))
         return _public_approval(row) if row else None
 
+    async def get_approval_state(self, *, user_id: str, approval_id: str, now=None) -> dict | None:
+        """Owner-scoped read with the state the screen needs to explain."""
+        approval = await self.get_approval(user_id=user_id, approval_id=approval_id)
+        if approval is None:
+            return None
+        if str(approval.get("expires_at") or "") <= _stamp(now):
+            return {**approval, "state": "expired"}
+        status = approval.get("status")
+        if status in ("denied", "consumed"):
+            return {**approval, "state": "finished"}
+        return {**approval, "state": status if status in ("pending", "approved") else "finished"}
+
     async def list_approvals(self, *, user_id: str, now=None) -> list[dict]:
         rows = await self._all("SELECT a.*,t.name AS token_name FROM padiem_mcp_approvals a JOIN padiem_mcp_tokens t ON t.id=a.token_id "
                                "WHERE a.user_id=? AND a.status IN ('pending','approved') AND a.expires_at>? AND t.revoked_at IS NULL ORDER BY a.created_at,a.id",
