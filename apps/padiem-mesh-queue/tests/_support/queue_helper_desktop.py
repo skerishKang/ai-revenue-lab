@@ -62,15 +62,16 @@ class DesktopPc:
         self.after_report = lambda body: None
 
     # -- the server --------------------------------------------------------------
-    def restart_queue(self):
+    def restart_queue(self, **changed):
         """The queue process ends and starts again on the same file; what it held in memory is gone."""
         loop = self.loop
-        loop.queue = self.make_app(**self.built)
+        loop.queue = self.make_app(**{**self.built, **changed})
         state = loop.queue.state
         state.pc_device_pairing_store.device_keys._now = lambda: loop.now
         state.pc_helper_door_store._now = lambda: loop.now
         loop.commands, loop.authority = state.pc_helper_command_store, state.history_store
-        loop.commands._now = lambda: loop.now
+        if loop.commands is not None:
+            loop.commands._now = lambda: loop.now
 
     @property
     def jobs(self):

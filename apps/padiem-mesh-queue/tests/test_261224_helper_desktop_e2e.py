@@ -218,6 +218,19 @@ def test_the_queue_starts_again_before_anybody_took_the_step(pc, an_input):
     _run(go())
 
 
+def test_the_queue_starts_again_with_the_helpers_path_off_and_the_executor_still_does_not_get_it(pc, an_input):
+    async def go():
+        stage, _ = an_input
+        async with pc.helper():
+            await pc.look()
+        job = await stage(pc)
+        assert pc.loop.helper_row(job)[0] == "assigned"
+        pc.restart_queue(pc_helper_jobs=False, pc_helper_commands=False, pc_helper_desktop=False)
+        assert await pc.for_the_executor() is None
+        assert pc.state(job) == UNDONE and pc.win.sent == []
+    _run(go())
+
+
 # -- stop ------------------------------------------------------------------------------
 
 async def _stop(pc):
