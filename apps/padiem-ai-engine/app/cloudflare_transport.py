@@ -137,6 +137,16 @@ class CloudflareReadableByteStream(httpx.AsyncByteStream):
         self._closed = True
         reader = self._reader
         if reader is None:
+            # Nobody read this answer (an error status, a cancelled turn). A body
+            # that is still open holds its connection until it is cancelled.
+            cancel_body = getattr(self._body, "cancel", None)
+            if callable(cancel_body):
+                try:
+                    await cancel_body()
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="cloudflare_transport",
+                        stage="stream_cancel_unread", exc=exc)
             return
         try:
             if not self._finished:

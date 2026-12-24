@@ -42,6 +42,7 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 import httpx
+from padiem_ai_core import B14_STREAM_PREVIEW_PATH
 
 from app.local_admission_binding import admission_binding_for
 from app.local_google_oauth_binding import google_oauth_binding_for
@@ -403,6 +404,45 @@ class LocalByteStream:
         return _BytesReader(self._payload)
 
 
+class _LiveReader:
+    """The ``reader`` over one still-open HTTP answer: a chunk per read."""
+
+    def __init__(self, body: "LocalLiveByteStream") -> None:
+        self._body = body
+        self._chunks = body.response.aiter_bytes()
+
+    async def read(self) -> Any:
+        try:
+            return _ReaderResult(done=False, value=await anext(self._chunks))
+        except StopAsyncIteration:
+            await self._body.cancel()
+            return _ReaderResult(done=True, value=None)
+
+    async def cancel(self) -> None:
+        await self._chunks.aclose()
+        await self._body.cancel()
+
+    def releaseLock(self) -> None:
+        return None
+
+
+class LocalLiveByteStream:
+    """``LocalByteStream`` for a model answer that is still being written.
+
+    Each chunk is handed on when it arrives. ``cancel`` closes the connection,
+    read or unread, so a stopped answer also stops the model server's work.
+    """
+
+    def __init__(self, response: Any) -> None:
+        self.response = response
+
+    def getReader(self) -> _LiveReader:
+        return _LiveReader(self)
+
+    async def cancel(self) -> None:
+        await self.response.aclose()
+
+
 class _StreamController:
     """The ``controller`` the Worker's ``pull`` callback receives."""
 
@@ -637,22 +677,35 @@ class LocalB14Binding:
         headers[B14_PROOF_TIME_HEADER] = timestamp
         headers[B14_PROOF_HEADER] = proof
         client = self._loop_client()
+        method, target = getattr(request, "method", "POST"), self._origin + path
         try:
-            response = await client.request(
-                getattr(request, "method", "POST"),
-                self._origin + path,
-                headers=headers,
-                content=payload,
-            )
+            if path == B14_STREAM_PREVIEW_PATH:
+                body = await self._open_stream(client, method, target, headers, payload)
+                response = body.response
+            else:
+                response = await client.request(
+                    method, target, headers=headers, content=payload,
+                )
+                # The binding transport reads ``body.getReader()``; hand it a stream
+                # rather than raw bytes so a real B14 answer is readable.
+                body = LocalByteStream(response.content)
         except httpx.HTTPError:
             raise LocalRuntimeError("p01_local_b14_unreachable") from None
         return LocalResponse(
-            # The binding transport reads ``body.getReader()``; hand it a stream
-            # rather than raw bytes so a real B14 answer is readable.
-            LocalByteStream(response.content),
+            body,
             status=response.status_code,
             headers={"content-type": response.headers.get("content-type", "application/json")},
         )
+
+    @staticmethod
+    async def _open_stream(
+        client: Any, method: str, target: str, headers: Mapping[str, str], payload: bytes,
+    ) -> LocalLiveByteStream:
+        """Return as soon as the answer starts, never after its last letter."""
+        return LocalLiveByteStream(await client.send(
+            client.build_request(method, target, headers=headers, content=payload),
+            stream=True,
+        ))
 
 
 def _flag(values: Mapping[str, str], name: str) -> bool:
