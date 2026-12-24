@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import sys
 from pathlib import Path
@@ -30,7 +30,8 @@ PAST = "2020-01-01T00:00:00Z"
 
 
 def _later(loop, seconds=61):
-    loop.now += timedelta(seconds=seconds)
+    # A report is stamped by the real clock, which may have run on since this one was set.
+    loop.now = max(loop.now, datetime.now(timezone.utc)) + timedelta(seconds=seconds)
 
 
 async def _look(loop):
@@ -88,6 +89,7 @@ def test_a_host_that_starts_again_finishes_what_it_left_with_the_pc_off_and_no_e
         _switch(loop, True)
         if queue_too:
             loop.commands._offered.clear(), loop.commands._host_read.clear(), loop.commands._handed.clear()
+        _later(loop, 0)
         pause = await _look(loop)
         if step != "helper_result_followed":
             assert 0 < pause <= 60 and _inbox(loop) == 1         # it is left alone for one lease first

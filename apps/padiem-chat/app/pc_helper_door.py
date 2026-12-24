@@ -86,14 +86,14 @@ def door_proof(request: Request) -> dict[str, str] | None:
             "source_sha256": source_digest(request)}
 
 
-async def bounded_body(request: Request) -> bytes | None:
+async def bounded_body(request: Request, most: int = BODY_BYTES) -> bytes | None:
     declared = request.headers.get("content-length")
-    if declared is not None and (not declared.isdecimal() or int(declared) > BODY_BYTES):
+    if declared is not None and (not declared.isdecimal() or int(declared) > most):
         return None
     pieces, size = [], 0
     async for piece in request.stream():
         size += len(piece)
-        if size > BODY_BYTES:
+        if size > most:
             return None
         pieces.append(piece)
     return b"".join(pieces)

@@ -561,12 +561,25 @@ def _pc_delegation(value: Any) -> dict[str, Any]:
         ) from None
 
 
-# Dependency-free mirrors of Core public-URL policy and PC gateway provenance.
-def _normalize_gateway_browser_url(value: str) -> str:
-    """Normalize a literal public URL and reject obvious local/private targets.
+# Dependency-free mirrors of Core's PC browser address rule and PC gateway provenance.
+def _own_pc_browser_host(host: str | None) -> str | None:
+    if host == "localhost":
+        return host
+    try:
+        address = ipaddress.ip_address(host or "")
+    except ValueError:
+        return None
+    if address.version == 4:
+        return str(address) if address.is_loopback else None
+    return "[::1]" if address == ipaddress.IPv6Address("::1") else None
 
-    This mirrors Core's literal-host policy without adding a runtime dependency.
-    It performs no DNS lookup and does not claim DNS-rebinding protection.
+
+def _normalize_gateway_browser_url(value: str) -> str:
+    """Mirror ``padiem_ai_core.pc_browser_url.normalize_pc_browser_url``.
+
+    Core decides and the Engine checks again with it; a parity test holds this
+    copy equal, so the client needs no runtime dependency. It performs no DNS
+    lookup and does not claim DNS-rebinding protection.
     """
 
     if not isinstance(value, str):
@@ -581,14 +594,21 @@ def _normalize_gateway_browser_url(value: str) -> str:
     except ValueError as exc:
         raise ValueError("URL is malformed") from exc
 
+    if "\\" in parsed.netloc:
+        raise ValueError("URL host is invalid")
     if parsed.scheme.lower() not in {"http", "https"}:
-        raise ValueError("only public http/https URLs are allowed")
+        raise ValueError("only http/https URLs are allowed")
     if not parsed.hostname:
         raise ValueError("URL host is required")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("URL userinfo is not allowed")
     if port is not None and not 1 <= port <= 65535:
         raise ValueError("URL port is invalid")
+
+    own_pc = _own_pc_browser_host(parsed.hostname)
+    if own_pc is not None:
+        netloc = own_pc if port is None else f"{own_pc}:{port}"
+        return urlunsplit((parsed.scheme.lower(), netloc, parsed.path or "/", parsed.query, ""))
 
     host = parsed.hostname.rstrip(".").lower()
     try:

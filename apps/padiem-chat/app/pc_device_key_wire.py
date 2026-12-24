@@ -22,6 +22,9 @@ CONNECT_PROOF_HEADER = "X-Padiem-Device-Proof"
 #: Step five: taking the PC's jobs signs its own domain and path, never the connect's or a report's.
 JOBS_TAKE_PATH = "/api/pc/helper/jobs/take"
 JOBS_SIGNATURE_DOMAIN = "padiem-pc-device-jobs:v1"
+#: What the helper says about itself (versions, update result, drives): its own domain and path as well.
+STATUS_PATH = "/api/pc/helper/status"
+STATUS_SIGNATURE_DOMAIN = "padiem-pc-device-status:v1"
 
 _HEX_24 = re.compile(r"[0-9a-f]{24}")
 _HEX_32 = re.compile(r"[0-9a-f]{32}")
@@ -73,6 +76,13 @@ def jobs_message(sent_at: str, nonce: str, body_sha256: str) -> bytes:
     """What a helper signs to take its jobs: its own domain and path."""
     return "\n".join((
         JOBS_SIGNATURE_DOMAIN, "POST", JOBS_TAKE_PATH, sent_at, nonce, body_sha256,
+    )).encode("ascii")
+
+
+def status_message(sent_at: str, nonce: str, body_sha256: str) -> bytes:
+    """What a helper signs to report its own state: its own domain and path."""
+    return "\n".join((
+        STATUS_SIGNATURE_DOMAIN, "POST", STATUS_PATH, sent_at, nonce, body_sha256,
     )).encode("ascii")
 
 

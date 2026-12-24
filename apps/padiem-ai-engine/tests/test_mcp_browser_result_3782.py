@@ -30,7 +30,7 @@ def test_only_verified_browser_result_supplies_next_url():
 
 @pytest.mark.parametrize("change", [
     {"execution_confirmed": False}, {"action_verification": None},
-    {"action_verification": {"status": "unavailable"}}, {"url": "http://127.0.0.1"},
+    {"action_verification": {"status": "unavailable"}}, {"url": "http://192.168.0.1"},
 ])
 def test_missing_postcondition_never_persists_success(change):
     output = {"ok": True, "execution_confirmed": True, "url": "https://example.com/",

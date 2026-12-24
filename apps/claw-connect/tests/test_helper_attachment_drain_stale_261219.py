@@ -73,8 +73,8 @@ def test_serve_loop_exits_when_only_a_stale_finished_job_is_unacknowledged(monke
     monkeypatch.setattr(service, "CommandAttachments", lambda **_: jobs)
 
     class Sessions:
-        def has_live_sessions(self):
-            return False
+        def close_when_idle(self):
+            return True
 
     class Listener:
         accepts = 0

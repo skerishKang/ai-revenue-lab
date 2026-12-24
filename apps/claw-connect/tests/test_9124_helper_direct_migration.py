@@ -221,7 +221,7 @@ def test_with_settings_and_no_key_the_ticket_issues_the_key_and_starts_the_direc
     assert handle is not None
     handle._thread.join(10)
     assert len(wire.kept) == 1 and len(wire.posted) == 1
-    assert started == [{"secret_file": secret, "secret": b"fixture"}]
+    assert started == [{"secret_file": secret, "secret": b"fixture", "sessions": None}]
     handle.stop()
     assert handle._handle.stopped
 
@@ -287,7 +287,7 @@ def test_files_written_after_the_helper_started_start_the_new_path_within_the_in
         _settings_folder(tmp_path)
         assert _wait(lambda: len(started) == 1)
         assert len(wire.kept) == 1 and len(wire.posted) == 1
-        assert started == [{"secret_file": secret, "secret": b"fixture"}]
+        assert started == [{"secret_file": secret, "secret": b"fixture", "sessions": None}]
     finally:
         watcher.stop()
 

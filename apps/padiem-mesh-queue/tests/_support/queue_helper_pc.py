@@ -36,13 +36,15 @@ def run(coro):
 class Pc:
     """One approved folder on this PC, a real helper on it, and the real server around both."""
 
-    def __init__(self, make_loop, tmp_path, monkeypatch, *, files=False, results=False):
+    def __init__(self, make_loop, tmp_path, monkeypatch, *, files=False, sessions=None, results=False):
         self.root = tmp_path / "승인 폴더"
         self.root.mkdir()
         (self.root / "글.txt").write_bytes(OLD)
         self.folder = str(self.root).replace("\\", "/")
         self.day = _pc_backup_dir(self.folder, "2026-12-24")
-        self.loop = make_loop(cancel_poll=True, writes=True, files=files, results=results)
+        self.loop = make_loop(cancel_poll=True, writes=True, files=files, sessions=sessions is not None, results=results)
+        #: The helper's one session store, for the tests of sessions; None is a helper without them.
+        self.sessions = sessions
         self.shown = threading.Event()
         self.changed = threading.Event()
         self.line_cut = False
@@ -127,11 +129,11 @@ class Pc:
             self.shown.set()
 
         jobs = helper.JobsDoor(door=door, key=key, take_post=knock, report_post=report, files=True,
-                               commands=self.execute is not None)
+                               commands=self.execute is not None, sessions=self.sessions is not None)
         stop = threading.Event()
         direct = helper.DirectHelper(door=door, jobs=jobs, secret=SECRET, limit=4,
                                      execute=self.execute or helper._refuse,
-                                     write_execute=change, file_execute=read,
+                                     write_execute=change, file_execute=read, sessions=self.sessions,
                                      job_wait=lambda seconds: stop.wait(0.2))
         thread = threading.Thread(target=direct.run, args=(stop,),
                                   kwargs={"wait": lambda seconds: stop.wait(0.2)}, daemon=True)

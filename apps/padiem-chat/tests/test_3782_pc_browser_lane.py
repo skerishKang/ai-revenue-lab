@@ -88,8 +88,9 @@ def test_a_cookie_password_or_script_has_no_field_to_travel_in():
         "action": "type", "name": "검색", "value": "공지"}
 
 
-def test_only_public_http_addresses_are_accepted():
-    for url in ("file:///C:/x.html", "javascript:alert(1)", "http://127.0.0.1/x", ""):
+def test_only_public_and_own_pc_http_addresses_are_accepted():
+    assert browser_arguments("browser_open", {"url": "http://127.0.0.1:9082/x"}) == {"url": "http://127.0.0.1:9082/x"}
+    for url in ("file:///C:/x.html", "javascript:alert(1)", "http://192.168.0.1/x", ""):
         with pytest.raises(PcBrowserCommandError):
             browser_arguments("browser_open", {"url": url})
 

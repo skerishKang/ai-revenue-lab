@@ -23,6 +23,7 @@ from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
+from pc_helper_sessions import INPUT_ORDER_SQL, WAITING_INPUT_SQL
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
@@ -53,6 +54,7 @@ _HELPER_OWNED_BY_LINK_SQL = (
 # Only unclaimed writes enter the FIFO: helper ownership of such a row is
 # precisely an assigned job. Leased rows have already left the waiting line.
 _HELPER_FIFO_SQL = oracle_mesh_command_fifo_sql(same_side=(
+    f"NOT {WAITING_INPUT_SQL} AND "
     "EXISTS (SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=waiting.dispatch_id "
     "AND h.state='assigned') = "
     "EXISTS (SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=candidate.dispatch_id "
@@ -376,9 +378,10 @@ class QueueHistoryStore(D1HistoryStore):
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
             f"AND {_HELPER_FIFO_SQL if self.helper_jobs is not None else ORACLE_MESH_COMMAND_FIFO_SQL} "
+            f"AND {INPUT_ORDER_SQL} "
             f"{owned[0] + ' ' if owned[0] else ''}"
             f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1"
-        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now, *owned[1]).first()
+        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now, now, *owned[1]).first()
         return await self._background_projection(row)
 
     async def claim_oracle_mesh_dispatch(self, *, dispatch_id, nonce_sha256):
@@ -422,10 +425,11 @@ class QueueHistoryStore(D1HistoryStore):
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
             f"AND {_HELPER_FIFO_SQL if self.helper_jobs is not None else ORACLE_MESH_COMMAND_FIFO_SQL} "
+            f"AND {INPUT_ORDER_SQL}"
             f"{' ' + owned_sql if owned_sql else ''}"
         ).bind(
             nonce_sha256, lease,
-            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE, now, *owned_args,
+            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE, now, now, *owned_args,
         ).run()
         if _changed_rows(written) != 1:
             return None

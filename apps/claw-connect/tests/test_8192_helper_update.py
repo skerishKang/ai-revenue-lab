@@ -42,9 +42,9 @@ def test_helper_drain_defers_until_live_session_ends():
         def __init__(self):
             self.calls = 0
 
-        def has_live_sessions(self):
+        def close_when_idle(self):
             self.calls += 1
-            return self.calls == 1
+            return self.calls > 1
 
     class Listener:
         def __init__(self):
@@ -80,8 +80,8 @@ def test_helper_drain_does_not_end_an_inflight_command(monkeypatch):
         return "served"
 
     class Sessions:
-        def has_live_sessions(self):
-            return False
+        def close_when_idle(self):
+            return True
 
     class Listener:
         accepts = 0

@@ -791,7 +791,18 @@ async def _resolve_chat_owner(request: Request, uid: str) -> tuple[Any, str, str
             product_id="b62", product_user_id=uid,
         )
     except Exception as exc:
-        _pc_owner_journal("resolve_b62", getattr(exc, "code", "") or type(exc).__name__)
+        code = getattr(exc, "code", "")
+        _pc_owner_journal("resolve_b62", code or type(exc).__name__)
+        if code == "canonical_auth_session_not_found":
+            # The authority answered: this person has no live login. An outage,
+            # a missing account link or any other code is not that, and stays
+            # the collapsed refusal below.
+            raise ChatPCDriveError(
+                "chat_pc_login_expired",
+                "파디엠 로그인이 만료됐어요. chat.padiem.net에서 로그아웃 후 다시 로그인하면 "
+                "이어서 쓸 수 있어요. 커넥터는 다시 연결하지 않아도 돼요.",
+                401,
+            ) from exc
         raise ChatPCDriveError(
             "chat_pc_identity_unavailable",
             "사용자 확인 정보를 사용할 수 없습니다.",
@@ -840,7 +851,9 @@ async def _resolve_chat_owner(request: Request, uid: str) -> tuple[Any, str, str
         # refresh need; every other bridge failure stays fail-closed as before.
         expired = (
             isinstance(b54_result, B54IdentityBridgeError)
-            and b54_result.code == "b54_control_plane_session_inactive"
+            and (b54_result.code == "b54_control_plane_session_inactive"
+                 # The authority's own "no live session", wrapped by the bridge.
+                 or getattr(b54_result.__cause__, "code", "") == "canonical_auth_session_not_found")
         )
         _pc_owner_journal(
             "resolve_b54",

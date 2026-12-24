@@ -25,7 +25,7 @@
 
   function altText(doc) {
     var lang = (doc.documentElement.lang || "ko").toLowerCase();
-    return lang.indexOf("en") === 0 ? "COM1 screen capture" : "COM1 화면 캡처";
+    return lang.indexOf("en") === 0 ? "PC screen capture" : "PC 화면 캡처";
   }
 
   function findMarker(paragraph) {

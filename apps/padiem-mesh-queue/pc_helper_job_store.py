@@ -46,6 +46,10 @@ dispatch row cannot say: which PC link may take the job, and how many times it d
   add the changes, under a switch of their own; a change is a write row, so it is taken once and keeps
   the console line.
 
+* #9124 desktop: a screen step (``kind='desktop'``) is assigned by its own conditional INSERT, only to a
+  link whose last ask said its helper runs them; see pc_helper_desktop_jobs. An input that was assigned
+  never goes back to the executor, and one that was taken is never offered again.
+
 * A user command with a large input and a fixed read-only command (pc_helper_more_commands) go only to a
   helper that says it runs them (``commands_level`` 2).
 
@@ -72,11 +76,15 @@ from app.mcp_device_selection import device_id6
 from app.held_request import STOP_LOOK
 from app.stop_notice import server_stopping
 from pc_helper_door_store import Knock
+from pc_helper_sessions import INPUT_ORDER_SQL
 from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
 from padiem_ai_core.pc_file_op_wire import files_level_under
 from pc_helper_job_data import job_data
+from pc_helper_desktop_jobs import (
+    SeenScreens, desktop_may_take, desktop_work, end_undoable, sweep_waiting_desktop,
+)
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
-from pc_helper_more_commands import LEVEL_PLAIN, command_level, command_work_of_row, sweep_waiting_commands
+from pc_helper_more_commands import LEVEL_MORE, LEVEL_PLAIN, command_level, command_work_of_row, sweep_waiting_commands
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job", "read_pc_helper_job_data"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
@@ -178,11 +186,12 @@ _SWEEP = f"""
 """
 
 _CANDIDATES = f"""
-    SELECT h.dispatch_id, h.attempt, COALESCE(candidate.user_mode,0) AS user_mode, candidate.read_only,
+    SELECT h.dispatch_id, h.attempt, candidate.kind, COALESCE(candidate.user_mode,0) AS user_mode, candidate.read_only,
            CASE WHEN candidate.user_mode=1 THEN candidate.command_text END AS command_text
     FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS candidate ON candidate.dispatch_id=h.dispatch_id
     WHERE h.link_id=? AND h.state IN ('assigned', 'leased') AND candidate.state='pending'
+      AND {INPUT_ORDER_SQL}
     ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT ?
 """
 
@@ -215,8 +224,19 @@ class PcHelperJobStore:
         self.file_jobs = False
         #: #9124 files level 3: the same for the changes, under their own switch.
         self.file_writes = False
+        #: Interactive sessions: set only while the sessions switch is on (and the stop read with it).
+        self.sessions = False
+        #: ... and the texts of the inputs being handed over (pc_helper_sessions).
+        self.session_texts = None
         #: #105: set only while the helper browser switch is on (and the stop read with it).
         self.browser_jobs = False
+        #: #9124 desktop: set only while the helper desktop switch is on (and the stop read with it).
+        self.desktop_jobs = False
+        #: The links whose last ask said their helper runs screen steps, what the looks they answered
+        #: saw, and the one-shot store of typed texts.
+        self._desktop: set[str] = set()
+        self.screens = SeenScreens()
+        self.desktop_texts = None
         #: Step six: a job the helper runs itself never holds the PC's console, so its take marks
         #: the console released and another command for the same PC may run beside it. Set only
         #: while the helper commands switch is on; off, the one-command-per-console rule stands.
@@ -225,24 +245,28 @@ class PcHelperJobStore:
         self.waiting = WaitingHelpers()
         self.cancel_fields = None
 
-    def present(self, link_id, *, browser=False, files=0, commands=LEVEL_PLAIN) -> bool:
-        """Whether this link's helper asked its jobs door within one claim lease (and, for a
-        browser step, a file read of level ``files`` or a command of level ``commands``, said at
-        that ask that it runs them)."""
+    def present(self, link_id, *, browser=False, files=0, desktop=False, commands=LEVEL_PLAIN) -> bool:
+        """Whether this link's helper asked its jobs door within one claim lease (and, for a browser
+        step, a screen step, a file read of level ``files`` or a command of level ``commands``, said
+        at that ask that it runs them)."""
         asked = self._asked.get(link_id)
         epoch = int(self.door._now().timestamp())
         return (asked is not None and asked > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS
                 and (not browser or link_id in self._browser)
+                and (not desktop or link_id in self._desktop)
                 and self._files.get(link_id, 0) >= files
                 and self._commands.get(link_id, LEVEL_PLAIN) >= commands)
 
-    def _note_asked(self, link_id, epoch, *, browser=False, files=0, commands=LEVEL_PLAIN) -> None:
+    def _note_asked(self, link_id, epoch, *, browser=False, files=0, desktop=False, commands=LEVEL_PLAIN) -> None:
         self._asked = {link: at for link, at in self._asked.items()
                        if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
         self._asked[link_id] = epoch
         self._browser = {link for link in self._browser if link in self._asked and link != link_id}
         if browser:
             self._browser.add(link_id)
+        self._desktop = {link for link in self._desktop if link in self._asked and link != link_id}
+        if desktop:
+            self._desktop.add(link_id)
         self._files = {link: level for link, level in self._files.items()
                        if link in self._asked and link != link_id}
         if files:
@@ -254,6 +278,8 @@ class PcHelperJobStore:
 
     async def sweep(self) -> None:
         """End the rows nobody can take any more; a row that was waiting for a gone link goes back."""
+        # #9124 desktop: first, because an input whose helper is gone ends here and does not go back.
+        await sweep_waiting_desktop(self)
         await self.db.prepare(_SWEEP).run()
         # #105: a waiting browser step goes back to the executor, untouched, as soon as its
         # link's helper has not said within one lease that it runs browser steps.
@@ -270,6 +296,8 @@ class PcHelperJobStore:
         # #9124 files: the same for a file read the helper no longer says it runs.
         await sweep_waiting_files(self)
         await sweep_waiting_commands(self)
+        if self.session_texts is not None:
+            await self.session_texts.sweep(self.db)
 
     async def assign_pc_helper_job(self, *, dispatch_id):
         """Give one never-claimed user-mode command to the helper path (internal RPC, step six calls it)."""
@@ -337,9 +365,10 @@ class PcHelperJobStore:
 
     async def take_pc_helper_job(self, *, node, body_sha256, device_proof, cancel_opt_in=False,
                                  browser_opt_in=False, files_opt_in=False, files_level=1,
-                                 commands_level=LEVEL_PLAIN, wait=0):
+                                 desktop_opt_in=False, commands_level=LEVEL_PLAIN, wait=0):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
         if type(wait) is not int or wait < 0 or (type(cancel_opt_in) is not bool or type(browser_opt_in) is not bool
+                or type(desktop_opt_in) is not bool
                 or type(files_opt_in) is not bool or type(files_level) is not int or files_level < 1
                 or type(commands_level) is not int or commands_level < LEVEL_PLAIN):
             return {"outcome": "unknown"}
@@ -349,7 +378,12 @@ class PcHelperJobStore:
         # #9124 files: a helper reads files itself only with the stop read, like a browser step.
         files = self._files_said(files_level) if (
             files_opt_in and cancel_opt_in and self.cancel_fields is not None) else 0
+        # #9124 desktop: the same for screen steps.
+        desktop = (self.desktop_jobs and desktop_opt_in and cancel_opt_in
+                   and self.cancel_fields is not None)
         commands = commands_level if cancel_opt_in and self.cancel_fields is not None else LEVEL_PLAIN
+        if not self.sessions:
+            commands = min(commands, LEVEL_MORE)
         held, knock = None, Knock()
 
         def taken(link_id, job, epoch):
@@ -361,7 +395,7 @@ class PcHelperJobStore:
 
         async def take(link_id, epoch):
             nonlocal held
-            self._note_asked(link_id, epoch, browser=browser, files=files, commands=commands)
+            self._note_asked(link_id, epoch, browser=browser, files=files, desktop=desktop, commands=commands)
             if wait:
                 # Before the first look, so an assignment right after it is not missed.
                 held = (link_id, self.waiting.enter(link_id))
@@ -408,6 +442,8 @@ class PcHelperJobStore:
             woken = not server_stopping() and await waiting.wake_within(min(left, STOP_LOOK))
             if waiting.replaced or server_stopping():
                 return False
+            if waiting.ask_now:
+                return True
             if not woken or await self.db.prepare(
                     "SELECT 1 FROM queue_helper_jobs WHERE link_id=? AND state='assigned'"
             ).bind(link_id).first() is None:
@@ -435,13 +471,15 @@ class PcHelperJobStore:
         # never offered again; then the rows nobody can take are ended.
         await self.history.settle_unredeliverable_oracle_mesh_claims()
         await self.sweep()
-        waiting = await self.db.prepare(_CANDIDATES).bind(link_id, TAKE_CANDIDATES).all()
+        waiting = await self.db.prepare(_CANDIDATES).bind(link_id, _now_iso(), TAKE_CANDIDATES).all()
         connection = self.db.connection
         for row in waiting:
             dispatch_id, attempt = row["dispatch_id"], row["attempt"] + 1
             if row["user_mode"] == 1 and not self.present(link_id, commands=command_level(row)):
                 continue
-            if not await helper_may_take(self, dispatch_id=dispatch_id, link_id=link_id):
+            screen_step, work = row["kind"] == "desktop", {}
+            if not await (desktop_may_take if screen_step else helper_may_take)(
+                    self, dispatch_id=dispatch_id, link_id=link_id):
                 continue
             digest = attempt_nonce_sha256(dispatch_id, attempt, link_id)
             # The claim and the row change together or not at all.
@@ -458,6 +496,10 @@ class PcHelperJobStore:
                     ).bind(attempt, digest, lease, _now_iso(), dispatch_id, link_id,
                            row["attempt"]).run()
                     kept = _changed_rows(written) == 1
+                if kept and screen_step:
+                    # Only for the one who has the claim: a typed text is there to be taken once.
+                    work = await desktop_work(self, dispatch_id)
+                    kept = work is not None
                 # #105: a browser step keeps the console line, one step per PC at a time.
                 if kept and self.release_console and row["user_mode"] == 1:
                     await self.db.prepare(
@@ -466,9 +508,11 @@ class PcHelperJobStore:
                     ).bind(_now_iso(), dispatch_id).run()
                 if kept:
                     connection.execute("RELEASE SAVEPOINT queue_helper_take")
-                    return await self._job(dispatch_id, attempt, lease)
+                    return {**await self._job(dispatch_id, attempt, lease), **work}
                 connection.execute("ROLLBACK TO SAVEPOINT queue_helper_take")
                 connection.execute("RELEASE SAVEPOINT queue_helper_take")
+                if work is None:
+                    await end_undoable(self, dispatch_id)
             except BaseException:
                 connection.execute("ROLLBACK TO SAVEPOINT queue_helper_take")
                 connection.execute("RELEASE SAVEPOINT queue_helper_take")
@@ -484,7 +528,7 @@ class PcHelperJobStore:
             "operation": json.loads(operation) if operation else None,
             "read_only": bool(row["read_only"]), "expires_at": row["expires_at"],
         }
-        if row["user_mode"] == 0:
+        if row["user_mode"] == 0 and row["kind"] != "desktop":
             # #105: only a browser step is a console-mode row here; say which, never guess.
             op = browser_step_op(row["tool_request_ref"], row["command_text"])
             if op is not None:
@@ -492,6 +536,6 @@ class PcHelperJobStore:
             else:
                 # #9124 files: any other console-mode row is a header-led file read or change, or nothing.
                 job.update(file_work_of_row(row))
-        else:
+        elif row["user_mode"] == 1:
             job.update(command_work_of_row(row))
         return job

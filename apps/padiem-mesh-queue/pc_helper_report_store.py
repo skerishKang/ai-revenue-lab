@@ -42,6 +42,7 @@ from app.oracle_mesh_helper_report import (
 )
 
 from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
+from pc_helper_sessions import SESSION_ROW
 from pc_helper_source_files import COLUMNS, brings_a_file, nobody_waits
 
 HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
@@ -77,11 +78,13 @@ _DIRECT_JOB = (
 )
 #: A final nobody has stored yet, of the helper attempt that holds (or last held) the job, when the job
 #: did something: a read changed nothing on the PC and is simply asked for again (pc_helper_source_files).
+#: Nor a session's answer or a screen step's: only the executor stores those, and never after a day.
 _UNSTORED = (
     "inbox.final_json IS NOT NULL AND inbox.refused IS NULL "
     "AND EXISTS (SELECT 1 FROM queue_helper_jobs AS h JOIN oracle_mesh_dispatch AS d "
     "ON d.dispatch_id=h.dispatch_id AND d.nonce_sha256=h.nonce_sha256 WHERE h.dispatch_id=inbox.dispatch_id "
-    "AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=0) "
+    "AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=0 AND d.kind<>'desktop' "
+    "AND substr(COALESCE(d.command_text,''),1," + str(len(SESSION_ROW)) + ")<>'" + SESSION_ROW + "') "
     "AND NOT " + _RECORDED % "inbox.dispatch_id" + " AND NOT ("
     "json_extract(inbox.final_json,'$.status')='cancelled' AND " + _STOP_RECORDED % "inbox.dispatch_id" + ")"
 )
@@ -310,7 +313,7 @@ class PcHelperReportStore:
             # Nobody reads this job again, so the helper may drop its copy too.
             await self._forget(dispatch_id)
             return {"outcome": "released"}
-        if (job["kind"] not in ("command", "read") or not (job["user_mode"] or job["helper_attempt"])
+        if (job["kind"] not in ("command", "read", "desktop") or not (job["user_mode"] or job["helper_attempt"])
                 or not job["nonce_sha256"]):
             return {"outcome": "unknown"}
         row = await self._row(dispatch_id)
