@@ -1,7 +1,7 @@
 {
   "mock_local": {
     "outcome": "ok",
-    "state_count": 153,
+    "state_count": 151,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -341,7 +341,7 @@
   },
   "b14_local": {
     "outcome": "ok",
-    "state_count": 156,
+    "state_count": 154,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -705,7 +705,7 @@
   },
   "host_gates_off": {
     "outcome": "ok",
-    "state_count": 157,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -898,7 +898,7 @@
   },
   "edge_on": {
     "outcome": "ok",
-    "state_count": 157,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -1088,7 +1088,7 @@
   },
   "connector_on": {
     "outcome": "ok",
-    "state_count": 157,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",

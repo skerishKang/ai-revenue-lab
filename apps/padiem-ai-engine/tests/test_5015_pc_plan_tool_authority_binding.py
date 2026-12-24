@@ -439,7 +439,7 @@ def _write_plan(agent_id: str) -> dict:
             },
             {
                 "step_id": "delete_file",
-                "objective": "Delete one file already copied to the backup folder",
+                "objective": "Delete one file inside the approved folder",
                 "tool_id": PC_DELETE_FILE_TOOL_ID,
             },
         ],

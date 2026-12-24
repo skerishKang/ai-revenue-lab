@@ -192,6 +192,24 @@ def test_1_split_survives_other_shapes_of_the_answer(pure):
     assert split["markInSentence"] == {"body": kept, "notes": []}
 
 
+def test_1_old_books_with_a_short_evidence_line_are_split_too(pure):
+    row = pure["split"]["oldLine"]
+    assert row["body"] == "1장 본문.\n근거: 지방자치법 제28조", "파일 이름이 없는 근거 줄은 본문이다"
+    assert row["notes"] == ["근거 기록: 가온동 준비 회의.txt, 가온동 경로당 간담회.txt"]
+
+
+def test_drafts_that_go_out_forbid_invented_facts_and_side_remarks(pure):
+    facts = "입력한 내용에 없는 단체·사람 이름, 숫자, 날짜, 있었던 일을 지어내지 마세요."
+    assert facts in pure["speech"]
+    for platform, row in pure["sns"].items():
+        for prompt in row.values():
+            assert facts in prompt, platform
+            assert "게시글에 올릴 글만 쓰세요." in prompt, platform
+    assert "secret-name.jpg" not in pure["blogPhoto"]
+    assert "첨부 사진: 1장" in pure["blogPhoto"]
+    assert "'주요 발언' 부분을 통째로 빼고" in pure["bookPrompt"]
+
+
 def test_1_the_checked_answer_never_leaves_its_count_line_or_loses_the_checks(pure):
     merge = pure["merge"]
     assert merge["countBeforeMark"] == {"body": "고친 본문.", "notes": ["1장: 기록.txt — 날짜"], "count": 3}

@@ -99,6 +99,9 @@
   const DRAFT_ONLY_INSTRUCTION = "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
   // SNS(제목·본문·해시태그)와 회의 정리(번호 항목)는 구분 형식을 지키므로 기호·설명만 막는다.
   const DRAFT_PLAIN_INSTRUCTION = "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
+  // #10344: 그대로 밖으로 나가는 글이다. 입력에 없는 사실과 AI 가 덧붙이는 말을 막는다.
+  const DRAFT_FACTS_INSTRUCTION = "입력한 내용에 없는 단체·사람 이름, 숫자, 날짜, 있었던 일을 지어내지 마세요. 모르는 것은 쓰지 말고 넘어가세요.";
+  const SNS_POST_ONLY_INSTRUCTION = "게시글에 올릴 글만 쓰세요. 오늘 날짜나 행사 날짜·요일에 대한 설명, 확인 질문, '참고로'로 시작하는 덧붙임을 쓰지 마세요. 소제목 앞에 ###를 붙이지 마세요.";
 
   function generationFailureText(error) {
     if (error && error.emptyResult) return "생성 실패: 답을 받지 못했습니다. 다시 시도해 주세요.";
@@ -1027,6 +1030,8 @@
   const BOOK_CHECK_MARK = "[확인할 곳]";
   const BOOK_NOTE_LINE = /^\s*(?:\d+\.\s*|[·•*-]\s*)?근거 기록\s*[:：]\s*(.*)$/;
   // 저장 이름에 붙는 " (2)" 처럼 한 겹 안쪽 괄호가 있는 기록 이름까지 읽는다.
+  // 예전 활동집은 장 끝을 "근거: 이름.txt" 로 적었다. 기록 파일 이름이 있을 때만 옮긴다.
+  const BOOK_NOTE_OLD_LINE = /^\s*(?:[·•*-]\s*)?근거\s*[:：]\s*(.*\.txt.*)$/;
   const BOOK_NOTE_END = /\s*\(근거\s*[:：]\s*((?:[^()]|\([^()]*\))*)\)([.。]?)\s*$/;
   // 대괄호를 빼고 "확인할 곳:" 만 한 줄로 써도 같은 표시로 읽는다.
   const BOOK_MARK_LINE = /^\s*(?:\[확인할 곳\]|확인할 곳\s*[:：]?\s*$)/;
@@ -1053,7 +1058,7 @@
     };
     const kept = [];
     bodyLines.forEach((line) => {
-      const note = BOOK_NOTE_LINE.exec(line);
+      const note = BOOK_NOTE_LINE.exec(line) || BOOK_NOTE_OLD_LINE.exec(line);
       if (note) { addNames(note[1]); return; }
       const end = BOOK_NOTE_END.exec(line);
       if (end) { addNames(end[1]); kept.push(line.slice(0, end.index) + end[2]); return; }
@@ -1896,6 +1901,7 @@
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요.";
+    prompt += "\n" + DRAFT_FACTS_INSTRUCTION;
     prompt += "\n" + DRAFT_ONLY_INSTRUCTION;
     return prompt;
   }
@@ -2258,10 +2264,10 @@
     if (whenwhere) prompt += `날짜·장소: ${whenwhere}\n`;
     prompt += `주요 내용: ${content}\n`;
     if (photos && photos.length) {
-      const names = photos.map((ph) => ph.name).join(", ");
-      prompt += `첨부 사진: ${photos.length}장 (${names})\n`;
+      // #10344: 파일 이름을 보내면 글에 그대로 찍혀 나온다. 장수만 알린다.
+      prompt += `첨부 사진: ${photos.length}장\n`;
       prompt += platform === "blog"
-        ? "사진은 본문 문단 사이에 삽입됩니다. 각 사진이 어느 내용과 이어지는지 참고해서 문단을 구성해 주세요.\n"
+        ? "사진은 본문 문단 사이에 삽입됩니다. 사진이 들어갈 수 있게 문단을 나누되, 본문에 '사진 삽입 위치' 같은 표시나 파일 이름은 쓰지 마세요.\n"
         : "사진은 본문과 구분된 게시물 미디어로 첨부됩니다. 본문에 이미지 위치 설명은 넣지 마세요.\n";
     }
     if (memo) prompt += `메모: ${memo}\n`;
@@ -2272,6 +2278,8 @@
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n제목, 본문, 해시태그를 구분하여 작성해 주세요.";
+    prompt += "\n" + DRAFT_FACTS_INSTRUCTION;
+    prompt += "\n" + SNS_POST_ONLY_INSTRUCTION;
     prompt += "\n" + DRAFT_PLAIN_INSTRUCTION;
     return prompt;
   }
@@ -3098,7 +3106,7 @@
     prompt += "2. 목차 (기록에 있는 만큼의 장. 기록이 적으면 2-4장)\n";
     prompt += "3. 각 장별 원고 (기록에 있는 내용만큼 짧게. 분량을 채우려고 문장을 만들지 마세요)\n";
     prompt += "4. 마무리 인사\n\n";
-    prompt += "목차, 월별 활동, 주요 발언, 성과 요약을 각각 포함하세요. 발언과 성과는 기록에 근거가 있을 때만 작성하세요.\n";
+    prompt += "목차, 월별 활동, 주요 발언, 성과 요약을 각각 포함하세요. 발언과 성과는 기록에 근거가 있을 때만 작성하세요. 기록에 직접 인용된 발언이 없으면 '주요 발언' 부분을 통째로 빼고, 없다는 설명도 쓰지 마세요.\n";
     prompt += "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요.\n";
     // #10344 1: 기록 이름·근거 표시·검토 문장은 본문에 쓰지 않는다. 확인할 곳은 본문 뒤에 따로 쓴다.
     prompt += "본문에는 기록 파일 이름, 근거 표시('근거 기록', '(근거: …)'), '확인이 필요합니다' 같은 검토 문장을 쓰지 마세요.\n";

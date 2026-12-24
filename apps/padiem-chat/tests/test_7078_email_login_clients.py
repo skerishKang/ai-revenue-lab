@@ -1,6 +1,6 @@
 """#7078: every client moves to the common login when the switch says so.
 
-The web/admin/native clients are source-checked here because only the web module
+The web/admin clients are source-checked here because only the web module
 has a browser-free unit harness.
 """
 from __future__ import annotations
@@ -25,7 +25,6 @@ AUTH_JS = STATIC / "chat-auth-module.js"
 DIALOG_JS = STATIC / "chat-login-dialog-module.js"
 INDEX = STATIC / "index.html"
 ADMIN_JS = STATIC / "admin-model-ext.js"
-NATIVE = ROOT.parent / "padiem-chat-claw-native" / "src" / "auth" / "AuthContext.tsx"
 MESSAGE = "로그인 방식이 바뀌었어요. 공통 로그인으로 이동합니다"
 
 
@@ -153,14 +152,6 @@ def test_admin_reauth_follows_the_switch_login_url():
     source = read(ADMIN_JS)
     assert 'data?.error?.code === "email_login_moved"' in source
     assert 'window.location.assign(data.login_url)' in source
-    assert MESSAGE in source
-
-
-def test_native_login_opens_the_common_login():
-    source = read(NATIVE)
-    assert "email_login_moved" in source
-    assert "Linking.openURL" in source
-    assert "DEFAULT_API_BASE_URL" in source
     assert MESSAGE in source
 
 

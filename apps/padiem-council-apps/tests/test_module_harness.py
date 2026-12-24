@@ -19,6 +19,7 @@ SPEECH_PROMPT_TAIL = (
     "분량: 보통(600자 내외)\n"
     "말투: 공식적이고 격식 있는\n"
     "\n축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요.\n"
+    "입력한 내용에 없는 단체·사람 이름, 숫자, 날짜, 있었던 일을 지어내지 마세요. 모르는 것은 쓰지 말고 넘어가세요.\n"
     "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
 )
 
@@ -96,10 +97,11 @@ def test_the_tools_send_the_shipped_prompt_templates() -> None:
 
 
 def test_the_sns_prompt_carries_the_photo_composition() -> None:
-    """The #5728 prompt line names the stored photos and the platform placement."""
+    """The prompt line counts the photos and states the placement; names stay out (#10344)."""
     observed = run("generate")
     sns = observed["sns"]["prompt"]["messages"][0]["content"]
-    assert "첨부 사진: 2장 (현장1.png, 현장2.jpg)" in sns
+    assert "첨부 사진: 2장\n" in sns
+    assert "현장1.png" not in sns and "현장2.jpg" not in sns
     # instagram treats photos as separate post media — no in-body image notes.
     assert "사진은 본문과 구분된 게시물 미디어로 첨부됩니다." in sns
     assert "이미지 위치 설명은 넣지 마세요" in sns
