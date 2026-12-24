@@ -576,7 +576,7 @@ class DirectHelper:
                  browser_execute: Callable | None = None,
                  file_execute: Callable | None = None,
                  write_execute: Callable | None = None,
-                 clean_backups: Callable[[], None] | None = None) -> None:
+                 clean_backups: Callable[[], None] | None = None, sessions: Any = None) -> None:
         self.door = door
         self.jobs = jobs
         self._secret = secret
@@ -596,6 +596,8 @@ class DirectHelper:
         #: Its cleaning of old originals, once for every day this helper sees, changes or none.
         self._clean_backups = clean_backups
         self._cleaned_on: Any = None
+        #: The helper's one session store, the pipe's as well (user_session_manager).
+        self.sessions = sessions
         #: Browser steps and file changes this helper has started, until their job expires: never
         #: run one twice.
         self._started_once: dict[str, int] = {}
@@ -861,7 +863,7 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
                         phone_execute: Callable | None = None,
                         browser_execute: Callable | None = None,
                         file_execute: Callable | None = None,
-                        write_execute: Callable | None = None) -> DirectHandle | None:
+                        write_execute: Callable | None = None, sessions: Any = None) -> DirectHandle | None:
     """Start the direct path when its settings file is there and the key is usable; else nothing."""
     if not secret_file:
         return None
@@ -919,7 +921,7 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
                           execute=execute, status_path=status_path(),
                           phone_execute=phone_execute, browser_execute=browser_execute,
                           file_execute=file_execute, write_execute=write_execute,
-                          clean_backups=clean_backups)
+                          clean_backups=clean_backups, sessions=sessions)
     stop = threading.Event()
     thread = threading.Thread(target=helper.run, args=(stop,), name="padiem-helper-direct", daemon=True)
     thread.start()
