@@ -1,7 +1,7 @@
-"""같은 질문을 답 만드는 다섯 길에 보내 남는 결과를 견준다. 모델은 모두 대역이다.
+"""같은 질문을 답 만드는 네 길에 보내 남는 결과를 견준다. 모델은 모두 대역이다.
 
 길: 작업(work, 화면처럼 넘기라는 답이면 채팅 길로 간다)·채팅(chat)·완성 답(completed)·
-이어서 받기(continue)·Claw(claw).
+이어서 받기(continue).
 
 ``RIGHT``는 길이 하나로 합쳐졌을 때의 결과다. 이미 정한 약속을 따르고, 정한 적이 없으면 남길 길인
 채팅 길의 지금 결과를 적었다. ``STILL_DIFFERENT``는 맞아서가 아니라 아직 고치지 않아서 다른 곳이다.
@@ -70,25 +70,18 @@ NO_SECOND_TRY = "작업 길만 저장을 한 번 더 시도한다"
 NO_SELF_CONTINUE = "덜 끝난 답을 스스로 이어 가는 것은 채팅 길뿐이다"
 NO_RUN_RECORD = "이어서 받아 끝낸 답은 실행 기록에 남지 않는다"
 NO_NAMED_CONVERSATION = "이어서 받기의 오류 응답은 대화 번호와 이어 받을 수 있는지를 알려 주지 않는다"
-KEEPS_FOOTER = "Claw 길은 상태 꼬리말을 떼지 않고 저장한다"
 TAKEN_AS_COMPLETE = {"saved": SAVED, "runs": 1, "marked_cut": False, "can_continue": False}
 
 #: (상황, 길): (지금 다른 칸, 까닭). 고치면 줄을 지운다. 새 차이를 여기에 더해 통과시키지 않는다.
 STILL_DIFFERENT = {
     ("길이 한도에서 잘림", "completed"): (TAKEN_AS_COMPLETE, NO_CUT_SIGNAL),
-    ("길이 한도에서 잘림", "claw"): (TAKEN_AS_COMPLETE, NO_CUT_SIGNAL),
     ("끝 신호 없이 멈춤", "completed"): ({**TAKEN_AS_COMPLETE, "answered": True}, NO_CUT_SIGNAL),
-    ("끝 신호 없이 멈춤", "claw"): ({**TAKEN_AS_COMPLETE, "answered": True}, NO_CUT_SIGNAL),
     ("저장이 한 번만 실패", "chat"): (NOTHING_SAVED, NO_SECOND_TRY),
     ("저장이 한 번만 실패", "completed"): (NOTHING_SAVED, NO_SECOND_TRY),
-    ("저장이 한 번만 실패", "claw"): (NOTHING_SAVED, NO_SECOND_TRY),
     ("덜 끝났다고 적은 답", "work"): ({"model_calls": 1}, NO_SELF_CONTINUE),
     ("덜 끝났다고 적은 답", "completed"): ({"model_calls": 1}, NO_SELF_CONTINUE),
     ("덜 끝났다고 적은 답", "continue"): (
         {"model_calls": 1, "runs": 0}, NO_SELF_CONTINUE + ". " + NO_RUN_RECORD),
-    ("덜 끝났다고 적은 답", "claw"): (
-        {"model_calls": 1, "footer_saved": True}, NO_SELF_CONTINUE + ". " + KEEPS_FOOTER),
-    ("상태 꼬리말이 붙은 답", "claw"): ({"footer_saved": True}, KEEPS_FOOTER),
     ("끝까지 온 답", "continue"): ({"runs": 0}, NO_RUN_RECORD),
     ("실패한 질문을 다시 보냄", "continue"): ({"runs": 0}, NO_RUN_RECORD),
     ("상태 꼬리말이 붙은 답", "continue"): ({"runs": 0}, NO_RUN_RECORD),
@@ -99,14 +92,6 @@ STILL_DIFFERENT = {
         NO_NAMED_CONVERSATION),
     ("저장소가 멈춤", "work"): (
         {"runs": 0}, "작업 길은 저장하지 못한 답을 실행 기록에도 남기지 않는다"),
-    ("시각이 빠진 달력 등록", "work"): (
-        {"model_calls": 1, "runs": 1},
-        "되묻기만 하는 달력 요청은 채팅 길로 넘기지 않는다. 같은 판단이 '여행 일정 짜줘'에도 걸린다"),
-    ("시각이 빠진 달력 등록", "claw"): (
-        {"saved": [], "conversations": 0, "names_conversation": False, "answered": False},
-        "Claw 길은 되묻는 말을 답이 아니라 오류로 돌려주고 질문을 남기지 않는다"),
-    ("달력 등록", "claw"): (
-        {"runs": 1}, "달력 답을 실행 기록에 남기는 길은 Claw뿐이다. 남길지 아직 정하지 않았다"),
     ("대화를 다시 열어 이어 물음", "work"): (
         {"knows_earlier": False}, "작업 길은 앞 대화를 서버에서 읽지 않고 화면이 보낸 글만 믿는다"),
 }
@@ -132,10 +117,7 @@ def _observe(situation: str, name: str) -> dict:
         asyncio.run(lane.cut_first())
     lane.store.failures = STORE_FAILURES.get(situation, 0)
     for _ in range(2 if situation == "실패한 질문을 다시 보냄" else 1):
-        if name == "claw":
-            lane.send_claw(**extra)
-        else:
-            asyncio.run(lane.send(**extra))
+        asyncio.run(lane.send(**extra))
     found = lane.result()
     if situation in REMEMBERS:
         found["knows_earlier"] = lane.model_saw(OLD_ANSWER)

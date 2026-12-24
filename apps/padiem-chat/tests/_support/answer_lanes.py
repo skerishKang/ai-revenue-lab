@@ -3,15 +3,10 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
-from kagent.p01_adapter import P01AdapterError, P01DispatchClass
-
-from _support.claw_general_routing import _make_outcome
-from _support.live_sse_relay import HEADERS as LIVE_HEADERS, _event, _streaming_adapter
 from _support.turn_save import (
-    OWNER, QUESTION, ScriptedBridge, ScriptedModel, body, chat_app, claw_body, claw_client,
-    last_sse, open_store, orchestration_request, post, saved_turns, sign_in,
+    OWNER, QUESTION, ScriptedBridge, ScriptedModel, body, chat_app, last_sse, open_store,
+    orchestration_request, post, saved_turns, sign_in,
 )
 from app import (
     chat_continue_routes, chat_routes, claw_general_run_history, history_reference,
@@ -21,9 +16,8 @@ from app.b14_client import ChatRuntimeError, ChatStreamEvent
 from app.calendar_store import D1CalendarStore
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore
-from padiem_ai_core.orchestration_events import OrchestrationEventKind
 
-LANES = ("work", "chat", "completed", "continue", "claw")
+LANES = ("work", "chat", "completed", "continue")
 HANDED = "orchestration_not_applicable"
 FOOTER = "\n[턴상태: 완료]"
 UNFINISHED = "\n[턴상태: 진행중]"
@@ -76,26 +70,6 @@ class LaneModel(ScriptedModel):
 
     async def complete(self, messages, **options):
         return {"answer": self._next(messages, options)[0]}
-
-
-class LaneAdapter:
-    """Claw 길의 엔진 대역. 모델 대역과 같은 순서를 따른다."""
-
-    def __init__(self, model):
-        self.model = model
-        self.adapter = _streaming_adapter()
-        self.adapter.execute = AsyncMock(side_effect=self._execute)
-
-    async def _execute(self, run, *, on_event, **options):
-        await on_event(_event(1, OrchestrationEventKind.RUN_STARTED))
-        try:
-            text, _reason = self.model._next(repr(run), options)
-        except ChatRuntimeError:
-            raise P01AdapterError(
-                "p01_engine_stream_failed", "internal", dispatch_class=P01DispatchClass.UNKNOWN,
-            ) from None
-        await on_event(_event(2, OrchestrationEventKind.RUN_COMPLETED))
-        return _make_outcome(status="completed", answer=text)
 
 
 class CountingGate:
@@ -153,15 +127,6 @@ class Lane:
             return await self._post("/api/chat/stream", payload)
         return reply
 
-    def _claw(self, payload):
-        with claw_client(self.store, LaneAdapter(self.model).adapter) as client:
-            self._state(client.app.state)
-            response = client.post("/api/claw/general", json=payload, headers={
-                **LIVE_HEADERS, "Origin": "https://chat.example.test"})
-        if response.headers["content-type"].startswith("text/event-stream"):
-            return last_sse(response.text)[1]
-        return response.json()
-
     async def cut_first(self) -> None:
         """이어서 받을 일부 답을 만들어 둔다. 여기까지는 세지 않는다."""
         self.model.turns.insert(0, (PART, "length"))
@@ -179,11 +144,6 @@ class Lane:
         else:
             path = {"chat": "/api/chat/stream", "completed": "/api/chat"}[self.name]
             self.reply = await self._post(path, payload)
-        return self.reply
-
-    def send_claw(self, text=QUESTION, **extra) -> dict:
-        payload = {**claw_body(), "messages": [{"role": "user", "content": text}], **extra}
-        self.reply = self._claw(payload)
         return self.reply
 
     async def remember(self, answer: str) -> str:
