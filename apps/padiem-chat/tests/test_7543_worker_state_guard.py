@@ -54,6 +54,11 @@ TASK_COUNTS = {
     "lovetree_ops_outbox.py": 2,
     "ops_alert_delivery.py": 2,
     "pc_helper_maintenance_host.py": 1,
+    # #9124 판정: 도우미의 끝난 결과 하나를 저장하는 태스크 1개(일감마다 하나, 완료 콜백으로 정리).
+    # 서버가 도중에 꺼지면 태스크는 사라지지만 결과는 큐의 받은 보고와 도우미에 남는다. 둘 다 큐가
+    # 확정한 뒤에만 지운다. 도우미의 다음 마지막 보고가 처음부터 다시 저장하고, 60초 뒤에는 실행기도
+    # 가져간다. 영수증 키와 메시지 번호가 같아 두 번 저장되지 않는다.
+    "pc_helper_result_store.py": 1,
     # #9565 판정: 등급 해석 단일 비행(single-flight) 태스크 1개. 완료 콜백으로 항목을 정리한다.
     "session_identity_cache.py": 1,
     "worker_cache_generation.py": 1,

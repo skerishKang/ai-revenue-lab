@@ -617,6 +617,7 @@ class SessionManager:
         self._lock = threading.RLock()
         self._sessions: dict[str, _Session] = {}
         self._closed = threading.Event()
+        self._takes_no_new = False
         self._reaper: threading.Thread | None = None
         if reaper_interval is not None and reaper_interval > 0:
             self._reaper = threading.Thread(
@@ -695,10 +696,22 @@ class SessionManager:
         with self._lock:
             return any(session.alive for session in self._sessions.values())
 
+    def close_when_idle(self) -> bool:
+        """True when no session is alive, and from then on none is opened: the updater may stop the helper.
+
+        One decision under the lock, because sessions are opened from two ways in: a start is either
+        there before it, and is waited for, or comes after it and is refused.
+        """
+        with self._lock:
+            if not self.has_live_sessions():
+                self._takes_no_new = True
+            return self._takes_no_new
+
     def shutdown(self) -> None:
         """End every session. The helper calls this on its way out."""
         self._closed.set()
         with self._lock:
+            self._takes_no_new = True
             sessions = list(self._sessions.values())
         for session in sessions:
             if session.alive:
@@ -740,6 +753,8 @@ class SessionManager:
             raise SessionRefusal(PC_SESSION_START_FAILED, "cwd_invalid")
 
         with self._lock:
+            if self._takes_no_new:
+                raise SessionRefusal(PC_SESSION_START_FAILED, "helper_closing")
             if session_id in self._sessions:
                 raise _bad("this session already exists")
             if sum(1 for s in self._sessions.values() if s.alive) >= self._max_sessions:

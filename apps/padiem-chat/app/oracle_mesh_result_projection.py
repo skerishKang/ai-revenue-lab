@@ -18,6 +18,9 @@ from .oracle_mesh_contract import (
     _RESULT_BLOB_KEYS, _RESULT_STREAM_KEYS, _SAFE_REF_CHARS,
 )
 from .oracle_mesh_desktop_ops import _parse_desktop_op_text
+from .oracle_mesh_desktop_words import (
+    DESKTOP_ENDS, DESKTOP_FAILED_KO, DESKTOP_UNKNOWN_KO, desktop_note_ko,
+)
 from .oracle_mesh_http import (
     _channel_proof, _channel_source, _error, _invalid_body, _read_result_body, _ref,
 )
@@ -161,25 +164,11 @@ def _desktop_op_description(op: str, arg: str | None) -> str:
 def _desktop_head(dispatch: dict[str, Any], wire: dict[str, Any], op: str, arg: str | None) -> list[str]:
     """The fixed head of one desktop message: what ran, how, what is known."""
     lines = [
-        "COM1 데스크톱 " + _DESKTOP_OP_LABELS.get(op, op),
+        _DESKTOP_SHELL_LABEL + ": " + _DESKTOP_OP_LABELS.get(op, op),
         "동작: " + _desktop_op_description(op, arg),
-        "실행 방식: " + _DESKTOP_SHELL_LABEL,
     ]
-    termination = wire["termination"]
-    if termination == "captured":
-        lines.append("종료 상태: 화면 관측 완료")
-    elif termination == "acted":
-        lines.append("종료 상태: 입력 전달 완료 (릴레이 연결·화면 확인 후 전송)")
-    elif termination == "desktop_unavailable":
-        lines.append("종료 상태: 데스크톱 응답 없음 (세션이 연결되지 않았거나 화면이 완성되지 않음)")
-    elif termination == "timed_out":
-        lines.append("종료 상태: 대기 시간 초과 (PC 입력의 도달을 확인하지 못함)")
-    elif termination == "not_executed":
-        lines.append("종료 상태: 실행되지 않음 (실행 경계에서 거부됨)")
-    elif termination == "output_too_large":
-        lines.append("종료 상태: 화면이 전송 한도를 초과")
-    else:
-        lines.append("종료 상태: " + str(termination))
+    termination = str(wire["termination"])
+    lines.append("종료 상태: " + DESKTOP_ENDS.get(termination, termination))
     return lines
 
 
@@ -209,7 +198,7 @@ def _desktop_act_content(
 ) -> str:
     """One conversation message for one delivered desktop input."""
     lines = _desktop_head(dispatch, wire, op, arg)
-    lines.append("관측: " + note)
+    lines.append("관측: " + desktop_note_ko(note))
     return "\n".join(lines)
 
 
@@ -220,7 +209,7 @@ def _desktop_failed_content(
     """A desktop turn that observed no success stays an explicit notice."""
     lines = _desktop_head(dispatch, wire, op, arg)
     if note:
-        lines.append("관측: " + note)
+        lines.append("관측: " + desktop_note_ko(note))
     if wire["termination"] == "output_too_large":
         lines.append(
             "화면 본문은 전송 한도를 초과하여 전달되지 않았습니다. "
@@ -228,10 +217,7 @@ def _desktop_failed_content(
             "한 번에 관측하는 화면 범위를 좁혀 다시 실행하십시오."
         )
     else:
-        lines.append(
-            "PC 화면·입력에 도달하지 못했습니다. "
-            "같은 입력을 반복하기 전에 화면 캡처로 현재 상태를 확인하십시오."
-        )
+        lines.append(DESKTOP_UNKNOWN_KO if wire["termination"] == "timed_out" else DESKTOP_FAILED_KO)
     return "\n".join(lines)
 
 
@@ -617,6 +603,19 @@ async def _oracle_mesh_read_result_verify(
     if parsed_result is None:
         return _invalid_body("result"), {}
     wire, result_blob_raw = parsed_result
+    resp, wire = _shaped_result(wire)
+    if resp is not None:
+        return resp, {}
+    mesh_source = _channel_source(request)
+    if mesh_source is None:
+        return _error(503, "oracle_mesh_unconfigured"), {}
+    if not _channel_proof(request, mesh_source):
+        return _error(403, "oracle_mesh_channel_rejected"), {}
+    return await _claimed_result(getattr(request.app.state, "history_store", None), wire, result_blob_raw)
+
+
+def _shaped_result(wire: dict) -> tuple[JSONResponse | None, dict]:
+    """The result's own fields, checked and in one form, whoever brought it."""
     if "content_is_image" in wire and type(wire["content_is_image"]) is not bool:
         return _invalid_body("result", "content_is_image"), {}
     if _ref(wire.get("dispatch_id"), 128) is None:
@@ -670,13 +669,14 @@ async def _oracle_mesh_read_result_verify(
         # Legacy empty-read shape: canonicalize before verification and
         # pinning so a 0-byte outcome is delivered instead of stranding.
         wire = {**wire, "content_sha256": _EMPTY_RESULT_SHA256}
+    return None, wire
 
-    mesh_source = _channel_source(request)
-    if mesh_source is None:
-        return _error(503, "oracle_mesh_unconfigured"), {}
-    if not _channel_proof(request, mesh_source):
-        return _error(403, "oracle_mesh_channel_rejected"), {}
-    history_store = getattr(request.app.state, "history_store", None)
+
+async def _claimed_result(
+    history_store: object, wire: dict, result_blob_raw: bytes | None,
+) -> tuple[JSONResponse | None, dict[str, object]]:
+    """The dispatch this checked result belongs to, by the nonce it carries."""
+    submitted_node = wire.get("node_ref")
     for method in ("consume_oracle_mesh_dispatch", "finish_oracle_mesh_dispatch",
                    "mark_oracle_mesh_store_failed",
                    "record_oracle_mesh_first_result",

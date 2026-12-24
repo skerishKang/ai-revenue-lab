@@ -20,6 +20,9 @@ PC_WORK_FAILURE_ANSWERS = {
     "search_invalid": "찾을 말이 올바르지 않아 검색하지 못했어요. 찾을 이름이나 내용을 다시 알려 주세요.",
     "root_unavailable": "연결된 PC의 폴더 정보를 읽지 못했어요. PC 연결을 확인해 주세요.",
     "browser_unconfigured": "서버의 PC 브라우저 연결이 설정되어 있지 않아 실행하지 못했어요.",
+    "browser_helper_outdated": (
+        "이 PC의 연결 프로그램이 옛 버전이라 PC 안 주소를 열지 못했어요. "
+        "PC의 연결 프로그램을 업데이트한 뒤 다시 시도해 주세요."),
     "change_incomplete": "PC 작업이 요청대로 끝나지 않았어요. 파일 상태를 확인해 주세요.",
     "result_unverified": "PC 작업의 결과를 확인하지 못했어요. 실제로 됐는지 파일을 확인해 주세요.",
     "step_invalid": "PC에서 할 작업을 정하지 못해 실행하지 못했어요. 원하는 작업을 다시 알려 주세요.",
@@ -41,6 +44,7 @@ _STAGE_REASONS = {
     "pc_files_search_invalid": "search_invalid",
     "pc_files_root_unavailable": "root_unavailable",
     "pc_browser_unconfigured": "browser_unconfigured",
+    "browser_helper_update_required": "browser_helper_outdated",
 }
 
 

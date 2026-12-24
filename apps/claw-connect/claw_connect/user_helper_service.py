@@ -975,8 +975,8 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
                 # No accept after the idle decision; existing workers and live
                 # interactive sessions must be allowed to finish first.
                 if (update_requested is not None and update_requested()
-                        and in_flight[0] == 0 and not session_manager.has_live_sessions()
-                        and not attachments.awaiting_delivery()):
+                        and in_flight[0] == 0 and not attachments.awaiting_delivery()
+                        and session_manager.close_when_idle()):
                     break
                 begun = stats.served + stats.refused + in_flight[0]
             if max_requests is not None and begun >= max_requests:
@@ -1057,13 +1057,16 @@ def main(argv: list[str] | None = None) -> int:
         return run_cli(args)
     if not args.device_id:
         parser.error("--device-id is required")
-    direct = None
+    direct = sessions = None
     try:
         secret = load_secret(args.secret_file)
+        # One store for both ways in: a session the pipe opened is the direct path's as well.
+        sessions = SessionManager()
         # The protected install handoff and normal direct settings share one startup slot.
         from .helper_install_startup import watch_helper_path
 
-        direct = watch_helper_path(device_id=args.device_id, secret_file=args.secret_file, secret=secret)
+        direct = watch_helper_path(device_id=args.device_id, secret_file=args.secret_file, secret=secret,
+                                   sessions=sessions)
         from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
         from .user_helper_share_candidates import share_candidate_refresh
@@ -1083,7 +1086,7 @@ def main(argv: list[str] | None = None) -> int:
 
         stats = serve_pipe(device_id=args.device_id, secret=secret,
                            max_requests=args.max_requests, update_requested=update_requested,
-                           announce_ready=ready_and_notice)
+                           announce_ready=ready_and_notice, sessions=sessions)
     except UserHelperError as refused:
         detail = f" {refused.detail}" if refused.detail else ""
         print(f"refused:{refused.code}{detail}", file=sys.stderr)
@@ -1091,6 +1094,9 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if direct is not None:
             direct.stop()
+        # After both ways are over, so neither opens or uses a session while they end.
+        if sessions is not None:
+            sessions.shutdown()
     if stats.last_error:
         print(f"refused:{stats.last_error}", file=sys.stderr)
         return 2

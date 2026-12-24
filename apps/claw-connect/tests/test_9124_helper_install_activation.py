@@ -362,7 +362,8 @@ def console(tmp_path, monkeypatch):
     monkeypatch.setattr(door, "https_post", wire.factory)
     monkeypatch.setattr(device_key_storage, "store_device_key", wire.store)
     monkeypatch.setattr(device_key_storage, "load_device_key", wire.load)
-    monkeypatch.setattr(helper_direct_jobs, "start_direct_helper", lambda **kw: started.append(kw))
+    monkeypatch.setattr(helper_direct_jobs, "start_direct_helper",
+                        lambda **kw: started.append({key: value for key, value in kw.items() if key != "sessions"}))
     monkeypatch.setattr(user_helper_share_candidates, "share_candidate_refresh", lambda **kw: None)
     monkeypatch.setattr(user_helper_update_notice, "windows_notice", lambda **kw: lambda: None)
     monkeypatch.setattr(user_helper_update_signal, "announce_ready", lambda: None)
