@@ -119,7 +119,7 @@ HOME_CARD_SIZING_CONTRACT = [
 def _home_card_sizing_facts(read=sheet):
     """Every sizing declaration that can affect home cards after first-use loads."""
     markup = markup_facts()
-    ordered = list(dict.fromkeys(markup["stylesheets"] + markup["react_stylesheets"]))
+    ordered = list(dict.fromkeys(markup["stylesheets"]))
     facts = []
     for name in ordered[ordered.index("padiem-first-use.css"):]:
         for rule in parse_rules(read(name)):

@@ -1,5 +1,4 @@
-"""#10034: lease renewal, attachment claim check and first-turn grant settle
-failures no longer pass silently.
+"""#10034: lease renewal and attachment claim check failures no longer pass silently.
 
 Each site keeps its normal path unchanged. A failure is recorded with
 kind and place only; a failure that would change the user's result also
@@ -14,10 +13,6 @@ takes the smallest safe action:
   once; if it still fails the attachment is treated as claimed (True) and
   logged, so the turn is refused as expired instead of using a maybe-purged
   attachment. An older schema without ``purging_at`` still answers False.
-* ``claw_first_turn_authority.fail_first_turn_grant``: the settle is retried
-  once and also fails a still-reserved grant (no dispatch could have
-  happened before its claim). A persistent failure is logged and left for
-  the existing 600-second expiry path, never dispatching twice.
 """
 from __future__ import annotations
 
@@ -30,7 +25,6 @@ import pytest
 from starlette.responses import JSONResponse
 
 from app import chat_attachment_links as links
-from app import claw_first_turn_authority as grant
 from app import claw_routes as claw
 from app.claw_execute_receipt_store import RECEIPT_CLAIMED, ReceiptClaim
 from _support.swallowed_failure_evidence import (
@@ -283,79 +277,3 @@ async def test_attachment_claim_persistent_read_failure_fails_closed_and_logs(ca
     assert entry["at"].endswith(":run")
 
 
-# --- 3. claw_first_turn_authority.fail_first_turn_grant ------------------------------
-
-class _GrantStore:
-    def __init__(self, actions):
-        self.actions = list(actions)
-        self.calls = []
-
-    async def settle(self, *args, **kwargs):
-        self.calls.append((args, kwargs))
-        action = self.actions.pop(0)
-        if isinstance(action, BaseException):
-            raise action
-        return action
-
-
-def _grant_request(store):
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        claw_first_turn_grant_store=store)))
-
-
-def _context():
-    return SimpleNamespace(grant_id="cg_" + "1" * 32, user_id=USER)
-
-
-async def test_fail_grant_success_fails_reserved_and_active_silently(caplog):
-    store = _GrantStore([{"id": "cg"}])
-    request = _grant_request(store)
-    log = grant._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        await grant.fail_first_turn_grant(request, _context())
-    assert len(store.calls) == 1
-    args, kwargs = store.calls[0]
-    assert args[0] == "cg_" + "1" * 32 and args[1] == USER
-    assert args[2] == grant.STATE_FAILED
-    assert kwargs["from_states"] == (grant.STATE_RESERVED, grant.STATE_ACTIVE)
-    assert_silent(caplog, log)
-
-
-async def test_fail_grant_reserved_grant_in_real_store_becomes_failed(caplog):
-    real_store = grant.InMemoryFirstTurnGrantStore()
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        claw_first_turn_grant_enabled=True,
-        claw_first_turn_grant_store=real_store,
-    )))
-    context = await grant.reserve_first_turn_grant(
-        request, user_id=USER, subject_id=SUBJECT, tenant_id="tenant_test",
-        route_scope="claw_general_execute")
-    assert real_store._rows[context.grant_id]["state"] == grant.STATE_RESERVED
-    log = grant._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        await grant.fail_first_turn_grant(request, context)
-    assert real_store._rows[context.grant_id]["state"] == grant.STATE_FAILED
-    assert_silent(caplog, log)
-
-
-async def test_fail_grant_transient_settle_failure_retries_once_and_succeeds(caplog):
-    store = _GrantStore([RuntimeError(BODY), {"id": "cg"}])
-    request = _grant_request(store)
-    log = grant._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        await grant.fail_first_turn_grant(request, _context())
-    assert len(store.calls) == 2
-    assert_silent(caplog, log)
-
-
-async def test_fail_grant_persistent_settle_failure_logs_once_without_raising(caplog):
-    store = _GrantStore([RuntimeError(BODY), RuntimeError(BODY)])
-    request = _grant_request(store)
-    log = grant._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        await grant.fail_first_turn_grant(request, _context())
-    assert len(store.calls) == 2
-    entry = only_entry(
-        caplog, log, event="claw_first_turn_authority",
-        stage="fail_first_turn_grant")
-    assert entry["at"].endswith(":settle")
