@@ -12,12 +12,10 @@ the helper's part and comes separately.
 * Which commands. A new user-mode write command whose text is the helper's own pipe request
   (``{"shell": powershell|cmd|bash, "command", "cwd", "timeout_seconds", "distro"}``), run in the
   foreground or as a background shell job, for an account link whose helper asked its jobs door
-  within one claim lease. The administrator's managed mark is not asked about: it only paces how a
-  new helper version is rolled out (owner decision, 2026-12-21). Everything else - a read, a session operation, a large input passed by
-  reference, a SYSTEM command, a PC whose helper is not there - stays with the Mesh executor
-  exactly as today. A read may be offered again once its lease is over, and the inbox keeps one
-  sequence per job, so until attempts can be told apart there only writes (one attempt, #7562)
-  are handed over.
+  within one claim lease. A helper that says so is also given the two fixed read-only commands and a
+  large input passed by reference (pc_helper_more_commands). The administrator's managed mark is not asked about: it only paces how a
+  new helper version is rolled out (owner decision, 2026-12-21). Everything else - a session operation, a SYSTEM command, a PC whose
+  helper is not there - stays with the Mesh executor exactly as today.
 * Assignment runs inside the savepoint that stages the command, so no executor poll can claim it
   in between, and it is #9533's own conditional INSERT. Any failure leaves the command with the
   executor.
@@ -57,6 +55,7 @@ from app.claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS, browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
 from pc_helper_file_jobs import file_read_job, file_write_job, final_kind
 from pc_helper_job_store import attempt_nonce
+from pc_helper_more_commands import LEVEL_PLAIN, command_level, is_large_input, is_read_only_request
 from pc_helper_report_store import _RECORDED
 
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
@@ -100,10 +99,12 @@ _FINALS = """
 
 def direct_command(arguments, job_operation) -> bool:
     """Whether a staged command is one the helper runs itself (see the module text)."""
-    if (arguments.get("kind") != "command" or arguments.get("user_mode") is not True
-            or arguments.get("read_only") is True):
+    if arguments.get("kind") != "command" or arguments.get("user_mode") is not True:
         return False
-    if job_operation is not None and not is_pc_shell_job_operation(job_operation):
+    if is_large_input(arguments, job_operation):
+        return True
+    read_only = arguments.get("read_only") is True
+    if job_operation is not None and (read_only or not is_pc_shell_job_operation(job_operation)):
         return False
     try:
         material = json.loads(arguments.get("command_text") or "")
@@ -111,7 +112,8 @@ def direct_command(arguments, job_operation) -> bool:
         return False
     return (type(material) is dict and set(material) == _MATERIAL
             and material["shell"] in HELPER_SHELLS
-            and isinstance(material["command"], str) and bool(material["command"]))
+            and isinstance(material["command"], str) and bool(material["command"])
+            and (not read_only or is_read_only_request(material)))
 
 
 def browser_job(arguments, job_operation, background) -> bool:
@@ -192,7 +194,8 @@ class PcHelperCommandStore:
         if not self.jobs.present(link["link_id"]):
             return "helper_not_asking"
         if not self.jobs.present(
-                link["link_id"], browser=browser, files=op_level(file_op) if file_op else 0):
+                link["link_id"], browser=browser, files=op_level(file_op) if file_op else 0,
+                commands=command_level(arguments) if arguments.get("user_mode") is True else LEVEL_PLAIN):
             return "helper_does_not_run_this"
         if file_op is not None:
             answer = await self.jobs.assign_file_job(
