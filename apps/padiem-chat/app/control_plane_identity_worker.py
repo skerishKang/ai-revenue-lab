@@ -57,6 +57,7 @@ _CONNECTOR_CONTEXT_KEYS_ABSENT = frozenset({"present"})
 _CONNECTOR_CONTEXT_KEYS_PRESENT = frozenset(
     {"present", "product_id", "subject_id", "actor_ref", "workspace_ref"}
 )
+_CONNECTOR_ACCOUNT_KEYS = frozenset({"canonical_subject_id", "tenant_id", "account_ref", "workspace_ref"})
 _TENANT_KEYS = frozenset({"tenant_id", "state", "created_at"})
 _MEMBERSHIP_KEYS_LEGACY = frozenset({"tenant_id", "canonical_subject_id", "state", "created_at"})
 _MEMBERSHIP_KEYS = _MEMBERSHIP_KEYS_LEGACY | {"role"}
@@ -834,6 +835,17 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
         )
         if set(envelope) != {"ok"} or envelope["ok"] is not True:
             raise IdentityBridgeError(503, "control_plane_rpc_invalid", "Canonical identity service returned invalid data.")
+
+    async def resolve_connector_account_for_product_user(self, *, product_user_id: str) -> dict[str, str]:
+        """The account and PC scope of one verified connector token owner; never cached."""
+        if not isinstance(product_user_id, str) or not product_user_id:
+            raise IdentityBridgeError(401, "canonical_product_identity_link_not_found", "Canonical identity is unavailable.")
+        account = _closed(await self._rpc(
+            "resolve_connector_account_for_product_user", {"product_user_id": product_user_id}, "account",
+        ), _CONNECTOR_ACCOUNT_KEYS, "connector account")
+        if any(not isinstance(value, str) or not value for value in account.values()):
+            raise IdentityBridgeError(503, "control_plane_rpc_invalid", "Canonical identity service returned invalid data.")
+        return account
 
     @account_shadow_read("owner_scope")
     async def resolve_connector_owner_scope(self, *, session_id: str) -> dict[str, str]:
