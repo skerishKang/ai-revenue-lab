@@ -190,7 +190,6 @@ const requestCompletedAnswer = async () => false;
 const addAssistantShell = () => ({ querySelector: () => ({ replaceChildren() {}, appendChild() {} }) });
 const addUserMessage = () => {};
 const chatTransport = {
-  requestClawGeneral: async () => { trace.push("transport:clawGeneral"); return {}; },
   requestStreaming: async (payload) => {
     trace.push(payload && payload.product === "claw" ? "transport:streaming:claw" : "transport:streaming");
     return {};

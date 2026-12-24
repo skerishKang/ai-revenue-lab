@@ -455,7 +455,7 @@ def test_chat_regression_is_not_duplicated_in_the_0430_nightly() -> None:
     assert "app-padiem-chat" not in jobs
     assert "app-padiem-chat" not in jobs["nightly-failure-issue"]["needs"]
     assert "working-directory: apps/padiem-chat\n" not in text
-    for job in ("app-b64-ai-reward-router", "app-padiem-chat-react",
+    for job in ("app-b64-ai-reward-router",
                 "app-padiem-desktop-shell", "app-claw-connect",
                 "app-padiem-ai-engine", "app-korean-ai-platform",
                 "app-padiem-ai-core", "app-padiem-control-plane",
@@ -564,7 +564,6 @@ def test_light_pr_jobs_use_repository_runner_variable(
 
 @pytest.mark.parametrize("workflow,job_id,image", [
     ("b62-padiem-chat-ci.yml", "b62-date-golden-contract", "ubuntu-latest"),
-    ("b62-padiem-chat-react-ci.yml", "react-clone", "ubuntu-24.04"),
     ("b62-cloudflare-worker-deploy.yml", "preflight", "ubuntu-24.04"),
     ("b62-cloudflare-worker-deploy.yml", "deploy-mock", "ubuntu-24.04"),
     # deploy-bundle-boot-test는 실행기 이전 대상에서 제외한다. 세 잡 모두 sudo/env로

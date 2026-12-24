@@ -50,7 +50,6 @@
     "test_admin_b14_product_tier_passthrough.py": "B14_MANAGED",
     "test_attachments.py": "B14_MANAGED",
     "test_auto_grounding.py": "B14_MANAGED",
-    "test_b54_claw_general_hold_quota_and_evidence.py": "MOCK",
     "test_b54_claw_general_p01_routing.py": "MOCK",
     "test_b62_2544_completed_timeout.py": "B14_MANAGED",
     "test_b66_3906_reasoning_level.py": "B14_MANAGED",

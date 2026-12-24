@@ -21,7 +21,6 @@ from app import b14_client
 from app import b66_admin_routes
 from app import b66_quote_routes
 from app import b66_saved_skill_candidate_routes
-from app import claw_first_turn_authority
 from app import pc_delegation_routes
 from app import workspace_storage
 from app.auth import create_session_token
@@ -277,38 +276,6 @@ def test_load_delegation_stored_snapshot_is_silent(caplog):
     assert loaded != UNKNOWN_DELEGATION
     assert_silent(caplog, log)
 
-
-# --- 8. claw_first_turn_authority.complete_first_turn_grant --------------------------
-
-def _complete_grant(settle):
-    context = SimpleNamespace(grant_id="grant_synthetic", user_id=USER)
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        claw_first_turn_grant_store=SimpleNamespace(settle=settle))))
-    asyncio.run(claw_first_turn_authority.complete_first_turn_grant(
-        request, context, run_ref="run_synthetic", saved_conversation_id=None))
-
-
-def test_complete_grant_settle_failure_logs_and_does_not_raise(caplog):
-    log = claw_first_turn_authority._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        _complete_grant(broken)
-    entry = only_entry(
-        caplog, log, event="claw_first_turn_authority",
-        stage="complete_first_turn_grant_completed")
-    assert entry["at"].endswith(":broken")
-
-
-def test_complete_grant_settle_success_is_silent(caplog):
-    log = claw_first_turn_authority._LOG.name
-    calls = []
-
-    async def settle(*args, **kwargs):
-        calls.append(args)
-
-    with caplog.at_level(logging.WARNING, logger=log):
-        _complete_grant(settle)
-    assert [call_args[2] for call_args in calls] == [claw_first_turn_authority.STATE_COMPLETED]
-    assert_silent(caplog, log)
 
 
 # --- 9. workspace_storage.create_approved_web_xlsx_workcopy --------------------------
