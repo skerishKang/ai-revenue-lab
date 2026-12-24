@@ -7,14 +7,17 @@ request.state.claw_pc_action_context side effect is retained.
 
 from __future__ import annotations
 
+import functools
 import inspect
 import logging
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from .auth_routes import auth_ready, current_user_id
 from .chat_attachment_links import link_saved_turn
+from .chat_failed_turn import TurnSaveGuard, fail_turn, replace_unfinished_turn
 from .history_text import _is_bounded_preview
 from .chat_failed_turn import save_failed_notice_fields
 from .history import (
@@ -27,9 +30,113 @@ from .claw_first_turn_authority import (
     complete_first_turn_grant,
 )
 from .claw_general_run_history import project_completed_general_run
+from .claw_routes import _NO_STORE_HEADERS
+from .pc_dispatch_wait_window import request_language
 from .swallowed_failure_log import log_swallowed_failure
+from .turn_save_recovery import KeepQuestion, finish_save
 
 _CONVERSATION_LOG = logging.getLogger(__name__)
+
+
+class ClawTurnGuard(TurnSaveGuard):
+    """Claw 한 턴의 질문을 남기는 가드. 채팅 길과 같은 규칙을 쓴다.
+
+    ``open`` 전에는 남길 턴이 없다. PC 작업은 실행 전에 질문이 이미 저장되므로 열지
+    않는다: 그 턴의 저장과 응답은 종전 그대로다.
+    """
+
+    def __init__(self, request: Request) -> None:
+        super().__init__(None, None, None, "")
+        self.request = request
+        self.settled = True
+
+    def open(self, conversation_id: str | None, user_text: str) -> None:
+        self.uid = current_user_id(self.request) if auth_ready(self.request) else None
+        store = getattr(self.request.app.state, "history_store", None)
+        self.store = store if callable(getattr(store, "append_exchange", None)) else None
+        self.conversation_id = conversation_id
+        self.user_text = user_text
+        self.attachments = getattr(self.request.state, "chat_attachments", None)
+        self.notice_language = request_language(self.request)
+        self.settled = False
+
+    async def _save_failure(self, copy: str, partial: str) -> str | None:
+        if self.settled:
+            return self.kept_conversation_id
+        if self.conversation_id is not None:
+            owned = await _owned_conversation(self.store, self.uid, self.conversation_id)
+            if owned is None:
+                self.settled = True
+                return None
+            self.project_id = owned.get("project_id")
+        return await super()._save_failure(copy, partial)
+
+
+async def _owned_conversation(store: Any, uid: Any, conversation_id: str) -> dict | None:
+    """The signed owner's conversation, or None when it cannot be confirmed."""
+    get = getattr(store, "get_conversation", None)
+    if not uid or not callable(get):
+        return None
+    try:
+        owned = get(uid, conversation_id, product_scope=PRODUCT_SCOPE_CHAT)
+        if inspect.isawaitable(owned):
+            owned = await owned
+    except Exception as exc:
+        log_swallowed_failure(
+            _CONVERSATION_LOG, event="claw_general_conversation",
+            stage="owned_conversation", exc=exc)
+        return None
+    if not isinstance(owned, dict) or owned.get("id") != conversation_id:
+        return None
+    return owned
+
+
+def _claw_turn(request: Request) -> ClawTurnGuard | None:
+    turn = getattr(getattr(request, "state", None), "claw_turn", None)
+    return turn if isinstance(turn, ClawTurnGuard) else None
+
+
+def keeps_claw_question(
+    handler: Callable[[Request], Awaitable[Response]],
+) -> Callable[[Request], Awaitable[Response]]:
+    """답을 만들다 오류가 나거나 연결이 끊겨도 연 턴의 질문을 남긴다."""
+
+    @functools.wraps(handler)
+    async def run(request: Request) -> Response:
+        turn = ClawTurnGuard(request)
+        request.state.claw_turn = turn
+        async with KeepQuestion(turn):
+            return await handler(request)
+
+    return run
+
+
+def open_claw_turn(request: Request, conversation_id: str | None, user_text: str) -> None:
+    turn = _claw_turn(request)
+    if turn is not None:
+        turn.open(conversation_id, user_text)
+
+
+async def fail_claw_turn(request: Request, code: object) -> dict[str, str]:
+    """답 없이 끝난 턴의 질문을 남기고, 오류 응답에 실을 대화를 돌려준다."""
+    turn = _claw_turn(request)
+    if turn is None:
+        return {}
+    await fail_turn(turn, str(code or ""), started=False)
+    return turn.failure_fields
+
+
+async def refuse_claw_turn(
+    request: Request, status_code: int, code: str, message: str,
+) -> JSONResponse:
+    """``_error``와 같은 모양에 질문이 남은 대화를 더한다."""
+    return JSONResponse(
+        {
+            "ok": False, "error": {"code": code, "message": message},
+            **await fail_claw_turn(request, code),
+        },
+        status_code=status_code, headers=_NO_STORE_HEADERS,
+    )
 
 
 async def _owner_claw_context(
@@ -153,6 +260,14 @@ async def _save_claw_exchange(
             extra["assistant_message_id"] = assistant_message_id
         if sources and _accepts_sources(append):
             extra["assistant_sources"] = sources
+        # The same question may still wait for its answer: fill that place
+        # instead of storing the question twice.
+        replaced = await replace_unfinished_turn(
+            store, uid, conversation_id, user_text, answer, project_id=project_id,
+            assistant_sources=sources, assistant_message_id=assistant_message_id,
+        )
+        if replaced is not None:
+            return replaced
         saved = append(
             uid, conversation_id, user_text, answer, project_id,
             product_scope=PRODUCT_SCOPE_CHAT, **extra,
@@ -252,7 +367,15 @@ async def _mark_staged_run_failed(request: Request, run_id: str) -> None:
     await _settle_staged_run_status(request, run_id, "failed")
 
 
-async def _record_completed_claw_result(
+async def _record_completed_claw_result(request: Request, **result: Any) -> str | None:
+    """Store a completed result to the end, even when the reader leaves meanwhile."""
+    turn = _claw_turn(request)
+    if turn is not None:
+        turn.settled = True
+    return await finish_save(_store_completed_claw_result(request, **result))
+
+
+async def _store_completed_claw_result(
     request: Request, *, run_id: str, conversation_id: str | None,
     user_text: str, answer: str, authorized_workspace_id: str | None,
     first_turn_grant: B54VerifiedCodingContextV1 | None = None,

@@ -186,10 +186,11 @@
     "media_type": "application/json",
     "events": [
       [
+        "conversation_id",
         "error"
       ]
     ],
-    "body": "{\"error\":{\"code\":\"upstream_timeout\",\"message\":\"AI 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.\"}}",
+    "body": "{\"error\":{\"code\":\"upstream_timeout\",\"message\":\"AI 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.\"},\"conversation_id\":\"chat_saved\"}",
     "timing": {
       "fields": {
         "path": "engine",
@@ -220,10 +221,11 @@
     "media_type": "application/json",
     "events": [
       [
+        "conversation_id",
         "error"
       ]
     ],
-    "body": "{\"error\":{\"code\":\"upstream_auth_error\",\"message\":\"인증에 실패했습니다.\"}}",
+    "body": "{\"error\":{\"code\":\"upstream_auth_error\",\"message\":\"인증에 실패했습니다.\"},\"conversation_id\":\"chat_saved\"}",
     "timing": {
       "fields": {
         "path": "engine",

@@ -31,12 +31,13 @@
         "error": {
           "code": "fake_provider_code",
           "message": "fake provider failure"
-        }
+        },
+        "conversation_id": "chat_1fffffffffffffffffffffffffffffff"
       },
       "headers": [
         [
           "content-length",
-          "73"
+          "131"
         ],
         [
           "content-type",
