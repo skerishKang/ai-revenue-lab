@@ -160,7 +160,7 @@ Claw 결과 이력과 알림 목록은 서로 다른 저장소 표면이다. pur
 
 | 설정 값 (단위: 일) | 지우는 것 |
 |---|---|
-| `PADIEM_CHAT_CONNECTOR_CONVERSATION_RETENTION_DAYS` | 커넥터 대화: 메시지, 그 대화의 실행 행(`claw_run_history`), 대화 행, 저장된 원문 |
+| `PADIEM_CHAT_CONNECTOR_CONVERSATION_RETENTION_DAYS` | 커넥터 대화: 메시지, 그 대화의 실행 행(`claw_run_history`)에 든 글, 대화 행, 저장된 원문, 큐에 남은 그 실행의 PC 작업 기록 |
 | `PADIEM_CHAT_CONNECTOR_ORIGINAL_RETENTION_DAYS` | 커넥터 대화의 저장된 원문만. 행은 화면이 보여 주는 미리보기로 남는다 |
 | `PADIEM_CHAT_CONNECTOR_CALL_RECORD_RETENTION_DAYS` | 커넥터 호출 기록(`padiem_mcp_audit`). 2.1의 90일은 그대로이고, 이 값이 더 짧으면 먼저 적용된다 |
 
@@ -179,13 +179,16 @@ Claw 결과 이력과 알림 목록은 서로 다른 저장소 표면이다. pur
   큐)에 "이 계정의 끝나지 않은 작업"을 묻는다(`oracle_mesh_owner_in_flight`). 답을 받지
   못하면 실행 행이 `pending`·`running`인 대화를 남기고, 작업 영수증이 달린 호출 기록도
   모두 남긴다.
-- 한 트랜잭션은 400행까지 지우고, 지우는 문장마다 위 조건을 다시 확인한다. 한 번
+- 한 트랜잭션은 400행까지 지우고, 지우는 문장마다 위 조건을 다시 확인한다. 한 대화의
+  실행 행은 대화 행을 지우는 트랜잭션에서 한꺼번에 비운다. 한 번
   실행은 120초까지 일하고 남은 것은 다음 실행이 이어서 지운다(`left`가 1).
 - 결과 줄은 `CHAT_CONNECTOR_RETENTION=ok detail={...}`이고 건수만 담는다.
   `PADIEM_CHAT_RETENTION_PURGE_DISABLED`는 이 단계도 함께 멈춘다.
 
-6절 (a)의 `claw_run_history` 보관은 그대로다. 지워지는 실행 행은 위 조건으로 지워지는
-커넥터 대화에 딸린 행뿐이다.
+6절 (a)의 `claw_run_history` 보관은 그대로다. 위 조건으로 지워지는 커넥터 대화의 실행
+행도 글만 비우고 남긴다. 사용자가 영구 삭제한 대화와 같은 표시를 달고, 큐에 그 실행의
+작업 기록을 비워 달라고 부탁한다. 큐가 답하지 못했거나 아직 끝나지 않은 작업은 다음 날
+다시 묻는다. 표시가 없는 예전 기록과 PC 에 있는 파일은 건드리지 않는다.
 
 DB 파일을 줄이는 일(VACUUM)은 코드에 없다. 지운 자리는 뒤의 쓰기가 다시 쓴다. 파일
 크기를 줄이려면 운영 절차로 한 번 돌린다.
