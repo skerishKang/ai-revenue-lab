@@ -46,7 +46,8 @@ from identity_authority_durable import CloudflareCanonicalIdentityAuthorityStore
 from padiem_control_plane.contracts import SubjectType  # noqa: E402
 
 BOOKAI = "b61"
-DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0,b61"
+CLASSROOM = "global-classroom"
+DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0,b61,global-classroom"
 PREVIOUS_DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0"
 MISMATCH = "identity_authority_product_mismatch"
 USER = "usr_" + "6" * 32
@@ -90,12 +91,12 @@ def link(do, *, product, user=USER, subject=SUBJECT, expected=None):
 
 
 def test_bookai_is_reviewed_only_as_a_link_only_product() -> None:
-    assert _worker_mod._ALLOWED_PRODUCTS == frozenset({B62, B54, LOVETREE, BOOKAI})
-    assert _worker_mod._LINK_ONLY_PRODUCTS == frozenset({BOOKAI})
+    assert _worker_mod._ALLOWED_PRODUCTS == frozenset({B62, B54, LOVETREE, BOOKAI, CLASSROOM})
+    assert _worker_mod._LINK_ONLY_PRODUCTS == frozenset({BOOKAI, CLASSROOM})
     assert _worker_mod._LINK_ONLY_PRODUCTS <= _worker_mod._ALLOWED_PRODUCTS
     safe = authority()._store.safe_dict()
-    assert safe["allowed_product_ids"] == sorted([B62, B54, LOVETREE, BOOKAI])
-    assert safe["link_only_product_ids"] == [BOOKAI]
+    assert safe["allowed_product_ids"] == sorted([B62, B54, LOVETREE, BOOKAI, CLASSROOM])
+    assert safe["link_only_product_ids"] == [BOOKAI, CLASSROOM]
 
 
 def test_the_deployed_product_list_must_move_together_with_the_code() -> None:

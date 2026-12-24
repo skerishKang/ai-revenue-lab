@@ -32,6 +32,21 @@ class PostUpdate(unittest.TestCase):
             verify_after(before, after, {'vars': {'PADIEM_AUTH_CLIENTS': bad}}, config)
 
 
+    def test_a_reviewed_new_client_is_expected_after_the_update(self):
+        served = json.dumps({'b62': {'value': 'existing'}, 'b62-staging': {'value': 'approved'}})
+        added = json.dumps({**json.loads(served), 'global-classroom': {'value': 'reviewed'}})
+        plain = {'name': 'PADIEM_AUTH_CLIENTS', 'type': 'plain_text', 'sha256': digest(served)}
+        before = {'success': True, 'result': {'bindings': [plain]}, 'client_fingerprints': fingerprints(served)}
+        after = {'success': True, 'result': {'bindings': [{**plain, 'sha256': digest(added)}]}}
+        config = {'vars': {'PADIEM_AUTH_CLIENTS': added}}
+        self.assertTrue(verify_after(before, after, config, config))
+        # The update did not take: the Worker still serves the previous clients.
+        with self.assertRaises(ValueError):
+            verify_after(before, before, config, config)
+        # The deployed text is not the reviewed one.
+        with self.assertRaises(ValueError):
+            verify_after(before, after, config, {'vars': {'PADIEM_AUTH_CLIENTS': served}})
+
     def test_deployed_service_target_or_environment_change_is_rejected(self):
         clients = json.dumps({'b62': {'value': 'existing'}})
         service = {'name':'IDENTITY_AUTHORITY','type':'service','service':'expected','environment':'production'}

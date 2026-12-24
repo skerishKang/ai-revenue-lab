@@ -35,6 +35,7 @@ B62 = "b62"
 B54 = "b54-padiem-claw"
 LOVETREE = "lovetree-4-0"
 BOOKAI = "b61"
+CLASSROOM = "global-classroom"
 LOVETREE_USER = "usr_" + "7" * 32
 B62_USER = "usr_" + "1" * 32
 # The DO's establish_auth_session compares not_after with the real clock
@@ -154,8 +155,8 @@ def link_rpc(do, *, product, user, provider_subject):
 
 
 def test_reviewed_product_set_is_pinned() -> None:
-    assert _worker_mod._ALLOWED_PRODUCTS == frozenset({B62, B54, LOVETREE, BOOKAI})
-    assert _worker_mod._LINK_ONLY_PRODUCTS == frozenset({BOOKAI})
+    assert _worker_mod._ALLOWED_PRODUCTS == frozenset({B62, B54, LOVETREE, BOOKAI, CLASSROOM})
+    assert _worker_mod._LINK_ONLY_PRODUCTS == frozenset({BOOKAI, CLASSROOM})
 
 
 def test_lovetree_forward_link_is_accepted_by_the_authority() -> None:

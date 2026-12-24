@@ -61,7 +61,7 @@ from canonical_connector_account_rpc import (  # noqa: E402
 from padiem_control_plane.contracts import ControlPlaneContractError  # noqa: E402
 
 BOOKAI = "b61"
-DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0,b61"
+DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0,b61,global-classroom"
 NOW = datetime.now(timezone.utc)
 _KEY = base64.urlsafe_b64encode(b"K" * 32).decode("ascii").rstrip("=")
 USER_A = "usr_" + "a" * 32

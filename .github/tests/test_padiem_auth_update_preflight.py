@@ -93,6 +93,24 @@ class Check(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.validate_config(actual, baseline)
 
+    def test_real_config_adds_the_reviewed_client_to_the_served_ones(self):
+        import hashlib, json
+        from padiem_auth_client_delta import fingerprints
+        actual, snapshot = actual_config_and_snapshot()
+        served = json.loads(actual['vars']['PADIEM_AUTH_CLIENTS'])
+        del served['global-classroom']
+        text = json.dumps(served)
+        for item in snapshot['bindings']:
+            if item['name'] == 'PADIEM_AUTH_CLIENTS':
+                item['sha256'] = hashlib.sha256(text.encode()).hexdigest()
+        m.validate_config(actual, snapshot, fingerprints(text), actual)
+        altered = copy.deepcopy(actual)
+        altered['vars']['PADIEM_AUTH_CLIENTS'] = actual['vars']['PADIEM_AUTH_CLIENTS'].replace(
+            'https://classroom.padiem.net/', 'https://classroom.padiem.net./')
+        self.assertNotEqual(altered, actual)
+        with self.assertRaises(ValueError):
+            m.validate_config(altered, snapshot, fingerprints(text), actual)
+
     def test_readonly_main_with_approved_metadata_and_synthetic_snapshot(self):
         import hashlib, json, tempfile, tomllib
         from unittest.mock import patch
