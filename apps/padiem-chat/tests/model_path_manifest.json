@@ -107,7 +107,7 @@
     "test_oracle_mesh_lane_status_presence_load_261219.py": "NO_MODEL",
     "test_10034_chat_remaining_batch31_swallowed_failure.py": "NO_MODEL",
     "test_10261_pc_save_honesty.py": "B14_MANAGED",
-    "test_261224_first_question_kept.py": "MOCK",
+    "test_261224_first_question_kept.py": "B14_MANAGED",
     "test_10290_model_first_json_error.py": "B14_MANAGED"
   }
 }
