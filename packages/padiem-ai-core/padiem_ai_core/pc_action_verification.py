@@ -46,7 +46,17 @@ def valid_mutation_job(operation: Any) -> bool:
     if op == "write":
         keys.update(("expected_bytes", "expected_sha256"))
         if "mode" in operation:
-            if operation["mode"] != "append":
+            if operation["mode"] == "attachment":
+                # A chat attachment's last step also names the attachment, and a save Chat itself
+                # started names what its result line needs.
+                keys.update(("attachment_id", "chat_save") if "chat_save" in operation else ("attachment_id",))
+                chat_save = operation.get("chat_save", {})
+                if (not isinstance(operation.get("attachment_id"), str) or not operation["attachment_id"]
+                        or not isinstance(chat_save, dict)
+                        or not all(value is None or isinstance(value, str) for value in chat_save.values())
+                        or not set(chat_save) <= {"name", "target_path"}):
+                    return False
+            elif operation["mode"] != "append":
                 return False
             keys.add("mode")
         if (type(operation.get("expected_bytes")) is not int or operation["expected_bytes"] < 0
