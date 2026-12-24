@@ -61,7 +61,6 @@ from .chat_pc_turn_state import model_first_turn_state, orchestration_turn_statu
 from .pc_dispatch_wait_window import (
     PC_DISPATCH_NO_RESULT_CODE,
     PC_DISPATCH_WAIT_NONE,
-    last_dispatch_state,
     last_wait_reason,
     pending_run_id,
     result_still_pending,
@@ -490,10 +489,12 @@ async def api_orchestration(request: Request) -> JSONResponse:
 
 def _turn_metrics(request: Request) -> dict[str, object]:
     """This turn's own counters, created once per request."""
-    metrics = getattr(request.state, "orchestration_turn", None)
+    state = getattr(request, "state", None)
+    metrics = getattr(state, "orchestration_turn", None)
     if not isinstance(metrics, dict):
         metrics = {}
-        request.state.orchestration_turn = metrics
+        if state is not None:
+            state.orchestration_turn = metrics
     return metrics
 
 
@@ -513,6 +514,22 @@ def _b14_input_chars(messages: list[dict[str, str]], context: str | None) -> int
         if isinstance(content, str):
             total += len(content)
     return total
+
+
+def note_turn_metrics(
+    request: Request, raw: Any, *, conversation_id: object, messages: list[dict[str, str]],
+    context: str | None, evidence: list[dict[str, Any]],
+) -> None:
+    """이 턴이 모델에게 무엇을 얼마나 보냈는지 숫자로만 적는다. 두 길이 같이 쓴다."""
+    _turn_metrics(request).update({
+        "tier": str(raw.get("tier") or "free") if isinstance(raw, dict) else "free",
+        "conversation": _conversation_hash(conversation_id),
+        "web_search": bool(evidence),
+        "evidence_count": len(evidence),
+        "evidence_chars": sum(len(str(item.get("snippet") or "")) for item in evidence),
+        "history_turns": len(messages),
+        "input_chars": _b14_input_chars(messages, context),
+    })
 
 
 def _turn_summary_fields(request: Request) -> dict[str, object]:
@@ -546,8 +563,12 @@ def _result_code(response: Any) -> str | None:
     return None if int(status) < 400 else "http_" + str(int(status))
 
 
-def _stream_turn_summary(request: Request, response: Any, timing: "OrchestrationTiming") -> None:
-    """Emit the one summary line when the stream actually ends."""
+def _stream_turn_summary(request: Request, response: Any, timing: Any, *, ended: Any = None) -> None:
+    """Emit the one summary line when the stream actually ends.
+
+    ``ended`` names how a stream that raised nothing ended; the Chat stream route sends
+    its failures as frames.
+    """
     original = response.body_iterator
 
     async def wrapped():
@@ -559,7 +580,12 @@ def _stream_turn_summary(request: Request, response: Any, timing: "Orchestration
             code = "stream_error"
             raise
         finally:
-            _emit_turn_summary(request, timing, code)
+            try:
+                # 받는 쪽이 떠나면 안쪽 흐름도 바로 끝내, 끊긴 턴을 남기게 한다.
+                if callable(close := getattr(original, "aclose", None)):
+                    await close()
+            finally:
+                _emit_turn_summary(request, timing, code or (ended() if ended is not None else None))
 
     response.body_iterator = wrapped()
 
@@ -943,17 +969,9 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
     timing.mark("grounding")
     # #6812 계측: 이 턴이 무엇을 얼마나 B14로 보냈는지 한 줄로 남긴다. 새 상한도,
     # 새 차단도 없다 — 숫자만 기록한다.
-    _turn_metrics(request).update({
-        "tier": str(raw.get("tier") or "free") if isinstance(raw, dict) else "free",
-        "conversation": _conversation_hash(conversation_id),
-        "web_search": bool(grounded_evidence),
-        "evidence_count": len(grounded_evidence),
-        "evidence_chars": sum(
-            len(str(item.get("snippet") or "")) for item in grounded_evidence
-        ),
-        "history_turns": len(messages),
-        "input_chars": _b14_input_chars(messages, grounding_context),
-    })
+    note_turn_metrics(
+        request, raw, conversation_id=conversation_id, messages=messages,
+        context=grounding_context, evidence=grounded_evidence)
     # #7165: this lane (the browser tries it first) must carry the same
     # tool-presence sentence the plain Chat lane does. Without it a PC-capable
     # turn still answered "PADIEM is a remote AI, it cannot reach the PC".
@@ -1778,13 +1796,10 @@ async def _model_first_ndjson(
                 )
                 return
             timing.set_path(PATH_TOOL)
-            from .chat_pc_errors import ChatPCApprovalPause
+            from .chat_pc_tool_turn import pc_tool_turn
 
-            started = progress.frame("tool_started", tool_name=tool_call.name)
-            if started is not None:
-                yield line(started)
-            try:
-                outcome = await execute_model_first_tool(
+            async for kind, value in pc_tool_turn(
+                execute_model_first_tool(
                     request,
                     tool_name=tool_call.name,
                     policy=policy,
@@ -1796,92 +1811,46 @@ async def _model_first_ndjson(
                     store=store,
                     grounding_context=grounding_context,
                     result_wait_seconds=_answer_budget_seconds(request, timing),
-                )
-                reason = last_wait_reason()
-                if reason != PC_DISPATCH_WAIT_NONE:
-                    timing.set_reason(reason)
-            except ChatPCApprovalPause as paused:
-                guard.settled = True
-                timing.mark("engine")
-                pause_frame: dict[str, Any] = {
-                    "type": "orchestration_pause",
-                    "orchestration": dict(paused.orchestration),
-                }
-                if paused.conversation_id is not None:
-                    pause_frame["conversation_id"] = paused.conversation_id
-                yield line(pause_frame)
-                return
-            except Exception as exc:
-                extra = await _guard_fail_code(
-                    guard, _model_first_error_code(exc), bool(parts), "".join(parts))
-                failed = progress.frame("tool_failed", tool_name=tool_call.name)
-                if failed is not None:
-                    yield line(failed)
-                yield line(
-                    {"type": "error", "code": _model_first_error_code(exc), **extra}
-                )
-                return
-            if outcome is None:
-                extra = await _guard_fail_generic(guard, "".join(parts))
-                failed = progress.frame("tool_failed", tool_name=tool_call.name)
-                if failed is not None:
-                    yield line(failed)
-                yield line(
-                    {"type": "error", "code": "model_first_tool_unavailable", **extra}
-                )
-                return
-            guard.settled = True
-            answer, saved_id = outcome
-            save_notice = getattr(outcome, "save_notice", None)
-            timing.mark("engine")
-            timing.mark("save")
-            pending, needs_confirmation, failed_lane, error_code, _ = model_first_turn_state(outcome, reason,
-                still_pending=result_still_pending(), no_result_code=PC_DISPATCH_NO_RESULT_CODE)
-            if needs_confirmation and not failed_lane:
-                if (started_answer := _answer_started_frame()) is not None:
-                    yield line(started_answer)
-                yield line({"type": "delta", "text": answer})
-                yield line(_model_first_done_frame(saved_id, grounding_notice, grounded_evidence,
-                    save_notice=save_notice, turn_status="needs_confirmation"))
-                return
-            if failed_lane:
-                # The server's verdict owns the card and the turn state, not
-                # the model's prose. PR1.1 (나): no dispatch visible at the
-                # check may still register late, so the card names only that
-                # the result was not confirmed.
-                failed = progress.frame(
-                    "tool_failed", tool_name=tool_call.name,
-                    label=("PC 작업 결과를 확인하지 못했어요"
-                           if reason == PC_DISPATCH_NO_RESULT_CODE
-                           and last_dispatch_state() == "none" else None),
-                )
-                if failed is not None:
-                    yield line(failed)
-                yield line({"type": "delta", "text": answer})
-                yield line(_model_first_done_frame(saved_id, grounding_notice, grounded_evidence,
-                    save_notice=save_notice, turn_status="failed", error_code=error_code))
-                return
-            if pending:
-                # Still working on the PC: the card stays open and the turn
-                # state matches the waiting answer. Never mark the tool done.
-                started_answer = _answer_started_frame()
-                if started_answer is not None:
-                    yield line(started_answer)
-                yield line({"type": "delta", "text": answer})
-                yield line({"type": "done", "done": True, "pc_pending": True,
-                    "run_id": pending_run_id(), **_model_first_done_frame(saved_id,
-                        grounding_notice, grounded_evidence, save_notice=save_notice,
-                        turn_status="in_progress")})
-                return
-            completed = progress.frame("tool_completed", tool_name=tool_call.name)
-            if completed is not None:
-                yield line(completed)
-            started_answer = _answer_started_frame()
-            if started_answer is not None:
-                yield line(started_answer)
-            yield line({"type": "delta", "text": answer})
-            yield line(_model_first_done_frame(saved_id, grounding_notice, grounded_evidence,
-                save_notice=save_notice, turn_status="complete"))
+                ),
+                tool_name=tool_call.name, progress=progress, answer_started=_answer_started_frame,
+            ):
+                if kind == "progress":
+                    yield line(value)
+                elif kind == "settled":
+                    guard.settled = True
+                    if value != PC_DISPATCH_WAIT_NONE:
+                        timing.set_reason(value)
+                    timing.mark("engine")
+                    timing.mark("save")
+                elif kind == "delta":
+                    yield line({"type": "delta", "text": value})
+                elif kind == "pause":
+                    guard.settled = True
+                    timing.mark("engine")
+                    pause_frame: dict[str, Any] = {
+                        "type": "orchestration_pause", "orchestration": dict(value.orchestration),
+                    }
+                    if value.conversation_id is not None:
+                        pause_frame["conversation_id"] = value.conversation_id
+                    yield line(pause_frame)
+                elif kind == "failed":
+                    code = "model_first_tool_unavailable" if value is None else _model_first_error_code(value)
+                    extra = (
+                        await _guard_fail_generic(guard, "".join(parts)) if value is None
+                        else await _guard_fail_code(guard, code, bool(parts), "".join(parts)))
+                    failed = progress.frame("tool_failed", tool_name=tool_call.name)
+                    if failed is not None:
+                        yield line(failed)
+                    yield line({"type": "error", "code": code, **extra})
+                else:
+                    waiting = "pending_run_id" in value
+                    pending_run = value.pop("pending_run_id", None)
+                    yield line({
+                        "type": "done", "done": True,
+                        **({"pc_pending": True, "run_id": pending_run} if waiting else {}),
+                        **_model_first_done_frame(
+                            value.pop("saved_id"), grounding_notice, grounded_evidence, **value),
+                    })
             return
 
         timing.set_path(PATH_DIRECT)
