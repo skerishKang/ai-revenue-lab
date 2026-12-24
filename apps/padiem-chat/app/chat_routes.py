@@ -1826,12 +1826,10 @@ async def api_chat(request: Request) -> JSONResponse:
         latest_user = next((item["content"] for item in reversed(messages) if item["role"] == "user"), None)
         if latest_user:
             try:
-                if effective_project_id is None:
-                    saved_id = await append_exchange_with_sources(store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"), product_scope=PRODUCT_SCOPE_CHAT)
-                else:
-                    saved_id = await append_exchange_with_sources(
-                        store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"),
-                        project_id=effective_project_id, product_scope=PRODUCT_SCOPE_CHAT)
+                project_scope = {} if effective_project_id is None else {"project_id": effective_project_id}
+                saved_id = await append_exchange_with_sources(
+                    store, uid, conversation_id, latest_user, result["answer"],
+                    sources=result.get("evidence"), product_scope=PRODUCT_SCOPE_CHAT, **project_scope)
             except HistoryForbidden:
                 return _conversation_not_found()
             except Exception as exc:
