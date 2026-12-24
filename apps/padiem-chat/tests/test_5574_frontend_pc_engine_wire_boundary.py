@@ -232,7 +232,7 @@ def test_a_refused_pc_turn_is_a_refusal_and_never_a_general_answer() -> None:
     # safe code instead of a JSON error status. The refusal stays terminal.
     assert step["generic_error"] is None, step
     assert step["answer"] == "", step
-    assert step["events"] == ["meta", "error"], step
+    assert step["events"] == ["meta", "progress", "progress", "error"], step
     refusal = json.loads(step["frames"]["error"])["error"]
     assert refusal["code"] == "chat_pc_engine_unavailable", refusal
 
@@ -263,7 +263,7 @@ def test_the_same_real_chain_completes_when_the_engine_answers() -> None:
 
     assert step["generic_error"] is None, step
     assert step["answer"] == ENGINE_ANSWER, step
-    assert step["events"] == ["meta", "delta", "done"], step
+    assert step["events"] == ["meta", "progress", "progress", "progress", "delta", "done"], step
     assert transport.statuses == [200], transport.statuses
     assert _has_call(step, "POST", "/api/chat/stream"), step["calls"]
 
