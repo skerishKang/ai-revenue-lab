@@ -15,9 +15,12 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
 * Several jobs at once. A job never holds the console, so the helper runs as many as this PC
   has processors, never more than its own connection workers (``MAX_CONNECTION_THREADS``), and
   writes how many it runs to a small status file a measurement on one managed PC can read.
-* Pacing from the door's own numbers: while idle it asks again after half of its first wait, so
-  it stays inside the one-lease window in which the queue counts it as present; a taken job is
-  followed by another ask at once while there is room. Reports renew the job's lease every third
+* Pacing from the door's own numbers: every ask says how long this helper waits for its answer
+  (``X-Padiem-Device-Wait``), and the server answers when a job is there or when it holds the
+  request no longer, then with a word to ask again at once. A server that does not say that word
+  (an older one) is asked again after half of the first wait. Both stay inside the one-lease window
+  in which the queue counts this helper as present; a taken job is followed by another ask at once
+  while there is room. Reports renew the job's lease every third
   of the lease the take answer named, and a report that did not get through is sent again, same
   sequence and body, new nonce, after the same interval.
 * Quiet. One short line per change; never a key, a signature, a nonce, a command, its output or
@@ -75,6 +78,7 @@ CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
 BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
 FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
 FILES_LEVEL_HEADER = "X-Padiem-Device-Files-Level"
+WAIT_HEADER = "X-Padiem-Device-Wait"
 REPORT_PIECE_BYTES = 256 * 1024  # tier-limit-keep: 3 one output piece, the inbox's own value; longer output is more pieces, never a cut
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 STATUS_NAME = "helper-direct-status.json"
@@ -82,6 +86,10 @@ STATUS_NAME = "helper-direct-status.json"
 #: While idle, ask again after half of the first wait: inside the one lease in which the queue
 #: counts this helper as present (#9542), and far inside the jobs door's budget (#9533).
 IDLE_TAKE = FIRST_WAIT / 2
+#: How long one ask waits for a job at the door: a third of the first wait, so an ask that is lost
+#: on the way (a PC that slept, a network that changed) still leaves room for the next one inside
+#: that lease. The connection itself is given its usual time on top.
+HELD_TAKE = FIRST_WAIT / 3
 #: While a file change of this helper is being told and let go, ask again this soon (seconds): the next
 #: change of the same PC (an attachment's next piece) waits for exactly that. It is half of what the
 #: jobs door allows one PC in a minute, and only as long as such a job is there.
@@ -143,7 +151,8 @@ class JobsDoor:
                 "Content-Type": "application/json"}
 
     def take(self) -> tuple[str, dict | None, int | None]:
-        """("job", job, None), ("empty", None, None) or a refusal word with an optional wait."""
+        """("job", job, None), ("empty", None, None), ("again", None, None) for "ask at once", or a
+        refusal word with an optional wait."""
         body = json.dumps({"node": self._key.node}, separators=(",", ":")).encode("utf-8")
         digest = hashlib.sha256(body).hexdigest()
         headers = self._headers(lambda sent_at, nonce: jobs_message(sent_at, nonce, digest))
@@ -151,6 +160,7 @@ class JobsDoor:
         # A newer helper accepts a per-dispatch cancel capability. Older queue
         # versions omit it, in which case this run behaves exactly as before.
         headers[CANCEL_OPT_IN_HEADER] = "1"
+        headers[WAIT_HEADER] = str(int(HELD_TAKE))
         if self._browser:
             headers[BROWSER_OPT_IN_HEADER] = "1"
         if self._files:
@@ -175,7 +185,7 @@ class JobsDoor:
             return "refused", None, None
         job = payload.get("job")
         if job is None:
-            return "empty", None, None
+            return "again" if payload.get("ask_again") is True else "empty", None, None
         shapes = ((_JOB_FIELDS, _JOB_FIELDS | _JOB_CANCEL_FIELDS)
                   + ((_JOB_BROWSER_FIELDS,) if self._browser else ())
                   + ((_JOB_FILES_FIELDS, _JOB_WRITE_FIELDS) if self._files else ()))
@@ -663,16 +673,23 @@ class DirectHelper:
             if outcome == "job":
                 self._start(job, stop)
                 continue
-            if outcome == "empty":
+            if outcome in ("empty", "again"):
                 if self._status_stale:
                     self._write_status()
-                if pause_for(self._pause()):
+                if outcome == "empty" and pause_for(self._pause()):
+                    break
+                continue
+            _LOG.info("helper_direct state=waiting reason=take_%s", outcome)
+            if outcome == "throttled" and retry:
+                # The door knows this helper and named the time: wait it out and ask again. Knocking
+                # first would spend the connect door's much smaller budget and wait minutes there.
+                if pause_for(retry):
                     break
                 continue
             connected = False
-            _LOG.info("helper_direct state=waiting reason=take_%s", outcome)
-            if outcome == "throttled" and retry and pause_for(retry):
-                break
+        self.stop_runs()
+
+    def stop_runs(self) -> None:
         with self._lock:
             runs = list(self._runs.values())
         for run in runs:
@@ -714,6 +731,8 @@ class DirectHandle:
         from .enrollment_http import DEFAULT_TIMEOUT_SECONDS
 
         self._stop.set()
+        # The loop may be waiting at the door; what is running here does not wait for it.
+        self.helper.stop_runs()
         self._thread.join(DEFAULT_TIMEOUT_SECONDS)
 
 
@@ -776,7 +795,7 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     door_post = make_post(settings.door_host)
     # A change's bytes come with its job, so only this one answer may be longer than a door answer.
     take_post = (post_factory(settings.door_host) if post_factory is not None
-                 else https_post(settings.door_host, answer_bytes=READ_LENGTH_MAX))
+                 else https_post(settings.door_host, answer_bytes=READ_LENGTH_MAX, waits=HELD_TAKE))
     door = HelperDoorClient(key=key, post=door_post)
     jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=make_post(settings.report_host),
                     cancel_host=settings.report_host, browser=browser_execute is not None,
