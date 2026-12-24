@@ -65,7 +65,7 @@ from padiem_control_plane.contracts import ControlPlaneContractError  # noqa: E4
 RPC = "resolve_subject_removed_by_account_deletion"
 ENTRYPOINT = "CommonLoginDeletionRecord"
 ANSWER = "removed_by_account_deletion"
-DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0,b61"
+DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0,b61,global-classroom"
 _KEY = base64.urlsafe_b64encode(b"K" * 32).decode("ascii").rstrip("=")
 T0 = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
 RETENTION = timedelta(days=365)

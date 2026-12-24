@@ -450,6 +450,6 @@ def test_a_create_ask_stays_on_the_native_calendar_path(
         response = _post(client, CREATE_QUESTION)
 
     assert response.status_code == 200, response.text
-    assert "네이티브 일정이 등록되었습니다" in response.text
+    assert "일정을 등록했습니다" in response.text
     assert gateway.requests == []
     assert engine.calls == []

@@ -1,11 +1,15 @@
 // Profile disclosure is opt-in per client; never infer permissions from a name.
 const FIELDS = new Set(['email', 'email_verified', 'name', 'picture']);
+// An email never leaves without its verification flag: a password login hands
+// over an address nobody confirmed, and only this flag tells the client so.
+// name and picture are optional, so a client can ask for less.
+const REQUIRED = Object.freeze(['email', 'email_verified']);
 
 export function profileClaimAllowlist(client) {
   const fields = client?.profile_claims;
   if (fields === undefined) return [];
-  if (!Array.isArray(fields) || fields.length !== FIELDS.size ||
-      new Set(fields).size !== fields.length || fields.some(field => !FIELDS.has(field))) {
+  if (!Array.isArray(fields) || new Set(fields).size !== fields.length ||
+      fields.some(field => !FIELDS.has(field)) || REQUIRED.some(field => !fields.includes(field))) {
     throw new Error('invalid profile allowlist');
   }
   return [...fields];
