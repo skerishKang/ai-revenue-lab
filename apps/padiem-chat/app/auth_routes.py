@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
+import asyncio
 import html as html_module
 import json
 import logging
@@ -1447,7 +1448,8 @@ async def _revoke_canonical_session(
         from .auth_shadow_verify import record_denylist, record_denylist_from_access_cookie
 
         record_denylist(canonical_session_id, None)
-        record_denylist_from_access_cookie(request.cookies)
+        # A cold key cache makes this ask the key endpoint; keep that wait off the loop.
+        await asyncio.to_thread(record_denylist_from_access_cookie, request.cookies)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="auth_routes",
