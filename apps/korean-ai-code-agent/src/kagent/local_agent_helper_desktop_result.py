@@ -1,0 +1,51 @@
+"""#9124 desktop: open a PC helper's answer to one screen step for the result route.
+
+The helper answers with one frame on standard output: four bytes of header length, a UTF-8 JSON header
+and, for a look at the screen, the JPEG. Its ``result`` holds the words the result route already knows for
+the Mesh executor's own screen steps. What arrives here is checked against closed lists and rebuilt; a
+frame that does not hold together, or none at all, is "nobody knows whether it was done" (``timed_out``)
+and never "not done". Nothing of an answer is logged.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+_ENDS = frozenset({"captured", "acted", "not_executed", "timed_out", "desktop_unavailable", "output_too_large"})
+#: The helper's own short words about a step: plain ASCII, on one line.
+_NOTE = re.compile(r"[ -~]+")
+_JPEG = b"\xff\xd8\xff"
+
+
+def _opened(frame):
+    """(termination, note, picture) of a frame that holds together, else None."""
+    size = int.from_bytes(frame[:4], "big")
+    try:
+        header = json.loads(frame[4:4 + size].decode("utf-8"))
+    except ValueError:
+        return None
+    result = header.get("result") if type(header) is dict else None
+    if type(result) is not dict:
+        return None
+    end, note, picture = result.get("termination"), result.get("content_utf8"), frame[4 + size:]
+    if (not isinstance(end, str) or end not in _ENDS or not isinstance(note, str) or not _NOTE.fullmatch(note)
+            or (end == "captured") != picture.startswith(_JPEG) or (picture and end != "captured")
+            or result.get("content_sha256") != hashlib.sha256(picture or note.encode("ascii")).hexdigest()):
+        return None
+    return end, note, picture
+
+
+def desktop_result(job, stdout):
+    from .local_agent_oracle_mesh_executor import OracleMeshDispatch, OracleMeshExecutionOutcome
+
+    dispatch = OracleMeshDispatch(
+        dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"], file_path="command",
+        command_id="", run_id="", kind="desktop")
+    if job["status"] == "cancelled":
+        # The helper says this word only for a step it did not begin.
+        opened = ("not_executed", "stopped", b"")
+    else:
+        opened = (_opened(stdout) if job["status"] == "ok" else None) or ("timed_out", "answer_unreadable", b"")
+    end, note, picture = opened
+    return dispatch, OracleMeshExecutionOutcome(termination=end, exit_code=None, body=picture, note=note)

@@ -80,12 +80,12 @@ _ASSIGN_FILE = """
     ON CONFLICT(dispatch_id) DO NOTHING RETURNING link_id
 """
 
-#: File work still waiting for a helper: every console-mode row here that is no browser step.
+#: File work still waiting for a helper: every console-mode row here that is no browser or screen step.
 _WAITING_FILE = """
     SELECT h.dispatch_id, h.link_id, d.node_ref, d.kind, d.command_text, d.root_ref, d.path_relative,
            d.file_path, d.tool_request_ref FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=h.dispatch_id
-    WHERE h.state='assigned' AND COALESCE(d.user_mode,0)=0
+    WHERE h.state='assigned' AND COALESCE(d.user_mode,0)=0 AND d.kind<>'desktop'
       AND substr(d.tool_request_ref, 1, 11)<>'pc_browser:'
 """
 

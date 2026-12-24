@@ -127,6 +127,7 @@
 | 6-1 | 브라우저 단계(`MESH_QUEUE_PC_HELPER_BROWSER`, 12절) | 큐 먼저, Chat 나중 | off | 6, `MESH_QUEUE_CANCEL_POLL`, 브라우저 받는 도우미 | 관리 PC에서 열기·읽기·캡처·누르기 각 1회, 결과 한 번 기록 |
 | 6-2 | 파일 읽기(`MESH_QUEUE_PC_HELPER_FILES`, 13절) | 큐 먼저, Chat 나중 | off | 6, `MESH_QUEUE_CANCEL_POLL`, 파일 읽기 받는 도우미 | 관리 PC에서 폴더 목록·글 파일 읽기·이름 검색(14절)을 옛 길 결과와 비교, 결과 한 번 기록 |
 | 6-3 | 파일 쓰기(`MESH_QUEUE_PC_HELPER_FILE_WRITES`, 15절) | 큐 먼저, Chat 나중 | off | 6, `MESH_QUEUE_CANCEL_POLL`, 수준 3을 말하는 도우미 | 관리 PC의 시험 폴더에서 쓰기·고치기·새 폴더를 옛 길 결과와 비교, 한 번만 기록 |
+| 6-4 | 화면 보기와 조작(`MESH_QUEUE_PC_HELPER_DESKTOP`, `PADIEM_PC_HELPER_DESKTOP_PARTS.md` 5절) | 실행기와 큐 먼저, Chat 나중 | off | 6, `MESH_QUEUE_CANCEL_POLL`, 화면 단계를 말하는 도우미 | 관리 PC에서 찍기, 누르기, 글쓰기, 키 조합을 한 번씩 |
 | 7 | 도우미 0.4 롤아웃 단계 | 서버 manifest | stable 유지 | 0.4 바이트 게시·해시 확인 | internal → percentage → all |
 | 8 | 도우미 직접 문 설정 파일(결정 7) | PC 잠긴 도우미 폴더 | 없음 | 4, 7 | 감사 줄 `accepted`, 간격 |
 | 9 | 설치기 발급 표(8단계) | exe·서버 | 없음 | 3 | 새 설치 PC가 사람 손 없이 키를 받음 |

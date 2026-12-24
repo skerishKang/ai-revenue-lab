@@ -276,7 +276,7 @@ class PcHelperReportStore:
             # Nobody reads this job again, so the helper may drop its copy too.
             await self._forget(dispatch_id)
             return {"outcome": "released"}
-        if (job["kind"] not in ("command", "read") or not (job["user_mode"] or job["helper_attempt"])
+        if (job["kind"] not in ("command", "read", "desktop") or not (job["user_mode"] or job["helper_attempt"])
                 or not job["nonce_sha256"]):
             return {"outcome": "unknown"}
         row = await self._row(dispatch_id)

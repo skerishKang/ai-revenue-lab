@@ -61,6 +61,7 @@ from .helper_door_client import (
     CONNECTED, FIRST_WAIT, PROOF_HEADER, PUBLIC_KEY_HEADER, NONCE_HEADER, TIME_HEADER,
     DoorAnswer, HelperDoorClient, Post,
 )
+from .helper_desktop_jobs import DESKTOP_OPT_IN_HEADER, default_desktop_execute, job_shapes, step_runner
 from .helper_file_wire import FILES_LEVEL, READ_LENGTH_MAX
 from .phone_files import build_phone_request
 from .swallowed_failure_log import log_and_return
@@ -140,7 +141,8 @@ class JobsDoor:
     """The two signed requests of the direct path: take a job, report a piece of one."""
 
     def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
-                 cancel_host: str | None = None, browser: bool = False, files: bool = False) -> None:
+                 cancel_host: str | None = None, browser: bool = False, files: bool = False,
+                 desktop: bool = False) -> None:
         self.door = door
         self._key = key
         self._take_post = take_post
@@ -150,6 +152,8 @@ class JobsDoor:
         self._browser = browser is True
         #: #9124 files: this helper runs file reads, so it says so and takes jobs that carry one.
         self._files = files is True
+        #: #9124 desktop: this helper runs screen steps, so it says so and takes jobs that carry one.
+        self._desktop = desktop is True
 
     def _headers(self, message: Callable[[str, str], bytes]) -> dict[str, str]:
         sent_at, nonce = str(self.door.now()), secrets.token_hex(16)
@@ -174,6 +178,8 @@ class JobsDoor:
             headers[FILES_OPT_IN_HEADER] = "1"
             # Beside the first slice's word, which an older server still understands on its own.
             headers[FILES_LEVEL_HEADER] = str(FILES_LEVEL)
+        if self._desktop:
+            headers[DESKTOP_OPT_IN_HEADER] = "1"
         try:
             answer = self._take_post(JOBS_TAKE_PATH, headers, body)
         except Exception:
@@ -195,7 +201,8 @@ class JobsDoor:
             return "again" if payload.get("ask_again") is True else "empty", None, None
         shapes = ((_JOB_FIELDS, _JOB_FIELDS | _JOB_CANCEL_FIELDS)
                   + ((_JOB_BROWSER_FIELDS,) if self._browser else ())
-                  + ((_JOB_FILES_FIELDS, _JOB_WRITE_FIELDS) if self._files else ()))
+                  + ((_JOB_FILES_FIELDS, _JOB_WRITE_FIELDS) if self._files else ())
+                  + (job_shapes(_JOB_FIELDS | _JOB_CANCEL_FIELDS) if self._desktop else ()))
         if type(job) is not dict or set(job) not in shapes:
             return "refused", None, None
         return "job", job, None
@@ -561,7 +568,8 @@ class DirectHelper:
                  browser_execute: Callable | None = None,
                  file_execute: Callable | None = None,
                  write_execute: Callable | None = None,
-                 clean_backups: Callable[[], None] | None = None) -> None:
+                 clean_backups: Callable[[], None] | None = None,
+                 desktop_execute: Callable | None = None) -> None:
         self.door = door
         self.jobs = jobs
         self._secret = secret
@@ -578,6 +586,8 @@ class DirectHelper:
         self._file_execute = file_execute
         #: #9124 files level 3: the file change runner; without it a change is refused.
         self._write_execute = write_execute
+        #: #9124 desktop: the screen step runner; it keeps its own mark of every input it began.
+        self._desktop_execute = desktop_execute
         #: Its cleaning of old originals, once for every day this helper sees, changes or none.
         self._clean_backups = clean_backups
         self._cleaned_on: Any = None
@@ -649,6 +659,12 @@ class DirectHelper:
                          request=step, wait=self._job_wait or stop.wait, clock=self.door.now,
                          strict_start=step is not None)
             self._launch(run)
+            return
+        if "desktop_op" in job:
+            execute = _refuse if self._desktop_execute is None else step_runner(
+                self._desktop_execute, job, jobs=self.jobs, expires=_epoch(job.get("expires_at")))
+            self._launch(JobRun(job, jobs=self.jobs, execute=execute, request=None,
+                                wait=self._job_wait or stop.wait, clock=self.door.now))
             return
         if "file_data" in job:
             from .helper_file_write import write_request
@@ -834,7 +850,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
                         phone_execute: Callable | None = None,
                         browser_execute: Callable | None = None,
                         file_execute: Callable | None = None,
-                        write_execute: Callable | None = None) -> DirectHandle | None:
+                        write_execute: Callable | None = None,
+                        desktop_execute: Callable | None = None) -> DirectHandle | None:
     """Start the direct path when its settings file is there and the key is usable; else nothing."""
     if not secret_file:
         return None
@@ -878,6 +895,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
         from .helper_file_write import serve_file_write
 
         write_execute, clean_backups = serve_file_write, clean_all
+    if desktop_execute is None and sys.platform == "win32":
+        desktop_execute = default_desktop_execute(status_path())
     make_post = post_factory or https_post
     door_post = make_post(settings.door_host)
     # A change's bytes come with its job, so only this one answer may be longer than a door answer.
@@ -886,13 +905,13 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     door = HelperDoorClient(key=key, post=door_post)
     jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=make_post(settings.report_host),
                     cancel_host=settings.report_host, browser=browser_execute is not None,
-                    files=file_execute is not None)
+                    files=file_execute is not None, desktop=desktop_execute is not None)
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,
                           execute=execute, status_path=status_path(),
                           phone_execute=phone_execute, browser_execute=browser_execute,
                           file_execute=file_execute, write_execute=write_execute,
-                          clean_backups=clean_backups)
+                          clean_backups=clean_backups, desktop_execute=desktop_execute)
     stop = threading.Event()
     thread = threading.Thread(target=helper.run, args=(stop,), name="padiem-helper-direct", daemon=True)
     thread.start()

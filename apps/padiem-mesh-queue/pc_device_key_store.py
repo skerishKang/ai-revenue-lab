@@ -377,7 +377,7 @@ class PcDeviceKeyStore:
         # The signed job's owner and actual target are from the queue. The
         # caller supplies neither. The insert and the live-scope check are one write.
         # #105: a console-mode job only while its claim is this link's own helper attempt
-        # (a browser step that helper took); any other console-mode job is never reported.
+        # (a browser or screen step that helper took); any other console-mode job is never reported.
         cleanup = self.db.prepare(
             "DELETE FROM pc_device_key_nonces WHERE expires_at<?"
         ).bind(epoch)
@@ -387,7 +387,7 @@ class PcDeviceKeyStore:
             FROM oracle_mesh_dispatch AS d
             JOIN pc_device_links AS l ON l.user_id=d.user_id AND l.mesh_node_id=d.node_ref
             JOIN pc_device_keys AS k ON k.link_id=l.link_id
-            WHERE d.dispatch_id=? AND d.kind IN ('command', 'read') AND d.nonce_sha256 IS NOT NULL
+            WHERE d.dispatch_id=? AND d.kind IN ('command', 'read', 'desktop') AND d.nonce_sha256 IS NOT NULL
               AND (d.user_mode=1 OR EXISTS (
                   SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=d.dispatch_id
                     AND h.link_id=l.link_id AND h.nonce_sha256=d.nonce_sha256))
