@@ -15,8 +15,8 @@ from starlette.requests import Request
 
 from .auth_routes import auth_ready, current_user_id
 from .chat_attachment_links import link_saved_turn
-from .chat_failed_turn import save_failed_notice_fields
 from .history_text import _is_bounded_preview
+from .chat_failed_turn import save_failed_notice_fields
 from .history import (
     HistoryContextIncomplete,
     PRODUCT_SCOPE_CHAT,

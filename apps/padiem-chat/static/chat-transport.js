@@ -209,13 +209,10 @@
             return { event: "delta", data: JSON.stringify({ delta: data.text }) };
           }
           if (data.type === "error") {
+            if (data.answer_incomplete === true) return normalizeStreamFrame({ event: "error", data: text });
             const payload = { error: { code: data.code } };
             if (typeof data.save_notice === "string" && data.save_notice) payload.save_notice = data.save_notice;
-            if (data.answer_incomplete === true) {
-              const { continuable, conversation_id, turn_status } = data;
-              Object.assign(payload, { answer_incomplete: true, continuable, conversation_id, turn_status });
-            }
-            return normalizeStreamFrame({ event: "error", data: JSON.stringify(payload) });
+            return { event: "error", data: JSON.stringify(payload) };
           }
           if (data.type === "event") {
             return { event: "orchestration_event", data: JSON.stringify(data.event || {}) };
