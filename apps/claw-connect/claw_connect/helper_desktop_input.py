@@ -48,7 +48,7 @@ def key(code: int, up: bool) -> tuple:
 
 def _units(character: str) -> list[int]:
     raw = character.encode("utf-16-le")
-    return [int.from_bytes(raw[at:at + 2], "little") for at in range(0, len(raw), 2)]
+    return [int.from_bytes(raw[at:at + 2], "little") for at in range(0, len(raw), 2)]  # tier-limit-keep: 3 UTF-16 한 단위의 바이트 수, 한계 아님
 
 
 class _Hands:

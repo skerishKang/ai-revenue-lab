@@ -22,7 +22,7 @@ _LOG = logging.getLogger(__name__)
 _QUALITIES = (85, 70, 50)
 _JPEG = b"\xff\xd8\xff"
 #: A copy of the server's limit for one stored picture (ORACLE_MESH_ORIGINAL_MAX_BYTES).
-JPEG_BYTES_MAX = 6_000_000
+JPEG_BYTES_MAX = 6_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버가 그림 하나로 받는 크기와 같은 값
 
 
 def only_black(pixels: bytes) -> bool:

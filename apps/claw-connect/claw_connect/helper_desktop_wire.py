@@ -25,9 +25,9 @@ from typing import Any
 OP_CAPTURE, OP_CLICK, OP_TYPE, OP_KEYS = "capture", "click", "type", "keys"
 DESKTOP_OPS = (OP_CAPTURE, OP_TYPE, OP_KEYS, OP_CLICK)
 #: Copies of the server's limits (oracle_mesh_desktop_ops, desktop_text_store).
-TYPED_CHARS_MAX = 20000
-COMBO_CHARS_MAX = 64
-COMBO_PARTS_MAX = 4
+TYPED_CHARS_MAX = 20000  # tier-limit-keep: 3 받는 쪽 한계 - 서버가 한 번에 맡는 글 길이와 같은 값
+COMBO_CHARS_MAX = 64  # tier-limit-keep: 3 받는 쪽 한계 - 서버의 키 조합 검사와 같은 값
+COMBO_PARTS_MAX = 4  # tier-limit-keep: 3 받는 쪽 한계 - 서버의 키 조합 검사와 같은 값
 
 _FIELDS = {
     OP_CAPTURE: frozenset({"v", "op"}),
