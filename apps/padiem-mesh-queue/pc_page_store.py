@@ -5,6 +5,10 @@ PC answers with one frame (padiem_ai_core.pc_detached_page). This store keeps th
 frame by its dispatch id, so the waiting read, or a later read of the same
 dispatch, finds it. Only a page dispatch can hold a frame; the Chat server verifies
 the frame against the page it asked for before it returns any byte.
+
+A job the PC helper runs itself has no job folder on the PC: the helper reports its output
+here as it appears (pc_helper_report_store). Its page is cut from what was reported and
+answered at once, as the same frame, and nothing is asked of the PC.
 """
 from __future__ import annotations
 
@@ -40,12 +44,18 @@ def _valid_frame(frame) -> bool:
 
 
 class PcPageStore:
+    #: The helper's report inbox, set by the service: where a helper-run job's output already is.
+    helper_reports = None
+
     def __init__(self, *, db, history=None):
         self.db = db
         self.history = history
 
     async def create_page_dispatch(self, *, user_id, job_id, offset, length):
         """One page request for a running detached shell job the owner started, or None.
+
+        A job the PC helper runs is answered here instead: ``{"frame": <the page's frame>}``, or
+        ``{"frame": None}`` while its output does not reach that offset. No request is staged.
 
         The request copies the job's own placement (run, device, node, account, workspace,
         root and path) and goes through the queue's normal create gate as a foreground,
@@ -71,6 +81,11 @@ class PcPageStore:
         operation = json.loads(job["job_operation_json"]) if job["job_operation_json"] else {}
         if operation.get("op") != "shell" or operation.get("detached") is not True:
             return None
+        if self.helper_reports is not None:
+            reported = await self.helper_reports.direct_job_page(
+                dispatch_id=job_id, offset=offset, length=length)
+            if reported is not None:
+                return reported
         token = secrets.token_hex(16)
         page = {"op": "output_page", "job_id": job_id, "offset": offset, "length": length}
         expires = datetime.now(timezone.utc) + timedelta(seconds=PAGE_TTL_SECONDS)

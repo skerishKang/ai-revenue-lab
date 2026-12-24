@@ -760,9 +760,9 @@ async def pc_direct_migration(request: Request) -> JSONResponse:
 
 
 async def pc_direct_handoff_start(request: Request) -> JSONResponse:
-    """Administrator-only: start one Mesh-bound direct handoff for one managed link.
+    """Administrator-only: start one Mesh-bound direct handoff for one of their own links.
 
-    Nothing a PC claims about itself reaches this route. Off switch, unmanaged link, a key
+    Nothing a PC claims about itself reaches this route. Off switch, a paused link, a key
     already present or an attempt in progress all answer the same 404.
     """
     from .central_model_control_routes import _central_admin

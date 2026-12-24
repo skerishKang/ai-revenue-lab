@@ -7,13 +7,16 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import importlib.util
 import json
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from _queue_store_support import _app, _body, _call
+from _queue_store_support import _app, _body, _call, _handler, _Request
+from app import connector_retention
 from app.d1_sqlite import SqliteD1
 from app.purged_conversation_pc_records import clear_purged_pc_records
 from app.queue_store_proxy import QueueUnavailable
@@ -24,10 +27,10 @@ PAST, LATER = "2026-01-01T00:00:00.000Z", "2099-12-24T00:00:00.000Z"
 CALL = {"method": "forget_run_records", "arguments": {"user_id": OWNER, "run_ids": ["run-1"]}}
 
 
-def dispatch(app, number, run, *, who=OWNER, state="done", expires=PAST, claimed=None, op=None):
+def dispatch(app, number, run, *, who=OWNER, state="done", expires=PAST, claimed=None, op=None, text=None):
     """One command with everything the queue may keep beside it."""
     db, job = app.state.queue_database.connection, "dsp_" + format(number, "032x")
-    text = f"{SECRET}-{who}-{run}"
+    text = text or f"{SECRET}-{who}-{run}"
     db.execute(
         "INSERT INTO oracle_mesh_dispatch (dispatch_id, user_id, run_id, command_id, tool_request_ref, "
         "tool_call_ref, request_id, revision_ref, evidence_ref, request_fingerprint, account_ref, "
@@ -96,6 +99,28 @@ def snapshot(app, who, run):
     return [[tuple(row) for row in db.execute(f"SELECT * FROM {table} WHERE dispatch_id=?", (job,))]
             for job in jobs for table in ("oracle_mesh_dispatch", "queue_background_dispatch",
                                           "oracle_mesh_page_result", "oracle_mesh_result_attempts")]
+
+
+class Door:
+    """The Chat host's client, against the real door; it may be down or from before the call."""
+
+    def __init__(self, app, mode="down"):
+        self.app, self.mode, self.asked = app, mode, []
+
+    async def call(self, method, **arguments):
+        if self.mode == "down":
+            raise QueueUnavailable("down", unanswered=True)
+        self.asked.append(method)
+        if self.mode == "old" and method == "forget_run_records":
+            method = "no_such_call"
+        response = await _handler(self.app)(
+            _Request(self.app.state, {"method": method, "arguments": arguments}))
+        if response.status_code != 200:
+            raise QueueUnavailable("refused", status_code=response.status_code)
+        return _body(response)["result"]
+
+    async def aclose(self):
+        return None
 
 
 @pytest.fixture
@@ -216,21 +241,71 @@ def test_chat_and_queue_finish_the_deletion_together(app, tmp_path):
         "run_id TEXT, title TEXT, status TEXT, updated_at TEXT, conversation_id TEXT);")
     chat.execute("INSERT INTO claw_run_history VALUES ('1',?,'run-1',' ','completed',?,'gone')", (OWNER, PAST))
 
-    class Client:
-        mode = "down"
-
-        async def call(self, method, **arguments):
-            if self.mode == "down":
-                raise QueueUnavailable("down", unanswered=True)
-            method = "no_such_call" if self.mode == "old" else method
-            from _queue_store_support import _handler, _Request
-            response = await _handler(app)(_Request(app.state, {"method": method, "arguments": arguments}))
-            if response.status_code != 200:
-                raise QueueUnavailable("refused", status_code=response.status_code)
-            return _body(response)["result"]
-
-    client = Client()
+    client = Door(app)
     for client.mode, title in (("down", " "), ("old", " "), ("new", "")):
         asyncio.run(clear_purged_pc_records(SqliteD1(chat), client))
         assert chat.execute("SELECT title FROM claw_run_history").fetchone()[0] == title
         assert (leftovers(app, tmp_path, SECRET) == []) is (client.mode == "new")
+
+
+def _chat_rig():
+    path = (Path(__file__).resolve().parents[2]
+            / "padiem-chat" / "tests" / "_support" / "connector_retention_rig.py")
+    spec = importlib.util.spec_from_file_location("connector_retention_rig", path)
+    rig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rig)
+    return rig
+
+
+def test_a_connector_conversation_past_its_period_empties_the_queue_too(app, tmp_path, monkeypatch):
+    """The daily pass itself, on a migrated Chat database, against the real queue."""
+    rig = _chat_rig()
+    folder = tmp_path / "chat"
+    folder.mkdir()
+    host, door = rig.open_host(folder), Door(app)
+    monkeypatch.setattr("app.local_cpython.local_data_dir", lambda: folder)
+    monkeypatch.setattr("app.queue_store_proxy.build_queue_client", lambda env: door)
+
+    def conversation(day, **options):
+        return asyncio.run(rig.connector_conversation(host, day=day, calls=1, idle_days=30, **options))
+
+    ended, (ended_run,) = conversation("2026-11-26")
+    working, (working_run,) = conversation("2026-11-27", status="running")
+    # An earlier pass removed this conversation before runs were marked.
+    earlier, (earlier_run,) = conversation("2026-11-28")
+    host.connection.execute("DELETE FROM messages WHERE conversation_id=?", (earlier,))
+    host.connection.execute("DELETE FROM conversations WHERE id=?", (earlier,))
+    host.connection.commit()
+
+    who = rig.OWNER
+    words = "words of the ended work"
+    receipt(tmp_path, dispatch(app, 1, ended_run, who=who, text=words), who=who, text=words)
+    asyncio.run(store_output(app, ended_run, words + " output", who=who))
+    dispatch(app, 2, working_run, who=who, state="pending", expires=LATER)
+    dispatch(app, 3, earlier_run, who=who)
+    dispatch(app, 4, ended_run, who=OTHER)
+    untouched = ((who, working_run), (who, earlier_run), (OTHER, ended_run))
+    before = [snapshot(app, *owner_and_run) for owner_and_run in untouched]
+
+    def night(mode):
+        door.mode = mode
+        line = asyncio.run(connector_retention._run_once_async(
+            connector_retention.Periods(conversations=1), dry_run=False))
+        assert line.startswith(connector_retention.STATUS_PREFIX + "ok ")
+        assert [snapshot(app, *owner_and_run) for owner_and_run in untouched] == before
+        assert rig.remains(host, working)[0] == 1
+        return leftovers(app, tmp_path, words)
+
+    # An older queue names the work it still has, but cannot empty anything yet.
+    assert night("old")
+    assert rig.remains(host, ended) == (0, 0, 0, 0)
+    assert night("down")
+    assert night("new") == []
+    assert door.asked[-1] == "forget_run_records"
+    # The rows that refuse a repeated command stay, and the PC is sent nothing new.
+    assert app.state.queue_database.connection.execute(
+        "SELECT COUNT(*) FROM oracle_mesh_dispatch").fetchone()[0] == 4
+    asked = door.asked.count("forget_run_records")
+    assert night("new") == []
+    assert door.asked.count("forget_run_records") == asked
+    host.connection.close()
