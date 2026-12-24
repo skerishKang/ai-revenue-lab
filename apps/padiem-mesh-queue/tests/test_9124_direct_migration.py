@@ -108,15 +108,18 @@ def test_another_pcs_device_id_opens_nothing(make_gate):
     _run(run())
 
 
-def test_a_link_without_the_managed_mark_or_of_another_account_is_refused(make_gate):
+def test_a_link_without_the_managed_mark_gets_its_key_but_only_for_its_owner(make_gate):
     async def run():
         gate = make_gate(direct_migration=True)
         link_id, device_id = await _linked(gate, managed=False)
         assert await gate.pairing.seal_direct_migration_ticket(
-            user_id=OWNER, link_id=link_id, device_id=device_id, now=gate.now) is None
-        managed_id, managed_device = await _linked(gate)
-        assert await gate.pairing.seal_direct_migration_ticket(
-            user_id=OTHER, link_id=managed_id, device_id=managed_device, now=gate.now) is None
+            user_id=OTHER, link_id=link_id, device_id=device_id, now=gate.now) is None
+        sealed = await gate.pairing.seal_direct_migration_ticket(
+            user_id=OWNER, link_id=link_id, device_id=device_id, now=gate.now)
+        _wrap, registration = _registration()
+        issued = await gate.pairing.claim_direct_migration(
+            handle=sealed["handle"], device_id=device_id, registration=registration, now=gate.now)
+        assert issued["outcome"] == "issued"
     _run(run())
 
 

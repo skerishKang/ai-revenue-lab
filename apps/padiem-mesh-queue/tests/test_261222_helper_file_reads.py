@@ -180,7 +180,6 @@ CASES = {
     "helper-never-asked": (dict(command=led(LIST_OP)), {"asked": False}),
     "helper-does-not-run-file-reads": (dict(command=led(LIST_OP)), {"files": False}),
     "helper-asked-a-lease-ago": (dict(command=led(LIST_OP)), {"stale": True}),
-    "link-not-managed": (dict(command=led(LIST_OP)), {"managed": False}),
     "link-paused": (dict(command=led(LIST_OP)), {"paused": True}),
     "link-revoked": (dict(command=led(LIST_OP)), {"state": "revoked"}),
     "link-without-a-key": (dict(command=led(LIST_OP)), {"keys": False}),

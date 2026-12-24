@@ -99,7 +99,7 @@ def test_two_rounds_seal_the_ticket_and_the_link_gets_its_key(make_gate, caplog)
     _run(run())
 
 
-def test_only_the_eligible_managed_link_of_the_switch_can_start(make_gate):
+def test_only_an_eligible_link_of_its_owner_can_start_marked_or_not(make_gate):
     async def run():
         off = make_gate(direct_migration=False)
         link_id, _device = await _linked(off)
@@ -107,8 +107,12 @@ def test_only_the_eligible_managed_link_of_the_switch_can_start(make_gate):
             user_id=OWNER, link_id=link_id, now=off.now) is None
         gate = make_gate(direct_migration=True)
         plain, _plain_device = await _linked(gate, node=SECOND_NODE, managed=False)
+        gate.db.execute("UPDATE pc_device_links SET paused_at='2026-01-01' WHERE link_id=?", (plain,))
         assert await gate.pairing.start_direct_handoff(
             user_id=OWNER, link_id=plain, now=gate.now) is None
+        gate.db.execute("UPDATE pc_device_links SET paused_at=NULL WHERE link_id=?", (plain,))
+        assert await gate.pairing.start_direct_handoff(
+            user_id=OWNER, link_id=plain, now=gate.now) is not None
         managed, _managed_device = await _linked(gate)
         assert await gate.pairing.start_direct_handoff(
             user_id=OTHER, link_id=managed, now=gate.now) is None
