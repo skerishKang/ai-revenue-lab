@@ -90,7 +90,7 @@
 | 큐 배정 | `pc_helper_command_store.py`: `PcHelperCommandStore._hand_over` / `pc_helper_job_store.py`: `assign_browser_job` 옆에 새 배정, `present`, `_note_asked`, `_job` | `kind='desktop'` 행을 스위치 뒤에서 배정한다. 시작한 입력은 다시 내주지 않는다 |
 | 큐의 글 | `desktop_text_store.py`: `DesktopTextStore.take_desktop_text` | 도우미가 작업을 받을 때 한 번 꺼내 `desktop_text`로 싣고 전체 길이와 SHA-256을 `desktop_op`에 적는다. 5분이 지나거나 이미 꺼낸 글이면 내주지 않는다 |
 | Chat 받기 문 | `pc_helper_jobs.py`: `pc_helper_take`, `_answer` | 도우미의 표시를 큐로 넘기고 답에 두 칸을 싣는다 |
-| Chat 보내기 | `oracle_mesh_desktop_ops.py`: `_parse_desktop_op_text` / `oracle_mesh_dispatch.py`: `dispatch_oracle_mesh_desktop_intent` / `claw_general_pc_desktop.py`: `_dispatch_user_desktop_request` | `desktop:` 글을 `desktop_op`로 바꾸고 누르기에 마지막 찍기의 `screen`을 싣는다. 찍은 적이 없는 "100,200 눌러 줘"는 먼저 찍어야 한다 |
+| Chat 보내기 | `oracle_mesh_desktop_ops.py`: `_parse_desktop_op_text` / `oracle_mesh_dispatch.py`: `dispatch_oracle_mesh_desktop_intent` | `desktop:` 글을 `desktop_op`로 바꾸고 누르기에 마지막 찍기의 `screen`을 싣는다. 찍은 적이 없는 "100,200 눌러 줘"는 먼저 찍어야 한다 |
 | 엔진 단계 | `oracle_mesh_engine_desktop.py`: `oracle_mesh_engine_desktop_call` / `claw_desktop_step_driver.py`: `_signed_desktop_capture`, `build_live_desktop_driver` | 찍기 결과의 `screen`을 들고 있다가 다음 누르기에 싣는다 |
 | 결과 | `local_agent_helper_results.py`: `completed_helper_job` / `oracle_mesh_http.py`: `_read_result_body` / `oracle_mesh_result_projection.py` | 지금은 모든 도우미 결과를 명령 글로 읽는다. 화면 단계면 묶음을 열어 `result`와 JPEG를 화면 결과로 올리고, `screen`을 보관한다. "COM1 데스크톱 릴레이" 문구도 새 길에 맞게 바꾼다 |
 | 도우미 묶음 | `padiem-user-helper.spec` | 받기 코드가 새 모듈을 부르면 함께 담긴다. 필수 목록(`HIDDEN_IMPORTS`)에 올려 빠지면 빌드가 멈추게 한다 |

@@ -1,9 +1,9 @@
 (() => {
   "use strict";
-  // #4469: Claw answer sources display adapter. The backend SSE done frame only
+  // #4469: answer sources display adapter. The backend SSE done frame only
   // carries provenance that already passed the server-side https/title/date
-  // verification in claw_general_routes._project_search_sources; this renderer
-  // performs a second bounded browser-side check purely for display safety.
+  // verification; this renderer performs a second bounded browser-side check
+  // purely for display safety.
   // It renders nothing on absence and never claims a search happened.
   function safeUrl(value) {
     if (typeof value !== "string" || !value.trim()) return null;

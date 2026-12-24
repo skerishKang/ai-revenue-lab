@@ -30,7 +30,7 @@ from _support.conversation_artifact_d1 import (
     CHAT, D1Sqlite, FOREIGN, FOREIGN_CHAT, MIGRATIONS, OTHER_WORKSPACE, OWNER,
     RUN, RUN2, WORKSPACE, canonical, setup_database,
 )
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 
 NOW = datetime(2026, 10, 11, 12, 0, tzinfo=timezone.utc)
 CHANNEL_REF = "tcr1_" + "9" * 64

@@ -12,6 +12,7 @@ from app.control_plane_identity import IdentityBridgeError
 from app.local_cpython import build_app
 from app.shared_auth_compare_flow import _b64
 from app.shared_login_flow import ACCESS_COOKIE
+from _support.owner_pc_command_route import OWNER_PC_COMMAND_PATH, mount_owner_pc_command
 
 UID = "usr_" + "1" * 32
 TOKEN = "synthetic-shared-access"
@@ -55,6 +56,7 @@ def make_host(tmp_path, monkeypatch):
     monkeypatch.setattr(cpython_shared_login, "NativeES256Signer", lambda: object())
     monkeypatch.setattr(cpython_shared_login, "NativeTokenVerifier", lambda audience: Verifier())
     app = build_app()
+    mount_owner_pc_command(app)
     flow = app.state.shared_login_flow
     assert flow is not None
     flow.auth._authority = Authority()
@@ -88,20 +90,20 @@ async def test_synthetic_bridge_error_mapping_and_origin_denials(tmp_path, monke
     await app.state.history_store.upsert_shared_user(UID, "sub_fixture", "fixture@example.invalid", "Fixture", "")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN,
                                  cookies={ACCESS_COOKIE: TOKEN}, timeout=20) as client:
-        response = await client.post("/api/claw/general", headers={"Origin": ORIGIN},
+        response = await client.post(OWNER_PC_COMMAND_PATH, headers={"Origin": ORIGIN},
                                      json={"messages": [{"role": "user", "content": "내 PC에서 `whoami` 실행해"}]})
         assert response.status_code == 409, response.text
         assert response.json()["error"]["code"] == "pc_connection_required"
         assert len(seen) == 1
-        denied = await client.post("/api/claw/general", headers={"x-test-no-origin": "1"},
+        denied = await client.post(OWNER_PC_COMMAND_PATH, headers={"x-test-no-origin": "1"},
                                    json={"messages": [{"role": "user", "content": "내 PC에서 `whoami` 실행해"}]})
         assert denied.status_code == 403
-        hostile = await client.post("/api/claw/general", headers={"Origin": "https://other.example.invalid"},
+        hostile = await client.post(OWNER_PC_COMMAND_PATH, headers={"Origin": "https://other.example.invalid"},
                                     json={"messages": [{"role": "user", "content": "내 PC에서 `whoami` 실행해"}]})
         assert hostile.status_code == 403
         assert len(seen) == 1
         bridge_user[0] = "usr_" + "2" * 32
-        foreign = await client.post("/api/claw/general", headers={"Origin": ORIGIN},
+        foreign = await client.post(OWNER_PC_COMMAND_PATH, headers={"Origin": ORIGIN},
                                     json={"messages": [{"role": "user", "content": "내 PC에서 `whoami` 실행해"}]})
         assert foreign.status_code == 401
         assert foreign.json()["error"]["code"] == "canonical_session_required"
@@ -156,18 +158,18 @@ async def test_host_real_b54_session_resolver_reaches_device_check(tmp_path, mon
     payload = {"messages": [{"role": "user", "content": "내 PC에서 `whoami` 실행해"}]}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN,
                                  cookies={ACCESS_COOKIE: TOKEN}, timeout=20) as client:
-        response = await client.post("/api/claw/general", headers={"Origin": ORIGIN}, json=payload)
+        response = await client.post(OWNER_PC_COMMAND_PATH, headers={"Origin": ORIGIN}, json=payload)
         assert response.status_code == 403, response.text
         assert response.json()["error"]["code"] == "oracle_mesh_command_unverified"
         assert ("b54-padiem-claw", UID) in identity.lookups
         identity.active = False
-        denied = await client.post("/api/claw/general", headers={"Origin": ORIGIN}, json=payload)
+        denied = await client.post(OWNER_PC_COMMAND_PATH, headers={"Origin": ORIGIN}, json=payload)
         assert denied.status_code == 401, denied.text
         assert denied.json()["error"]["code"] == "canonical_session_required"
         # The real B54 resolver contains authority exceptions and returns no
         # session. A missing scope therefore fails closed as 401, not the 409
         # that a directly mocked resolver can produce.
         identity.failure_code = "canonical_scope_not_established"
-        missing_scope = await client.post("/api/claw/general", headers={"Origin": ORIGIN}, json=payload)
+        missing_scope = await client.post(OWNER_PC_COMMAND_PATH, headers={"Origin": ORIGIN}, json=payload)
         assert missing_scope.status_code == 401, missing_scope.text
         assert missing_scope.json()["error"]["code"] == "canonical_session_required"

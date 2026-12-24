@@ -17,11 +17,10 @@ import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import httpx
 import pytest
-from starlette.testclient import TestClient
 
 from app.auth import SESSION_COOKIE, create_session_token
 from app.chat_pc_drive import CHAT_PC_QUERY_TOOL_ID, ChatPCDriveError, execute_chat_pc_drive_lane
@@ -35,13 +34,11 @@ from app.pc_work_context import (
     SAVED_SELECTION_SELECTED,
     SAVED_SELECTION_UNAVAILABLE,
     SAVED_SELECTION_UNCONFIGURED,
-    build_pc_work_context_text,
     load_saved_device_selection,
     read_saved_device_selection,
     render_pc_work_context,
     resolve_pc_work_context,
 )
-from _support.claw_general_modules import bound_patch
 
 OWNER = "usr_" + "7" * 32
 OTHER_OWNER = "usr_" + "8" * 32
@@ -266,14 +263,6 @@ def test_model_context_reads_the_connector_scope_and_uses_the_same_target():
     assert context.execution_device_id == "office-pc"
     assert context.mapping == "confirmed"
     assert context.tool_available is True
-
-
-def text_for(source, *, mesh=None, identity=None, selected=None):
-    return asyncio.run(build_pc_work_context_text(
-        request_for(source, mesh=mesh, identity=identity),
-        owner_id=OWNER, workspace_id=WORKSPACE, session_id=SESSION,
-        selected_device_id=selected,
-    ))
 
 
 def ready(**kwargs):
@@ -562,83 +551,6 @@ class _AuthStore:
 
     async def get_conversation(self, user_id: str, conversation_id: str):
         return None
-
-
-def _claw_outcome():
-    status_mock = MagicMock()
-    status_mock.value = "completed"
-    projection = MagicMock()
-    projection.status = status_mock
-    projection.run_id = "run_general"
-    outcome = MagicMock()
-    outcome.projection = projection
-    outcome.answer = "P01 결과"
-    outcome.p01_run_id = "p01_general"
-    outcome.p01_event_count = 1
-    return outcome
-
-
-@contextmanager
-def _claw_client(source, *, mesh=None, identity=None, selection_store=None):
-    adapter = MagicMock()
-    adapter.subject_identity_lane = False
-    adapter.execute = AsyncMock(return_value=_claw_outcome())
-    config = _claw_settings()
-    app = create_app(
-        settings=config, history_store=_AuthStore(),
-        claw_p01_adapter=adapter, claw_device_directory_source=source,
-        claw_pc_device_selection_store=selection_store,
-    )
-    app.state.oracle_mesh_return_source = mesh
-    app.state.control_plane_identity_authority = identity
-    client = TestClient(app, base_url=BASE)
-    client.cookies.set(
-        SESSION_COOKIE, create_session_token(config, OWNER, canonical_session_id="session_test_a"),
-        domain="chat.example.test", path="/",
-    )
-    with client:
-        yield client, adapter
-
-
-def test_claw_general_dispatch_carries_the_verified_pc_context():
-    source = Directory([device()])
-    # Both identity components absent keeps the compatibility workspace, so the
-    # Broker directory is really read; the Mesh owner scope stays unverified.
-    with _claw_client(source, mesh=Mesh([mesh_row()]), identity=None) as (client, adapter):
-        response = client.post(
-            "/api/claw/general",
-            headers={"Origin": BASE},
-            json={"messages": [{"role": "user", "content": "일반 질문입니다."}], "tier": "plus"},
-        )
-    assert response.status_code == 200, response.text
-    adapter.execute.assert_awaited_once()
-    context = adapter.execute.await_args.kwargs["additional_system_context"]
-    assert PC_WORK_CONTEXT_VERSION in context
-    # No canonical Mesh owner scope in this stub harness, so execution is
-    # truthfully unverified: the context must NOT name the tool.
-    assert PC_DRIVE_TOOL_ID not in context
-    assert "실행" in context
-    assert source.calls and source.calls[0]["owner_id"] == OWNER
-
-
-def test_claw_general_refuses_a_selected_device_without_a_verified_target():
-    source = Directory([device("selected-pc")])
-    with _claw_client(source, mesh=None, identity=Identity()) as (client, adapter):
-        # "드라이브" also matches the Google Drive grounding intent; this test
-        # isolates the PC target guard, not Drive grounding.
-        with bound_patch("drive_general_grounding", new=AsyncMock(return_value=(None, ()))):
-            response = client.post(
-                "/api/claw/general",
-                headers={"Origin": BASE},
-                json={
-                    "messages": [{"role": "user", "content": "내 PC 드라이브 알려줘"}],
-                    "tier": "plus",
-                    "device_id": "selected-pc",
-                },
-            )
-    assert response.status_code == 409, response.text
-    assert response.json()["error"]["code"] == "pc_target_unavailable"
-    adapter.execute.assert_not_awaited()
 
 
 class _CaptureClient:
@@ -1090,66 +1002,6 @@ def test_chat_lane_refuses_a_stale_screen_selection_against_the_saved_target():
     else:
         raise AssertionError("a stale screen selection must not override the saved target")
     assert bridge.requests == []
-
-
-def _drive_post(client, *, device_id=None):
-    body = {
-        "messages": [{"role": "user", "content": "내 PC 드라이브 알려줘"}],
-        "tier": "plus",
-    }
-    if device_id is not None:
-        body["device_id"] = device_id
-    return client.post("/api/claw/general", headers={"Origin": BASE}, json=body)
-
-
-def test_claw_drive_fails_closed_when_saved_selection_cannot_be_read():
-    source = Directory([device("office-pc")])
-    with _claw_client(
-        source, mesh=Mesh([mesh_row("office-pc")]), identity=Identity(),
-        selection_store=SavedSelection(raises=True),
-    ) as (client, adapter):
-        with patch(
-            "app.claw_memory_routes._resolve_memory_workspace",
-            new=AsyncMock(return_value=WORKSPACE),
-        ), bound_patch("drive_general_grounding", new=AsyncMock(return_value=(None, ()))):
-            response = _drive_post(client)
-    assert response.status_code == 503, response.text
-    assert response.json()["error"]["code"] == "pc_selection_unavailable"
-    adapter.execute.assert_not_awaited()
-
-
-def test_claw_drive_refuses_a_stale_screen_selection_against_the_saved_target():
-    source = Directory([device("office-pc"), device("home-pc")])
-    with _claw_client(
-        source, mesh=Mesh([mesh_row("office-pc"), mesh_row("home-pc")]), identity=Identity(),
-        selection_store=SavedSelection("office-pc"),
-    ) as (client, adapter):
-        with patch(
-            "app.claw_memory_routes._resolve_memory_workspace",
-            new=AsyncMock(return_value=WORKSPACE),
-        ), bound_patch("drive_general_grounding", new=AsyncMock(return_value=(None, ()))):
-            response = _drive_post(client, device_id="home-pc")
-    assert response.status_code == 409, response.text
-    assert response.json()["error"]["code"] == "pc_selection_stale"
-    adapter.execute.assert_not_awaited()
-
-
-def test_claw_drive_uses_the_saved_target_and_fails_closed_without_a_mesh_scope():
-    source = Directory([device("office-pc")])
-    with _claw_client(
-        source, mesh=Mesh([mesh_row("office-pc")]), identity=Identity(),
-        selection_store=SavedSelection("office-pc"),
-    ) as (client, adapter):
-        with patch(
-            "app.claw_memory_routes._resolve_memory_workspace",
-            new=AsyncMock(return_value=WORKSPACE),
-        ), bound_patch("drive_general_grounding", new=AsyncMock(return_value=(None, ()))):
-            response = _drive_post(client)
-    # The saved target was applied; with no canonical Mesh session it cannot
-    # be verified, so the route refuses instead of using another default PC.
-    assert response.status_code == 409, response.text
-    assert response.json()["error"]["code"] == "pc_target_unavailable"
-    adapter.execute.assert_not_awaited()
 
 
 # --- main/5116 compatibility: broker-only context (no Mesh lane) -----------

@@ -230,7 +230,7 @@ def test_stream_and_engine_intake_reject_before_dispatch(scene):
     from app.orchestration_routes import install_orchestration_routes
 
     install_orchestration_routes(client.app, B62EngineOrchestrationBridge(client=object(), store=object()))
-    for route in ("/api/chat/stream", "/api/orchestration", "/api/claw/general"):
+    for route in ("/api/chat/stream", "/api/orchestration"):
         response = _chat(client, "가" * 81, {"input_chars": 5000}, route=route)
         assert response.status_code == 422, (route, response.text)
         assert response.json()["error"]["code"] == "input_too_long"

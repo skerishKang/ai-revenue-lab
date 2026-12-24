@@ -26,7 +26,7 @@ def test_all_eight_benchmark_scenes_are_explicit_and_unique():
 
 def test_real_component_test_files_exist_and_not_marked_full_qa():
     files = [
-        "test_3382_claw_general_answer_dom.py",
+        "test_r5_step5b_streaming_module_7216.py",
         "test_3930_claw_run_event_projection.py",
         "test_3932_artifact_owner_preview_boundary.py",
         "test_3933_bounded_document_edit_intent.py",
