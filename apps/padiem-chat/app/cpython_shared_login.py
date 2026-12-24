@@ -164,6 +164,16 @@ class NativeTokenVerifier:
             return True
         return isinstance(exc, ValueError) and bool(exc.args) and exc.args[0] == 'invalid_jwks'
 
+    async def _verify_on_loop(self, token):
+        # Waiting for the key endpoint must not hold one of the shared worker
+        # threads per login; the verifier waits without one.
+        try:
+            return await self._verifier.verify_async(token)
+        except Exception as exc:
+            if not self._key_fetch_failed(exc):
+                raise
+            return await self._verifier.verify_async(token)
+
     def _verify_with_retry(self, token):
         try:
             return self._verifier.verify(token)
@@ -173,6 +183,8 @@ class NativeTokenVerifier:
             return self._verifier.verify(token)
 
     async def verify(self, token):
+        if callable(getattr(self._verifier, 'verify_async', None)):
+            return await self._verify_on_loop(token)
         return await asyncio.to_thread(self._verify_with_retry, token)
 
 
