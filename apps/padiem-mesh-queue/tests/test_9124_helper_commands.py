@@ -172,7 +172,7 @@ class Loop:
             "device_key_wrap_public": wrap.public_key().public_bytes_raw().hex(),
         }), wrap)
         if managed:
-            # The administrator's managed mark: the direct path starts on managed PCs only.
+            # The administrator's managed mark, which the direct path does not ask about.
             self.queue_db.execute(
                 "UPDATE pc_device_links SET managed_at=? WHERE user_id=? AND mesh_node_id=?",
                 (STAMP, owner, node))
@@ -400,16 +400,16 @@ def test_a_pc_whose_helper_is_not_there_keeps_its_commands_on_the_executor(make_
     _run(run())
 
 
-def test_a_pc_that_is_not_managed_keeps_its_commands_on_the_executor(make_loop):
+def test_a_pc_without_the_managed_mark_gets_its_commands_too(make_loop):
     async def run():
         loop = make_loop()
         key = await loop.enrolled(managed=False)
         await loop.take(key)
         dispatch_id = await loop.stage()
-        assert loop.helper_row(dispatch_id) is None
-        assert await loop.take(key) is None
-        assert await loop.authority.claim_oracle_mesh_dispatch(
+        assert loop.helper_row(dispatch_id)[0] == "assigned"
+        assert not await loop.authority.claim_oracle_mesh_dispatch(
             dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        assert (await loop.take(key))["dispatch_id"] == dispatch_id
         await loop.client.aclose()
 
     _run(run())

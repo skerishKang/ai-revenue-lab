@@ -1,7 +1,7 @@
 """#9124 A2: an already-linked PC is moved onto the direct path over the Mesh-authenticated lane.
 
 Who may start it: a server-side caller acting for the signed-in administrator or an internal
-batch (``start``), only for a link an administrator marked managed, still active, allowed a
+batch (``start``), only for a link that is still active, not paused, allowed a
 key, with no key yet and no attempt in progress. Nothing a PC claims about itself starts it,
 and no public endpoint is involved.
 
@@ -117,7 +117,7 @@ async def _create_dispatch(store, *, node_ref, user_id, command_text, now, dispa
 
 
 async def start(store, *, user_id, link_id, now, enabled, door_origin, report_origin):
-    """Open one attempt for a managed, keyless link; the caller must be the server's own."""
+    """Open one attempt for a keyless link; the caller must be the server's own."""
     if enabled is not True or not door_origin or not report_origin:
         return None
     if not isinstance(link_id, str) or not link_id:
