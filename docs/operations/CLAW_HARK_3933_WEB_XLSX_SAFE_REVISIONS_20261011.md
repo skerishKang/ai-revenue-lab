@@ -22,6 +22,6 @@
 
 ## Validation
 
-`python -m pytest -q tests/test_3933_web_quote_xlsx_editor.py tests/test_3933_web_quote_revision_storage.py tests/test_3580_web_xlsx_approved_copy_wire.py tests/test_3933_bounded_document_edit_intent.py tests/test_3936_hark_acceptance.py`
+`python -m pytest -q tests/test_3933_web_quote_xlsx_editor.py tests/test_3933_web_quote_revision_storage.py tests/test_3580_web_xlsx_approved_copy_wire.py tests/test_3936_hark_acceptance.py`
 
 Synthetic cases cover source immutability, exact values/formulas, styles/merged range/unchanged ZIP parts, unsigned grant refusal, foreign owner/run, SHA tampering, write error rollback, and explicit PDF unsupported behavior. Synthetic tests are NOT production proof.

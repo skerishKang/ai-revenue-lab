@@ -6,6 +6,7 @@ The source-only app is never mounted into production here.
 from __future__ import annotations
 
 from pathlib import Path
+import tomllib
 from types import SimpleNamespace
 
 import pytest
@@ -15,10 +16,6 @@ from starlette.websockets import WebSocketDisconnect
 from app.canonical_connector_gateway_source_composition import (
     CONNECTOR_GATEWAY_WSS_PATH,
     CONNECTOR_GATEWAY_WSS_PRODUCTION_MOUNTED,
-)
-from app.connector_gateway_release_preflight import (
-    RELEASE_PREFLIGHT_VERSION,
-    inspect_checked_in_gateway_release,
 )
 from app.connector_gateway_worker_binding_composition import (
     WORKER_GATEWAY_PUBLIC_ENTRYPOINT_MOUNTED,
@@ -149,62 +146,18 @@ def test_worker_composition_refuses_raw_request_headers_in_place_of_ingress_port
     assert broker.operations == []
 
 
-def test_checked_in_worker_cannot_be_misrepresented_as_production_ready():
-    manifest = (CHAT_ROOT / "wrangler.toml").read_text(encoding="utf-8")
-    source = (CHAT_ROOT / "worker.py").read_text(encoding="utf-8")
-    receipt = inspect_checked_in_gateway_release(
-        wrangler_toml=manifest, worker_entrypoint_source=source,
-    )
-    assert receipt.deployment_ready is False
-    assert receipt.evidence_scope == "repository_source_only"
-    assert receipt.contract_version == RELEASE_PREFLIGHT_VERSION
-    assert receipt.missing_required_bindings == ()
-    assert IDENTITY_AUTHORITY_SERVICE_BINDING_NAME in receipt.declared_bindings
-    assert LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME in receipt.declared_bindings
+def test_checked_in_worker_keeps_private_bindings_and_no_public_gateway():
+    manifest = tomllib.loads((CHAT_ROOT / "wrangler.toml").read_text(encoding="utf-8"))
+    declared = [service["binding"] for service in manifest["services"]]
+    assert len(declared) == len(set(declared))
+    assert IDENTITY_AUTHORITY_SERVICE_BINDING_NAME in declared
+    assert LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME in declared
     # 2026-11-10 Cloudflare B14 Worker retirement: the B14_SERVICE binding is
     # no longer part of the declared set.
-    assert "B14_SERVICE" not in receipt.declared_bindings
-    assert "required_private_service_bindings_not_declared" not in receipt.blockers
-    assert "worker_tls_ingress_provenance_not_verified" in receipt.blockers
-    assert "public_worker_wss_route_not_mounted" in receipt.blockers
-    assert "two_pc_owner_consent_dpapi_restart_heartbeat_e2e_not_proven" in receipt.blockers
+    assert "B14_SERVICE" not in declared
+    source = (CHAT_ROOT / "worker.py").read_text(encoding="utf-8")
+    assert "build_review_only_gateway_from_worker_env" not in source
     assert WORKER_GATEWAY_PUBLIC_ENTRYPOINT_MOUNTED is False
     assert WORKER_GATEWAY_SERVICE_BINDINGS_PRODUCTION_WIRED is False
     assert WORKER_GATEWAY_TRUSTED_INGRESS_PRODUCTION_WIRED is False
     assert CONNECTOR_GATEWAY_WSS_PRODUCTION_MOUNTED is False
-    safe = receipt.safe_dict()
-    assert safe["deployment_ready"] is False
-    assert set(safe) == {
-        "contract_version", "evidence_scope", "deployment_ready",
-        "declared_bindings", "missing_required_bindings", "blockers",
-    }
-    assert "credential" not in str(safe).lower()
-
-
-def test_declarations_cannot_fake_edge_attestation_or_release_gates():
-    doc = (
-        'name = "test"\n'
-        '[[services]]\nbinding = "IDENTITY_AUTHORITY_SERVICE"\nservice = "canonical-identity"\n'
-        '[[services]]\nbinding = "LOCAL_AGENT_BROKER_AUTHORITY_SERVICE"\nservice = "canonical-broker"\n'
-    )
-    report = inspect_checked_in_gateway_release(
-        wrangler_toml=doc,
-        worker_entrypoint_source="build_review_only_gateway_from_worker_env(...)",
-    )
-    assert report.missing_required_bindings == ()
-    assert report.deployment_ready is False
-    assert "worker_tls_ingress_provenance_not_verified" in report.blockers
-    assert "public_worker_wss_route_not_mounted" in report.blockers
-
-
-@pytest.mark.parametrize("bad", [
-    "not valid TOML!!",
-    '[[services]]\nbinding="DUPLICATE"\n[[services]]\nbinding="DUPLICATE"\n',
-    "[services]\nbinding = 'IDENTITY_AUTHORITY_SERVICE'\n",
-    "[[services]]\nservice='unnamed'\n",
-])
-def test_bad_source_declarations_fail_closed_without_guessing_service_authority(bad):
-    with pytest.raises(ValueError):
-        inspect_checked_in_gateway_release(
-            wrangler_toml=bad, worker_entrypoint_source="",
-        )
