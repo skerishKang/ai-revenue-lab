@@ -99,7 +99,7 @@ test("#7459: NDJSON orchestration_pause triggers pause handler instead of fallin
   });
 
   const requestBody = { messages: [{ role: "user", content: "파일 수정해줘" }], tier: "max" };
-  const response = await transport.requestOrchestrationStream(requestBody, undefined, false);
+  const response = await transport.requestOrchestrationStream(requestBody, undefined);
   assert.equal(response, ndjsonResponse);
 
   const seenFrames = [];

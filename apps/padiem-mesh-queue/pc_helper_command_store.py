@@ -31,6 +31,7 @@ the helper's part and comes separately.
   handed out again within one lease, so a result the route keeps refusing is asked about once a
   lease, not every round.
 * File reads and changes (#9124 files), each only while its own switch is on: see pc_helper_file_jobs.
+* Screen steps (#9124 desktop), only while MESH_QUEUE_PC_HELPER_DESKTOP=on: see pc_helper_desktop_jobs.
 * Browser steps (#105), only while MESH_QUEUE_PC_HELPER_BROWSER=on as well, on top of the
   commands and the public stop read. A step is handed over only when it is byte for byte one
   the server's browser builder made (``browser_step_op``), so the verified-bundle preamble
@@ -53,10 +54,12 @@ from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 
 from app.claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS, browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
+from pc_helper_desktop_jobs import LOOK, hand_over_desktop
 from pc_helper_file_jobs import file_read_job, file_write_job, final_kind
 from pc_helper_job_store import attempt_nonce
 from pc_helper_more_commands import LEVEL_PLAIN, command_level, is_large_input, is_read_only_request
 from pc_helper_report_store import _RECORDED, _STOP_RECORDED
+from pc_helper_sessions import opened_here, session_final, session_job
 
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
@@ -155,6 +158,10 @@ class PcHelperCommandStore:
     files = False
     #: #9124 files level 3: header-led changes too. Set only while the file writes switch is on.
     file_writes = False
+    #: #9124 desktop: screen steps go to the helper too. Set only while the helper desktop switch is on.
+    desktop = False
+    #: Interactive sessions too (pc_helper_sessions). Set only while the sessions switch is on.
+    sessions = False
 
     def __init__(self, db, history, jobs, reports, *, now=None):
         self.db = db
@@ -172,13 +179,19 @@ class PcHelperCommandStore:
         reason = await self._hand_over(row, arguments, job_operation, background)
         if reason is not None:
             print("pc_helper_offer result=old_path kind=%s reason=%s" % (
-                _kind(arguments, job_operation), reason), flush=True)
+                "desktop" if self._screen_step(arguments) else _kind(arguments, job_operation), reason), flush=True)
         return reason is None
+
+    def _screen_step(self, arguments) -> bool:
+        return self.desktop and arguments.get("kind") == "desktop"
 
     async def _hand_over(self, row, arguments, job_operation, background) -> str | None:
         """None once the helper has the command, else the condition that kept it here."""
         if row.get("nonce_sha256") is not None:
             return "already_claimed"
+        if self._screen_step(arguments):
+            link = await self.db.prepare(_LINK).bind(arguments.get("user_id"), arguments.get("node_ref")).first()
+            return await hand_over_desktop(self.jobs, row, arguments, link)
         file_op, change = None, False
         if direct_command(arguments, job_operation):
             browser, assign = False, self.jobs.assign_pc_helper_job
@@ -194,6 +207,12 @@ class PcHelperCommandStore:
             if not self.file_writes:
                 return "file_writes_switch_off"
             browser, assign, change = False, None, True
+        elif (session := session_job(arguments, job_operation, background)) is not None:
+            if not self.sessions:
+                return "sessions_switch_off"
+            if not await opened_here(self.db, session, arguments):
+                return "not_this_accounts_session"
+            browser, assign = False, self.jobs.assign_pc_helper_job
         else:
             return "not_a_direct_command"
         owner_and_pc = (arguments.get("user_id"), arguments.get("node_ref"))
@@ -260,7 +279,15 @@ class PcHelperCommandStore:
                 "status": final["status"], "exit_code": final["exit_code"],
                 **{stream + "_sha256": final[stream + "_sha256"] for stream in _STREAMS},
                 # Only a file the helper fetched says so: its bytes are then shaped as that file.
-                **final_kind(row)}
+                # A session's answer says so too: it is checked before it is stored.
+                # A screen step's answer is one frame the executor opens.
+                **({"kind": "desktop"} if row["kind"] == "desktop" else final_kind(row)), **session_final(row)}
+
+    async def _note_look(self, row, epoch) -> None:
+        """Keep what a finished look says about the screens, for the click that is made on its picture."""
+        if row["kind"] == "desktop" and row["command_text"] == LOOK:
+            answer = await self._stream(row["dispatch_id"], "stdout", row["stdout_bytes"])
+            self.jobs.screens.note(row["dispatch_id"], answer or b"", epoch)
 
     async def result_of(self, dispatch_id) -> dict | None:
         """The names ``read_helper_result`` asks for, of the helper attempt that holds the job.
@@ -288,6 +315,7 @@ class PcHelperCommandStore:
             return None
         row = await self.db.prepare(_ONE_FINAL).bind(dispatch_id, user_id, node_ref, attempt).first()
         job = None if row is None else self._final_job(row)
+        # A session's answer is not among them: it goes only the way that checks it, the executor's.
         if job is None or (job := {"kind": row["kind"], **job})["kind"] not in HOST_KINDS:
             return None
         if stream is None:
@@ -326,5 +354,6 @@ class PcHelperCommandStore:
                 job[stream + "_b64"] = base64.b64encode(data).decode("ascii")
             else:
                 self._offered[dispatch_id] = epoch
+                await self._note_look(row, epoch)
                 return job
         return None

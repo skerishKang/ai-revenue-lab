@@ -242,6 +242,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
         pause_id: str,
         outcome: str,
         user_credential_resolver: Any = None,
+        pc_run: Any = None,
     ):
         current_subject = await self._resolve_engine_subject(user_id)
         # Read-only preflight. The base bridge still owns the actual decision/state
@@ -264,4 +265,5 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
             outcome=outcome,
             **({"user_credential_resolver": user_credential_resolver}
                if user_credential_resolver is not None else {}),
+            **({"pc_run": pc_run} if pc_run is not None else {}),
         )

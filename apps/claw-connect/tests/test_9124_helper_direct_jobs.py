@@ -217,6 +217,7 @@ def test_with_the_settings_file_the_helper_starts_the_direct_path_beside_the_pip
     monkeypatch.setattr(service, "serve_pipe", lambda **kwargs: service.ServeStats())
     assert service.main(["--device-id", "fixture-device", "--secret-file", str(secret)]) == 0
     assert capsys.readouterr().out == "served=0 refused=0\n"
+    assert calls[0].pop("sessions").has_live_sessions() is False      # the pipe's own store
     assert calls == [{"secret_file": str(secret), "secret": SECRET}, "stop"]
 
 
