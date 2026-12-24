@@ -134,6 +134,9 @@ async def save_failed_exchange(
             and previous.get("role") == "user"
             and same_question(previous.get("content"), user_text)
         ):
+            if last.get("status") != "partial" and last.get("content") != copy:
+                # 이번에 실패한 까닭으로 안내를 바꾼다. 받아 둔 일부 답은 그대로 둔다.
+                await _refresh_last_partial(store, conversation_id, copy)
             return conversation_id
     saved_id = None
     for attempt in range(2):

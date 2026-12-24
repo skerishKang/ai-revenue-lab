@@ -84,6 +84,15 @@
     if (changed) notifyConversation(false);
   }
 
+  // The server names the conversation it kept a failed question in. The retry
+  // and the next question both go there instead of opening a second thread.
+  function continueFailedTurn(contextSnapshot, value) {
+    if (typeof value !== "string" || !value) return;
+    if (contextSnapshot) contextSnapshot.conversationId = value;
+    setConversationId(value);
+    window.PadiemConversationOptions?.saveForNewConversation?.(value, contextSnapshot);
+  }
+
   function notifyConversation(reset) {
     if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
       window.dispatchEvent(new CustomEvent("padiem:conversation-state", { detail: { reset } }));
@@ -111,6 +120,7 @@
     commitAssistant,
     getConversationId,
     setConversationId,
+    continueFailedTurn,
     getSkill,
     setSkill,
   });

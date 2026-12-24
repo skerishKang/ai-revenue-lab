@@ -146,6 +146,26 @@ def test_leaving_while_the_answer_is_being_saved_keeps_question_and_answer_once(
     assert saved_turns(db) == KEPT
 
 
+@pytest.mark.parametrize("lane", LANES)
+def test_leaving_while_the_failure_is_being_saved_still_keeps_the_question(lane):
+    send, refusal = LANES[lane]
+    store, db = open_store(HeldStore)
+    store.held_text = COPY_GENERIC
+
+    async def scenario():
+        store.saving, store.release = asyncio.Event(), asyncio.Event()
+        task = asyncio.ensure_future(send(store, (refusal(),)))
+        await asyncio.wait_for(store.saving.wait(), timeout=10)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        store.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert questions(db) == [QUESTION]
+
+
 def test_leaving_a_completed_reply_before_the_answer_keeps_the_question():
     store, db = open_store()
 
@@ -269,6 +289,16 @@ def test_claw_sending_again_keeps_the_question_once_and_the_run_finds_its_answer
         "SELECT run_id FROM claw_run_history WHERE status='completed'")]
     answer_id = db.execute("SELECT id FROM messages WHERE role='assistant'").fetchone()["id"]
     assert answer_id in [general_answer_message_id(run_id) for run_id in runs]
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["live", "completed"])
+def test_claw_approval_pause_is_not_stored_as_a_failure(live):
+    store, db = open_store()
+    adapter = _streaming_adapter(status="waiting_approval") if live else _make_adapter(
+        subject_lane=True, outcome=_make_outcome(status="waiting_approval", answer=None))
+    response = _claw_send(store, adapter, live)
+    assert "claw_general_approval_required" in response.text
+    assert saved_turns(db) == []
 
 
 @pytest.mark.parametrize("live", [True, False], ids=["live", "completed"])

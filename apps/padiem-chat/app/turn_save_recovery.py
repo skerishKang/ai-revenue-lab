@@ -22,6 +22,9 @@ from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
+#: 답을 만들기 전에 돌려보낸 요청. 아무것도 보내지 않았으므로 대화를 만들지 않는다.
+REFUSAL_CODES = frozenset({"custom_credential_required"})
+
 
 async def finish_save(save: Awaitable[Any]) -> Any:
     """저장이 끝난 뒤에 취소를 올린다. 취소가 없으면 그냥 기다린 것과 같다.
@@ -107,8 +110,8 @@ async def unfinished_conversation(
 class KeepQuestion:
     """``async with``로 답 만들기를 감싸, 실패하거나 끊기면 질문을 남기고 오류는 그대로 올린다.
 
-    예외 객체를 고쳐 쓰지 않으려고 생성기 대신 클래스로 둔다. ``refusals``는 답을 만들기
-    전의 거절이라 남기지 않는다.
+    예외 객체를 고쳐 쓰지 않으려고 생성기 대신 클래스로 둔다. ``refusals``와
+    ``REFUSAL_CODES``는 답을 만들기 전의 거절이라 남기지 않는다.
     """
 
     def __init__(self, guard: Any, refusals: tuple[type[BaseException], ...] = ()) -> None:
@@ -125,8 +128,9 @@ class KeepQuestion:
             await self.guard.interrupt(error)
         elif isinstance(error, Exception) and not isinstance(error, self.refusals):
             code = getattr(error, "code", "")
-            await self.guard.fail(failure_copy_for(code, started=False)[1])
+            if code not in REFUSAL_CODES:
+                await self.guard.fail(failure_copy_for(code, started=False)[1])
         return False
 
 
-__all__ = ["KeepQuestion", "finish_save", "same_question", "unfinished_conversation"]
+__all__ = ["REFUSAL_CODES", "KeepQuestion", "finish_save", "same_question", "unfinished_conversation"]

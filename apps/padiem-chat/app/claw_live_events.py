@@ -97,7 +97,7 @@ def live_claw_sse(
     (#5015r). A verified completion still belongs to ``on_completed`` alone.
 
     ``turn`` keeps the question itself: every end without an answer stores it once
-    and the error frame names its conversation.
+    and the error frame names its conversation. An approval pause is not such an end.
     """
     async def error_frame(error: dict[str, str]) -> bytes:
         if turn is None:
@@ -234,10 +234,12 @@ def live_claw_sse(
                     if (verified_terminal is not None
                             and verified_terminal["kind"] == "approval_paused"):
                         yield _frame("p01_event", verified_terminal)
-                    yield await error_frame({
+                    if turn is not None:
+                        turn.settled = True
+                    yield _frame("error", {"error": {
                         "code": "claw_general_approval_required",
                         "message": "승인이 필요한 요청입니다. Claw 업무 화면에서 진행해 주세요.",
-                    })
+                    }})
                     # #5015r: an approval pause is not a PC execution failure.
                     # The run keeps its staged state; only the owner consent
                     # surface can move it forward.

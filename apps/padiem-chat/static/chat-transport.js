@@ -205,6 +205,7 @@
           if (data.type === "error") {
             const payload = { error: { code: data.code } };
             if (typeof data.save_notice === "string" && data.save_notice) payload.save_notice = data.save_notice;
+            if (typeof data.conversation_id === "string") payload.conversation_id = data.conversation_id;
             return { event: "error", data: JSON.stringify(payload) };
           }
           if (data.type === "event") {

@@ -516,11 +516,7 @@
           }
           // #9632 후속: 실패로 저장된 턴의 대화 ID를 이어받아 재시도가 같은
           // 대화에 닿는다(새 대화가 생기지 않는다).
-          if (data && typeof data.conversation_id === "string" && data.conversation_id) {
-            contextSnapshot.conversationId = data.conversation_id;
-            deps.conversationState.setConversationId?.(data.conversation_id, contextSnapshot.product);
-            window.PadiemConversationOptions?.saveForNewConversation?.(data.conversation_id, contextSnapshot);
-          }
+          if (data?.conversation_id) deps.conversationState.continueFailedTurn(contextSnapshot, data.conversation_id);
           // Retryability modifies only the closed Engine failure category.
           const clawFailure = clawGeneralRequest && data && data.error
               && data.error.code === "engine_execution_failed" && data.error.retryable === true
@@ -831,6 +827,8 @@
         return false;
       }
       if (requestEpoch !== deps.conversationEpoch) return false;
+      // 스트림이 열리기 전에 거절된 응답도 실패를 남긴 대화를 알려 준다.
+      if (error?.conversationId) deps.conversationState.continueFailedTurn(contextSnapshot, error.conversationId);
       deps.handleCustomRequestFailure(error);
       // A guest that bypassed the pre-send gate (stale auth state) still gets
       // the login path, never a raw provider error. #7960: a live Chat session

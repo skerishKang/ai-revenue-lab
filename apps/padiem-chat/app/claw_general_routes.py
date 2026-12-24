@@ -186,7 +186,6 @@ from .claw_general_conversation import (
     fail_claw_turn,
     keeps_claw_question,
     open_claw_turn,
-    refuse_claw_turn,
 )
 
 from .claw_general_catalog import (
@@ -445,8 +444,8 @@ async def _claw_general_terminal(
     if status_value == "waiting_approval":
         # The generic lane exposes no approval-consent surface; an
         # approval-requiring run is refused rather than reported as an answer.
-        return await refuse_claw_turn(
-            request, 409,
+        return _error(
+            409,
             "claw_general_approval_required",
             "승인이 필요한 요청입니다. Claw 업무 화면에서 진행해 주세요.",
         ), None

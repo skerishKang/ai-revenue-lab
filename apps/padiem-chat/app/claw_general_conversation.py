@@ -32,7 +32,7 @@ from .claw_general_run_history import project_completed_general_run
 from .claw_routes import _NO_STORE_HEADERS
 from .pc_dispatch_wait_window import request_language
 from .swallowed_failure_log import log_swallowed_failure
-from .turn_save_recovery import KeepQuestion, finish_save
+from .turn_save_recovery import REFUSAL_CODES, KeepQuestion, finish_save
 
 _CONVERSATION_LOG = logging.getLogger(__name__)
 
@@ -51,7 +51,8 @@ class ClawTurnGuard(TurnSaveGuard):
 
     def open(self, conversation_id: str | None, user_text: str) -> None:
         self.uid = current_user_id(self.request) if auth_ready(self.request) else None
-        self.store = getattr(self.request.app.state, "history_store", None)
+        store = getattr(self.request.app.state, "history_store", None)
+        self.store = store if callable(getattr(store, "append_exchange", None)) else None
         self.conversation_id = conversation_id
         self.user_text = user_text
         self.attachments = getattr(self.request.state, "chat_attachments", None)
@@ -118,7 +119,7 @@ def open_claw_turn(request: Request, conversation_id: str | None, user_text: str
 async def fail_claw_turn(request: Request, code: object) -> dict[str, str]:
     """답 없이 끝난 턴의 질문을 남기고, 오류 응답에 실을 대화를 돌려준다."""
     turn = _claw_turn(request)
-    if turn is None:
+    if turn is None or code in REFUSAL_CODES:
         return {}
     await turn.fail(failure_copy_for(str(code or ""), started=False)[1])
     return turn.failure_fields

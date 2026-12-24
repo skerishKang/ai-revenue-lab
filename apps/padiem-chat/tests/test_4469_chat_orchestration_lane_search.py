@@ -327,6 +327,7 @@ def test_the_error_response_carries_the_bounded_orchestration_code(monkeypatch) 
     assert response.status_code == 403
     assert json.loads(response.body) == {
         "error": {"code": "upstream_auth_error", "message": message},
+        "conversation_id": "chat_" + "s" * 32,
     }
 
 
