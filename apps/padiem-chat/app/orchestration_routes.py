@@ -82,6 +82,7 @@ from .card_guides import declared_card_guide
 from .pc_correlation import run_hash
 from .usage_gate import UsageGate
 from .swallowed_failure_log import log_swallowed_failure
+from .answer_save_truth import answer_cut_short, answer_not_saved, ended_without_mark, keep_cut_answer
 
 from .journal_host import ensure_journal_visible
 
@@ -1081,10 +1082,10 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
                     await project_completed_chat_turn(
                         request, user_text=user_text, answer=result.answer, conversation_id=saved_id,
                     )
-            except Exception:
+            except Exception as exc:
                 # Match normal history-save behavior: a verified answer remains
-                # visible even if optional history projection is unavailable.
-                pass
+                # visible, and the reader is told that it was not saved.
+                fields.update(answer_not_saved(request, exc, stage="finish_chat_stream_turn"))
             fields["turn_status"] = orchestration_turn_status(getattr(result, "orchestration", None), result.answer)
             if (notice := await scope_notice()) is not None:
                 fields["scope_notice"] = notice
@@ -1443,6 +1444,7 @@ async def _model_first_json(
     tool_choice: str = "auto",
 ):
     tool_call = None
+    last_event = None
     parts: list[str] = []
     first_token_marked = False
     from .chat_failed_turn import COPY_GENERIC, failure_copy_for
@@ -1453,7 +1455,7 @@ async def _model_first_json(
     )
 
     async def _consume_json_stream(active_policy: ResolvedModelPolicy, active_tools: tuple[Any, ...]) -> None:
-        nonlocal tool_call, first_token_marked
+        nonlocal tool_call, last_event, first_token_marked
         stream = await _model_first_open_stream(
             request,
             raw=raw,
@@ -1493,7 +1495,11 @@ async def _model_first_json(
                 if event.delta_content:
                     parts.append(event.delta_content)
                 if event.done:
+                    last_event = event
                     break
+        except ChatRuntimeError as exc:
+            if not ended_without_mark(exc, parts):
+                raise
         finally:
             await _close_model_first_stream(stream)
 
@@ -1618,6 +1624,12 @@ async def _model_first_json(
             "model_first_empty", "AI가 표시할 답변을 만들지 못했습니다.", 502,
             extra_fields=getattr(guard, "save_notice_fields", None),
         )
+    if answer_cut_short(last_event):
+        timing.mark("engine")
+        cut = await keep_cut_answer(guard, answer)
+        timing.mark("save")
+        return JSONResponse({
+            **_model_first_payload(answer, None, grounding_notice, grounded_evidence), **cut})
     guard.settled = True
     timing.mark("engine")
     outcome = await _save_terminal_history(
@@ -1659,6 +1671,7 @@ async def _model_first_ndjson(
     tool_choice: str = "auto",
 ):
     tool_call = None
+    last_event = None
     parts: list[str] = []
     thought_emitted = False
     first_token_marked = False
@@ -1674,7 +1687,7 @@ async def _model_first_ndjson(
         return progress.frame("answer_started")
 
     async def _iter_ndjson_attempt(active_policy: ResolvedModelPolicy, active_tools: tuple[Any, ...]):
-        nonlocal tool_call, thought_emitted, first_token_marked
+        nonlocal tool_call, last_event, thought_emitted, first_token_marked
         stream = await _model_first_open_stream(
             request,
             raw=raw,
@@ -1735,7 +1748,11 @@ async def _model_first_ndjson(
                         yield line(started)
                     yield line({"type": "delta", "text": event.delta_content})
                 if event.done:
+                    last_event = event
                     break
+        except ChatRuntimeError as exc:
+            if not ended_without_mark(exc, parts):
+                raise
         finally:
             await _close_model_first_stream(stream)
 
@@ -1882,6 +1899,12 @@ async def _model_first_ndjson(
             extra = await _guard_fail_code(guard, "empty_upstream_answer", False)
             yield line({"type": "error", "code": "model_first_empty", **extra})
             return
+        if answer_cut_short(last_event):
+            timing.mark("engine")
+            cut = await keep_cut_answer(guard, answer)
+            timing.mark("save")
+            yield line({**_model_first_done_frame(None, grounding_notice, grounded_evidence), **cut})
+            return
         guard.settled = True
         timing.mark("engine")
         outcome = await _save_terminal_history(
@@ -2025,6 +2048,7 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
         # The first stream already persisted its user turn before pausing.
         # Resume appends only the answer, under the same owner/run receipt.
         saved_id = result.conversation_id
+        save_notice_fields = {}
         finish = getattr(getattr(request.app.state, "history_store", None), "finish_chat_stream_turn", None)
         if isinstance(result.answer, str) and result.answer and callable(finish):
             try:
@@ -2032,8 +2056,8 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
                     user_id=uid, run_id=stream_run_id, answer=result.answer,
                     **_finish_sources_kwargs(finish, grounded_evidence),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                save_notice_fields = answer_not_saved(request, exc, stage="finish_resumed_turn")
     else:
         if isinstance(result.answer, str) and result.answer:
             outcome = await _save_terminal_history(
@@ -2057,8 +2081,7 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
         "answer": result.answer,
         "decision_status": result.decision_status,
     }
-    if stream_run_id is None:
-        payload.update(save_notice_fields)
+    payload.update(save_notice_fields)
     if grounded_evidence:
         payload["answer_status"] = "answered_with_evidence"
         payload["evidence"] = grounded_evidence

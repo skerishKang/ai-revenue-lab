@@ -60,6 +60,7 @@ from .card_guides import declared_card_guide
 from .request_telemetry import emit_stage_event
 from .pc_dispatch_wait_window import request_language
 from .swallowed_failure_log import log_swallowed_failure
+from .answer_save_truth import answer_cut_short, answer_not_saved, ended_without_mark, keep_cut_answer
 from .tool_presentations import get_tool_presentation
 from .usage_gate import UsageGate
 from .web_tools import WebToolError
@@ -476,8 +477,9 @@ async def _connector_tool_lane(
             saved_id = await store.append_exchange(
                 uid, conversation_id, latest_user, stored_answer, product_scope=PRODUCT_SCOPE_CHAT,
             )
-        except Exception:
+        except Exception as exc:
             saved_id = None
+            done_payload.update(answer_not_saved(request, exc, stage="connector_answer"))
         if saved_id is not None:
             done_payload["conversation_id"] = saved_id
         from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=stored_answer, conversation_id=saved_id, action="connector")  # #7297 공통 실행 기록 투영
@@ -821,8 +823,9 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
                         {"error": {"code": "conversation_not_found", "message": "대화를 찾을 수 없습니다."}},
                     )
                     return
-                except Exception:
+                except Exception as exc:
                     saved_id = None
+                    custom_done.update(answer_not_saved(request, exc, stage="custom_stream_answer"))
                 if saved_id is not None:
                     custom_done["conversation_id"] = saved_id
                     if effective_project_id is not None:
@@ -837,12 +840,7 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
             finally:
                 timing.emit()
 
-        return StreamingResponse(
-            custom_timing_iterator(),
-            status_code=200,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"},
-        )
+        return _api_chat_stream_response(custom_timing_iterator())
     return None
 
 async def _pc_work_context_preflight(request, uid):
@@ -993,11 +991,12 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
             async def native_body_iterator():
                 yield _public_sse("delta", {"delta": answer})
                 if uid is not None and store is not None and latest_user_text:
+                    done_payload = {"done": True, **native_turn_fields}
                     try:
                         saved_id = await store.append_exchange(uid, conversation_id, latest_user_text, answer, product_scope=PRODUCT_SCOPE_CHAT)
-                    except Exception:
+                    except Exception as exc:
                         saved_id = None
-                    done_payload = {"done": True, **native_turn_fields}
+                        done_payload.update(answer_not_saved(request, exc, stage="calendar_stream_answer"))
                     if saved_id is not None:
                         done_payload["conversation_id"] = saved_id
                     yield _public_sse("done", done_payload)
@@ -1010,12 +1009,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
                 finally:
                     timing.emit()
 
-            return StreamingResponse(
-                native_timing_iterator(),
-                status_code=200,
-                media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"},
-            ), None, None
+            return _api_chat_stream_response(native_timing_iterator()), None, None
 
     if recommended_connect_note is not None:
         # The external calendar was named and no READ grant exists. Answer
@@ -1275,7 +1269,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                          "retrieved_at": src["retrieved_at"], "source_type": "google_drive"}
                                         for i, src in enumerate(drive_sources, 1)
                                     ]
-                                if uid is not None and store is not None and latest_user:
+                                if answer_cut_short(event):
+                                    done_payload.update(await keep_cut_answer(guard, "".join(answer_parts), done_payload.get("evidence")))
+                                elif uid is not None and store is not None and latest_user:
                                     answer = strip_turn_status_footer("".join(answer_parts))
                                     try:
                                         # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
@@ -1287,17 +1283,14 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                             {"error": {"code": "conversation_not_found", "message": "대화를 찾을 수 없습니다."}},
                                         )
                                         return
-                                    except Exception:
+                                    except Exception as exc:
                                         saved_id = None
+                                        done_payload.update(answer_not_saved(request, exc, stage="stream_answer"))
                                     if saved_id is not None:
                                         done_payload["conversation_id"] = saved_id
                                         if effective_project_id is not None:
                                             done_payload["project_id"] = effective_project_id
-                                            done_payload["project"] = (
-                                                {"id": project.id, "name": project.name}
-                                                if project is not None
-                                                else None
-                                            )
+                                            done_payload["project"] = {"id": project.id, "name": project.name} if project is not None else None
                                     from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=answer, conversation_id=saved_id, action=("web_search" if done_payload.get("answer_status") == "answered_with_evidence" else "general"))  # #7297 공통 실행 기록 투영
                                 if project_files_used:
                                     done_payload["project_files_used"] = project_files_used
@@ -1306,7 +1299,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                         if _continued:
                             continue
-                        yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
+                        yield _public_sse("done", {"done": True, **await keep_cut_answer(guard, "".join(answer_parts))})
                         return
                     if tool_call is not None:
                         guard.settled = True  # #9673: PC·커넥터 레인은 자기 결과를 스스로 저장한다
@@ -1430,7 +1423,10 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                 except ChatRuntimeError as exc:
                     timing.set_outcome("error")
-                    yield _public_sse("error", await _fail(exc.code, started=True, message=exc.user_message))
+                    if ended_without_mark(exc, answer_parts):
+                        yield _public_sse("done", {"done": True, **await keep_cut_answer(guard, "".join(answer_parts))})
+                    else:
+                        yield _public_sse("error", await _fail(exc.code, started=True, message=exc.user_message))
 
                 except (asyncio.CancelledError, GeneratorExit) as exc:
                     timing.set_outcome("cancelled")
@@ -1649,8 +1645,9 @@ async def api_chat(request: Request) -> JSONResponse:
                     )
             except HistoryForbidden:
                 return _conversation_not_found()
-            except Exception:
+            except Exception as exc:
                 saved_id = None
+                result.update(answer_not_saved(request, exc, stage="completed_answer"))
             if saved_id is not None:
                 await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
                 if effective_project_id is not None:
@@ -1738,8 +1735,9 @@ async def api_chat(request: Request) -> JSONResponse:
             if uid is not None and store is not None and latest_user_text:
                 try:
                     saved_id = await store.append_exchange(uid, conversation_id, latest_user_text, result["answer"], product_scope=PRODUCT_SCOPE_CHAT)
-                except Exception:
+                except Exception as exc:
                     saved_id = None
+                    result.update(answer_not_saved(request, exc, stage="calendar_answer"))
             else:
                 saved_id = None
             await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
@@ -1837,8 +1835,9 @@ async def api_chat(request: Request) -> JSONResponse:
                     )
             except HistoryForbidden:
                 return _conversation_not_found()
-            except Exception:
+            except Exception as exc:
                 saved_id = None
+                result.update(answer_not_saved(request, exc, stage="completed_answer"))
             if saved_id is not None:
                 await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
                 if effective_project_id is not None:
