@@ -1,4 +1,7 @@
-"""#9124 files level 3 - the helper's own file changes: write, append, edit, new folder.
+"""#9124 files levels 3 and 4 - the helper's own file changes: write, append, edit, new folder.
+
+The moves, deletes and chat attachments of level 4 are in helper_file_move; the guard, the backup, the
+swap and the account they use are the ones here.
 
 A job that carries a change is one the server also built as a PowerShell command. The helper never
 sees or runs that text: it is given the operation and the bytes, does the change with plain file
@@ -41,7 +44,10 @@ from .helper_file_ops import (
     FILE_OP_DEADLINE_SECONDS, FileOpRefused, _inside, _is_link, _jdump, _row, _spell, _target,
     running_as_system,
 )
-from .helper_file_wire import OP_EDIT, OP_MKDIR, OP_WRITE, WRITE_OPS, checked_file_data, checked_op
+from .helper_file_wire import (
+    CHANGE_OPS, MOVE_OPS, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT, OP_DELETE, OP_EDIT, OP_MKDIR, OP_MOVE, OP_WRITE,
+    checked_file_data, checked_op,
+)
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -65,7 +71,7 @@ def write_request(job: Any) -> dict[str, Any] | None:
             or job.get("command_text") is not None):
         return None
     op = checked_op(job.get("file_op"))
-    if op is None or op["op"] not in WRITE_OPS:
+    if op is None or op["op"] not in CHANGE_OPS:
         return None
     data = checked_file_data(op, job.get("file_data"))
     return None if data is None else {"op": op, "data": data}
@@ -99,6 +105,11 @@ class _Change:
     def __init__(self, op: Mapping[str, Any], data: Mapping[str, bytes], tick: Callable[[], None]) -> None:
         self.op, self.data, self.tick = op, data, tick
         self.target = op["root"].rstrip("/") + "/" + op["relative"]
+        #: Where the result is looked at: a move is looked at in both places.
+        self.source = self.target
+        self.goal = self.target if op["op"] != OP_MOVE else op["root"].rstrip("/") + "/" + op["destination"]
+        self.kind: str | None = None
+        self.recycled = False
         self.stamp = datetime.now().strftime("%Y%m%d%H%M%S") + "-" + secrets.token_hex(4)
         self.backup: str | None = None
         self.bytes = 0
@@ -112,14 +123,16 @@ class _Change:
 
     # -- before anything changes ---------------------------------------------------------------
     def guard(self) -> None:
-        path, linked = _target(self.op)
-        if linked or not _inside(str(path), _spell(self.op["root"])):
-            raise _Stop(LINK_MESSAGE)
+        for name in ("relative", "destination"):
+            if name in self.op:
+                path, linked = _target({**self.op, "relative": self.op[name]})
+                if linked or not _inside(str(path), _spell(self.op["root"])):
+                    raise _Stop(LINK_MESSAGE)
 
-    def keep_original(self) -> None:
+    def keep_original(self, original: str | None = None) -> None:
         try:
             self.backup, self.prune = helper_backup_store.keep_original(
-                self.target, place=helper_backup_store.backup_place(self.op["root"]), day=self.op["backup_day"],
+                original or self.target, place=helper_backup_store.backup_place(self.op["root"]), day=self.op["backup_day"],
                 name=self.stamp + "-" + re.sub(r"[^\w.-]", "_", self.op["relative"]),
                 keep_days=self.op["backup_keep_days"])
         except OSError as exc:
@@ -155,23 +168,24 @@ class _Change:
 
     # -- the swap --------------------------------------------------------------------------------
     def _replace(self, temp: str) -> None:
+        """One rename onto the goal; a file already there is replaced, read-only or not."""
         try:
-            os.replace(temp, self.target)
+            os.replace(temp, self.goal)
             return
-        except PermissionError:
-            if not _is_file(self.target):
+        except PermissionError as refused:
+            if getattr(refused, "winerror", _ACCESS_DENIED) != _ACCESS_DENIED or not _is_file(self.goal):
                 raise
-        mode = os.stat(self.target).st_mode
+        mode = os.stat(self.goal).st_mode
         if not mode & stat.S_IWRITE:
             # The server's own command replaces a read-only file; so does this one.
-            os.chmod(self.target, mode | stat.S_IWRITE)
+            os.chmod(self.goal, mode | stat.S_IWRITE)
             try:
-                os.replace(temp, self.target)
+                os.replace(temp, self.goal)
                 return
             except OSError:
-                os.chmod(self.target, mode)
+                os.chmod(self.goal, mode)
                 raise
-        with open(self.target, "r+b"):
+        with open(self.goal, "r+b"):
             pass
         raise _Stop("path_invalid")  # this user may write it, so another program holds it open
 
@@ -188,13 +202,17 @@ class _Change:
             self.tick()
             self._replace(temp)
         except BaseException:
-            try:
-                os.remove(temp)
-            except FileNotFoundError:
-                pass  # swallow-ok: it was never made
-            except OSError as exc:
-                log_swallowed_failure(_LOG, event="helper_file_write", stage="temp", exc=exc)
+            self.drop(temp)
             raise
+
+    def drop(self, temp: str) -> None:
+        """Take the unfinished file beside the target away; the target itself was never touched."""
+        try:
+            os.remove(temp)
+        except FileNotFoundError:
+            pass  # swallow-ok: it was never made
+        except OSError as exc:
+            log_swallowed_failure(_LOG, event="helper_file_write", stage="temp", exc=exc)
 
     # -- the changes -----------------------------------------------------------------------------
     def write(self) -> None:
@@ -254,7 +272,12 @@ class _Change:
         try:
             self.tick()
             self.guard()
-            {OP_WRITE: self.write, OP_EDIT: self.replace_text, OP_MKDIR: self.mkdir}[self.op["op"]]()
+            if self.op["op"] in MOVE_OPS:
+                from .helper_file_move import RUNNERS
+
+                RUNNERS[self.op["op"]](self)
+            else:
+                {OP_WRITE: self.write, OP_EDIT: self.replace_text, OP_MKDIR: self.mkdir}[self.op["op"]]()
             self.reason = None
         except _Stop as stopped:
             self.reason = stopped.reason
@@ -267,14 +290,14 @@ class _Change:
     # -- the account -----------------------------------------------------------------------------
     def _observed(self) -> dict[str, Any]:
         op = self.op["op"]
-        there, is_file, size = _look(self.target)
+        there, is_file, size = _look(self.goal)
         seen: dict[str, Any] = {
-            "version": 1, "status": "observed", "source_exists": there, "target_exists": there,
+            "version": 1, "status": "observed", "source_exists": _look(self.source)[0], "target_exists": there,
             "target_is_file": is_file, "target_bytes": size if is_file else None, "target_sha256": None,
             "backup_exists": None, "backup_is_file": None}
-        if is_file and op != OP_MKDIR:
+        if is_file and op in (OP_WRITE, OP_EDIT, OP_ATTACH_COMMIT):
             digest = hashlib.sha256()
-            with open(self.target, "rb") as handle:
+            with open(self.goal, "rb") as handle:
                 for block in iter(lambda: handle.read(1 << 20), b""):
                     digest.update(block)
                 seen["target_sha256"] = digest.hexdigest()
@@ -287,20 +310,31 @@ class _Change:
             seen["backup_exists"], seen["backup_is_file"], _ = _look(self.backup)
         if op == OP_EDIT:
             seen["edit_verified"] = self.edit_verified
+        if op == OP_DELETE:
+            seen.update(backup_is_dir=None, recycled=self.recycled)
         return seen
 
     def account(self) -> bytes:
+        if self.op["op"] == OP_ATTACH_CHUNK:
+            return _line({"ok": self.reason is None, "op": "attachment_chunk", "reason": self.reason,
+                          "offset": self.op["offset"], "bytes": self.bytes})
         try:
             seen = self._observed()
         except OSError:
             seen = {"version": 1, "status": "unavailable"}
-        told = {"ok": self.reason is None, "op": self.op["op"], "reason": self.reason, "target": self.target,
+        told = {"ok": self.reason is None, "op": "write" if self.op["op"] == OP_ATTACH_COMMIT else self.op["op"], "reason": self.reason, "target": self.target,
                 "backup": self.backup, "bytes": self.bytes, "verification": seen, "backup_prune": self.prune}
         if self.op.get("create_parents"):
             told.update(created_dirs=self.created, rolled_back=self.rolled_back)
+        if self.op["op"] == OP_DELETE:
+            told["kind"] = self.kind
         if self.reason is None and self.edit is not None:
             told.update(self.edit)
-        return ACCOUNT_PREFIX.encode("ascii") + base64.b64encode(_jdump(told)) + b"\r\n"
+        return _line(told)
+
+
+def _line(told: dict[str, Any]) -> bytes:
+    return ACCOUNT_PREFIX.encode("ascii") + base64.b64encode(_jdump(told)) + b"\r\n"
 
 
 # -- the find-and-replace, as the server's command computes it --------------------------------------
@@ -377,7 +411,7 @@ def run_file_write(op: Mapping[str, Any], data: Mapping[str, bytes], *, stop: An
                    env: Mapping[str, str] | None = None) -> bytes:
     """Make one change; the account line the server's command prints, as bytes."""
     checked = checked_op(dict(op))
-    if checked is None or checked["op"] not in WRITE_OPS or checked_file_data(
+    if checked is None or checked["op"] not in CHANGE_OPS or checked_file_data(
             checked, {name: base64.b64encode(raw).decode("ascii") for name, raw in data.items()}) is None:
         raise FileOpRefused("file_op_invalid")
     if sys.platform == "win32" and running_as_system(env):

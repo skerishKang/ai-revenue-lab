@@ -20,8 +20,13 @@ OP_WALK = "walk"
 OP_SEARCH_PAGE = "search_page"
 OP_WRITE, OP_EDIT, OP_MKDIR = "write", "edit", "mkdir"
 WRITE_OPS = (OP_WRITE, OP_EDIT, OP_MKDIR)
-#: Level 1 is the first slice (list, read_chunk); level 2 adds the other reads, level 3 the changes.
-FILES_LEVEL = 3
+OP_MOVE, OP_DELETE = "move", "delete"
+OP_ATTACH_CHUNK, OP_ATTACH_COMMIT = "attachment_chunk", "attachment_commit"
+MOVE_OPS = (OP_MOVE, OP_DELETE, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT)
+CHANGE_OPS = WRITE_OPS + MOVE_OPS
+#: Level 1 is the first slice (list, read_chunk); level 2 adds the other reads, level 3 the
+#: writes, edits and new folders, level 4 the moves, deletes and chat attachments.
+FILES_LEVEL = 4
 #: Copies of the server's limits (see the module text); they bound what an operation may ask.
 LIST_PAGE_ROWS_MAX = 2000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 목록 명령의 쪽 크기와 같은 값
 READ_LENGTH_MAX = 1_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 범위 크기와 같은 값
@@ -52,10 +57,16 @@ _KEYS = {
     OP_WRITE: _WRITE_KEYS | {"append", "create_parents", "bytes", "sha256"},
     OP_EDIT: _WRITE_KEYS | {"replace_all", "preview_bytes", "old_bytes", "old_sha256", "new_bytes", "new_sha256"},
     OP_MKDIR: _WRITE_KEYS,
+    OP_MOVE: _WRITE_KEYS | {"destination"},
+    OP_DELETE: _WRITE_KEYS,
+    # One piece of a chat attachment, and the step that swaps the whole transfer in.
+    OP_ATTACH_CHUNK: _WRITE_KEYS | {"token", "offset", "bytes", "sha256"},
+    OP_ATTACH_COMMIT: _WRITE_KEYS | {"token", "bytes", "sha256"},
 }
 _DRIVE = re.compile(r"[A-Za-z]:")
 _SEGMENT_BAD = re.compile(r'[<>:"|?*\x00-\x1f\x7f\\]')
 _BINDING = re.compile(r"[0-9a-f]{64}")
+_TOKEN = re.compile(r"[0-9a-f]{16}")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 #: Names Windows opens as a device whatever folder they are written in.
 _DEVICE_NAME = re.compile(r"(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\..*)?", re.IGNORECASE)
@@ -159,17 +170,34 @@ def _shape_ok(op: str, value: dict[str, Any]) -> bool:
     return _int(value["page_size"], 1, LIST_PAGE_ROWS_MAX)
 
 
+def _names_no_device(relative: str) -> bool:
+    return not any(_DEVICE_NAME.fullmatch(part) for part in relative.split("/"))
+
+
+def _sized(value: dict[str, Any], name: str, most: int) -> bool:
+    digest = value[name + "sha256"]
+    return (_int(value[name + "bytes"], 0, most) and isinstance(digest, str)
+            and _BINDING.fullmatch(digest) is not None)
+
+
 def _write_ok(op: str, value: dict[str, Any]) -> bool:
-    """The fields of one change other than its folder and path (level 3)."""
+    """The fields of one change other than its folder and path (levels 3 and 4)."""
     if (not isinstance(value["backup_day"], str) or _DAY.fullmatch(value["backup_day"]) is None
             or not _int(value["backup_keep_days"], 1, COUNT_MAX)
-            or any(_DEVICE_NAME.fullmatch(part) for part in value["relative"].split("/"))):
+            or not _names_no_device(value["relative"])):
         return False
-    if op == OP_MKDIR:
+    if op in (OP_MKDIR, OP_DELETE):
         return True
-    names = ("",) if op == OP_WRITE else ("old_", "new_")
-    if not all(_int(value[name + "bytes"], 0, READ_LENGTH_MAX) and isinstance(value[name + "sha256"], str)
-               and _BINDING.fullmatch(value[name + "sha256"]) for name in names):
+    if op == OP_MOVE:
+        destination = value["destination"]
+        return _valid_relative(destination, allow_empty=False) and _names_no_device(destination)
+    if op in (OP_ATTACH_CHUNK, OP_ATTACH_COMMIT):
+        # A piece is bounded like any payload; the whole transfer only like any place in a file.
+        whole = op == OP_ATTACH_COMMIT
+        return (isinstance(value["token"], str) and _TOKEN.fullmatch(value["token"]) is not None
+                and _sized(value, "", OFFSET_MAX if whole else READ_LENGTH_MAX)
+                and (whole or _int(value["offset"], 0, OFFSET_MAX)))
+    if not all(_sized(value, name, READ_LENGTH_MAX) for name in (("",) if op == OP_WRITE else ("old_", "new_"))):
         return False
     if op == OP_EDIT:
         return (type(value["replace_all"]) is bool and _int(value["preview_bytes"], 1, COUNT_MAX)
@@ -180,7 +208,7 @@ def _write_ok(op: str, value: dict[str, Any]) -> bool:
 
 def checked_file_data(op: dict[str, Any], data: Any) -> dict[str, bytes] | None:
     """The bytes one (checked) change carries, only when they are exactly the ones it names."""
-    names = {OP_WRITE: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
+    names = {OP_WRITE: {"content": ""}, OP_ATTACH_CHUNK: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
     if not isinstance(data, dict) or set(data) != set(names):
         return None
     raw: dict[str, bytes] = {}
@@ -206,6 +234,6 @@ def checked_op(value: Any) -> dict[str, Any] | None:
     if op == OP_WALK:
         return copy.deepcopy(value) if _walk_ok(value) else None
     if not _valid_root(value["root"]) or not _valid_relative(
-            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, *WRITE_OPS)):
+            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, *CHANGE_OPS)):
         return None
-    return dict(value) if (_write_ok if op in WRITE_OPS else _shape_ok)(op, value) else None
+    return dict(value) if (_write_ok if op in CHANGE_OPS else _shape_ok)(op, value) else None

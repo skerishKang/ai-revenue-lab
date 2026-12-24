@@ -319,6 +319,7 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-mesh-queue/tests/test_261224_helper_file_writes.py", "pc_file_op_wire"),
     ("apps/padiem-mesh-queue/tests/test_261224_helper_file_writes_e2e.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_write.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_file_move.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_write_powershell_parity.py", "pc_file_op_wire"),
 }
 

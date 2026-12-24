@@ -24,7 +24,7 @@ for _path in (QUEUE, QUEUE.with_name("padiem-chat"), QUEUE.parents[1] / "package
 from queue_helper_file_rig import FOLDER, OTHER, Rig, run  # noqa: E402
 
 from app.oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command  # noqa: E402
-from app.pc_file_write_direct import led_write_command  # noqa: E402
+from app.pc_file_write_direct import led_attachment_chunk, led_attachment_commit, led_write_command  # noqa: E402
 from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
 from pc_helper_file_jobs import file_read_job, file_write_job  # noqa: E402
 
@@ -42,6 +42,8 @@ def parts(op="write", relative="하위/글.txt", root=FOLDER, **more):
         value.update(content_b64=_b64(TEXT), append=False, allow_create_parents=False)
     if op == "edit":
         value.update(old_text_b64=_b64(b"a"), new_text_b64=_b64(b"b"), replace_all=False)
+    if op == "move":
+        value.update(destination=root + "/옮긴 글.txt")
     return {**value, **more}
 
 
@@ -62,10 +64,21 @@ def record(op="write", path="하위/글.txt", raw=TEXT, **more):
         value.update(expected_bytes=len(raw), expected_sha256=hashlib.sha256(raw).hexdigest())
     if op == "edit":
         value["edit"] = True
+    if op == "move":
+        value["destination"] = "옮긴 글.txt"
     return {**value, **more}
 
 
-def ready(tmp_path, *, level=3, **switches):
+def attachment(raw=TEXT, *, last=False):
+    where = dict(root=FOLDER, target=FOLDER + "/첨부.bin", token="0123456789abcdef",
+                 backup_dir=_pc_backup_dir(FOLDER, "2026-12-24"))
+    if not last:
+        return led_attachment_chunk(offset=0, chunk_b64=_b64(raw), **where)
+    return led_attachment_commit(relative="첨부.bin", expected_bytes=len(raw),
+                                 expected_sha256=hashlib.sha256(raw).hexdigest(), **where)
+
+
+def ready(tmp_path, *, level=4, **switches):
     rig = Rig(tmp_path, **{"writes": True, **switches})
     link = rig.link()
     rig.asked(link, files=level)
@@ -73,15 +86,15 @@ def ready(tmp_path, *, level=3, **switches):
 
 
 # -- handed over --------------------------------------------------------------------------------------
-@pytest.mark.parametrize("op", wire.WRITE_OPS)
+@pytest.mark.parametrize("op", [*wire.WRITE_OPS, "move", "delete"])
 @pytest.mark.parametrize("files", [True, False], ids=["reads-on", "reads-off"])
-def test_a_change_goes_to_a_present_level_three_helper_with_its_bytes_and_no_command_text(tmp_path, op, files):
+def test_a_change_goes_to_a_present_helper_of_its_level_with_its_bytes_and_no_command_text(tmp_path, op, files):
     async def go():
         rig = ready(tmp_path, files=files)
         dispatch_id = await rig.stage(led(op=op), read_only=False, operation=record(op))
         assert rig.helper_row(dispatch_id) == ("assigned", 0)
         assert not await rig.executor_can_claim(dispatch_id)
-        job = (await rig.take(level=3))["job"]
+        job = (await rig.take(level=4))["job"]
         assert job["dispatch_id"] == dispatch_id and job["command_text"] is None and job["read_only"] is False
         assert job["file_op"]["op"] == op and job["file_op"]["root"] == FOLDER
         assert wire.checked_file_data(job["file_op"], job["file_data"]) is not None
@@ -90,18 +103,44 @@ def test_a_change_goes_to_a_present_level_three_helper_with_its_bytes_and_no_com
     run(go())
 
 
+@pytest.mark.parametrize("last", [False, True], ids=["a-piece", "the-last-step"])
+def test_a_chat_attachment_step_goes_to_the_helper_like_any_change(tmp_path, last):
+    async def go():
+        rig = ready(tmp_path)
+        approved = {"op": "write", "mode": "attachment", "attachment_id": "att_1", "path": "첨부.bin",
+                    "expected_bytes": len(TEXT), "expected_sha256": hashlib.sha256(TEXT).hexdigest(),
+                    "chat_save": {"name": "첨부.bin", "target_path": FOLDER + "/첨부.bin"}}
+        dispatch_id = await rig.stage(attachment(last=last), read_only=False, operation=approved if last else None)
+        assert rig.helper_row(dispatch_id) == ("assigned", 0)
+        job = (await rig.take(level=4))["job"]
+        assert job["file_op"]["op"] == ("attachment_commit" if last else "attachment_chunk")
+        assert set(job["file_data"]) == (set() if last else {"content"})
+    run(go())
+
+
+@pytest.mark.parametrize("op", ["move", "delete"])
+def test_a_level_three_helper_is_never_given_a_level_four_change(tmp_path, op):
+    async def go():
+        rig = ready(tmp_path, level=3)
+        dispatch_id = await rig.stage(led(op=op), read_only=False)
+        assert rig.helper_row(dispatch_id) is None and await rig.executor_can_claim(dispatch_id)
+        waiting = await rig.stage(led(), read_only=False)
+        assert rig.helper_row(waiting) == ("assigned", 0)           # and it still gets the third level's
+    run(go())
+
+
 # -- made at most once ------------------------------------------------------------------------------------
 def test_a_taken_change_whose_answer_stopped_ends_as_no_reply_and_is_offered_to_nobody(tmp_path):
     async def go():
         rig = ready(tmp_path)
         dispatch_id = await rig.stage(led(), read_only=False)
-        assert (await rig.take(level=3))["job"]["attempt"] == 1
+        assert (await rig.take(level=4))["job"]["attempt"] == 1
         # The lease runs out with no report: the same moment for the claim and the helper's row.
         past = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat().replace("+00:00", "Z")
         rig.db.execute("UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?", (past, dispatch_id))
         rig.db.execute("UPDATE queue_helper_jobs SET lease_until=? WHERE dispatch_id=?", (past, dispatch_id))
         assert not await rig.executor_can_claim(dispatch_id)
-        assert (await rig.take(level=3))["outcome"] == "empty"
+        assert (await rig.take(level=4))["outcome"] == "empty"
         row = rig.db.execute("SELECT state, termination FROM oracle_mesh_dispatch WHERE dispatch_id=?",
                              (dispatch_id,)).fetchone()
         assert tuple(row) == ("failed", "no_reply")
@@ -115,7 +154,7 @@ def test_two_takes_and_a_second_assignment_give_a_change_to_one_helper_once(tmp_
     async def go():
         rig = ready(tmp_path)
         dispatch_id = await rig.stage(led(), read_only=False)
-        answers = [await rig.take(level=3) for _ in range(3)]
+        answers = [await rig.take(level=4) for _ in range(3)]
         assert [answer["outcome"] for answer in answers] == ["taken", "empty", "empty"]
         again = await rig.jobs.assign_file_job(dispatch_id=dispatch_id, roots=[FOLDER], write=True)
         assert again == {"outcome": "unknown"} and rig.helper_row(dispatch_id) == ("leased", 1)
@@ -127,8 +166,8 @@ def test_changes_on_one_pc_are_taken_one_at_a_time_in_their_order(tmp_path):
         rig = ready(tmp_path)
         first = await rig.stage(led(), read_only=False)
         second = await rig.stage(led(relative="하위/둘.txt"), read_only=False)
-        assert (await rig.take(level=3))["job"]["dispatch_id"] == first
-        assert (await rig.take(level=3))["outcome"] == "empty"
+        assert (await rig.take(level=4))["job"]["dispatch_id"] == first
+        assert (await rig.take(level=4))["outcome"] == "empty"
         assert rig.helper_row(second) == ("assigned", 0)
     run(go())
 
@@ -206,6 +245,7 @@ CASES = {
     "approved-parent-only": ({"root": "D:", "relative": "문서/글.txt"}, {}, {}),
     "other-content-approved": ({}, {"operation": record(raw="다른 글".encode("utf-8"))}, {}),
     "append-not-approved": ({"append": True}, {"operation": record()}, {}),
+    "an-attachment-approved-not-this": ({}, {"operation": {**record(), "mode": "attachment", "attachment_id": "a"}}, {}),
     "other-operation-approved": ({}, {"operation": record("mkdir")}, {}),
 }
 

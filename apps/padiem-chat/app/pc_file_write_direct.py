@@ -22,18 +22,20 @@ from base64 import b64decode
 from typing import Any, Callable, Mapping
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_EDIT, OP_MKDIR, OP_WRITE, READ_LENGTH_MAX, WRITE_OPS, WRITE_SWITCH_ENV, checked_file_data, checked_file_op,
-    decode_file_op, file_op_header,
+    CHANGE_OPS, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT, OP_EDIT, OP_MOVE, OP_WRITE, READ_LENGTH_MAX,
+    WRITE_SWITCH_ENV, checked_file_data, checked_file_op, decode_file_op, file_op_header,
 )
 from padiem_ai_core.pc_tool_limits import EDIT_PREVIEW_BYTES
 
+from .oracle_mesh_pc_attachment import attachment_chunk_command, attachment_commit_command
 from .oracle_mesh_pc_backup_prune import BACKUP_RETENTION_DAYS
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
 
-#: The one statement each payload rides in (oracle_mesh_pc_write._pc_write_input_statements).
+#: The one statement each payload rides in (oracle_mesh_pc_write._pc_write_input_statements, and
+#: ``$chunk`` in oracle_mesh_pc_attachment).
 _STATEMENT = "; %s = [Convert]::FromBase64String('"
 _PAYLOADS = {OP_WRITE: {"content": "$payload"}, OP_EDIT: {"old": "$oldText", "new": "$newText"},
-             OP_MKDIR: {}}
+             OP_ATTACH_CHUNK: {"content": "$chunk"}}
 
 
 def writes_switch_on(env: Mapping[str, str] | None = None) -> bool:
@@ -54,7 +56,7 @@ def _measured(prefix: str, encoded: str) -> dict[str, Any]:
 
 def _operation(parts: Mapping[str, Any]) -> dict[str, Any] | None:
     op, backup_dir = parts.get("op"), parts.get("backup_dir")
-    if op not in WRITE_OPS or not isinstance(backup_dir, str):
+    if op not in CHANGE_OPS or not isinstance(backup_dir, str):
         return None
     value = {"v": 1, "op": op, "root": parts.get("root"), "relative": parts.get("relative"),
              "backup_day": backup_dir.rsplit("\\", 1)[-1], "backup_keep_days": BACKUP_RETENTION_DAYS}
@@ -65,15 +67,31 @@ def _operation(parts: Mapping[str, Any]) -> dict[str, Any] | None:
     elif op == OP_EDIT:
         value.update(replace_all=parts.get("replace_all", False), preview_bytes=EDIT_PREVIEW_BYTES,
                      **_measured("old_", parts["old_text_b64"]), **_measured("new_", parts["new_text_b64"]))
+    elif op == OP_MOVE:
+        folder, destination = str(parts.get("root")).rstrip("/") + "/", parts.get("destination")
+        if not isinstance(destination, str) or not destination.startswith(folder):
+            return None
+        value["destination"] = destination.removeprefix(folder)
+    elif op == OP_ATTACH_CHUNK:
+        value.update(token=parts["token"], offset=parts["offset"], **_measured("", parts["chunk_b64"]))
+    elif op == OP_ATTACH_COMMIT:
+        value.update(token=parts["token"], bytes=parts["expected_bytes"], sha256=parts["expected_sha256"])
     return checked_file_op(value)
 
 
 def _command_of(op: Mapping[str, Any], data: Mapping[str, str]) -> str:
     """The server's own command for one checked operation and its payload texts."""
     root, relative = op["root"], op["relative"]
+    folder = root.rstrip("/") + "/"
+    where = dict(root=root, target=folder + relative, backup_dir=_pc_backup_dir(root, op["backup_day"]))
+    if op["op"] == OP_ATTACH_CHUNK:
+        return attachment_chunk_command(token=op["token"], offset=op["offset"], chunk_b64=data["content"], **where)
+    if op["op"] == OP_ATTACH_COMMIT:
+        return attachment_commit_command(relative=relative, token=op["token"], expected_bytes=op["bytes"],
+                                         expected_sha256=op["sha256"], **where)
     return _pc_write_command(
-        op=op["op"], root=root, target=root.rstrip("/") + "/" + relative,
-        backup_dir=_pc_backup_dir(root, op["backup_day"]), relative=relative,
+        op=op["op"], relative=relative, **where,
+        destination=folder + op["destination"] if op["op"] == OP_MOVE else None,
         content_b64=data.get("content"), old_text_b64=data.get("old"), new_text_b64=data.get("new"),
         append=op.get("append", False), replace_all=op.get("replace_all", False),
         allow_create_parents=op.get("create_parents", False))
@@ -82,13 +100,13 @@ def _command_of(op: Mapping[str, Any], data: Mapping[str, str]) -> str:
 def staged_write(command_text: Any) -> tuple[dict[str, Any], dict[str, str]] | None:
     """(operation, payload texts) of a header-led change exactly as this server builds it, else None."""
     op = decode_file_op(command_text)
-    if (op is None or op["op"] not in WRITE_OPS or len(command_text) > READ_LENGTH_MAX
+    if (op is None or op["op"] not in CHANGE_OPS or len(command_text) > READ_LENGTH_MAX
             or op["backup_keep_days"] != BACKUP_RETENTION_DAYS
             or op.get("preview_bytes", EDIT_PREVIEW_BYTES) != EDIT_PREVIEW_BYTES):
         return None
     body = command_text[len(file_op_header(op)):]
     data = {}
-    for name, variable in _PAYLOADS[op["op"]].items():
+    for name, variable in _PAYLOADS.get(op["op"], {}).items():
         _, found, rest = body.partition(_STATEMENT % variable)
         data[name] = rest.partition("'")[0] if found else None
     if checked_file_data(op, data) is None or body != _command_of(op, data):
@@ -98,7 +116,25 @@ def staged_write(command_text: Any) -> tuple[dict[str, Any], dict[str, str]] | N
 
 def led_write_command(build: Callable[..., str], **parts: Any) -> str:
     """The change ``build`` makes, led by its header when the switch is on and the header can say it."""
-    command = build(**parts)
+    return _led(build(**parts), parts)
+
+
+def led_attachment_chunk(**parts: Any) -> str:
+    """One piece of a chat attachment, the same way."""
+    return _led(attachment_chunk_command(**parts), {"op": OP_ATTACH_CHUNK, **parts,
+                                                    "relative": _below(parts["root"], parts["target"])})
+
+
+def led_attachment_commit(**parts: Any) -> str:
+    """The final step of a chat attachment, the same way."""
+    return _led(attachment_commit_command(**parts), {"op": OP_ATTACH_COMMIT, **parts})
+
+
+def _below(root: str, target: str) -> str:
+    return target.removeprefix(root.rstrip("/") + "/")
+
+
+def _led(command: str, parts: Mapping[str, Any]) -> str:
     operation = _operation(parts) if writes_switch_on() else None
     if operation is None:
         return command
@@ -106,4 +142,4 @@ def led_write_command(build: Callable[..., str], **parts: Any) -> str:
     return led if staged_write(led) is not None else command
 
 
-__all__ = ["led_write_command", "refused_change_path", "staged_write", "writes_switch_on"]
+__all__ = ["led_attachment_chunk", "led_attachment_commit", "led_write_command", "refused_change_path", "staged_write", "writes_switch_on"]

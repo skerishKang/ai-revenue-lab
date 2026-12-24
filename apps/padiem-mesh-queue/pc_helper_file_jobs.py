@@ -25,7 +25,7 @@ job, its reports and its final use #9533, #9292 and the finals route unchanged.
   executor's poll skips an assigned row, and a taken row is claimed by one conditional UPDATE.
 * A read may run twice (a lease that ran out is offered again, to the helper or the executor); it
   changes nothing on the PC, so both runs give the same answer, and the inbox tells attempts apart.
-* Changes (level 3: write, edit, new folder) only while MESH_QUEUE_PC_HELPER_FILE_WRITES=on. The
+* Changes (level 3: write, edit, new folder; level 4: move, delete, chat attachment) only while MESH_QUEUE_PC_HELPER_FILE_WRITES=on. The
   command must be byte for byte the one the server builds from its header and its own bytes
   (``staged_write``), and the recorded job's expected size and digest must be that header's. A
   change is one attempt: a waiting one may still go back to the executor untouched, a taken one
@@ -37,7 +37,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from padiem_ai_core.pc_file_op_wire import LEVEL_WRITE, decode_file_op, op_job, op_level, root_key
+from padiem_ai_core.pc_file_op_wire import (
+    OP_ATTACH_COMMIT, decode_file_op, is_change, op_job, op_level, root_key,
+)
 
 from app.history import _changed_rows, _now_iso
 from app.pc_file_write_direct import staged_write
@@ -86,7 +88,7 @@ def file_read_job(arguments, job_operation) -> dict[str, Any] | None:
             or arguments.get("read_only") is not True):
         return None
     operation = decode_file_op(arguments.get("command_text"))
-    if operation is None or op_level(operation) == LEVEL_WRITE:
+    if operation is None or is_change(operation):
         return None
     if job_operation is not None and job_operation.get("op") != op_job(operation):
         return None
@@ -105,6 +107,7 @@ def file_write_job(arguments, job_operation) -> dict[str, Any] | None:
     if job_operation is not None and (
             job_operation.get("op") != op_job(operation)
             or (job_operation.get("mode") == "append") != operation.get("append", False)
+            or (job_operation.get("mode") == "attachment") != (operation["op"] == OP_ATTACH_COMMIT)
             or job_operation.get("expected_bytes") != operation.get("bytes")
             or job_operation.get("expected_sha256") != operation.get("sha256")):
         return None
@@ -130,7 +133,7 @@ def file_op_of_row(row) -> dict[str, Any] | None:
     if row["user_mode"] != 0 or not row["read_only"]:
         return None
     operation = decode_file_op(row["command_text"])
-    return None if operation is None or op_level(operation) == LEVEL_WRITE else operation
+    return None if operation is None or is_change(operation) else operation
 
 
 def level_of(command_text) -> int:

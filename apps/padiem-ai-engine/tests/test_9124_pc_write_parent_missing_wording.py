@@ -24,3 +24,15 @@ def test_the_answer_says_the_missing_right_even_when_the_model_does_not():
     answer = append_pc_action_facts("저장했습니다.", [{"tool_id": "claw.pc.write_file", "output": {
         "action_verification": {"operation": "write", "status": "failed", "reason": "access_denied", "path": "글.txt"}}}])
     assert answer.endswith("파일 글.txt: " + PC_ACCESS_DENIED_ANSWER)
+
+
+def test_a_delete_the_bin_could_not_hold_is_said_as_not_deleted():
+    from app.pc_action_result_answer import append_pc_action_facts
+    from app.pc_file_common import PC_WRITE_REASONS as reasons
+    from padiem_ai_core.pc_action_verification import PC_RECYCLE_UNAVAILABLE_ANSWER
+
+    assert "recycle_unavailable" in reasons
+    assert _pc_refusal_hint("pc_write_recycle_unavailable") == PC_RECYCLE_UNAVAILABLE_ANSWER
+    answer = append_pc_action_facts("지웠습니다.", [{"tool_id": "claw.pc.delete_file", "output": {
+        "action_verification": {"operation": "delete", "status": "failed", "reason": "recycle_unavailable", "path": "글.txt"}}}])
+    assert answer.endswith("파일 글.txt: " + PC_RECYCLE_UNAVAILABLE_ANSWER)

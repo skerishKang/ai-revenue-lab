@@ -42,8 +42,8 @@ dispatch row cannot say: which PC link may take the job, and how many times it d
   lease said its helper runs file reads; any other ask, or no ask for a lease, hands a read that is
   still waiting back to the executor untouched. A taken read carries ``file_op`` and, being read-only,
   never holds the PC's console line. The ask also says which level of reads the helper runs
-  (``files_level``, 1 when it says none); a read above it is neither assigned nor taken. Level 3 adds
-  the changes, under a switch of their own; a change is a write row, so it is taken once and keeps
+  (``files_level``, 1 when it says none); a read above it is neither assigned nor taken. Levels 3 and 4
+  add the changes, under a switch of their own; a change is a write row, so it is taken once and keeps
   the console line.
 
 Audit lines (standard output, like the door): ``pc_helper_job action=<take|assign> result=...``
@@ -61,7 +61,7 @@ from app.claw_pc_browser_command import browser_step_op
 from app.history import _changed_rows, _now_iso
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_FAIR_ORDER_SQL
 from app.mcp_device_selection import device_id6
-from padiem_ai_core.pc_file_op_wire import LEVEL_SEARCH, LEVEL_WRITE
+from padiem_ai_core.pc_file_op_wire import LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
@@ -265,7 +265,7 @@ class PcHelperJobStore:
     def _files_said(self, level) -> int:
         """The level of file work an ask counts for under this queue's own two switches."""
         if level >= LEVEL_WRITE and self.file_writes:
-            return LEVEL_WRITE
+            return min(level, LEVEL_MOVE)
         return min(level, LEVEL_SEARCH) if self.file_jobs else 0
 
     async def _node_of(self, dispatch_id):

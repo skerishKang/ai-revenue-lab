@@ -20,8 +20,13 @@ UTF8_BOM = b"\xef\xbb\xbf"
 PC_ACCESS_DENIED_ANSWER = (
     "이 PC에 로그인한 사용자의 권한으로는 그 위치에 쓸 수 없습니다. "
     "쓸 수 있는 폴더를 고르거나 PC에서 폴더 권한을 확인해 주세요.")
+#: A delete the helper makes goes to the member's own Recycle Bin, or does not happen at all.
+PC_RECYCLE_UNAVAILABLE_ANSWER = (
+    "휴지통에 넣을 수 없어 지우지 않았습니다. 휴지통이 없는 드라이브이거나, 휴지통에 담기에 너무 크거나, "
+    "휴지통을 쓰지 않도록 설정된 PC일 수 있습니다.")
 #: The closed refusals that have one plain sentence of their own.
-REFUSAL_ANSWERS = {"parent_missing": "부모 폴더가 없습니다.", "access_denied": PC_ACCESS_DENIED_ANSWER}
+REFUSAL_ANSWERS = {"parent_missing": "부모 폴더가 없습니다.", "access_denied": PC_ACCESS_DENIED_ANSWER,
+                   "recycle_unavailable": PC_RECYCLE_UNAVAILABLE_ANSWER}
 
 
 def pc_written_bytes(path: Any, raw: bytes, *, append: bool = False) -> bytes:
@@ -90,6 +95,25 @@ def unavailable_action(operation: str, path: str, *, destination: str | None = N
     return result
 
 
+def _backup_missing(account: Mapping[str, Any], evidence: Mapping[str, Any],
+                    result: dict[str, Any]) -> tuple[str, str] | None:
+    """(status, reason) when a delete that keeps a backup copy cannot show one, else None."""
+    if type(evidence.get("backup_exists")) is not bool:
+        return "unavailable", "evidence_invalid"
+    result["backup_exists"] = evidence["backup_exists"]
+    if not evidence["backup_exists"]:
+        return "failed", "backup_missing"
+    # #71: a folder is backed up as a folder, so only a folder backup proves it.
+    kind = "backup_is_dir" if account.get("kind") == "folder" else "backup_is_file"
+    if type(evidence.get(kind)) is not bool:
+        return "unavailable", "evidence_invalid"
+    if not evidence[kind]:
+        return "failed", "backup_missing"
+    if not isinstance(account.get("backup"), str) or not account["backup"].strip():
+        return "unavailable", "evidence_invalid"
+    return None
+
+
 def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
                      account: Mapping[str, Any] | None, state: str,
                      termination: Any, exit_code: Any,
@@ -111,8 +135,8 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
     if operation == "write" and account.get("ok") is False \
             and account.get("reason") == "parent_missing":
         return finish("failed", "parent_missing")
-    if account.get("ok") is False and account.get("reason") == "access_denied":
-        return finish("failed", "access_denied")
+    if account.get("ok") is False and account.get("reason") in ("access_denied", "recycle_unavailable"):
+        return finish("failed", account["reason"])
     # The PC's exact refusal must never be projected as a completed edit.
     if operation == "edit" and account.get("ok") is False:
         refused = account.get("reason")
@@ -164,24 +188,13 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
         result["source_exists"] = evidence["source_exists"]
         if evidence["source_exists"]:
             return finish("failed", "source_remaining")
-        if type(evidence.get("backup_exists")) is not bool:
-            return finish("unavailable", "evidence_invalid")
-        result["backup_exists"] = evidence["backup_exists"]
-        if not evidence["backup_exists"]:
-            return finish("failed", "backup_missing")
-        if account.get("kind") == "folder":
-            # #71: a folder is backed up as a folder, so only a folder backup proves it.
-            if type(evidence.get("backup_is_dir")) is not bool:
-                return finish("unavailable", "evidence_invalid")
-            if not evidence["backup_is_dir"]:
-                return finish("failed", "backup_missing")
+        if evidence.get("recycled") is True:
+            # The helper's delete: the way back is the member's Recycle Bin, not a backup copy.
+            result["recycled"] = True
         else:
-            if type(evidence.get("backup_is_file")) is not bool:
-                return finish("unavailable", "evidence_invalid")
-            if not evidence["backup_is_file"]:
-                return finish("failed", "backup_missing")
-        if not isinstance(account.get("backup"), str) or not account["backup"].strip():
-            return finish("unavailable", "evidence_invalid")
+            missing = _backup_missing(account, evidence, result)
+            if missing is not None:
+                return finish(*missing)
     else:
         return finish("unavailable", "evidence_invalid")
 

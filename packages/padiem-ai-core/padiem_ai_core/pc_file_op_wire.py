@@ -21,8 +21,8 @@ the queue does not hand over is run by the executor, byte for byte as before.
 * Changes (level 3) have a switch of their own, MESH_QUEUE_PC_HELPER_FILE_WRITES: a whole-file write
   or append (``write``), a find-and-replace (``edit``) and a new folder (``mkdir``). Their header
   names the size and SHA-256 of the bytes, never the bytes: those stay in the command, and whoever
-  acts on the header checks them against it (`checked_file_data`). Moves, deletes and chat
-  attachments never carry a header.
+  acts on the header checks them against it (`checked_file_data`). Level 4, under the same switch,
+  adds a move, a delete, and the two steps of a chat attachment (one piece, and the final swap).
 * A helper says which level it runs. A reader that does not know an operation reads no header at
   all, so an older queue leaves the command to the executor.
 * The header is exactly what `file_op_header` builds: the checked values written as compact
@@ -54,8 +54,12 @@ OP_SEARCH_PAGE = "search_page"
 FILE_OPS = (OP_LIST, OP_READ_CHUNK, OP_LIST_NAMED, OP_LIST_DEEP, OP_READ_LINES, OP_WALK, OP_SEARCH_PAGE)
 OP_WRITE, OP_EDIT, OP_MKDIR = "write", "edit", "mkdir"
 WRITE_OPS = (OP_WRITE, OP_EDIT, OP_MKDIR)
+OP_MOVE, OP_DELETE = "move", "delete"
+OP_ATTACH_CHUNK, OP_ATTACH_COMMIT = "attachment_chunk", "attachment_commit"
+MOVE_OPS = (OP_MOVE, OP_DELETE, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT)
+CHANGE_OPS = WRITE_OPS + MOVE_OPS
 #: What a helper must say it runs before it is given an operation (1 is the first slice).
-LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE = 1, 2, 3
+LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE = 1, 2, 3, 4
 
 #: Copies of the server's own command limits, held equal by a parity test: a listing page is
 #: 1..2000 rows (oracle_mesh_pc_read), a range read is 1..1,000,000 bytes from an offset below
@@ -90,10 +94,16 @@ _KEYS = {
     OP_WRITE: _WRITE_KEYS | {"append", "create_parents", "bytes", "sha256"},
     OP_EDIT: _WRITE_KEYS | {"replace_all", "preview_bytes", "old_bytes", "old_sha256", "new_bytes", "new_sha256"},
     OP_MKDIR: _WRITE_KEYS,
+    OP_MOVE: _WRITE_KEYS | {"destination"},
+    OP_DELETE: _WRITE_KEYS,
+    # One piece of a chat attachment, and the step that swaps the whole transfer in.
+    OP_ATTACH_CHUNK: _WRITE_KEYS | {"token", "offset", "bytes", "sha256"},
+    OP_ATTACH_COMMIT: _WRITE_KEYS | {"token", "bytes", "sha256"},
 }
 _DRIVE = re.compile(r"[A-Za-z]:")
 _SEGMENT_BAD = re.compile(r'[<>:"|?*\x00-\x1f\x7f\\]')
 _BINDING = re.compile(r"[0-9a-f]{64}")
+_TOKEN = re.compile(r"[0-9a-f]{16}")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 #: Names Windows opens as a device whatever folder they are written in.
 _DEVICE_NAME = re.compile(r"(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\..*)?", re.IGNORECASE)
@@ -203,17 +213,34 @@ def _shape_ok(op: str, value: dict[str, Any]) -> bool:
     return _int(value["page_size"], 1, LIST_PAGE_ROWS_MAX)
 
 
+def _names_no_device(relative: str) -> bool:
+    return not any(_DEVICE_NAME.fullmatch(part) for part in relative.split("/"))
+
+
+def _sized(value: dict[str, Any], name: str, most: int) -> bool:
+    digest = value[name + "sha256"]
+    return (_int(value[name + "bytes"], 0, most) and isinstance(digest, str)
+            and _BINDING.fullmatch(digest) is not None)
+
+
 def _write_ok(op: str, value: dict[str, Any]) -> bool:
-    """The fields of one change other than its folder and path (level 3)."""
+    """The fields of one change other than its folder and path (levels 3 and 4)."""
     if (not isinstance(value["backup_day"], str) or _DAY.fullmatch(value["backup_day"]) is None
             or not _int(value["backup_keep_days"], 1, COUNT_MAX)
-            or any(_DEVICE_NAME.fullmatch(part) for part in value["relative"].split("/"))):
+            or not _names_no_device(value["relative"])):
         return False
-    if op == OP_MKDIR:
+    if op in (OP_MKDIR, OP_DELETE):
         return True
-    names = ("",) if op == OP_WRITE else ("old_", "new_")
-    if not all(_int(value[name + "bytes"], 0, READ_LENGTH_MAX) and isinstance(value[name + "sha256"], str)
-               and _BINDING.fullmatch(value[name + "sha256"]) for name in names):
+    if op == OP_MOVE:
+        destination = value["destination"]
+        return valid_relative(destination, allow_empty=False) and _names_no_device(destination)
+    if op in (OP_ATTACH_CHUNK, OP_ATTACH_COMMIT):
+        # A piece is bounded like any payload; the whole transfer only like any place in a file.
+        whole = op == OP_ATTACH_COMMIT
+        return (isinstance(value["token"], str) and _TOKEN.fullmatch(value["token"]) is not None
+                and _sized(value, "", OFFSET_MAX if whole else READ_LENGTH_MAX)
+                and (whole or _int(value["offset"], 0, OFFSET_MAX)))
+    if not all(_sized(value, name, READ_LENGTH_MAX) for name in (("",) if op == OP_WRITE else ("old_", "new_"))):
         return False
     if op == OP_EDIT:
         return (type(value["replace_all"]) is bool and _int(value["preview_bytes"], 1, COUNT_MAX)
@@ -224,7 +251,7 @@ def _write_ok(op: str, value: dict[str, Any]) -> bool:
 
 def checked_file_data(op: dict[str, Any], data: Any) -> dict[str, bytes] | None:
     """The bytes one (checked) change carries, only when they are exactly the ones it names."""
-    names = {OP_WRITE: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
+    names = {OP_WRITE: {"content": ""}, OP_ATTACH_CHUNK: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
     if not isinstance(data, dict) or set(data) != set(names):
         return None
     raw: dict[str, bytes] = {}
@@ -250,16 +277,21 @@ def checked_file_op(value: Any) -> dict[str, Any] | None:
     if op == OP_WALK:
         return copy.deepcopy(value) if _walk_ok(value) else None
     if not valid_root(value["root"]) or not valid_relative(
-            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, *WRITE_OPS)):
+            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, *CHANGE_OPS)):
         return None
-    return dict(value) if (_write_ok if op in WRITE_OPS else _shape_ok)(op, value) else None
+    return dict(value) if (_write_ok if op in CHANGE_OPS else _shape_ok)(op, value) else None
 
 
 def op_level(op: dict[str, Any]) -> int:
     """What a helper must say it runs before it is given this (checked) operation."""
-    if op["op"] in WRITE_OPS:
-        return LEVEL_WRITE
+    if op["op"] in CHANGE_OPS:
+        return LEVEL_WRITE if op["op"] in WRITE_OPS else LEVEL_MOVE
     return LEVEL_FIRST if op["op"] in (OP_LIST, OP_READ_CHUNK) else LEVEL_SEARCH
+
+
+def is_change(op: dict[str, Any]) -> bool:
+    """Whether this (checked) operation changes the PC: such a row is a write, made at most once."""
+    return op["op"] in CHANGE_OPS
 
 
 def op_roots(op: dict[str, Any]) -> list[str]:
@@ -269,8 +301,8 @@ def op_roots(op: dict[str, Any]) -> list[str]:
 
 def op_job(op: dict[str, Any]) -> str:
     """The word the file lane's own job record uses for this (checked) operation."""
-    if op["op"] in WRITE_OPS:
-        return op["op"]
+    if op["op"] in CHANGE_OPS:
+        return "write" if op["op"] in (OP_ATTACH_CHUNK, OP_ATTACH_COMMIT) else op["op"]
     if op["op"] in (OP_READ_CHUNK, OP_READ_LINES):
         return "read_chunk"
     searching = op["op"] == OP_SEARCH_PAGE or (op["op"] == OP_WALK and op["mode"] != "list")
@@ -321,7 +353,8 @@ def root_key(root: str) -> str:
 __all__ = [
     "FILE_OPS", "HEADER_CLOSE", "HEADER_OPEN", "LEVEL_FIRST", "LEVEL_SEARCH", "LEVEL_WRITE",
     "LIST_PAGE_ROWS_MAX", "OFFSET_MAX", "OP_EDIT", "OP_MKDIR", "OP_WRITE", "WRITE_OPS",
-    "WRITE_SWITCH_ENV", "checked_file_data", "OP_LIST", "OP_LIST_DEEP", "OP_LIST_NAMED", "OP_READ_CHUNK", "OP_READ_LINES",
+    "WRITE_SWITCH_ENV", "checked_file_data", "CHANGE_OPS", "LEVEL_MOVE", "MOVE_OPS", "OP_ATTACH_CHUNK",
+    "OP_ATTACH_COMMIT", "OP_DELETE", "OP_MOVE", "is_change", "OP_LIST", "OP_LIST_DEEP", "OP_LIST_NAMED", "OP_READ_CHUNK", "OP_READ_LINES",
     "OP_SEARCH_PAGE", "OP_WALK", "READ_LENGTH_MAX", "SWITCH_ENV", "checked_file_op", "decode_file_op",
     "file_op_header", "helper_cursor", "op_job", "op_level", "op_roots", "root_key", "valid_relative",
     "valid_root",
