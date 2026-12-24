@@ -9,7 +9,9 @@ An explicit ``--basetemp`` wins. Linux and macOS keep pytest's own default.
 """
 from __future__ import annotations
 
+import ctypes
 import os
+import stat
 import time
 from pathlib import Path
 
@@ -42,15 +44,23 @@ def _windows_basetemp() -> Path:
     return _temp_root() / f"c{_user_key()}{os.getpid():x}"
 
 
-# #9695: stale own-session basetemp folders are pruned at session start so
+# #9695 + 261224: own-session basetemp folders are pruned at session start so
 # %SystemDrive%\pt stops growing without bound (one PC accumulated ~48GB of
-# c<hash><pid> folders). Only this suite's own c<user-hash><pid-hex> folders
-# older than the window are candidates; the current session's folder is
-# never touched, and links (symlinks and junctions) are unlinked themselves,
-# never followed into. A clean exit also removes this session's own folder;
-# anything a crash leaves behind is caught by the next session's prune.
+# c<hash><pid> folders). A folder named c<user-hash><pid-hex> belongs to the
+# session carrying that pid: when the pid is confirmed dead the folder goes at
+# once instead of waiting out the window, because a pid may have been recycled
+# by another program and an alive (or unverifiable) pid must never be deleted
+# on a hunch. Only this suite's own folders are candidates; the current
+# session's folder is never touched, and links (symlinks and junctions) are
+# unlinked themselves, never followed into. A clean exit also removes this
+# session's own folder; anything a crash leaves behind is caught by the next
+# session's prune.
 _STALE_BASETEMP_SECONDS = 48 * 3600  # tier-limit-keep: 3 48h age before an own basetemp folder is pruned (#9695)
 _REPARSE_POINT_ATTR = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: marks symlinks and junctions alike.
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000  # OpenProcess right needed to read a process exit code.
+_STILL_ACTIVE = 259  # GetExitCodeProcess value while a process is still running.
+_ERROR_ACCESS_DENIED = 5
+_ERROR_INVALID_PARAMETER = 87
 
 _SESSION_BASETEMP: Path | None = None
 
@@ -69,20 +79,86 @@ def _is_reparse_point(path: Path) -> bool:
         return True  # fail closed: an entry we cannot inspect is unlinked, never entered
 
 
+def _pid_alive(pid: int) -> bool | None:
+    """True if pid runs, False if it is gone, None if it cannot be told.
+
+    Windows: OpenProcess + GetExitCodeProcess. A confirmed-dead pid frees its
+    folder at once; an alive pid (possibly recycled by another program) or an
+    unknown one falls back to the age rule. POSIX: signal 0 probes existence;
+    EPERM means the process exists under another owner.
+    """
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel.GetExitCodeProcess.restype = ctypes.c_int
+        kernel.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        kernel.CloseHandle.restype = ctypes.c_int
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            error = ctypes.get_last_error()
+            if error == _ERROR_ACCESS_DENIED:
+                return None  # it exists; we just cannot ask it
+            if error == _ERROR_INVALID_PARAMETER:
+                return False  # no process with this pid any more
+            return None  # anything else: cannot tell, let the age rule decide
+        try:
+            code = ctypes.c_uint32()
+            if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return None
+            return code.value == _STILL_ACTIVE
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # it exists, under another owner
+    except OSError:
+        return None
+    return True
+
+
+def _unlink_entry(path: Path) -> None:
+    """Unlink a file or link, clearing a read-only attribute and retrying once."""
+    try:
+        path.unlink()
+    except PermissionError:
+        os.chmod(path, stat.S_IWRITE)
+        path.unlink()
+
+
+def _rmdir_entry(path: Path) -> None:
+    """Remove an empty directory, clearing a read-only attribute and retrying."""
+    try:
+        path.rmdir()
+    except PermissionError:
+        os.chmod(path, stat.S_IWRITE)
+        path.rmdir()
+
+
 def _remove_entry(path: Path) -> None:
-    """Remove a file, directory tree, or link without ever following a link."""
+    """Remove a file, directory tree, or link without ever following a link.
+
+    Read-only entries (git objects and the like) refuse the first delete;
+    the attribute is cleared and the delete retried once (#261224).
+    """
     if _is_reparse_point(path):
         try:
-            path.unlink()
+            _unlink_entry(path)
         except IsADirectoryError:
-            path.rmdir()
+            _rmdir_entry(path)
         return
     if path.is_dir():
         for child in path.iterdir():
             _remove_entry(child)
-        path.rmdir()
+        _rmdir_entry(path)
         return
-    path.unlink()
+    _unlink_entry(path)
 
 
 def _is_own_basetemp_name(name: str, prefix: str, user_key: str) -> bool:
@@ -100,17 +176,24 @@ def _prune_stale_basetemps(
     current: Path | None,
     *,
     now: float | None = None,
+    alive=None,
 ) -> int:
-    """#9695: delete only this suite's basetemp items older than the window.
+    """Delete this suite's basetemp items whose process is gone, plus stale ones.
 
-    Other programs' folders, other users' folders, fresh folders, and the
-    current session's folder stay. Failures skip one item and continue.
-    Returns how many items were removed.
+    A folder named <prefix><user-hash><pid-hex> belongs to the session whose
+    pid it carries. A confirmed-dead pid removes the folder at once — no 48h
+    wait for crash leftovers. An alive pid (it may have been recycled by
+    another program) or one that cannot be checked falls back to the age rule
+    as before. Other programs' folders, other users' folders, and the current
+    session's folder stay. Failures skip one item and continue. Returns how
+    many items were removed.
     """
     try:
         entries = list(root.iterdir())
     except OSError:
         return 0
+    if alive is None:
+        alive = _pid_alive
     cutoff = (time.time() if now is None else now) - _STALE_BASETEMP_SECONDS
     current_key: Path | None = None
     if current is not None:
@@ -129,6 +212,14 @@ def _prune_stale_basetemps(
                     continue
             except (OSError, RuntimeError):
                 pass
+        pid = int(entry.name[len(prefix) + len(user_key):], 16)
+        if pid > 0 and alive(pid) is False:
+            try:
+                _remove_entry(entry)
+                removed += 1
+            except OSError:
+                skipped += 1
+            continue
         try:
             stale = entry.lstat().st_mtime < cutoff
         except OSError:
