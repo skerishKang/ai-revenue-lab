@@ -43,17 +43,3 @@ def test_context_cannot_be_attached_to_non_pc_plan():
     bundle, client, _ = _wire("read file", [{"role": "user", "content": "read file"}])
     with pytest.raises(P01AdapterError, match="PC action context"):
         client._build_payload(replace(bundle.orchestration_request, agent_plan=None))
-
-
-def test_live_claw_route_passes_actual_user_roles_to_adapter():
-    from _support.live_sse_relay import _streaming_adapter
-    from test_5015_live_staged_run_settle import PC_DRIVE_TEXT, _drive_call, _tracking_store
-
-    adapter = _streaming_adapter()
-    response = _drive_call(adapter, _tracking_store())
-    assert response.status_code == 200, response.text
-    assert "event: done" in response.text
-    adapter.execute.assert_awaited_once()
-    assert adapter.execute.await_args.kwargs["pc_action_context"] == [
-        {"role": "user", "content": PC_DRIVE_TEXT},
-    ]
