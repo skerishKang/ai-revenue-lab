@@ -68,6 +68,14 @@ async def keep_cut_answer(guard: Any, answer: str, sources: Any = None) -> dict[
         guard, await guard.fail(COPY_INTERRUPTED, partial=strip_turn_status_footer(answer)))
 
 
+def stopped_answer_fields(guard: Any, code: Any, parts: list[str], saved: str | None) -> dict[str, Any]:
+    """이어서 받다가 멈춘 오류에 실을 것: 대화 번호, 다시 이어 받을 수 있는지, 저장 실패 안내."""
+    kept = _cut_fields(guard, saved)
+    if not ended_without_mark(code, parts):
+        del kept["answer_incomplete"], kept["turn_status"]
+    return kept
+
+
 def answer_not_saved(request: Any, exc: BaseException, *, stage: str) -> dict[str, str]:
     """저장하지 못한 까닭을 기록하고, 답에 붙일 안내를 돌려준다."""
     log_swallowed_failure(_LOG, event="answer_save_truth", stage=stage, exc=exc)
@@ -77,4 +85,5 @@ def answer_not_saved(request: Any, exc: BaseException, *, stage: str) -> dict[st
 __all__ = [
     "NO_END_MARK_CODE", "answer_cut_short", "answer_not_saved", "cut_answer_fields",
     "ended_without_mark", "keep_cut_answer",
+    "stopped_answer_fields",
 ]
