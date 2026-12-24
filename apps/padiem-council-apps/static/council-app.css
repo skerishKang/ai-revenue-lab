@@ -3656,3 +3656,40 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
     width: min(calc(100% - 40px), 460px);
   }
 }
+
+
+/* #10344 5: 폭 620 이하에서 '의견 보내기'는 떠 있지 않고 화면 내용 맨 아래에 놓인다.
+   공용 site-feedback.js 의 떠 있는 자리(fixed)는 그대로 두고, 이 페이지의 선택자가 더
+   구체적이라 이긴다(!important 없이). 621 이상은 그대로 떠 있다. */
+@media (max-width: 620px) {
+  body.council-body .pf-cfb-open {
+    position: static;
+    display: block;
+    width: max-content;
+    margin: 24px 16px 28px auto;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* #10344 7: 다크 모양의 입력칸·선택칸·여러 줄 칸 테두리는 칸 바탕과 칸 바깥 바탕 모두에
+   3:1 이상이어야 한다. 다른 네 모양은 건드리지 않는다. */
+html[data-style="dark"] .council-form input,
+html[data-style="dark"] .council-form textarea,
+html[data-style="dark"] .council-form select,
+html[data-style="dark"] .council-tier select,
+html[data-style="dark"] .council-book-period input {
+  border-color: var(--tone-5);
+}
+
+/* #10344 1: 확인할 곳은 결과칸 아래 따로 된 자리다. 문서·복사·저장·내려받기에는 들어가지 않는다. */
+.council-book-notes {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--council-border);
+  border-radius: var(--council-radius);
+  background: var(--council-surface);
+  color: var(--council-text);
+}
+.council-book-notes h3 { margin: 0 0 6px; font-size: 15px; }
+.council-book-notes-list p { margin: 4px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }

@@ -1021,6 +1021,49 @@
       });
     return lines.join("\n");
   }
+  // #10344 1: 본문과 확인할 곳을 나눈다. "[확인할 곳]" 줄 아래는 모두 확인 글이 되고,
+  // 본문에 남은 "근거 기록: …" 줄과 줄 끝 "(근거: …)" 는 본문에서 빼 확인 글로 옮긴다
+  // (같은 이름은 한 번만). 그 밖의 괄호와 문장은 건드리지 않는다.
+  const BOOK_CHECK_MARK = "[확인할 곳]";
+  const BOOK_NOTE_LINE = /^\s*(?:\d+\.\s*|[·•*-]\s*)?근거 기록\s*[:：]\s*(.*)$/;
+  const BOOK_NOTE_END = /\s*\(근거:\s*([^()]*)\)([.。]?)\s*$/;
+  function splitBookDraft(text) {
+    const lines = cleanBookDraft(text).split("\n");
+    const mark = lines.findIndex((line) => /^\s*\[확인할 곳\]/.test(line));
+    const bodyLines = mark < 0 ? lines.slice() : lines.slice(0, mark);
+    const checks = [];
+    if (mark >= 0) {
+      const first = lines[mark].replace(/^\s*\[확인할 곳\]/, "").trim();
+      if (first) checks.push(first);
+      lines.slice(mark + 1).forEach((line) => { if (line.trim()) checks.push(line.trim()); });
+    } else {
+      // A stream that stops inside the marker ("[확") is not body text yet.
+      const last = bodyLines.length ? bodyLines[bodyLines.length - 1].trim() : "";
+      if (last && last.charAt(0) === "[" && BOOK_CHECK_MARK.indexOf(last) === 0) bodyLines.pop();
+    }
+    const names = [];
+    const addNames = (text) => {
+      text.split(/\s*,\s*/).forEach((name) => {
+        const value = name.trim();
+        if (value && names.indexOf(value) < 0) names.push(value);
+      });
+    };
+    const kept = [];
+    bodyLines.forEach((line) => {
+      const note = BOOK_NOTE_LINE.exec(line);
+      if (note) { addNames(note[1]); return; }
+      const end = BOOK_NOTE_END.exec(line);
+      if (end) { addNames(end[1]); kept.push(line.slice(0, end.index) + end[2]); return; }
+      kept.push(line);
+    });
+    while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+    while (kept.length && !kept[0].trim()) kept.shift();
+    const notes = checks.slice();
+    const listed = notes.join("\n");
+    const missing = names.filter((name) => listed.indexOf(name) < 0);
+    if (missing.length) notes.push("근거 기록: " + missing.join(", "));
+    return { body: kept.join("\n").replace(/\s+$/, ""), notes: notes };
+  }
   // 261220 C: the submit button and notice line tick together every second as
   // '생성 중… N초' and stop as soon as generation ends.
   function setGeneratingLabel(button, label) {
@@ -2208,6 +2251,8 @@
     if (memo) prompt += `메모: ${memo}\n`;
     if (audience) prompt += `대상 독자: ${audience}\n`;
     prompt += `문체: ${toneMap[tone]}\n`;
+    // #10344 3: 입력한 날짜·장소는 세 플랫폼 모두 본문에 꼭 넣는다. 비어 있으면 이 줄도 없다.
+    if (whenwhere) prompt += "입력한 날짜와 장소를 본문에 꼭 넣으세요.\n";
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n제목, 본문, 해시태그를 구분하여 작성해 주세요.";
@@ -3028,18 +3073,23 @@
   }
 
   function buildBookPrompt(contents) {
-    let prompt = "다음은 사용자가 선택한 활동 기록 본문입니다. 각 기록의 이름을 출처로 유지하세요.\n\n";
+    let prompt = "다음은 사용자가 선택한 활동 기록 본문입니다.\n\n";
     prompt += contents.join("\n\n") + "\n\n";
     prompt += "위 기록을 바탕으로 다음을 생성해 주세요:\n";
     // #10262 2: 제목은 하나만 첫 줄에. 제목 후보 목록과 작성 설명이 본문에 남지 않게 한다.
     prompt += "1. 책/활동집 제목 하나 (첫 줄에 제목만 한 줄로)\n";
-    prompt += "2. 목차 (5-8장)\n";
-    prompt += "3. 각 장별 원고 초안 (200-400자)\n";
+    // #10344 2: 분량은 기록에 있는 만큼. 기록이 적으면 장을 줄이고 짧게 쓴다.
+    prompt += "2. 목차 (기록에 있는 만큼의 장. 기록이 적으면 2-4장)\n";
+    prompt += "3. 각 장별 원고 (기록에 있는 내용만큼 짧게. 분량을 채우려고 문장을 만들지 마세요)\n";
     prompt += "4. 마무리 인사\n\n";
     prompt += "목차, 월별 활동, 주요 발언, 성과 요약을 각각 포함하세요. 발언과 성과는 기록에 근거가 있을 때만 작성하세요.\n";
-    prompt += "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요.\n\n";
-    prompt += "주의: 원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요. 근거가 있는 내용과 제안/해석을 구분하세요. 각 장 끝에 근거가 된 기록 파일명을 표시하세요.\n";
-    prompt += "선택한 기록에 있는 사실만 쓸 것. '검토·예정'은 '검토·예정'으로 그대로 쓸 것. 기간·횟수·성과를 부풀리지 말 것.";
+    prompt += "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요.\n";
+    // #10344 1: 기록 이름·근거 표시·검토 문장은 본문에 쓰지 않는다. 확인할 곳은 본문 뒤에 따로 쓴다.
+    prompt += "본문에는 기록 파일 이름, 근거 표시('근거 기록', '(근거: …)'), '확인이 필요합니다' 같은 검토 문장을 쓰지 마세요.\n";
+    prompt += "한 기록의 날짜·장소·사람을 다른 기록의 행사에 붙이지 마세요. 원문에 없는 분위기, 의미, 참석자의 행동을 쓰지 마세요.\n\n";
+    prompt += "주의: 원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요. 근거가 있는 내용과 제안/해석을 구분하세요.\n";
+    prompt += "선택한 기록에 있는 사실만 쓸 것. '검토·예정'은 '검토·예정'으로 그대로 쓸 것. 기간·횟수·성과를 부풀리지 말 것.\n\n";
+    prompt += "본문을 다 쓴 뒤 한 줄에 [확인할 곳] 이라고 쓰고, 그 아래에 장마다 한 줄씩 '장 제목: 근거가 된 기록 파일 이름 — 사람이 확인할 점' 을 쓰세요.";
     return prompt;
   }
 
@@ -3049,13 +3099,18 @@
     prompt += "[초안]\n" + draft + "\n\n";
     prompt += "초안의 각 문장이 원문에 근거가 있는지 확인하라.\n";
     prompt += "근거가 없거나 원문보다 강한 표현(계획→완료, 검토→결정, 날짜·기간·횟수 추가)은 원문 수준으로 고쳐라.\n";
+    // #10344 2: 원문에 없는 분위기·의미·참석자의 행동은 지우고, 다른 행사에 붙은 날짜·장소는 원문대로 고친다.
+    prompt += "원문에 없는 분위기, 의미, 참석자의 행동을 쓴 문장은 지워라. 한 기록의 날짜·장소·사람을 다른 행사에 붙인 문장은 그 기록의 내용으로 고쳐라.\n";
     prompt += "원문이 '확인한다'면 '수리한다·완료'로 바꾸지 마라. 원문이 '다시 정하기로 했다'면 '예고·확정'으로 바꾸지 마라.\n";
     prompt += "원문에 없는 끝 날짜·기간(예: ~11월 말까지)을 만들지 마라. '계획·검토·예정·확인 예정'은 그 낱말 그대로 둘 것.\n";
-    prompt += "고친 초안 전체를 먼저 쓰고, 마지막 줄에 '고친 곳: N' 을 쓴다.\n";
+    prompt += "본문에는 기록 파일 이름, 근거 표시, '확인이 필요합니다' 같은 검토 문장을 쓰지 마라.\n";
+    prompt += "고친 초안 전체를 먼저 쓰고, 마지막 줄에 '고친 곳: N' 을 쓴다. 본문 뒤, '고친 곳' 줄 앞에 [확인할 곳] 줄을 쓰고 장마다 '장 제목: 근거가 된 기록 파일 이름 — 사람이 확인할 점' 한 줄씩을 쓴다.\n";
     prompt += "그 밖의 말은 쓰지 마라.";
     return prompt;
   }
 
+  // #10344 1: 도구를 닫거나 다른 도구로 가면 활동집의 확인할 곳을 지운다(refreshArchive 가 등록).
+  let resetBookChecks = null;
   const meetingModule = (() => {
     let pcSection = null;
 
@@ -3358,7 +3413,10 @@
               }
               ul.querySelectorAll(".council-book-check").forEach((cb) => { cb.checked = selected.includes(cb.value); });
               countSelected();
-              periodStatus.textContent = selected.length + "건을 선택했습니다. 날짜를 확인할 수 없는 " + undated + "건은 직접 확인해 선택해 주세요.";
+              // #10344 4: 날짜를 모르는 기록이 없으면 건수만 보인다.
+              periodStatus.textContent = undated > 0
+                ? selected.length + "건을 선택했습니다. 날짜를 확인할 수 없는 " + undated + "건은 직접 확인해 선택해 주세요."
+                : selected.length + "건을 선택했습니다.";
             } catch (_) {
               periodStatus.textContent = "회의 기록을 읽지 못해 기간을 적용하지 못했습니다. 다시 시도해 주세요.";
             } finally {
@@ -3493,6 +3551,20 @@
         }
         arc.appendChild(bookNotice);
         arc.appendChild(bookResult);
+        // #10344 1: 확인할 곳은 결과칸 아래 따로 된 자리. 문서·복사·저장·내려받기에는 들어가지 않는다.
+        const bookNotes = el("div", "council-book-notes");
+        bookNotes.id = "councilBookNotes";
+        bookNotes.hidden = true;
+        bookNotes.appendChild(el("h3", null, "확인할 곳 (문서에는 들어가지 않습니다)"));
+        const bookNotesList = el("div", "council-book-notes-list");
+        bookNotes.appendChild(bookNotesList);
+        arc.appendChild(bookNotes);
+        function renderBookNotes(lines) {
+          bookNotesList.replaceChildren();
+          (lines || []).forEach((line) => bookNotesList.appendChild(el("p", null, line)));
+          bookNotes.hidden = !(lines && lines.length);
+        }
+        resetBookChecks = () => renderBookNotes([]);
 
         function refreshBookSave() {
           bookSave.disabled = bookBusy || bookFailed || !String(bookOutput.value || "").trim();
@@ -3529,28 +3601,32 @@
             setNotice(bookNotice, "활동집 초안을 만드는 중…", "busy");
             factResult.textContent = "";
             factResult.hidden = true;
+            renderBookNotes([]);
             stage = "generate";
             const answer = await apiChat(buildBookPrompt(contents), "meeting", (partial) => {
-              setResultValue(bookOutput, cleanBookDraft(partial));
+              setResultValue(bookOutput, splitBookDraft(partial).body);
               bookResult.hidden = false;
             });
-            const draft = cleanBookDraft(answer);
-            setResultValue(bookOutput, draft);
+            const first = splitBookDraft(answer);
+            setResultValue(bookOutput, first.body);
             // Same stream route and util scope as the generation call: a second
-            // pass brings overstated sentences back to the source level.
-            let final = draft;
+            // pass brings overstated sentences back to the source level. The check
+            // block is split off first; a failed second pass keeps the first draft
+            // and its checks.
+            let final = first;
             let factMessage = "";
             try {
-              const checked = await apiChat(buildBookFactCheckPrompt(contents, draft), "meeting");
+              const checked = await apiChat(buildBookFactCheckPrompt(contents, first.body), "meeting");
               const countMatch = /(?:^|\n)\s*고친\s*곳\s*:\s*(\d+)\s*$/.exec(checked);
               const count = countMatch ? Number(countMatch[1]) : 0;
-              final = cleanBookDraft(countMatch ? checked.slice(0, countMatch.index) : checked).replace(/\s+$/, "");
+              final = splitBookDraft(countMatch ? checked.slice(0, countMatch.index) : checked);
               factMessage = count > 0 ? "원문과 대조해 " + count + "곳을 고쳤습니다" : "원문과 대조했습니다";
             } catch (_) {
               // Keep the first draft; only the notice tells the writer to check.
               factMessage = "원문 대조를 하지 못했습니다. 사실관계를 직접 확인해 주세요";
             }
-            setResultValue(bookOutput, cleanBookDraft(final));
+            setResultValue(bookOutput, final.body);
+            renderBookNotes(final.notes);
             factResult.textContent = factMessage;
             factResult.hidden = !factMessage;
             bookResult.hidden = false;
@@ -3661,7 +3737,9 @@
               bookResult.hidden = false;
               // #10246 1: 옛 원고를 열 때도 화면에는 정리된 글을 보여 준다.
               // 저장된 파일 자체는 건드리지 않는다(다시 저장할 때만 새 파일).
-              setResultValue(bookOutput, cleanBookDraft(content));
+              const stored = splitBookDraft(content);
+              setResultValue(bookOutput, stored.body);
+              renderBookNotes(stored.notes);
               bookFailed = false;
               setNotice(bookNotice, "");
               refreshBookSave();
@@ -3688,6 +3766,8 @@
       build(host) { buildForm(host); },
       buildPrompt: buildMeetingPrompt,
       buildBookPrompt,
+      buildBookFactCheckPrompt,
+      splitBookDraft,
       // The PC check runs when the tool is actually opened, never at page load.
       onOpen() { if (pcSection) pcSection.check(); },
     };
@@ -4090,6 +4170,7 @@
       const opened = MODULES[tool];
       if (opened && typeof opened.onOpen === "function") opened.onOpen();
     }
+    if (tool !== "meeting" && typeof resetBookChecks === "function") resetBookChecks();
     paintWorkspace(tool || null);
     return session.selected;
   }

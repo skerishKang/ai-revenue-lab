@@ -90,7 +90,8 @@ def test_the_tools_send_the_shipped_prompt_templates() -> None:
     assert meeting.startswith("다음 회의 내용을 정리해 주세요.")
     assert "5. 미해결 사항" in meeting
     book = observed["book"]["prompt"]["messages"][0]["content"]
-    assert book.startswith("다음은 사용자가 선택한 활동 기록 본문입니다. 각 기록의 이름을 출처로 유지하세요.")
+    # #10344 1: 기록 이름은 본문이 아니라 [확인할 곳] 줄에 쓰므로 첫 문장에서 빼 두었다.
+    assert book.startswith("다음은 사용자가 선택한 활동 기록 본문입니다.\n\n")
     assert "원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요" in book
 
 
