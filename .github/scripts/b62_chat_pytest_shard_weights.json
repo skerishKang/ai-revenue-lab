@@ -19,7 +19,6 @@
     "tests/test_261203_large_read_return_102.py": 1.3,
     "tests/test_261204_xlsx_sheet_list.py": 4.7,
     "tests/test_3782_pc_browser_routes.py": 20,
-    "tests/test_3933_b54_first_turn_grant.py": 3.7,
     "tests/test_3936_claw_refusal_copy_integrity.py": 1.9,
     "tests/test_3936_web_xlsx_p01_cross_app.py": 1.4,
     "tests/test_3989_ci_tests_only_scope_contract.py": 9.8,

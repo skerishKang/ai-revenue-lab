@@ -9,7 +9,7 @@
 # Rules honored here:
 # - Pure tests only: no Production deploy, no Cloudflare access, no secrets.
 # - Run commands are reused verbatim from each app's existing CI workflow
-#   (b64-ai-reward-router-ci, b62-padiem-chat-react-ci, padiem-ai-engine-ci,
+#   (b64-ai-reward-router-ci, padiem-ai-engine-ci,
 #   claw-connect-contract-tests, claw4-3083-desktop-shell-ci,
 #   b03-living-fiction-cloudflare-m0-ci); suites without a prior CI workflow
 #   use the app's own documented uv/pytest invocation.
@@ -59,28 +59,6 @@ jobs:
       - name: npm test
         working-directory: apps/ai-reward-router
         run: npm test
-
-  app-padiem-chat-react:
-    name: tests — padiem-chat-react
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: npm ci
-        working-directory: apps/padiem-chat-react
-        run: npm ci
-      - name: npm run typecheck
-        working-directory: apps/padiem-chat-react
-        run: npm run typecheck
-      - name: npm run test
-        working-directory: apps/padiem-chat-react
-        run: npm run test
-      - name: npm run build
-        working-directory: apps/padiem-chat-react
-        run: npm run build
 
   app-padiem-desktop-shell:
     name: tests — padiem-desktop-shell
@@ -243,7 +221,6 @@ jobs:
     name: failure issue (create or update)
     needs:
       - app-b64-ai-reward-router
-      - app-padiem-chat-react
       - app-padiem-desktop-shell
       - app-claw-connect
       - app-padiem-ai-engine

@@ -46,7 +46,6 @@ TEST_FILE_CAPS = {
     'apps/living-travel/tests/integration/test_audit.py': 1690,  # 지금 1590 + 100
     'apps/padiem-ai-engine/tests/test_identity_enforcement.py': 1119,  # 지금 1019 + 100
     'apps/padiem-ai-engine/tests/test_orchestration_service.py': 2569,  # 지금 2469 + 100
-    'apps/padiem-chat/tests/test_3933_b54_first_turn_grant.py': 1122,  # 지금 1022 + 100
     'apps/padiem-chat/tests/test_4139_mesh_command.py': 1117,  # 지금 1017 + 100
     'apps/padiem-chat/tests/test_5015_pc_work_context.py': 1613,  # 지금 1513 + 100
     'apps/padiem-chat/tests/test_5121_multi_provider_byok.py': 1498,  # 지금 1398 + 100
