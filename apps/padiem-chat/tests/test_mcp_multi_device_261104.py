@@ -24,6 +24,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.control_plane_identity import IdentityBridgeError
 from app.mcp_gateway_dispatch import dispatch_mcp_tool
 from app.mcp_gateway_execution import execute_mcp_pc_tool
 from app.mcp_device_selection import McpDeviceRefusal
@@ -676,3 +677,52 @@ def test_the_saved_screen_selection_does_not_block_a_chosen_device(monkeypatch):
     # 핀 인자에 선택 PC(컴2)가 전달됐고, 저장 선택(컴1)이 실행을 막지 않았다.
     assert captured[0]["execution_device_id"] == DEVICE_B
     assert captured[0]["selected_device_id"] == DEVICE_B
+
+
+# -- 2026-12-24: 로그인이 만료된 때는 까닭과 할 일을 함께 알린다 ----------------
+
+LOGIN_EXPIRED = ("파디엠 로그인이 만료됐어요. chat.padiem.net에서 로그아웃 후 다시 로그인하면 이어서 쓸 수 있어요. "
+                 "커넥터는 다시 연결하지 않아도 돼요.")
+NO_LOGIN = IdentityBridgeError(401, "canonical_auth_session_not_found", "none")
+
+
+class LoginAuthority:
+    def __init__(self, error):
+        self.error = error
+
+    async def resolve_current_auth_session(self, *, product_id, product_user_id):
+        raise self.error
+
+
+def login_connector(error, *, online=(DEVICE_A, DEVICE_B)):
+    db, owner, _other, store = setup()
+    app, _ = app_with(owner, store, online=online)
+    app.state.control_plane_identity_authority = LoginAuthority(error)
+    return app, principal_for(owner, DEVICE_A, _issue_token(store, db, owner), scope="all")
+
+
+def test_connector_tool_carries_the_message():
+    app, principal = login_connector(NO_LOGIN)
+    app.state.mcp_gateway_executor = execute_mcp_pc_tool
+    outcome = asyncio.run(dispatch_mcp_tool(request_for(app), principal, "pc_list", {"path": "docs"}))
+    assert outcome["status"] == "unavailable"
+    assert (outcome["code"], outcome["answer"]) == ("chat_pc_login_expired", LOGIN_EXPIRED)
+
+
+def test_pc_devices_names_the_ended_login_and_still_lists_the_pcs():
+    app, principal = login_connector(NO_LOGIN, online=(DEVICE_B,))
+    outcome = asyncio.run(execute_mcp_pc_tool(request_for(app), principal, "pc_devices", {}))
+    assert outcome["status"] == "completed" and outcome["answer"].startswith(LOGIN_EXPIRED)
+    assert [item["reason"] for item in outcome["devices"]] == ["device_offline", "chat_pc_login_expired"]
+    assert all(item["guidance"] == LOGIN_EXPIRED and item["ready"] is False for item in outcome["devices"])
+
+
+@pytest.mark.parametrize("failure", [
+    IdentityBridgeError(503, "control_plane_identity_unavailable", "down"),
+    IdentityBridgeError(401, "canonical_product_identity_link_not_active", "link"),
+])
+def test_pc_devices_keeps_owner_unverified_for_an_outage(failure):
+    app, principal = login_connector(failure)
+    outcome = asyncio.run(execute_mcp_pc_tool(request_for(app), principal, "pc_devices", {}))
+    assert {item["reason"] for item in outcome["devices"]} == {"owner_unverified"}
+    assert "로그인" not in outcome["answer"] and not any("guidance" in item for item in outcome["devices"])

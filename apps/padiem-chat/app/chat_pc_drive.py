@@ -851,7 +851,9 @@ async def _resolve_chat_owner(request: Request, uid: str) -> tuple[Any, str, str
         # refresh need; every other bridge failure stays fail-closed as before.
         expired = (
             isinstance(b54_result, B54IdentityBridgeError)
-            and b54_result.code == "b54_control_plane_session_inactive"
+            and (b54_result.code == "b54_control_plane_session_inactive"
+                 # The authority's own "no live session", wrapped by the bridge.
+                 or getattr(b54_result.__cause__, "code", "") == "canonical_auth_session_not_found")
         )
         _pc_owner_journal(
             "resolve_b54",
