@@ -61,6 +61,7 @@ on:
       - "apps/korean-ai-code-agent/src/kagent/local_agent_helper_results.py"
       - "apps/korean-ai-code-agent/src/kagent/local_agent_oracle_mesh_executor.py"
       - "apps/padiem-chat/app/pc_file_*.py"
+      - "apps/padiem-chat/app/pc_document_result.py"
       - "apps/padiem-chat/app/pc_helper_jobs.py"
       - "packages/padiem-ai-core/padiem_ai_core/pc_file_op_wire.py"
   workflow_dispatch:
@@ -125,10 +126,11 @@ jobs:
       - name: Install the service's dependency set and what the test files are made with
         run: >
           python -m pip install --quiet --disable-pip-version-check
-          -r apps/padiem-mesh-queue/requirements.txt pytest pillow==13.0.0 openpyxl==3.1.5
+          -r apps/padiem-mesh-queue/requirements.txt pytest pillow==13.0.0 openpyxl==3.1.5 pypdf==6.21.4
 
       - name: Reads and changes, from the staged row to the stored result
         run: >
           python -m pytest -q
           apps/padiem-mesh-queue/tests/test_261224_helper_file_writes_e2e.py
           apps/padiem-mesh-queue/tests/test_261224_helper_whole_file_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_document_e2e.py

@@ -32,7 +32,7 @@ from app.claw_local_task_result_projection import result_message_id  # noqa: E40
 from app.claw_pc_read_command import pc_read_chunk_command  # noqa: E402
 from app.oracle_mesh_pc_walk import search_pc_page  # noqa: E402
 from app.pc_file_direct import find_header  # noqa: E402
-from app.pc_file_exchange_routes import _seed_search_command, _sweep_command  # noqa: E402
+from app.pc_file_find_command import _seed_search_command, _sweep_command  # noqa: E402
 from claw_connect import helper_document_parser as parser  # noqa: E402
 from claw_connect import helper_file_whole as whole  # noqa: E402
 from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402

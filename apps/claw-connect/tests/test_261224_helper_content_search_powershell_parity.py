@@ -25,7 +25,7 @@ for _path in (str(HERE.parents[1]), str(REPO / "apps" / "padiem-chat"), str(REPO
 
 from app.claw_pc_search_pager import pc_search_page_command  # noqa: E402
 from app.claw_pc_walk import pc_walk_command  # noqa: E402
-from app.pc_file_exchange_routes import _seed_search_command, _sweep_command  # noqa: E402
+from app.pc_file_find_command import _seed_search_command, _sweep_command  # noqa: E402
 from claw_connect import helper_document_parser as parser  # noqa: E402
 from helper_powershell_side import POWERSHELL, attrib, both_pages, helper, junction, powershell, spell  # noqa: E402
 
