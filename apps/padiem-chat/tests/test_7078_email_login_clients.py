@@ -1,7 +1,7 @@
 """#7078: every client moves to the common login when the switch says so.
 
 The web/admin clients are source-checked here because only the web module
-has a browser-free unit harness. The React clone has its own vitest case.
+has a browser-free unit harness.
 """
 from __future__ import annotations
 

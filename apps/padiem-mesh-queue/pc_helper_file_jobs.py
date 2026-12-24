@@ -35,7 +35,9 @@ job, its reports and its final use #9533, #9292 and the finals route unchanged.
   helper is asked for is said from that row alone (``whole_file_op``): the approved folder, the path
   below it and the size bound are the ones the executor's poll would name for the same row. The
   helper reports the file's bytes as they are; the executor that carries the final gives them the
-  shape it gives a file it fetched itself, so the result route sees no difference.
+  shape it gives a file it fetched itself, so the result route sees no difference. The read of one file
+  the deployment names (Claw's TXT read) is the same kind of row; its folder is what stands before the
+  staged path, and like any other it must be one of the PC's approved folders, else the executor reads it.
 * A search inside files and the file panel's search by name (level 6) are header-led commands like the
   other reads.
 * A part of a document (PDF, Excel, Word, HWPX) is asked of the helper as that same whole-file read, so
@@ -48,11 +50,12 @@ import json
 from typing import Any
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_ATTACH_COMMIT, OP_READ_DOCUMENT, OP_READ_FILE, OP_WRITE_LARGE, checked_file_op, decode_file_op, helper_file_op, is_change,
+    LARGE_OPS, OP_ATTACH_COMMIT, OP_READ_DOCUMENT, OP_READ_FILE, checked_file_op, decode_file_op, helper_file_op, is_change,
     op_job, op_level, root_key,
 )
 
 from app.history import _changed_rows, _now_iso
+from app.oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF
 from app.oracle_mesh_poll import _oracle_mesh_poll_granted_root, _oracle_mesh_poll_max_bytes
 from app.pc_file_write_direct import staged_write
 from pc_helper_report_store import JOB_BYTES
@@ -97,9 +100,19 @@ _COMMAND = """
 _AUDIT_HEAD = "pc_helper_job action=assign"
 
 
+def _named_file_root(row) -> str | None:
+    """The folder of a read whose file the deployment names: what stands before the staged path."""
+    file_path, relative = row.get("file_path"), row.get("path_relative")
+    if not isinstance(file_path, str) or not isinstance(relative, str) or not relative:
+        return None
+    whole, tail = file_path.replace("\\", "/"), "/" + relative
+    return whole[:-len(tail)] or None if whole.lower().endswith(tail.lower()) else None
+
+
 def whole_file_op(row) -> dict[str, Any] | None:
     """The whole-file read one ``kind='read'`` row stands for, or None (a share, another lane's row)."""
-    root = _oracle_mesh_poll_granted_root(row)
+    root = (_oracle_mesh_poll_granted_root(row) if row.get("root_ref") == _PC_FILES_READ_ROOT_REF
+            else _named_file_root(row))
     if root is None:
         return None
     return checked_file_op({"v": 1, "op": OP_READ_FILE, "root": root, "relative": row["path_relative"],
@@ -111,15 +124,21 @@ def _operation(row) -> dict[str, Any] | None:
     if row["kind"] == "read":
         return whole_file_op(row)
     operation = decode_file_op(row["command_text"])
-    return None if operation is None or operation["op"] == OP_READ_FILE else operation
+    if operation is None:
+        staged = staged_write(row["command_text"])          # a change right below the row's bound has no header
+        return None if staged is None else staged[0]
+    return None if operation["op"] == OP_READ_FILE else operation
 
 
 def file_read_job(arguments, job_operation) -> dict[str, Any] | None:
     """The checked operation of a staged read the helper may do for itself, else None."""
-    if (arguments.get("kind") not in ("command", "read") or arguments.get("user_mode") is True
-            or arguments.get("read_only") is not True):
+    # Staged without a word about it, a row is a read and a read is read-only, as the row itself then says.
+    kind = arguments.get("kind", "read")
+    read_only = arguments.get("read_only")
+    if (kind not in ("command", "read") or arguments.get("user_mode") is True
+            or not (read_only is True or kind == "read" and read_only is None)):
         return None
-    operation = _operation({"command_text": None, **arguments})
+    operation = _operation({"command_text": None, **arguments, "kind": kind})
     if operation is None or is_change(operation):
         return None
     if job_operation is not None and job_operation.get("op") != op_job(operation):
@@ -155,8 +174,8 @@ def file_work_of_row(row) -> dict[str, Any]:
     if row["user_mode"] == 0 and not row["read_only"]:
         staged = staged_write(row["command_text"])
         if staged is not None:
-            # A large write goes without its bytes; the helper asks for them (pc_helper_job_data).
-            data = {} if staged[0]["op"] == OP_WRITE_LARGE else staged[1]
+            # A large change goes without its bytes; the helper asks for them (pc_helper_job_data).
+            data = {} if staged[0]["op"] in LARGE_OPS else staged[1]
             return {"file_op": staged[0], "file_data": data, "command_text": None}
     operation = file_op_of_row(row)
     if operation is None:

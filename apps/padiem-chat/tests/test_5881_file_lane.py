@@ -20,8 +20,8 @@ from app.file_lane import FileLaneClient
 from app.history import UserProfile
 from app.main import create_app
 from app.request_contract import _validate_payload_async
-from app.attachments import AttachmentValidationError
-from app.claw_attachment_context import parse_claw_turn_attachments_async
+from app.attachments import AttachmentValidationError, parse_attachments_async
+from app.documents import build_documents_context
 
 # #8060: 원문 read는 파일 전용 _support가 담당하고 시험은 파싱된 값으로 단언한다.
 from _support.file_lane_source import sheet_has, sheet_text, worker_env_bindings
@@ -80,11 +80,11 @@ async def test_ticket_upload_reference_completion_and_claw_context(file_app):
         attachment = response.json()["attachments"][0]
         assert attachment["file_id"] == ref["file_id"] and attachment["sha256"] == hashlib.sha256(b"COM2 document context").hexdigest()
         assert "COM2 document context" not in json.dumps(attachment)
-        # The same shared async resolver supplies Claw's untrusted context.
+        # The shared async resolver's document becomes untrusted context.
         async def resolve(item):
             return await lane.resolve(USER, item)
-        context, images = await parse_claw_turn_attachments_async([ref], file_resolver=resolve)
-        assert "COM2 document context" in context and "신뢰되지 않은" in context and not images
+        context = build_documents_context(await parse_attachments_async([ref], file_resolver=resolve))
+        assert "COM2 document context" in context and "신뢰되지 않은" in context
         with pytest.raises(AttachmentValidationError):
             await lane.resolve(OTHER, ref)
         chat.cookies.clear()

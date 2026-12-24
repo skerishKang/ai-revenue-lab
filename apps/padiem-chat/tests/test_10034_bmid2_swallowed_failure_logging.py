@@ -1,4 +1,4 @@
-"""#10034 묶음 B 뒤 8곳: swallowed failures keep answers and log one line."""
+"""#10034 묶음 B 뒤 7곳: swallowed failures keep answers and log one line."""
 from __future__ import annotations
 
 import asyncio
@@ -235,9 +235,6 @@ def test_partial_exchange_normal_save_returns_id_without_log(caplog):
             store, UID, None, "question", "partial answer"))
     assert saved == "chat_" + "a" * 32
     assert not _records(caplog, chat_failed_turn)
-
-
-# --- claw_general_conversation._save_claw_exchange (line 160) ----------------
 
 
 # --- ops_alert_delivery.enqueue_and_deliver (line 367) -----------------------

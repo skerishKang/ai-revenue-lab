@@ -20,6 +20,7 @@ from .auth_routes import auth_ready, current_user_id
 from .journal_host import ensure_journal_visible
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
+from .chat_pc_front import chat_pc_front, pressed_pc_tools, reserved_session_denial
 from .native_calendar_intent import try_native_calendar_chat
 from .native_calendar_turn import calendar_turn, external_calendar_answers
 from .claw_automation_scheduler_state import automation_schedule_note
@@ -55,6 +56,7 @@ from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .connector_result_context import connector_result_context_chars, cut_connector_result
 from .tier_identity_client import is_padiem_identity_question
 from .project_files import ProjectFileStore
+from .orchestration_stream import ProgressFrameBuilder
 from .public_chat import public_chat_result, public_evidence as _public_evidence
 from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_product_surface, declared_util_scope
 from .card_guides import declared_card_guide
@@ -595,10 +597,15 @@ async def api_chat_stream(request: Request):
     timing = ChatStreamTiming()
     try:
         response = await _api_chat_stream_body(request, timing)
+        from .orchestration_routes import _emit_turn_summary, _result_code, _stream_turn_summary
+
         if not isinstance(response, StreamingResponse):
             # A JSON rejection never enters a response generator: log how far
             # this request got. A streaming response logs from its own body.
             timing.emit()
+            _emit_turn_summary(request, timing, _result_code(response))
+        else:
+            _stream_turn_summary(request, response, timing, ended=timing.ended_code)
         return response
     except CentralRouteUnavailable:  # #10034: blocks unread, refused as "try again"
         timing.emit()
@@ -627,8 +634,8 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
 
     try:
         raw = (_decode_completed_binary_attachment(body) if request.url.path == "/api/chat" and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream" else json.loads(body.decode("utf-8")))
-        from .chat_pc_session import legacy_turn_error
-        session_denial = legacy_turn_error(request, raw)
+        from .chat_pc_session import malformed_turn_error
+        session_denial = malformed_turn_error(request, raw)
         if session_denial is not None:
             return session_denial, None
         messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom = await _validate_payload_async(raw, file_resolver=file_resolver(request))
@@ -664,6 +671,9 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             {"error": {"code": "unauthorized", "message": "PADIEM Custom을 사용하려면 로그인이 필요합니다."}},
             status_code=401,
         ), None
+    session_denial = reserved_session_denial(request, raw, messages, plain_turn=custom is None and browser_project_id is None)
+    if session_denial is not None:
+        return session_denial, None
     if "tier" in raw:
         if raw.get("tier") == "admin":
             admin_denial = await selected_admin_denial(request, uid)
@@ -1087,6 +1097,8 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
         if google_connector_turn and not connector_tools else ""
     )
     client = apply_guard_to_client(client, guard)
+    pc_tools, tool_choice = pressed_pc_tools(request, pc_tools, _last_user_text(messages), other_tools=connector_tools)
+    request.state.offered_pc_tools = frozenset(getattr(tool, "name", None) for tool in pc_tools)
     turn_tools = pc_tools + connector_tools
     # #7165: the context sentence follows the tools on this turn (PC tools
     # present or absent), so the model can never answer "remote AI cannot
@@ -1121,7 +1133,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
         messages,
         skill=skill,
         additional_system_context=join_system_context(reference_context, pc_note, connector_note, automation_note, card_guide),
-        **({"tools": turn_tools, "tool_choice": "auto"} if turn_tools else {}),
+        **({"tools": turn_tools, "tool_choice": tool_choice} if turn_tools else {}),
     )
     timing.mark("lane")
     latest_user = next((item["content"] for item in reversed(messages) if item["role"] == "user"), None)
@@ -1143,6 +1155,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     intake_response, intake_values = await _api_chat_stream_intake(request, timing)
     if intake_response is not None: return intake_response
     raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store = intake_values
+    sent_messages = messages  # 화면이 보낸 글에는 확인 카드의 말이 있고, 저장된 대화에는 없다.
     context_response, context_values = await _api_chat_stream_context(request, timing, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw)
     if context_response is not None: return context_response
     effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
@@ -1151,6 +1164,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context)
     if preflight_response is not None: return preflight_response
     latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context = preflight_values
+    front_response = await chat_pc_front(request, uid=uid, raw=raw, messages=sent_messages, stored_messages=messages, user_text=latest_user_text, conversation_id=conversation_id, store=store, project_turn=browser_project_id is not None, timing=timing)
+    if front_response is not None: return front_response
     calendar_response, util_scope, google_connector_turn = await _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id)
     if calendar_response is not None: return calendar_response
     await record_util_for_request(request, util_scope)
@@ -1158,6 +1173,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     skill_error, skill_use, reference_context = await maybe_chat_skill_context(request, raw, latest_user_text, reference_context)
     if skill_error is not None:
         return skill_error
+    from .orchestration_routes import note_turn_metrics
+    turn_evidence = _public_evidence(auto_plan.prepared.evidence) if auto_plan is not None and auto_plan.prepared is not None else []
+    note_turn_metrics(request, raw, conversation_id=conversation_id, messages=messages, context=reference_context, evidence=turn_evidence)
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, card_guide=declared_card_guide(raw))
@@ -1176,6 +1194,15 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                 yield _public_sse("meta", {"stream": True})
                 timing.mark("flushed")
                 answer_parts: list[str] = []
+                progress = ProgressFrameBuilder()  # 한 차례의 차례 번호는 여기 하나가 매긴다.
+                answer_progress_sent = False
+
+                def answer_started() -> dict[str, Any] | None:
+                    nonlocal answer_progress_sent
+                    if answer_progress_sent:
+                        return None
+                    answer_progress_sent = True
+                    return progress.frame("answer_started")
 
                 async def _fail(code: str, *, started: bool, message=None):
                     payload = await failed_stream_turn_payload(
@@ -1188,17 +1215,12 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     continuation_budget = MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(messages)
                     first_byte_marked = False
                     tool_call = None
-                    answer_progress_sent = False
                     while True:
                         held: dict[str, Any] = {}
                         marks = {"first_byte_marked": first_byte_marked}
                         async for _kind, _payload in consume_first_visible(stream, timing, held, marks):
-                            if _kind == "delta" and not answer_progress_sent:
-                                answer_progress_sent = True
-                                yield _public_sse("progress", {
-                                    "type": "progress", "kind": "answer_started",
-                                    "sequence": 1, "label": "답변을 만드는 중이에요",
-                                })
+                            if _kind == "delta" and (_frame := answer_started()) is not None:
+                                yield _public_sse("progress", _frame)
                             yield _public_sse(_kind, _payload)
                         first_byte_marked = bool(marks["first_byte_marked"])
                         if held.get("error") is not None:
@@ -1219,12 +1241,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             break
                         first_delta = held["first_delta"]
                         answer_parts.append(first_delta)
-                        if not answer_progress_sent:
-                            answer_progress_sent = True
-                            yield _public_sse("progress", {
-                                "type": "progress", "kind": "answer_started",
-                                "sequence": 1, "label": "답변을 만드는 중이에요",
-                            })
+                        if (_frame := answer_started()) is not None:
+                            yield _public_sse("progress", _frame)
                         yield _public_sse("delta", {"delta": first_delta})
                         round_start = len(answer_parts) - 1
                         _continued = False
@@ -1235,6 +1253,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             event = item
                             if getattr(event, "delta_thought", None):
                                 yield _public_sse("thought", {"text": event.delta_thought})
+                            # 글을 먼저 쓴 뒤에 도구를 불러도 놓치지 않는다. 놓치면 "확인할게요"가 끝난 답이 된다.
+                            if (tool_call := getattr(event, "tool_call", None)) is not None:
+                                break
                             if event.delta_content:
                                 answer_parts.append(event.delta_content)
                                 yield _public_sse("delta", {"delta": event.delta_content})
@@ -1293,23 +1314,23 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 yield _public_sse("done", done_payload)
                                 return
 
+                        if tool_call is not None:
+                            break
                         if _continued:
                             continue
                         yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
                         return
                     if tool_call is not None:
-                        guard.settled = True  # #9673: PC·커넥터 레인은 자기 결과를 스스로 저장한다
                         # The model asked for a PC tool instead of an answer.
                         # Stop reading the stream and let the PC lane re-verify
                         # the owner, grant and target before it executes
                         # anything. The lane's frames ride this same response.
                         await _close_stream(stream)
-                        from .chat_pc_errors import ChatPCApprovalPause
                         from .chat_pc_drive import (
-                            ChatPCDriveError,
-                            chat_pc_plan_for_tool,
-                            execute_chat_pc_drive_lane, lane_save_fields,
+                            _new_lane_run_id, chat_pc_plan_for_tool, execute_chat_pc_drive_lane,
+                            pc_scope_notice_for_run,
                         )
+                        from .pc_dispatch_wait_window import reset_wait_reason
 
                         selected_tool = getattr(tool_call, "name", None)
                         if isinstance(selected_tool, str) and is_connector_tool_name(selected_tool):
@@ -1317,6 +1338,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             # Engine re-verifies the grant and scopes on its
                             # own execute path; the lane carries only the
                             # closed tool identity and the parsed arguments.
+                            guard.settled = True  # #9673: 커넥터 레인은 자기 결과를 스스로 저장한다
                             await _close_stream(stream)
                             async for frame in _connector_tool_lane(
                                 request,
@@ -1338,13 +1360,13 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             chat_pc_plan_for_tool(selected_tool)
                             if isinstance(selected_tool, str) else None
                         )
-                        if declared_plan is None:
+                        if declared_plan is None or selected_tool not in getattr(request.state, "offered_pc_tools", ()):
+                            # 이번 차례에 건네지 않은 도구는 실행하지 않는다.
                             timing.set_outcome("error")
-                            yield _public_sse(
-                                "error",
-                                {"error": {"code": "chat_pc_tool_unsupported", "message": "요청한 PC 도구를 실행할 수 없습니다."}},
-                            )
+                            yield _public_sse("error", await _fail("chat_pc_tool_unsupported", started=bool(answer_parts), message="요청한 PC 도구를 실행할 수 없습니다."))
                             return
+                        from .chat_pc_tool_turn import chat_pc_tool_frames
+                        from .orchestration_routes import _answer_budget_seconds, _model_first_done_fields
                         from .pc_action_context import build_pc_action_context
 
                         execution_user_text = next(
@@ -1352,13 +1374,17 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                              if item.get("role") == "user"),
                             None,
                         )
-                        try:
-                            # The browser's own run handle is reused as the
-                            # staged run id, so a dropped connection recovers
-                            # this turn's verified result through the existing
-                            # owner-scoped GET (#5567) instead of resubmitting
-                            # the PC turn.
-                            lane_outcome = await execute_chat_pc_drive_lane(
+                        # The browser's own run handle is reused as the staged run id, so a
+                        # dropped connection recovers this turn's verified result through the
+                        # existing owner-scoped GET (#5567) instead of resubmitting the PC turn.
+                        lane_run_id = raw.get("pc_run_id") or _new_lane_run_id()
+                        reset_wait_reason()
+
+                        def tool_done(*, saved_id, **state):
+                            return _model_first_done_fields(saved_id, grounding_notice, turn_evidence, **state)
+
+                        async for name, value in chat_pc_tool_frames(
+                            execute_chat_pc_drive_lane(
                                 request,
                                 user_text=latest_user_text,
                                 execution_user_text=execution_user_text,
@@ -1366,7 +1392,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 model_id=selected_model,
                                 conversation_id=conversation_id,
                                 device_id=raw.get("device_id"),
-                                run_id=raw.get("pc_run_id"),
+                                run_id=lane_run_id,
                                 conversation_messages=messages,
                                 pc_action_context=build_pc_action_context(
                                     messages, user_text=latest_user_text,
@@ -1378,44 +1404,15 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 ),
                                 selected_tool=selected_tool,
                                 declared_plan=declared_plan,
-                            )
-                        except ChatPCApprovalPause as paused:
-                            timing.set_outcome("ok")
-                            yield _public_sse(
-                                "orchestration_pause",
-                                {"orchestration": dict(paused.orchestration)},
-                            )
-                            return
-                        except ChatPCDriveError as exc:
-                            timing.set_outcome("error")
-                            yield _public_sse("error", {"error": exc.public_error()})
-                            return
-                        if lane_outcome is None:
-                            timing.set_outcome("error")
-                            yield _public_sse(
-                                "error",
-                                {"error": {"code": "chat_pc_lane_unavailable", "message": "PC 작업을 시작하지 못했습니다. 다시 시도해 주세요."}},
-                            )
-                            return
-                        lane_answer, lane_conversation_id = lane_outcome
-                        from .chat_pc_drive import pc_scope_notice_for_run
-
-                        lane_scope_notice = await pc_scope_notice_for_run(
-                            request, run_id=raw.get("pc_run_id"),
-                        )
-                        timing.set_outcome("tool_lane")
-                        yield _public_sse("delta", {"delta": strip_turn_status_footer(lane_answer)})
-                        tool_done: dict[str, Any] = {"done": True, **turn_status_fields(lane_answer)}
-                        if lane_conversation_id:
-                            tool_done["conversation_id"] = lane_conversation_id
-                        if lane_scope_notice:
-                            # #5573: the scope pinned before dispatch is its own
-                            # field, so the live answer states "목록만 조회합니다"
-                            # without the notice being folded into the answer text.
-                            tool_done["scope_notice"] = lane_scope_notice
-                        yield _public_sse("done", {**tool_done, **lane_save_fields(lane_outcome)})
+                                result_wait_seconds=_answer_budget_seconds(request, timing),
+                            ),
+                            request=request, tool_name=selected_tool, run_id=lane_run_id, progress=progress,
+                            answer_started=answer_started, guard=guard, store=store, uid=uid, timing=timing,
+                            done_fields=tool_done,
+                            scope_notice=lambda: pc_scope_notice_for_run(request, run_id=lane_run_id),
+                        ):
+                            yield _public_sse(name, value)
                         return
-
 
                 except ChatRuntimeError as exc:
                     timing.set_outcome("error")

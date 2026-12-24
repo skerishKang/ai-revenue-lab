@@ -3,7 +3,8 @@
 The reported PC's helper stayed on an old release while the rollout count showed no failure, because the run
 ended before any result word reached the install record. The record now carries `run_failed` with the release
 it was installing, and the existing observation path (install record -> helper readiness -> rollout outcomes ->
-summarize) must count it as `failed`. The stage word stays local to the PC and never travels on the wire.
+summarize) must count it as `failed`. The stage travels only as one of the updater's own fixed words (#9124);
+any other text, and the error word beside it, stay local to the PC.
 """
 import asyncio
 from datetime import datetime, timezone
@@ -13,7 +14,7 @@ import pytest
 from app.d1_sqlite import SqliteD1
 from app.mesh_device_drive_store import D1MeshDeviceDriveStore
 from app.pc_helper_rollout import summarize
-from padiem_ai_core.pc_helper_ready import HelperReadyError, validate_helper_ready
+from padiem_ai_core.pc_helper_ready import HELPER_FAILED_STEPS, HelperReadyError, validate_helper_ready
 from _support.ops_audit_helpers import database
 
 NOW = datetime(2026, 12, 4, 20, 48, tzinfo=timezone.utc)
@@ -26,13 +27,20 @@ READY = {"task_present": True, "install_dir_present": True, "pipe_open": True,
 FAILED = {**READY, "update_result": "run_failed", "update_target_sha256": TARGET}
 
 
-def test_the_wire_accepts_the_run_failed_word_and_drops_the_local_stage():
+def test_the_wire_accepts_the_run_failed_word_with_a_fixed_stage_and_no_other_text():
     assert validate_helper_ready(FAILED)["update_result"] == "run_failed"
-    # The stage and its error stay in the install record; the closed wire rejects them rather than carry free text.
+    assert HELPER_FAILED_STEPS == {"run", "status", "manifest", "download", "hash", "replace"}
+    for step in HELPER_FAILED_STEPS:
+        assert validate_helper_ready({**FAILED, "update_failed_step": step})["update_failed_step"] == step
+    # The closed wire still rejects free text rather than carry it, and a stage without a failed run.
+    for step in ("replace_failed", "Replace", "", "C:/Users/fixture/helper.exe", None, 1, ["replace"]):
+        with pytest.raises(HelperReadyError):
+            validate_helper_ready({**FAILED, "update_failed_step": step})
     with pytest.raises(HelperReadyError):
-        validate_helper_ready({**FAILED, "update_failed_step": "replace"})
-    with pytest.raises(HelperReadyError):
-        validate_helper_ready({**FAILED, "update_failed_error": "replace_failed"})
+        validate_helper_ready({**FAILED, "update_result": "current", "update_failed_step": "replace"})
+    for error in ("replace_failed", "replace"):
+        with pytest.raises(HelperReadyError):
+            validate_helper_ready({**FAILED, "update_failed_error": error})
 
 
 def test_the_store_records_a_run_failure_against_that_release():

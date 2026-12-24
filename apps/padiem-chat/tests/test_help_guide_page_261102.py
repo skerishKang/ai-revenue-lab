@@ -52,8 +52,8 @@ EVIDENCE = {
     "그 폴더 목록만 보여줘": "apps/padiem-chat/tests/test_chat_pc_drive.py",
     "내 PC 파일을 읽어 줘": "apps/padiem-chat/tests/test_chat_pc_drive.py",
     "이 파일 저장해 줘": "apps/padiem-chat/tests/test_6044_chat_pc_write_scope.py",
-    "example.com 열어서 제목 알려 줘": "apps/padiem-chat/tests/test_3782_browser_live_intent.py",
-    "브라우저 페이지 캡처해 줘": "apps/padiem-chat/tests/test_3782_browser_live_intent.py",
+    "example.com 열어서 제목 알려 줘": "apps/padiem-chat/tests/test_3782_chat_browser_entry.py",
+    "브라우저 페이지 캡처해 줘": "apps/padiem-chat/tests/test_3782_chat_browser_entry.py",
     "이 사진을 설명해줘": "apps/padiem-chat/tests/test_attachments.py",
     "목적과 읽는 사람에 맞는 이메일이나 문장 초안을 작성해줘": "apps/padiem-chat/static/index.html",
     "광주에서 AI 교육 견적서를 만들어 주세요": "apps/padiem-chat/tests/browser_voice_turn_authority_4643.py",
@@ -62,7 +62,7 @@ EVIDENCE = {
 # Sentences the guide quotes to tell the person what will NOT run. Same rule:
 # the refusal has to be a real refusal in a real test.
 REFUSAL_EVIDENCE = {
-    "내 PC notes/report.txt 읽어줘": "apps/padiem-chat/tests/test_3782_browser_live_intent.py",
+    "내 PC notes/report.txt 읽어줘": "apps/padiem-chat/tests/test_3782_chat_browser_entry.py",
 }
 
 SAY_HREF = 'href="./?say='

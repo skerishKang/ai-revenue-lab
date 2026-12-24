@@ -242,7 +242,9 @@ def test_legacy_routes_refuse_session_text_before_model_or_history(app_rig, monk
     request._body = json.dumps({"messages": [{"role": "user", "content": "PC 세션 secret `fixture-private`"}]}).encode()
     response = asyncio.run(chat_routes.api_chat_stream(request) if surface == "stream" else chat_routes.api_chat(request))
     assert response.status_code == 422
-    assert json.loads(response.body)["error"]["code"] == "pc_session_chat_route_required"
+    # 채팅 길은 바른 세션 말만 받는다. 잘못된 말은 두 길 모두 읽기 전에 거절한다.
+    assert json.loads(response.body)["error"]["code"] == (
+        "pc_session_bad_request" if surface == "stream" else "pc_session_chat_route_required")
     assert not app_rig[1].messages and not app_rig[1].staged
     assert "fixture-private" not in response.body.decode()
     app_rig[0].app.state.settings.chat_pc_session_enabled = False

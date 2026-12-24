@@ -145,13 +145,14 @@ async def test_a_shut_status_door_says_nothing_and_is_told_nothing(gate, pc, sto
 async def test_what_the_helper_may_not_look_at_never_starts_a_repair(gate, pc, store):
     pc.places.updater.parent.mkdir()
     pc.places.updater.write_bytes(b"another updater")
-    look = report.there
-    report.there = lambda path: None if "PadiemHelperUpdater" in str(path) or "Tasks" in str(path) else look(path)
+    look, tasks = report.there, report.task_there
+    report.there = lambda path: None if "PadiemHelperUpdater" in str(path) else look(path)
+    report.task_there = lambda _name, windows: None
     try:
         await store.request_helper_refresh(device_id=NODE)
         await pc.round()
     finally:
-        report.there = look
+        report.there, report.task_there = look, tasks
     row, _drives = await stored(gate)
     assert row["state"]["task_present"] is None
     assert not {"updater_task_present", "updater_source_present", "updater_source_sha256"} & set(row["state"])

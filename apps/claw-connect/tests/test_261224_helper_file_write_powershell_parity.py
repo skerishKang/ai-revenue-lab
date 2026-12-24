@@ -39,7 +39,9 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32" or POWERSHELL is None,
 DAY = datetime.now().strftime("%Y-%m-%d")
 BOM = b"\xef\xbb\xbf"
 KOREAN = "가나다 한글 문장\r\n둘째 줄 😀\r\n셋째\r\n"
+LONG = "가나다라 마바사 0123456789\n" * 24_000                 # too long for one answer of the jobs door
 FILES = {
+    "큰 글.txt": ("앞\n" + LONG + "뒤\n").encode("utf-8"),
     "글.txt": KOREAN.encode("utf-8"), "bom.txt": BOM + KOREAN.encode("utf-8"), "빈 파일.txt": b"",
     "lf.txt": b"one\ntwo\nthree\ntwo\n", "mixed.txt": b"a\r\nb\nc\r\nX\nd\nX\r\nX",
     "cp949.txt": "한글".encode("cp949"), "cr.txt": b"a\rb\rX\rc", "aaaa.txt": b"aaaa",
@@ -138,11 +140,11 @@ class Both:
             led = direct.led_write_command(_pc_write_command, backup_dir=_pc_backup_dir(parts["root"], DAY), **parts)
             operation, data = direct.staged_write(led)
             self.monkeypatch.setattr(backups, "backup_place", lambda _root, place=backup.parent: place)
-            sent = {} if operation["op"] == "write_large" else data          # its bytes are asked for apart
+            sent = {} if operation["op"] in wire.LARGE_OPS else data          # its bytes are asked for apart
             request = changes.write_request({"kind": "command", "read_only": False, "command_text": None,
                                              "file_op": operation, "file_data": sent})
             whole = {name: base64.b64decode(text) for name, text in data.items()} if operation[
-                "op"] == "write_large" else request["data"]                   # what the helper asks for piece by piece
+                "op"] in wire.LARGE_OPS else request["data"]                   # what the helper asks for piece by piece
             accounts.append(_account(changes.run_file_write(request["op"], whole)))
         return _plain(accounts[0], self.old), _plain(accounts[1], self.new)
 
@@ -179,6 +181,8 @@ WRITES = {
     "big": ("큰 파일.txt", dict(content="가나다라\r\n" * 40_000)),
     "too-long-for-one-answer": ("아주 큰 파일.txt", dict(content="가나다라 마바사\r\n" * 50_000)),
     "append-too-long-for-one-answer": ("글.txt", dict(content="가나다라 마바사\r\n" * 50_000, append=True)),
+    "no-room-for-a-header": ("글.txt", dict(content="x" * 1_490_000)),
+    "append-with-no-room-for-a-header": ("글.txt", dict(content="x" * 1_490_000, append=True)),
     "too-long-with-parents": ("큰/깊은/파일.txt", dict(content="가나다라 마바사\r\n" * 50_000, parents=True)),
     "append": ("글.txt", dict(content="덧붙임\n", append=True)),
     "append-nothing": ("글.txt", dict(content="", append=True)),
@@ -214,6 +218,11 @@ EDITS = {
     "nothing-left": ("aaaa.txt", dict(old="aaaa", new="")),
     "long-preview": ("긴 줄.txt", dict(old="MARK", new="표시")),
     "emoji-preview": ("emoji.txt", dict(old="MARK", new="표시")),
+    "too-long-one-place": ("글.txt", dict(old="둘째 줄", new=LONG)),
+    "too-long-every-place": ("lf.txt", dict(old="two", new=LONG, all=True)),
+    "too-long-not-there": ("lf.txt", dict(old=LONG, new="4")),
+    "too-long-not-unique": ("lf.txt", dict(old="two", new=LONG)),
+    "too-long-old-text": ("큰 글.txt", dict(old=LONG, new="짧게\n")),
     "missing-file": ("없음.txt", dict(old="a", new="b")),
     "a-folder": ("하위", dict(old="a", new="b")),
 }

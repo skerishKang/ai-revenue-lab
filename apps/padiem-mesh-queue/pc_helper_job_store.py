@@ -46,6 +46,9 @@ dispatch row cannot say: which PC link may take the job, and how many times it d
   add the changes, under a switch of their own; a change is a write row, so it is taken once and keeps
   the console line.
 
+* A user command with a large input and a fixed read-only command (pc_helper_more_commands) go only to a
+  helper that says it runs them (``commands_level`` 2).
+
 * A helper that says it waits (``wait``) and finds no job is held until one is assigned to
   its PC, see pc_helper_waiting. The signature, the time, the nonce and the budget were checked when
   it asked, and its key and link are looked at once more before a held request is given a job.
@@ -73,6 +76,7 @@ from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
 from padiem_ai_core.pc_file_op_wire import files_level_under
 from pc_helper_job_data import job_data
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
+from pc_helper_more_commands import LEVEL_PLAIN, command_level, command_work_of_row, sweep_waiting_commands
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job", "read_pc_helper_job_data"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
@@ -174,7 +178,8 @@ _SWEEP = f"""
 """
 
 _CANDIDATES = f"""
-    SELECT h.dispatch_id, h.attempt, COALESCE(candidate.user_mode,0) AS user_mode
+    SELECT h.dispatch_id, h.attempt, COALESCE(candidate.user_mode,0) AS user_mode, candidate.read_only,
+           CASE WHEN candidate.user_mode=1 THEN candidate.command_text END AS command_text
     FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS candidate ON candidate.dispatch_id=h.dispatch_id
     WHERE h.link_id=? AND h.state IN ('assigned', 'leased') AND candidate.state='pending'
@@ -204,6 +209,8 @@ class PcHelperJobStore:
         self._browser: set[str] = set()
         #: #9124 files: the links whose last ask said their helper runs file reads, and which level.
         self._files: dict[str, int] = {}
+        #: The links whose last ask said their helper runs more than plain commands, and which level.
+        self._commands: dict[str, int] = {}
         #: #9124 files: set only while the helper files switch is on (and the stop read with it).
         self.file_jobs = False
         #: #9124 files level 3: the same for the changes, under their own switch.
@@ -218,16 +225,18 @@ class PcHelperJobStore:
         self.waiting = WaitingHelpers()
         self.cancel_fields = None
 
-    def present(self, link_id, *, browser=False, files=0) -> bool:
+    def present(self, link_id, *, browser=False, files=0, commands=LEVEL_PLAIN) -> bool:
         """Whether this link's helper asked its jobs door within one claim lease (and, for a
-        browser step or a file read of level ``files``, said at that ask that it runs them)."""
+        browser step, a file read of level ``files`` or a command of level ``commands``, said at
+        that ask that it runs them)."""
         asked = self._asked.get(link_id)
         epoch = int(self.door._now().timestamp())
         return (asked is not None and asked > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS
                 and (not browser or link_id in self._browser)
-                and self._files.get(link_id, 0) >= files)
+                and self._files.get(link_id, 0) >= files
+                and self._commands.get(link_id, LEVEL_PLAIN) >= commands)
 
-    def _note_asked(self, link_id, epoch, *, browser=False, files=0) -> None:
+    def _note_asked(self, link_id, epoch, *, browser=False, files=0, commands=LEVEL_PLAIN) -> None:
         self._asked = {link: at for link, at in self._asked.items()
                        if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
         self._asked[link_id] = epoch
@@ -238,6 +247,10 @@ class PcHelperJobStore:
                        if link in self._asked and link != link_id}
         if files:
             self._files[link_id] = int(files)
+        self._commands = {link: level for link, level in self._commands.items()
+                          if link in self._asked and link != link_id}
+        if commands > LEVEL_PLAIN:
+            self._commands[link_id] = commands
 
     async def sweep(self) -> None:
         """End the rows nobody can take any more; a row that was waiting for a gone link goes back."""
@@ -256,6 +269,7 @@ class PcHelperJobStore:
                                  head="pc_helper_job action=assign", tail=" attempt=none")
         # #9124 files: the same for a file read the helper no longer says it runs.
         await sweep_waiting_files(self)
+        await sweep_waiting_commands(self)
 
     async def assign_pc_helper_job(self, *, dispatch_id):
         """Give one never-claimed user-mode command to the helper path (internal RPC, step six calls it)."""
@@ -323,10 +337,11 @@ class PcHelperJobStore:
 
     async def take_pc_helper_job(self, *, node, body_sha256, device_proof, cancel_opt_in=False,
                                  browser_opt_in=False, files_opt_in=False, files_level=1,
-                                 wait=0):
+                                 commands_level=LEVEL_PLAIN, wait=0):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
         if type(wait) is not int or wait < 0 or (type(cancel_opt_in) is not bool or type(browser_opt_in) is not bool
-                or type(files_opt_in) is not bool or type(files_level) is not int or files_level < 1):
+                or type(files_opt_in) is not bool or type(files_level) is not int or files_level < 1
+                or type(commands_level) is not int or commands_level < LEVEL_PLAIN):
             return {"outcome": "unknown"}
         # #105: a helper runs browser steps only with the confirmed stop read before the send.
         browser = (self.browser_jobs and browser_opt_in and cancel_opt_in
@@ -334,6 +349,7 @@ class PcHelperJobStore:
         # #9124 files: a helper reads files itself only with the stop read, like a browser step.
         files = self._files_said(files_level) if (
             files_opt_in and cancel_opt_in and self.cancel_fields is not None) else 0
+        commands = commands_level if cancel_opt_in and self.cancel_fields is not None else LEVEL_PLAIN
         held, knock = None, Knock()
 
         def taken(link_id, job, epoch):
@@ -345,7 +361,7 @@ class PcHelperJobStore:
 
         async def take(link_id, epoch):
             nonlocal held
-            self._note_asked(link_id, epoch, browser=browser, files=files)
+            self._note_asked(link_id, epoch, browser=browser, files=files, commands=commands)
             if wait:
                 # Before the first look, so an assignment right after it is not missed.
                 held = (link_id, self.waiting.enter(link_id))
@@ -425,6 +441,8 @@ class PcHelperJobStore:
         connection = self.db.connection
         for row in waiting:
             dispatch_id, attempt = row["dispatch_id"], row["attempt"] + 1
+            if row["user_mode"] == 1 and not self.present(link_id, commands=command_level(row)):
+                continue
             if not await helper_may_take(self, dispatch_id=dispatch_id, link_id=link_id):
                 continue
             digest = attempt_nonce_sha256(dispatch_id, attempt, link_id)
@@ -476,4 +494,6 @@ class PcHelperJobStore:
             else:
                 # #9124 files: any other console-mode row is a header-led file read or change, or nothing.
                 job.update(file_work_of_row(row))
+        else:
+            job.update(command_work_of_row(row))
         return job
