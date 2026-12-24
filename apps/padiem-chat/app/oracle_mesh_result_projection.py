@@ -292,6 +292,26 @@ def _pc_share_unavailable_output(output: str) -> bool:
     )
 
 
+def _command_echo(dispatch: dict[str, Any]) -> str:
+    """The command as its owner gave it.
+
+    A user command travels as the helper's request. When that request says nothing beside the
+    command (Windows PowerShell, no folder, no distribution), the command alone is shown, as it is
+    for a SYSTEM row; any other request is shown whole.
+    """
+    from .mcp_gateway_shell import build_pc_shell_user_material
+
+    text = str(dispatch.get("command_text") or "")
+    if not text.startswith("{"):
+        return text
+    try:
+        command = json.loads(text).get("command")
+        plain = build_pc_shell_user_material({"command": command}) == text
+    except ValueError:
+        return text
+    return command if plain else text
+
+
 def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]:
     """The fixed head of one command message: what ran, how, and what is known.
 
@@ -300,7 +320,7 @@ def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]
     """
     lines = [
         "COM1 명령 실행 결과",
-        "명령: " + str(dispatch.get("command_text") or ""),
+        "명령: " + _command_echo(dispatch),
         "실행 방식: " + _COMMAND_SHELL_LABEL,
         "출력: stdout+stderr 병합",
     ]

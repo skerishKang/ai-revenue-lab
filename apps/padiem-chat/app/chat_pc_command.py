@@ -267,7 +267,10 @@ async def dispatch_chat_pc_command(
         _new_lane_run_id,
     )
     from .history import HistoryForbidden
-    from .claw_general_pc_intent import natural_pc_query_is_read_only
+    from .claw_general_pc_intent import (
+        natural_pc_query_is_read_only,
+        natural_pc_query_same_for_every_account,
+    )
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
 
     begin = getattr(store, "begin_chat_stream_turn", None)
@@ -328,7 +331,11 @@ async def dispatch_chat_pc_command(
         device_id = link_node
     dispatch_args: dict[str, Any] = {}
     dispatched_command = command
-    if link_user_mode:
+    # A legacy map account keeps SYSTEM for what SYSTEM may answer differently. A query that answers
+    # the same either way goes to the signed-in user of its linked PC. This is settled before anything
+    # is sent: a user command that fails is told as it is and never sent again as SYSTEM.
+    if link_user_mode or (
+            link_node is not None and natural_pc_query_same_for_every_account(command)):
         # #10234 follow-up: the owner-link lane runs in the helper's user
         # session. That executor accepts only the canonical user-helper JSON
         # material (shell/command/cwd/timeout_seconds/distro), never the raw

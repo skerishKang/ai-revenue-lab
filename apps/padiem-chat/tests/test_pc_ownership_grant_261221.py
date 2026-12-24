@@ -11,6 +11,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from app import chat_pc_command as chat_cmd
 from app import chat_pc_drive as drive
 from app import oracle_mesh_dispatch as mesh_dispatch
@@ -19,6 +21,9 @@ from app import oracle_mesh_read_return_routes as mesh_routes
 from app import pc_helper_update_routes as helper_routes
 from app import pc_owner_link as owner_links
 from app import pc_work_context as pc_context
+from app.claw_general_pc_intent import _DRIVE_LIST_QUERY, _natural_pc_query_command
+from app.mcp_gateway_shell import build_pc_shell_user_material
+from app.oracle_mesh_result_projection import _command_echo
 from app.orchestration_bridge import B62EngineOrchestrationBridge
 
 TIMEOUT_SECONDS = 30  # tier-limit-keep: 4 시험 한 번이 끝나는 조건(제한 시간)
@@ -430,6 +435,68 @@ def test_backtick_legacy_map_account_keeps_user_mode_default(monkeypatch):
     assert row["user_mode"] is False
     assert row["node_ref"] == NODE
     assert row["command_text"] == "Get-Date"
+
+
+# --- 관리자 권한이 필요 없는 질의는 사용자 권한으로 ---------------------------
+
+def _ask(request, store, command):
+    return _run(chat_cmd.dispatch_chat_pc_command(
+        request, uid=OWNER, raw={}, user_text="내 PC 확인", command=command, conversation_id=None, store=store,
+        pc_context={"pc_tools": {"device_id": None}, "subject_id": "sub-1", "workspace_id": WORKSPACE}))
+
+
+def test_the_pc_name_of_a_legacy_map_account_is_asked_as_the_signed_in_user(monkeypatch):
+    request, store = _dispatch_env(monkeypatch, links=[_link()], rows=[_map_row()])
+    assert _ask(request, store, "hostname.exe").status_code == 200
+    (row,) = store.rows.values()
+    assert (row["user_mode"], row["read_only"], row["node_ref"], row["device_id"]) == (True, True, NODE, NODE)
+    assert json.loads(row["command_text"]) == {
+        "shell": "powershell", "command": "hostname.exe", "cwd": None, "timeout_seconds": 0, "distro": None}
+
+
+def test_with_two_linked_pcs_and_none_chosen_the_pc_name_is_asked_as_before(monkeypatch):
+    request, store = _dispatch_env(monkeypatch, links=[_link(), _link(NODE_B)], rows=[_map_row()])
+    assert _ask(request, store, "hostname.exe").status_code == 200
+    (row,) = store.rows.values()
+    assert (row["user_mode"], row["command_text"], row["read_only"]) == (False, "hostname.exe", True)
+
+
+def test_without_a_linked_pc_nothing_is_sent_as_before(monkeypatch):
+    request, store = _dispatch_env(monkeypatch, links=[], rows=[_map_row()])
+    assert _ask(request, store, "hostname.exe").status_code == 502 and store.rows == {}
+
+
+@pytest.mark.parametrize("command", [
+    _DRIVE_LIST_QUERY, _natural_pc_query_command("데이터베이스"), "hostname", "hostname.exe; whoami", "whoami"])
+def test_what_system_may_answer_differently_stays_as_it_was(monkeypatch, command):
+    request, store = _dispatch_env(monkeypatch, links=[_link()], rows=[_map_row()])
+    assert _ask(request, store, command).status_code == 200
+    (row,) = store.rows.values()
+    assert (row["user_mode"], row["command_text"]) == (False, command)
+
+
+@pytest.mark.parametrize("sent,shown", [
+    (build_pc_shell_user_material({"command": "Get-Date; '가'"}), "Get-Date; '가'"),
+    ("Get-Date", "Get-Date"), ("{ 1 }", "{ 1 }"), ("{}", "{}"), ('{"command":"x"}', '{"command":"x"}'),
+    *[(text, text) for text in (
+        build_pc_shell_user_material({"command": "dir", "shell": "cmd"}),
+        build_pc_shell_user_material({"command": "dir", "cwd": "C:/work"}))],
+])
+def test_a_result_names_the_command_and_not_the_request_around_it(sent, shown):
+    assert _command_echo({"command_text": sent}) == shown
+
+
+def test_a_refused_user_command_is_not_sent_again_as_system(monkeypatch):
+    request, store = _dispatch_env(monkeypatch, links=[_link()], rows=[_map_row()])
+    asked = []
+
+    async def refuse(**fields):
+        asked.append(fields["user_mode"])
+        raise RuntimeError("the queue did not answer")
+
+    store.create_oracle_mesh_dispatch = refuse
+    assert _ask(request, store, "hostname.exe").status_code == 502
+    assert asked == [True] and store.rows == {}
 
 
 # --- 승인 폴더 · ORACLE_MESH_LEGACY_MAP_LANE off ---------------------------

@@ -90,6 +90,17 @@ def natural_pc_query_is_read_only(command: object) -> bool:
     return isinstance(command, str) and command in _SHORT_READ_ONLY_QUERIES
 
 
+#: The fixed queries that answer the same whoever asks. The PC's name belongs to the PC. The drive
+#: list does not: a network drive exists only for the person who mapped it, so SYSTEM never sees it.
+#: The database search does not either: it walks folders a signed-in person may not open.
+_SAME_FOR_EVERY_ACCOUNT_QUERIES = frozenset({_HOSTNAME_QUERY})
+
+
+def natural_pc_query_same_for_every_account(command: object) -> bool:
+    """True only for the exact text of a fixed query that needs no SYSTEM right to answer the same."""
+    return isinstance(command, str) and command in _SAME_FOR_EVERY_ACCOUNT_QUERIES
+
+
 def _natural_pc_query_command(user_text: str) -> str | None:
     lowered = user_text.lower()
     compact = "".join(lowered.split())
