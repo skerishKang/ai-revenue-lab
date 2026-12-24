@@ -8,7 +8,6 @@ from pathlib import Path
 
 _TESTS = Path(__file__).resolve().parents[1]
 _STATIC = _TESTS.parent / "static"
-_REACT = _TESTS.parent.parent / "padiem-chat-react" / "src"
 
 
 def read(path) -> str:
@@ -29,11 +28,3 @@ def app_js() -> str:
 
 def pc_recovery_js() -> str:
     return (_STATIC / "chat-pc-result-recovery.js").read_text(encoding="utf-8")
-
-
-def react_transport_ts() -> str:
-    return (_REACT / "lib" / "chat-transport.ts").read_text(encoding="utf-8")
-
-
-def react_claw_ts() -> str:
-    return (_REACT / "api" / "clawApi.ts").read_text(encoding="utf-8")

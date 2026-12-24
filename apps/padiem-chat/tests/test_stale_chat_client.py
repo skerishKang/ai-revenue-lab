@@ -1,7 +1,7 @@
 """An old browser gets a refresh instruction and cannot trigger recovery."""
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.transport_source import app_js, pc_recovery_js, read, react_claw_ts, react_transport_ts, streaming_module_js, transport_js
+from _support.transport_source import app_js, pc_recovery_js, read, streaming_module_js, transport_js
 import json
 import subprocess
 from pathlib import Path

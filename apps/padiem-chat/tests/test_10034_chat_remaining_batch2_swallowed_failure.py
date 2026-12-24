@@ -14,7 +14,6 @@ from app import b66_saved_skill_candidate_authority as candidate_authority
 from app import byok_credentials
 from app import calendar_trash_purge
 from app import chat_pc_session
-from app import claw_first_turn_authority
 from app import history as history_module
 from app.b66_quote_skill_provisioning import ResolvedB66ProvisioningTarget
 
@@ -371,72 +370,3 @@ async def test_chat_pc_conversation_lookup_success_is_silent(monkeypatch, caplog
     assert _records(caplog, chat_pc_session._LOG.name) == []
 
 
-# --- claw_first_turn_authority -------------------------------------------------------
-
-def _first_turn_request(store):
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        claw_first_turn_grant_enabled=True,
-        claw_first_turn_grant_store=store,
-    )))
-
-
-async def test_first_turn_reserve_hygiene_failure_logs_and_reserves(caplog):
-    async def insert_reserved(payload):
-        return payload
-
-    store = SimpleNamespace(
-        cleanup_abandoned=_broken, release_expired=_quiet,
-        insert_reserved=insert_reserved,
-    )
-    with caplog.at_level(logging.WARNING, logger=claw_first_turn_authority._LOG.name):
-        context = await claw_first_turn_authority.reserve_first_turn_grant(
-            _first_turn_request(store), user_id=USER, subject_id=SUBJECT,
-            tenant_id=TENANT, route_scope="claw_general_execute")
-    assert context is not None
-    entry = _only_entry(
-        caplog, claw_first_turn_authority._LOG.name,
-        event="claw_first_turn_authority", stage="reserve_first_turn_grant")
-    assert entry["at"].endswith(":_broken")
-
-
-async def test_first_turn_reserve_hygiene_success_is_silent(caplog):
-    async def insert_reserved(payload):
-        return payload
-
-    store = SimpleNamespace(
-        cleanup_abandoned=_quiet, release_expired=_quiet,
-        insert_reserved=insert_reserved,
-    )
-    with caplog.at_level(logging.WARNING, logger=claw_first_turn_authority._LOG.name):
-        context = await claw_first_turn_authority.reserve_first_turn_grant(
-            _first_turn_request(store), user_id=USER, subject_id=SUBJECT,
-            tenant_id=TENANT, route_scope="claw_general_execute")
-    assert context is not None
-    assert _records(caplog, claw_first_turn_authority._LOG.name) == []
-
-
-async def test_first_turn_complete_failed_settle_failure_logs(caplog):
-    store = SimpleNamespace(settle=_broken)
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        claw_first_turn_grant_store=store)))
-    context = SimpleNamespace(grant_id="cg_" + "a" * 32, user_id=USER)
-    with caplog.at_level(logging.WARNING, logger=claw_first_turn_authority._LOG.name):
-        result = await claw_first_turn_authority.complete_first_turn_grant(
-            request, context, run_ref=None, saved_conversation_id="invalid-chat-id")
-    assert result is None
-    entry = _only_entry(
-        caplog, claw_first_turn_authority._LOG.name,
-        event="claw_first_turn_authority", stage="complete_first_turn_grant")
-    assert entry["at"].endswith(":_broken")
-
-
-async def test_first_turn_complete_success_is_silent(caplog):
-    store = SimpleNamespace(settle=_quiet)
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        claw_first_turn_grant_store=store)))
-    context = SimpleNamespace(grant_id="cg_" + "a" * 32, user_id=USER)
-    with caplog.at_level(logging.WARNING, logger=claw_first_turn_authority._LOG.name):
-        result = await claw_first_turn_authority.complete_first_turn_grant(
-            request, context, run_ref=None, saved_conversation_id=None)
-    assert result is None
-    assert _records(caplog, claw_first_turn_authority._LOG.name) == []

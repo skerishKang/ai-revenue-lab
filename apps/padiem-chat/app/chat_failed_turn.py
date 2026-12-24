@@ -22,7 +22,7 @@ from .history_sources import dump_assistant_sources
 from .history_text import _bounded_text, _now_iso
 from .swallowed_failure_log import log_swallowed_failure
 from .turn_save_recovery import (
-    REFUSAL_CODES, finish_save, same_question, unfinished_conversation,
+    REFUSAL_CODES, finish_save, same_question, save_with_one_retry, unfinished_conversation,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -469,18 +469,24 @@ class TurnSaveGuard:
         await link_saved_turn(self.store, saved, self.attachments)
         return saved
 
-    async def success(self, answer: str, assistant_sources=None) -> str | None:
-        """성공 답을 저장한다. 저장 도중 끊겨도 저장은 끝까지 하고 취소를 올린다."""
-        self.settled = True
-        return await finish_save(self._save_success(answer, assistant_sources))
+    async def success(self, answer: str, assistant_sources=None, *, retry: bool = False) -> str | None:
+        """성공 답을 저장한다. 저장 도중 끊겨도 저장은 끝까지 하고 취소를 올린다.
 
-    async def _save_success(self, answer: str, assistant_sources) -> str | None:
+        ``retry``면 저장이 실패했을 때 한 번 더 한다(채팅 길).
+        """
+        self.settled = True
+        return await finish_save(self._save_success(answer, assistant_sources, retry))
+
+    async def _save_success(self, answer: str, assistant_sources, retry: bool) -> str | None:
         """저장 작업 자체가 취소되면 턴은 아직 정해지지 않은 것으로 둔다."""
-        try:
-            saved = await save_success_exchange(
+        async def save(**named) -> str | None:
+            return await save_success_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, answer,
-                project_id=self.project_id, assistant_sources=assistant_sources,
+                project_id=self.project_id, assistant_sources=assistant_sources, **named,
             )
+
+        try:
+            saved = await (save_with_one_retry(self.store, self.uid, save) if retry else save())
         except asyncio.CancelledError:
             self.settled = False
             raise
@@ -639,6 +645,7 @@ async def replace_unfinished_turn(
 
 async def save_success_exchange(
     store, uid, conversation_id, user_text, answer, *, project_id=None, assistant_sources=None,
+    assistant_message_id: str | None = None,
 ) -> str | None:
     """성공 답변을 저장한다. 바로 앞 실패 턴이 있으면 그 자리를 바꾼다.
 
@@ -647,18 +654,19 @@ async def save_success_exchange(
     """
     replaced = await replace_unfinished_turn(
         store, uid, conversation_id, user_text, answer, project_id=project_id,
-        assistant_sources=assistant_sources,
+        assistant_sources=assistant_sources, assistant_message_id=assistant_message_id,
     )
     if replaced:
         return replaced
+    named = {} if assistant_message_id is None else {"assistant_message_id": assistant_message_id}
     if project_id is None:
         return await append_exchange_with_sources(
             store, uid, conversation_id, user_text, answer,
-            sources=assistant_sources, product_scope=PRODUCT_SCOPE_CHAT,
+            sources=assistant_sources, product_scope=PRODUCT_SCOPE_CHAT, **named,
         )
     return await append_exchange_with_sources(
         store, uid, conversation_id, user_text, answer,
-        sources=assistant_sources, project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
+        sources=assistant_sources, project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT, **named,
     )
 
 
