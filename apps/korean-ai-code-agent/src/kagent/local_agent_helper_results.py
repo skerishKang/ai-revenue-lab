@@ -20,6 +20,7 @@ helper's attempt holds. This module is the hand-over and nothing else:
 * A document the helper fetched for a part of it (``kind`` "document") is handed to the result route as
   the bytes it is, in the same frame a screenshot uses; the server's parser reads the part there. What
   could not be fetched is the one JSON line the command would have printed.
+* A screen step (``kind`` "desktop") answers with the frame local_agent_helper_desktop_result opens.
 * An answer of an interactive session (``kind`` "session") passes the same check as one over the pipe
   (``parse_session_helper_outcome``): the job names the operation and, for a status, the one session its
   owner may see. What does not pass is stored as that check's refusal, never as it came.
@@ -91,7 +92,7 @@ def completed_helper_job(executor):
         return None
     job = data.get("job") if status == 200 and data.get("ok") is True else None
     kind = job.get("kind") if type(job) is dict else None
-    more = {"kind"} if kind in ("read", "document") else {"kind", "session"} if kind == "session" else set()
+    more = {"kind"} if kind in ("read", "document", "desktop") else {"kind", "session"} if kind == "session" else set()
     if (type(job) is not dict or set(job) != _JOB_KEYS | more or kind == "session" and not _session_named(job)
             or not isinstance(job["dispatch_id"], str) or not _DISPATCH.fullmatch(job["dispatch_id"])
             or not isinstance(job["nonce"], str) or not _HEX.fullmatch(job["nonce"])
@@ -104,6 +105,10 @@ def completed_helper_job(executor):
     stdout, stderr = _stream(job, "stdout"), _stream(job, "stderr")
     if stdout is None or stderr is None:
         return None
+    if kind == "desktop":
+        from .local_agent_helper_desktop_result import desktop_result
+
+        return desktop_result(job, stdout)
     if kind == "session":
         return _session_result(job, stdout, stderr)
     told = helper_outcome(kind or "command", job["status"], job["exit_code"], stdout, stderr)

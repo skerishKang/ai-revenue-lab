@@ -102,6 +102,7 @@ from pc_helper_report_store import PcHelperReportStore, HELPER_REPORT_METHODS
 from pc_helper_door_store import HELPER_DOOR_METHODS, PcHelperDoorStore
 from pc_helper_job_store import HELPER_JOB_METHODS, PcHelperJobStore
 from pc_helper_command_store import HELPER_RESULT_METHODS, PcHelperCommandStore
+from pc_helper_desktop_jobs import end_inputs_left_behind
 from pc_helper_sessions import SessionTexts
 from helper_inbox_routes import (
     HELPER_FINALS_PATH, HELPER_INBOX_OUTPUT_PATH, HELPER_INBOX_PATH, helper_finals, helper_inbox,
@@ -251,7 +252,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                pc_helper_browser: bool = False, direct_migration: bool = False,
                direct_door_origin: str | None = None,
                pc_helper_files: bool = False, pc_helper_file_writes: bool = False,
-               pc_helper_sessions: bool = False) -> Starlette:
+               pc_helper_sessions: bool = False, pc_helper_desktop: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
@@ -268,6 +269,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         raise ValueError("the helper browser switch must be true or false")
     if type(pc_helper_files) is not bool or type(pc_helper_file_writes) is not bool:
         raise ValueError("the helper files switches must be true or false")
+    if type(pc_helper_desktop) is not bool:
+        raise ValueError("the helper desktop switch must be true or false")
     if type(pc_helper_sessions) is not bool:
         raise ValueError("the helper sessions switch must be true or false")
     if type(direct_migration) is not bool:
@@ -440,6 +443,9 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     # #6460 step 2: typed text lives only here, until the executor takes it
     # once; it is never written to the queue database.
     app.state.desktop_text_store = DesktopTextStore()
+    # #9124 desktop: whatever the switches say now, an input the last process gave to a helper's path
+    # and nobody took is ended here, before the executor can ask for it.
+    end_inputs_left_behind(database.connection)
     # The same composition the Worker root performs, run once here from files. An
     # unusable secret or map leaves the source None, and every channel route then
     # answers its documented 503 rather than serving an unauthenticated claim.
@@ -475,6 +481,15 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         print("pc_helper_file_writes=off reason=helper_commands_or_cancel_poll_off", flush=True)
     elif pc_helper_file_writes:
         helper_commands.file_writes = helper_jobs.file_writes = True
+    # #9124 desktop: screen steps ride the helper only on top of its commands and the same public stop
+    # read, the confirmed "not stopped" a step needs before it presses anything.
+    if pc_helper_desktop and helper_commands is None:
+        print("pc_helper_desktop=off reason=helper_commands_off", flush=True)
+    elif pc_helper_desktop and helper_jobs.cancel_fields is None:
+        print("pc_helper_desktop=off reason=cancel_poll_off", flush=True)
+    elif pc_helper_desktop:
+        helper_commands.desktop = helper_jobs.desktop_jobs = True
+        helper_jobs.desktop_texts = app.state.desktop_text_store
     # Interactive sessions, on the same ground and with a switch of their own.
     if pc_helper_sessions and (helper_commands is None or helper_jobs.cancel_fields is None):
         print("pc_helper_sessions=off reason=helper_commands_or_cancel_poll_off", flush=True)
@@ -627,6 +642,7 @@ def app_from_environment() -> Starlette:
         pc_helper_browser=switch("MESH_QUEUE_PC_HELPER_BROWSER"),
         pc_helper_files=switch("MESH_QUEUE_PC_HELPER_FILES"),
         pc_helper_file_writes=switch("MESH_QUEUE_PC_HELPER_FILE_WRITES"),
+        pc_helper_desktop=switch("MESH_QUEUE_PC_HELPER_DESKTOP"),
         pc_helper_sessions=switch("MESH_QUEUE_PC_HELPER_SESSIONS"),
         direct_migration=switch("MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION"),
         direct_door_origin=(os.environ.get("MESH_QUEUE_PC_HELPER_DIRECT_DOOR_ORIGIN", "").strip()

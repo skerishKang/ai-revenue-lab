@@ -415,7 +415,7 @@ def test_capture_is_stored_and_projected_with_its_marker(monkeypatch):
     assert len(state.history_store.appended) == 1
     message = state.history_store.appended[0]
     assert message["status"] == "completed"
-    assert "COM1 데스크톱 화면 캡처" in message["content"]
+    assert "연결된 PC: 화면 캡처" in message["content"]
     assert NOTE in message["content"]
     assert digest in message["content"]
     marker = "화면 캡처 원문: GET /api/claw/connector/mesh-results/" + row["dispatch_id"]
@@ -583,7 +583,8 @@ def test_desktop_never_reports_an_exit_code(monkeypatch):
 
 def test_unavailable_and_timeout_stay_explicit_failures(monkeypatch):
     setup_auth(monkeypatch)
-    for termination in ("desktop_unavailable", "timed_out", "not_executed"):
+    for termination, said in (("desktop_unavailable", "응답하지 않음"), ("timed_out", "종료 상태: 모름"),
+                              ("not_executed", "실행되지 않음")):
         state = _state()
         _, created, _ = _dispatch(state)
         row = state.history_store.rows[created["dispatch"]["dispatch_id"]]
@@ -592,7 +593,7 @@ def test_unavailable_and_timeout_stay_explicit_failures(monkeypatch):
         assert status == 200, body
         message = state.history_store.appended[0]
         assert message["status"] == "failed"
-        assert "도달하지 못했습니다" in message["content"] or "실행되지 않음" in message["content"]
+        assert said in message["content"]
         assert "종료 코드: 0" not in message["content"]
 
 

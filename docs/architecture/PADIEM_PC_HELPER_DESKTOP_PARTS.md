@@ -1,6 +1,6 @@
 # 화면 보기와 조작을 PC 도우미가 직접 하는 부품
 
-2026-12-24. 큰 그림은 `PADIEM_PC_HELPER_DIRECT_9124.md`에 있다. 이 문서는 도우미 쪽 부품과 주고받는 형식만 적는다. **아직 어디에서도 부르지 않는다.** 큐와 Chat에 잇는 일은 5절의 자리에서 따로 한다.
+2026-12-24. 큰 그림은 `PADIEM_PC_HELPER_DIRECT_9124.md`에 있다. 이 문서는 도우미 쪽 부품과 주고받는 형식, 그리고 5절에 큐·Chat과 이은 길을 적는다. 기본은 꺼짐이다.
 
 ## 1. 동작 표
 
@@ -26,7 +26,7 @@
 | `captured` | 그림이 있다 | `captured` |
 | `acted` | 윈도우가 입력을 모두 받았다. 화면에 나타난 효과는 확인하지 않았다 | `acted` |
 | `not_executed` | 단추와 키를 하나도 누르지 않은 것이 확실하다 | `not_executed` |
-| `unknown` | 했는지 모른다. 다시 하지 않는다 | `timed_out` (Chat 문구: PC 입력의 도달을 확인하지 못함) |
+| `unknown` | 했는지 모른다. 다시 하지 않는다 | `timed_out` (Chat 문구: 모름) |
 | `desktop_unavailable` | 화면을 찍지 못했다 | `desktop_unavailable` |
 | `output_too_large` | 화질을 낮춰도 그림이 너무 크다 | `output_too_large` |
 | `cancelled` | 시작 전에 멈췄다 | `not_executed` (작업 보고는 `cancelled`) |
@@ -82,18 +82,38 @@
 
 입력에서 같은 까닭이라도 이미 무언가 눌렀으면 상태가 `not_executed`가 아니라 `unknown`이다.
 
-## 5. 이을 자리
+## 5. 이은 길
 
-| 어디 | 파일과 함수 | 할 일 |
+스위치는 `MESH_QUEUE_PC_HELPER_DESKTOP` 하나다. 큐와 Chat 둘 다 `on`이어야 움직이고 기본은 꺼짐이다. `MESH_QUEUE_PC_HELPER_COMMANDS`와 `MESH_QUEUE_CANCEL_POLL` 위에서만 켜진다. 꺼져 있으면 화면 작업은 지금 길(실행기의 릴레이)로만 간다. 새 표와 칸은 없다.
+
+올리는 순서: 실행기와 큐 먼저, Chat 다음, 도우미 새 판, 그 뒤 스위치. 옛 실행기는 화면 작업의 결과를 읽지 못해 그대로 남겨 두므로 스위치보다 먼저 올라가 있어야 한다.
+
+| 순서 | 어디 | 하는 일 |
 | --- | --- | --- |
-| 도우미 받기 | `helper_direct_jobs.py`: `JobsDoor.take`, `DirectHelper._start`, `start_direct_helper` | 받기 요청에 "화면 단계를 한다"는 표시를 더하고, `desktop_op`·`desktop_text` 칸이 있는 답을 `desktop_request` → `serve_desktop_step`으로 보낸다. `confirm`은 `cancel_state`, `expires`는 작업의 만료 시각, 표시 폴더는 회원 자신의 폴더. 한가할 때 받기 간격이 30초(`IDLE_TAKE`)라 화면 단계가 이어지는 동안은 `SOON_TAKE`처럼 짧아야 한다 |
-| 큐 배정 | `pc_helper_command_store.py`: `PcHelperCommandStore._hand_over` / `pc_helper_job_store.py`: `assign_browser_job` 옆에 새 배정, `present`, `_note_asked`, `_job` | `kind='desktop'` 행을 스위치 뒤에서 배정한다. 시작한 입력은 다시 내주지 않는다 |
-| 큐의 글 | `desktop_text_store.py`: `DesktopTextStore.take_desktop_text` | 도우미가 작업을 받을 때 한 번 꺼내 `desktop_text`로 싣고 전체 길이와 SHA-256을 `desktop_op`에 적는다. 5분이 지나거나 이미 꺼낸 글이면 내주지 않는다 |
-| Chat 받기 문 | `pc_helper_jobs.py`: `pc_helper_take`, `_answer` | 도우미의 표시를 큐로 넘기고 답에 두 칸을 싣는다 |
-| Chat 보내기 | `oracle_mesh_desktop_ops.py`: `_parse_desktop_op_text` / `oracle_mesh_dispatch.py`: `dispatch_oracle_mesh_desktop_intent` | `desktop:` 글을 `desktop_op`로 바꾸고 누르기에 마지막 찍기의 `screen`을 싣는다. 찍은 적이 없는 "100,200 눌러 줘"는 먼저 찍어야 한다 |
-| 엔진 단계 | `oracle_mesh_engine_desktop.py`: `oracle_mesh_engine_desktop_call` / `claw_desktop_step_driver.py`: `_signed_desktop_capture`, `build_live_desktop_driver` | 찍기 결과의 `screen`을 들고 있다가 다음 누르기에 싣는다 |
-| 결과 | `local_agent_helper_results.py`: `completed_helper_job` / `oracle_mesh_http.py`: `_read_result_body` / `oracle_mesh_result_projection.py` | 지금은 모든 도우미 결과를 명령 글로 읽는다. 화면 단계면 묶음을 열어 `result`와 JPEG를 화면 결과로 올리고, `screen`을 보관한다. "COM1 데스크톱 릴레이" 문구도 새 길에 맞게 바꾼다 |
-| 도우미 묶음 | `padiem-user-helper.spec` | 받기 코드가 새 모듈을 부르면 함께 담긴다. 필수 목록(`HIDDEN_IMPORTS`)에 올려 빠지면 빌드가 멈추게 한다 |
+| 1 | 도우미 `helper_direct_jobs.py`, `helper_desktop_jobs.py` | 받기 요청에 `X-Padiem-Device-Desktop: 1`을 더한다. 이 말이 없는 도우미에게는 아무것도 주지 않는다 |
+| 2 | Chat `pc_helper_desktop_door.py` | 스위치가 켜져 있을 때만 그 말을 큐로 넘긴다 |
+| 3 | 큐 `pc_helper_desktop_jobs.py` | 새 화면 작업을 그 회원, 그 PC의 도우미에게 맡긴다. 한 PC에서 화면 작업은 하나씩만 내준다 |
+| 4 | 큐, 받을 때 | `desktop_op`를 만든다. 글은 이때 보관함에서 한 번 꺼내고 그 자리에서 지운다. 누르기에는 같은 실행의 마지막 찍기가 준 `screen`을 싣는다 |
+| 5 | 도우미 `helper_desktop_step.py` | 멈춤을 확인하고 표시를 남긴 뒤 한 번 한다. 표시 폴더는 회원 자신의 `LOCALAPPDATA\Padiem\helper-desktop-started` |
+| 6 | 실행기 `local_agent_helper_desktop_result.py` | 결과 묶음을 열어 지금의 화면 결과 길로 올린다. 읽을 수 없는 묶음은 "모름"이다 |
+| 7 | Chat `oracle_mesh_desktop_words.py` | 까닭 이름을 회원이 읽는 문장으로 바꾼다 |
+
+### 한 번만 실행
+
+| 어디서 끊기나 | 어떻게 끝나나 |
+| --- | --- |
+| 맡겼지만 아무도 가져가지 않았다 (도우미가 꺼짐, 연결을 멈춤, 큐가 다시 시작함) | `not_executed`. 옛 길로 보내지 않는다. 찍기만 옛 길로 돌아간다 |
+| 가져간 답이 오는 길에 사라졌다 | 점유가 끝나면 `no_reply`(모름). 다시 내주지 않는다 |
+| 누른 뒤 도우미가 꺼졌다 | `no_reply`(모름). 다음 도우미에게도 내주지 않고, 도우미의 표시도 남아 있다 |
+| 결과를 보내다 끊겼다 | 결과만 다시 보낸다 |
+| 누르기 전에 멈춤이 왔다 | 누르지 않는다 |
+| 글을 쓰다가 끊겼다 | `timed_out`(모름) |
+
+### 누르기와 `screen`
+
+- 도우미가 찍은 그림에서 고른 자리는 도우미만 누른다. 옛 길이 찍은 그림에서 고른 자리는 옛 길이 누른다.
+- 찍은 적이 없으면 누르지 않고 `not_executed`로 끝낸다. 엔진은 첫 단계와 입력 뒤마다 먼저 찍으므로 보통은 생기지 않는다.
+- `screen`은 큐의 메모리에만 있다. 큐가 다시 시작하면 다시 찍을 때까지 누르기는 `not_executed`다.
 
 옛 길과 다른 점: Alt+Ctrl+Delete처럼 순서만 바꾼 조합도 거절한다. 회원이 키를 누르고 있거나 글을 쓰는 중에 창을 바꾸면 이어서 쓰지 않는다. 배치가 바뀌면 누르지 않는다.
 

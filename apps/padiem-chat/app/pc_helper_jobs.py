@@ -56,6 +56,8 @@ the material, and the helper asks for its bytes like those of a large write.
 ``"shell":"session"`` and the operation, and only a queue with MESH_QUEUE_PC_HELPER_SESSIONS=on hands one over. ``4`` adds the inputs: ``"input"`` then
 names the text's lengths, and its digest's first letters unless it is a secret.
 
+Screen steps have a switch and a header of their own on the same ground: pc_helper_desktop_door.
+
 A helper that sends ``X-Padiem-Device-Wait: <seconds>`` waits for its next job: with none there
 the request is held until one is assigned to its PC, for at most that long and never longer than
 the queue holds one. An empty answer then carries ``"ask_again": true`` when the helper should ask
@@ -85,6 +87,7 @@ from .held_request import CallerGone, ServerStopping, answer_while_connected
 from .oracle_mesh_http import _error, _response
 from .pc_device_key_wire import JOBS_TAKE_PATH, hex_32_bytes
 from .pc_file_write_direct import writes_switch_on
+from .pc_helper_desktop_door import desktop_asked, desktop_fields, desktop_switch_on
 from .pc_helper_job_data_door import data_ask, job_data_answer
 from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
 from .pc_helper_result_store import install_pc_helper_results
@@ -137,6 +140,7 @@ def install_pc_helper_jobs(app: Any, env: Any = None) -> bool:
     app.state.pc_helper_files_enabled = (
         str(env.get(HELPER_FILES_ENV, "") or "").strip().lower() == "on")
     app.state.pc_helper_file_writes_enabled = writes_switch_on(env)
+    app.state.pc_helper_desktop_enabled = desktop_switch_on(env)
     # #9124: with its own switch on as well, this host stores the helpers' results itself.
     install_pc_helper_results(app, env)
     return True
@@ -182,7 +186,7 @@ def _input(value: Any, commands_level: int) -> dict[str, Any] | None:
 
 
 def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False,
-            files_level: int = 0, commands_level: int = 0) -> JSONResponse:
+            files_level: int = 0, desktop_opt_in: bool = False, commands_level: int = 0) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
     waiting = waiting_answer(outcome)
@@ -218,6 +222,11 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                     if (data != {} if file_op["op"] in LARGE_OPS else checked_file_data(file_op, data) is None):
                         return _error(404, "not_found")
                     job.update(file_data=data, command_text=None)
+        if job["kind"] == "desktop":
+            step = desktop_fields(outcome["job"]) if desktop_opt_in else None
+            if step is None:
+                return _error(404, "not_found")
+            job.update(step)
         return _response({"ok": True, "job": job, "server_time": moment})
     return _error(404, "not_found")
 
@@ -271,6 +280,7 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     browser_opt_in = (cancel_opt_in and request.headers.get(BROWSER_OPT_IN_HEADER) == "1"
                       and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
     files_level = _files_level(request) if cancel_opt_in else 0
+    desktop_opt_in = cancel_opt_in and desktop_asked(request)
     commands_level = {str(level): level for level in (MORE_COMMANDS, SESSION_COMMANDS, SESSION_INPUTS)}.get(
         request.headers.get(COMMANDS_LEVEL_HEADER), 0) if cancel_opt_in else 0
     try:
@@ -283,6 +293,8 @@ async def pc_helper_take(request: Request) -> JSONResponse:
             options["files_opt_in"] = True
         if files_level > LEVEL_FIRST:
             options["files_level"] = files_level
+        if desktop_opt_in:
+            options["desktop_opt_in"] = True
         outcome = await _take(request, call, _wait(request), dict(
             node=node, body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options))
     except (CallerGone, ServerStopping):
@@ -291,4 +303,4 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
     return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in,
-                   files_level=files_level, commands_level=commands_level)
+                   files_level=files_level, desktop_opt_in=desktop_opt_in, commands_level=commands_level)
