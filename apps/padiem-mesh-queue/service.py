@@ -381,6 +381,10 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     elif pc_helper_jobs:
         helper_jobs = PcHelperJobStore(database, app.state.history_store, helper_door)
         app.state.history_store.helper_jobs = helper_jobs
+        from helper_presence import HelperPresenceStore
+
+        app.state.mesh_device_presence_store = HelperPresenceStore(
+            app.state.mesh_device_presence_store, device_keys, now=lambda: device_keys._now())
     app.state.pc_helper_job_store = helper_jobs
     app.state.pc_helper_report_store = PcHelperReportStore(
         pathlib.Path(output_root) / "helper-reports", db=database, enabled=helper_report,
