@@ -48,7 +48,7 @@ import json
 from typing import Any
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_ATTACH_COMMIT, OP_READ_DOCUMENT, OP_READ_FILE, OP_WRITE_LARGE, checked_file_op, decode_file_op, helper_file_op, is_change,
+    LARGE_OPS, OP_ATTACH_COMMIT, OP_READ_DOCUMENT, OP_READ_FILE, checked_file_op, decode_file_op, helper_file_op, is_change,
     op_job, op_level, root_key,
 )
 
@@ -111,7 +111,10 @@ def _operation(row) -> dict[str, Any] | None:
     if row["kind"] == "read":
         return whole_file_op(row)
     operation = decode_file_op(row["command_text"])
-    return None if operation is None or operation["op"] == OP_READ_FILE else operation
+    if operation is None:
+        staged = staged_write(row["command_text"])          # a change right below the row's bound has no header
+        return None if staged is None else staged[0]
+    return None if operation["op"] == OP_READ_FILE else operation
 
 
 def file_read_job(arguments, job_operation) -> dict[str, Any] | None:
@@ -155,8 +158,8 @@ def file_work_of_row(row) -> dict[str, Any]:
     if row["user_mode"] == 0 and not row["read_only"]:
         staged = staged_write(row["command_text"])
         if staged is not None:
-            # A large write goes without its bytes; the helper asks for them (pc_helper_job_data).
-            data = {} if staged[0]["op"] == OP_WRITE_LARGE else staged[1]
+            # A large change goes without its bytes; the helper asks for them (pc_helper_job_data).
+            data = {} if staged[0]["op"] in LARGE_OPS else staged[1]
             return {"file_op": staged[0], "file_data": data, "command_text": None}
     operation = file_op_of_row(row)
     if operation is None:
