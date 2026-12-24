@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 from _support.turn_save import (
     ANSWER, OWNER, ScriptedBridge, ScriptedModel, chat_app, last_sse, open_store,
     orchestration_request, post, sign_in,
 )
 from app import (
-    chat_connector_tools, claw_general_run_history, native_calendar_adapter, orchestration_routes,
+    chat_connector_tools, claw_general_run_history, native_calendar_adapter, native_calendar_turn,
+    native_calendar_when, orchestration_routes,
 )
 from app import history_reference as history_reference_module
 from app.calendar_store import D1CalendarStore
@@ -58,6 +61,22 @@ class Screen:
         app.state.usage_gate_enforced, app.state.usage_gate = True, self.gate
         return await post(app, "/api/chat/stream", payload)
 
+    async def answer(self, lane, payload):
+        """한 길로 물어 답 글만 돌려준다. 작업 길이 넘기면 화면처럼 채팅 길에서 받는다."""
+        if lane == "completed":
+            app = chat_app(self.store, self.model)
+            app.state.calendar_store = self.calendar
+            _status, text = await post(app, "/api/chat", payload)
+            return json.loads(text)["answer"]
+        if lane == "work":
+            first = {key: value for key, value in payload.items() if key != "timezone"}
+            status, reply = await self.work(first, ndjson=False)
+            if status != 409:
+                return reply["answer"]
+        _status, text = await self.chat(payload)
+        return "".join(
+            json.loads(line[6:]).get("delta", "") for line in text.splitlines() if line.startswith("data: "))
+
     async def send(self, payload):
         # 화면은 시간대를 채팅 길에만 싣는다(static/chat-transport.js).
         first = {key: value for key, value in payload.items() if key != "timezone"}
@@ -87,6 +106,18 @@ def open_screen(monkeypatch) -> Screen:
         monkeypatch.setattr(module, "auth_ready", lambda request: True)
         monkeypatch.setattr(module, "current_user_id", lambda request: OWNER)
     return Screen()
+
+
+def talk(*lines):
+    """회원과 답이 번갈아 한 말. 첫 줄은 회원이 한 말이다."""
+    return [{"role": ("user", "assistant")[at % 2], "content": line} for at, line in enumerate(lines)]
+
+
+def freeze(monkeypatch, moment: str) -> None:
+    """회원이 어느 시간대에 있든 지구의 같은 순간으로 현재를 고정한다. ``moment``는 서울 시각이다."""
+    fixed = datetime.fromisoformat(moment).replace(tzinfo=ZoneInfo("Asia/Seoul"))
+    for module in (native_calendar_turn, native_calendar_when):
+        monkeypatch.setattr(module, "now_in", lambda zone: fixed.astimezone(ZoneInfo(zone)))
 
 
 def google_calendar(monkeypatch, *, connected: bool):
