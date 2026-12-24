@@ -736,29 +736,18 @@ async def _answer_orchestration_intake(
 
     timing.mark("usage")
     user_text = _latest_user(messages)
-    from .chat_pc_session import handle_owner_turn
-    session_response = await handle_owner_turn(request, user_text=user_text,
-        conversation_id=conversation_id, selected_device=raw.get("device_id"),
-        owner_turn=messages[-1].get("role") == "user")
-    if session_response is not None:
-        return session_response, {}
+    from .chat_pc_front import answer_pc_session_or_attachment
+    front_response = await answer_pc_session_or_attachment(
+        request, uid=uid, raw=raw, messages=messages,
+        stored_messages=(existing.get("messages") if isinstance(existing, Mapping)
+                         else getattr(existing, "messages", None)),
+        user_text=user_text, conversation_id=conversation_id, selected_device=raw.get("device_id"))
+    if front_response is not None:
+        return front_response, {}
+    confirmation_text = request.state.pc_confirmation_text
     # The server verification chooses only whether PC tools may be offered.
     # Model interpretation stays inside the same Engine turn.
     from .chat_pc_drive import resolve_chat_pc_stream_context
-    from .chat_pc_drive import confirmation_followup
-    stored_messages = (existing.get("messages") if isinstance(existing, Mapping)
-                      else getattr(existing, "messages", None))
-    confirmation_text = (
-        confirmation_followup(messages, user_text)
-        or confirmation_followup(stored_messages, user_text)
-    )
-    request.state.pc_confirmation_text = confirmation_text
-    from .chat_attachment_pc_confirm import pending_attachment_response
-    confirmed_attachment = await pending_attachment_response(
-        request, uid=uid, user_text=user_text, conversation_id=conversation_id,
-    )
-    if confirmed_attachment is not None:
-        return confirmed_attachment, {}
     pc_context = await resolve_chat_pc_stream_context(
         request, uid=uid, requested_device_id=raw.get("device_id"),
         user_text=user_text,
@@ -896,41 +885,17 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
     pc_context = bundle["pc_context"]
     user_text = bundle["user_text"]
     model_first_on = bundle["model_first_on"]
-    # #7165: the owner's own explicit command on a verified PC runs through
-    # Claw's composer rule and dispatch (same markers, same backtick span, same
-    # confirmation). Chat therefore runs the command instead of answering that
-    # a remote AI cannot reach the computer, and nothing model-written can
-    # authorize one: the model has no shell tool here.
+    # #7165: the owner's own explicit command on a verified PC runs here instead
+    # of an answer that a remote AI cannot reach the computer.
     if pc_context is not None and isinstance(raw, Mapping):
-        from .chat_pc_command import (
-            chat_pc_command_for_turn,
-            dispatch_chat_pc_command,
-            resolve_confirmed_pc_command,
-            stage_pc_command_confirmation,
-        )
+        from .chat_pc_front import answer_pc_command
+
         store = request.app.state.history_store
-        if store is None:
-            return _error("history_unavailable", "대화 기록을 현재 사용할 수 없습니다.", 503)
-        # 2026-11-11: a bare affirmative turn confirms the staged PC command
-        # card; the command is re-derived from the server-staged turn.
-        confirmed = await resolve_confirmed_pc_command(store, uid, user_text, conversation_id)
-        if confirmed is not None:
-            return await dispatch_chat_pc_command(
-                request, uid=uid, raw=raw, user_text=user_text, command=confirmed,
-                pc_context=pc_context, conversation_id=conversation_id, store=store,
-            )
-        command = chat_pc_command_for_turn(user_text)
-        if command is not None:
-            from .pc_command_confirmation import direct_command_eligible
-            if direct_command_eligible(user_text, command):
-                return await dispatch_chat_pc_command(
-                    request, uid=uid, raw=raw, user_text=user_text, command=command,
-                    pc_context=pc_context, conversation_id=conversation_id, store=store,
-                )
-            return await stage_pc_command_confirmation(
-                request, uid=uid, user_text=user_text, command=command,
-                pc_context=pc_context, conversation_id=conversation_id, store=store,
-            )
+        command_response = await answer_pc_command(
+            request, uid=uid, raw=raw, user_text=user_text,
+            conversation_id=conversation_id, store=store, pc_context=pc_context)
+        if command_response is not None:
+            return command_response
     from .chat_connection_guidance import orchestration_connection_guide
 
     guidance_response = await orchestration_connection_guide(

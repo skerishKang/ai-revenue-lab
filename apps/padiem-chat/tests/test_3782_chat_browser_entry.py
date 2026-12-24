@@ -86,3 +86,14 @@ def test_file_lane_ops_are_unchanged_and_exclude_browser():
     assert not any("browser" in op for op in _PC_FILES_OPS)
     from app.history import is_multi_command_action
     assert is_multi_command_action("pc_browser_query")
+
+
+@pytest.mark.parametrize("sentence", ["example.com 열어서 제목 알려 줘", "브라우저 페이지 캡처해 줘"])
+def test_the_guides_browser_sentences_are_offered_the_browser_tool(sentence):
+    """The help page offers these; the model picks among the tools a connected PC's turn declares."""
+    assert "browser" in {tool.name for tool in lane.pc_tools_for_turn(sentence)}
+
+
+def test_the_guides_file_sentence_has_a_file_tool_with_no_browser_step():
+    assert {"files", "browser"} <= {tool.name for tool in lane.pc_tools_for_turn("내 PC notes/report.txt 읽어줘")}
+    assert not any("browser" in step["tool_id"] for step in lane.chat_pc_plan_for_tool("files")["steps"])

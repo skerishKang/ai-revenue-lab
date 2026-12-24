@@ -46,7 +46,7 @@ LOG_FAILURE = re.compile(r'STEP\d+b?_FAIL|PAGES_VERIFY_FAIL|FRONT_ROLLED_BACK_TO
 
 # ── 경로 분류 규칙 ────────────────────────────────────────────────────────────
 # 앞에서부터 먼저 맞는 규칙 하나를 쓴다: 도구만 → 화면 → 인증 화면 → PC → 서버.
-# 화면은 사용자가 Chat 에서 보는 정적·React 파일이다. 관리자 화면(static/admin*)도
+# 화면은 사용자가 Chat 에서 보는 정적 파일이다. 관리자 화면(static/admin*)도
 # 경로상 화면으로 들어오므로, 게시 전 확인 목록에서 사람이 걸러 낸다.
 TOOLING_PREFIXES = (
     ".github/", "deploy/", "docs/", "ops/", "scripts/", "tests/", "tools/",
@@ -59,7 +59,6 @@ TOOLING_NAMES = re.compile(
 SCREEN_PREFIXES = (
     "apps/padiem-chat/static/",
     "apps/padiem-chat-front/static/",
-    "apps/padiem-chat-react/src/",
     "apps/padiem-chat-pages/",
 )
 AUTH_SCREEN_PREFIX = "apps/padiem-auth/"
@@ -74,7 +73,7 @@ PC_PREFIXES = (
 )
 
 GROUP_TITLES = {
-    "screen": "화면 (static·React)",
+    "screen": "화면 (static)",
     "auth-screen": "인증 화면",
     "pc-connector": "PC 연결 프로그램",
     "server-only": "서버만",

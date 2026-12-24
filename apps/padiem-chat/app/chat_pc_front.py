@@ -1,0 +1,163 @@
+"""모델을 부르기 전에 회원의 말로 바로 정해지는 PC 일. 작업 길과 채팅 길이 같이 쓴다.
+
+순서는 언제나 같다: PC 세션, "네"가 가리키는 앞 질문, 첨부 저장 확인, 회원이 적은 PC 명령.
+두 길 모두 이용 한도를 센 뒤에 부른다. 확인 카드는 저장소에 있고 한 번만 쓰이므로, 한 길에서
+띄운 카드를 다른 길에서 답해도 한 번만 실행된다.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from typing import Any
+
+from starlette.responses import JSONResponse
+
+
+async def answer_pc_session_or_attachment(
+    request: Any, *, uid: str, raw: Mapping[str, Any], messages: Any, stored_messages: Any,
+    user_text: str, conversation_id: str | None, selected_device: Any,
+) -> Any | None:
+    """PC 세션 차례이거나 첨부 저장 질문의 답이면 그 응답, 아니면 None.
+
+    "네"가 답한 PC 질문은 ``request.state.pc_confirmation_text``에 남긴다.
+    """
+    from .chat_attachment_pc_confirm import pending_attachment_response
+    from .chat_pc_drive import confirmation_followup
+    from .chat_pc_session import handle_owner_turn
+
+    session_response = await handle_owner_turn(
+        request, user_text=user_text, conversation_id=conversation_id,
+        selected_device=selected_device, owner_turn=messages[-1].get("role") == "user",
+        client_run_id=raw.get("pc_run_id"))
+    if session_response is not None:
+        return session_response
+    request.state.pc_confirmation_text = (
+        confirmation_followup(messages, user_text)
+        or confirmation_followup(stored_messages, user_text)
+    )
+    return await pending_attachment_response(
+        request, uid=uid, user_text=user_text, conversation_id=conversation_id,
+    )
+
+
+async def answer_pc_command(
+    request: Any, *, uid: str, raw: Mapping[str, Any], user_text: str,
+    conversation_id: str | None, store: Any, pc_context: Mapping[str, Any],
+) -> Any | None:
+    """회원이 적은 PC 명령이나 확인 카드의 "네"이면 그 응답, 아니면 None.
+
+    #7165: only the owner's own explicit command on a verified PC runs, through Claw's
+    composer rule and dispatch. Nothing model-written can authorize one.
+    """
+    from .chat_pc_command import (
+        _error,
+        chat_pc_command_for_turn,
+        dispatch_chat_pc_command,
+        resolve_confirmed_pc_command,
+        stage_pc_command_confirmation,
+    )
+    from .pc_command_confirmation import direct_command_eligible
+
+    if store is None:
+        return _error("history_unavailable", "대화 기록을 현재 사용할 수 없습니다.", 503)
+    # 2026-11-11: a bare affirmative turn confirms the staged PC command
+    # card; the command is re-derived from the server-staged turn.
+    command = await resolve_confirmed_pc_command(store, uid, user_text, conversation_id)
+    if command is None:
+        command = chat_pc_command_for_turn(user_text)
+        if command is None:
+            return None
+        if not direct_command_eligible(user_text, command):
+            return await stage_pc_command_confirmation(
+                request, uid=uid, user_text=user_text, command=command,
+                pc_context=pc_context, conversation_id=conversation_id, store=store,
+            )
+    return await dispatch_chat_pc_command(
+        request, uid=uid, raw=raw, user_text=user_text, command=command,
+        pc_context=pc_context, conversation_id=conversation_id, store=store,
+    )
+
+
+def reserved_session_denial(request: Any, raw: Any, messages: Any, *, plain_turn: bool) -> Any | None:
+    """채팅 길에서 받을 수 없는 PC 세션 말이면 거절. 모델에게 넘기지 않는다."""
+    from .chat_pc_session import reserved_turn_error
+    from .chat_routes import _last_user_text
+    from .request_contract import declared_util_scope
+
+    return reserved_turn_error(
+        request, user_text=_last_user_text(messages), owner_turn=messages[-1].get("role") == "user",
+        has_attachments=not plain_turn or declared_util_scope(raw) is not None)
+
+
+async def chat_pc_front(
+    request: Any, *, uid: str | None, raw: Mapping[str, Any], messages: Any, stored_messages: Any,
+    user_text: str, conversation_id: str | None, store: Any, project_turn: bool, timing: Any,
+) -> Any | None:
+    """채팅 길의 PC 앞문. 맡은 차례면 채팅 길 모양의 응답, 아니면 None.
+
+    유틸 요청의 글은 회원이 붙여 넣은 자료이고 프로젝트 차례에는 PC 도구를 주지 않으므로 맡지
+    않는다. 채팅 길에는 화면이 기억하는 기기 번호가 늘 붙어 오므로, 그것을 PC 일을 시켰다는
+    뜻으로 보지 않는다. 어느 PC인지는 작업 길처럼 저장된 선택과 회원의 말로 정한다.
+    """
+    from .chat_pc_command import chat_pc_command_for_turn
+    from .chat_pc_drive import resolve_chat_pc_stream_context
+    from .chat_pc_session import legacy_turn_error
+    from .pc_command_confirmation import is_affirmative_reply
+    from .request_contract import declared_util_scope
+
+    request.state.pc_confirmation_text = None
+    if uid is None or store is None or project_turn or declared_util_scope(raw) is not None:
+        return legacy_turn_error(request, raw)
+    response = await answer_pc_session_or_attachment(
+        request, uid=uid, raw=raw, messages=messages, stored_messages=stored_messages,
+        user_text=user_text, conversation_id=conversation_id, selected_device=None)
+    if response is None and (
+            is_affirmative_reply(user_text) or chat_pc_command_for_turn(user_text) is not None):
+        pc_context = await resolve_chat_pc_stream_context(
+            request, uid=uid, requested_device_id=None, user_text=user_text)
+        if pc_context is not None:
+            response = await answer_pc_command(
+                request, uid=uid, raw=raw, user_text=user_text,
+                conversation_id=conversation_id, store=store, pc_context=pc_context)
+    return None if response is None else _as_chat_stream(response, timing)
+
+
+def _as_chat_stream(response: JSONResponse, timing: Any) -> Any:
+    """앞문의 JSON 답을 채팅 길의 신호로 바꾼다. 거절은 상태 코드와 함께 그대로 보낸다."""
+    from .chat_routes import _api_chat_stream_response, _public_sse
+
+    if response.status_code != 200:
+        return response
+    value = json.loads(response.body)
+    answer = value.pop("answer", "")
+    value.pop("orchestration", None)
+
+    async def frames():
+        try:
+            yield _public_sse("delta", {"delta": answer})
+            yield _public_sse("done", {**value, "done": True})
+        finally:
+            timing.emit()
+
+    timing.set_outcome("tool_lane")
+    return _api_chat_stream_response(frames())
+
+
+def pressed_pc_tools(request: Any, tools: tuple, user_text: str, *, other_tools: tuple) -> tuple[tuple, str]:
+    """(건넬 PC 도구, 도구 고르기). 분명한 PC 일이나 PC 질문의 "네"이면 도구를 꼭 부르게 한다."""
+    from .chat_pc_drive import PC_WRITE_TOOL_DEFINITION, pc_task_intent, pc_write_intent
+    from .pc_command_confirmation import is_affirmative_reply
+
+    if not tools:
+        return tools, "auto"
+    asked = getattr(request.state, "pc_confirmation_text", None) if is_affirmative_reply(user_text) else None
+    if asked is not None and pc_write_intent(asked) and PC_WRITE_TOOL_DEFINITION not in tools:
+        tools += (PC_WRITE_TOOL_DEFINITION,)
+    pressed = not other_tools and (asked is not None or pc_task_intent(user_text))
+    return tools, "required" if pressed else "auto"
+
+
+__all__ = [
+    "answer_pc_command", "answer_pc_session_or_attachment", "chat_pc_front", "pressed_pc_tools",
+    "reserved_session_denial",
+]

@@ -127,7 +127,7 @@ class DraftCandidateContracts(unittest.TestCase):
 
     def test_classifies_by_changed_paths(self):
         _, text, _ = self._draft()
-        self.assertIn("#101", _section(text, "화면 (static·React)"))
+        self.assertIn("#101", _section(text, "화면 (static)"))
         self.assertIn("#102", _section(text, "인증 화면"))
         self.assertIn("#103", _section(text, "PC 연결 프로그램"))
         self.assertIn("#104", _section(text, "서버만"))
@@ -205,7 +205,7 @@ class DraftCandidateContracts(unittest.TestCase):
         self.assertNotIn("#101", text)
         self.assertNotIn("#104", text)
         # 파일은 남기되, 분류 칸은 비어 있어야 한다.
-        self.assertEqual(_section(text, "화면 (static·React)").strip(), "(없음)")
+        self.assertEqual(_section(text, "화면 (static)").strip(), "(없음)")
 
     def test_previous_sha_comes_from_the_last_successful_release_log(self):
         (self.logs / "release_7.log").write_text(
@@ -287,7 +287,7 @@ class MergeCommitAndMutationContracts(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             path = Path(result.stdout.split("draft=", 1)[1].strip().splitlines()[0])
             text = path.read_text(encoding="utf-8")
-            self.assertIn("#200 사이드 화면 PR 제목", _section(text, "화면 (static·React)"))
+            self.assertIn("#200 사이드 화면 PR 제목", _section(text, "화면 (static)"))
 
     def test_disabling_the_screen_rule_is_caught(self):
         """분류 규칙을 끄면 이 시험이 실패한다(변이 가드).
@@ -316,7 +316,7 @@ class MergeCommitAndMutationContracts(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             path = Path(result.stdout.split("draft=", 1)[1].strip().splitlines()[0])
             text = path.read_text(encoding="utf-8")
-            self.assertNotIn("#101", _section(text, "화면 (static·React)"))
+            self.assertNotIn("#101", _section(text, "화면 (static)"))
             self.assertIn("#101", _section(text, "서버만"))
 
 

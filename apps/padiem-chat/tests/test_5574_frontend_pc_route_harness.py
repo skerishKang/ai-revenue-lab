@@ -1046,12 +1046,12 @@ def _assert_b14_untouched(harness: _PcHarness) -> None:
     assert harness.b14.calls == [], harness.b14.calls
 
 
-def _assert_b14_tool_calls(harness: _PcHarness, count: int = 1) -> dict[str, Any]:
+def _assert_b14_tool_calls(harness: _PcHarness, count: int = 1, *, choice: str = "auto") -> dict[str, Any]:
     """The PC turn was decided by the model on the one declared tool set."""
     assert len(harness.b14.calls) == count, harness.b14.calls
     call = harness.b14.calls[-1]
     assert call["tools"] == ["query_drives", "files_list", "files", "browser"], call["tools"]
-    assert call["tool_choice"] == "auto", call
+    assert call["tool_choice"] == choice, call
     assert harness.b14.emitted[-1] == "files", harness.b14.emitted
     return call
 
@@ -1101,7 +1101,7 @@ def test_mesh_only_pc_turn_reaches_engine_without_broker_devices() -> None:
     _assert_pc_run_completed(harness, step["pc_run_id"])
     # An empty Broker directory never blocks the Mesh-only turn, and the entry
     # is the model's tool call on the declared PC tool set.
-    _assert_b14_tool_calls(harness)
+    _assert_b14_tool_calls(harness, choice="required")  # 분명한 PC 일은 도구를 꼭 부르게 한다
 
 
 def test_pc_list_turn_runs_one_lane_call_with_the_saved_target_and_completes() -> None:
@@ -1324,7 +1324,7 @@ def test_stream_route_lane_call_with_budgeted_candidates() -> None:
     assert call["agent_plan"]
     row = _assert_pc_run_completed(harness, minted)
     assert row["conversation_id"] == step["conversation_id"]
-    _assert_b14_tool_calls(harness)
+    _assert_b14_tool_calls(harness, choice="required")  # 분명한 PC 일은 도구를 꼭 부르게 한다
 
 
 def test_bring_your_own_key_turn_never_reads_padiem_orchestration() -> None:

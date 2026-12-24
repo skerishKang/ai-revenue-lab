@@ -374,7 +374,6 @@ assert.equal(nodesById.clawApprovedDisclosure.open, false, "clawApprovedDisclosu
       createCalendarTurnId: () => "cal-7297",
       createChatPcRunId: () => "chat_pcq_" + "a".repeat(32),
       requestCompleted: async () => ({ answer: "ok" }),
-      requestClawGeneral: async () => { throw new Error("requestClawGeneral must not be called"); },
       requestStreaming: async (payload) => {
         streamedPayloads.push(payload);
         return { headers: { get: () => "text/event-stream" } };

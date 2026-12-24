@@ -19,7 +19,6 @@ TEST_FILE_CAPS = {
     '.github/tests/test_b62_ci_impact_scope_3989.py': 1292,  # 지금 1192 + 100
     '.github/tests/test_b62_claw_live_config_activation.py': 1967,  # 지금 1867 + 100
     '.github/tests/test_b62_d1_migrate_gate.py': 1137,  # 지금 1037 + 100
-    '.github/tests/test_b66_cgi_final_handoff_smoke.py': 1151,  # 지금 1051 + 100
     'apps/b66-quote-adapter/tests/test_extraction_routing.py': 1118,  # 지금 1018 + 100
     'apps/claw-connect/tests/test_7564_install_lockdown_windows.py': 1201,  # 지금 1101 + 100
     'apps/claw-connect/tests/test_enrollment_contract.py': 1270,  # 지금 1170 + 100
@@ -46,7 +45,6 @@ TEST_FILE_CAPS = {
     'apps/living-travel/tests/integration/test_audit.py': 1690,  # 지금 1590 + 100
     'apps/padiem-ai-engine/tests/test_identity_enforcement.py': 1119,  # 지금 1019 + 100
     'apps/padiem-ai-engine/tests/test_orchestration_service.py': 2569,  # 지금 2469 + 100
-    'apps/padiem-chat/tests/test_3933_b54_first_turn_grant.py': 1122,  # 지금 1022 + 100
     'apps/padiem-chat/tests/test_4139_mesh_command.py': 1117,  # 지금 1017 + 100
     'apps/padiem-chat/tests/test_5015_pc_work_context.py': 1613,  # 지금 1513 + 100
     'apps/padiem-chat/tests/test_5121_multi_provider_byok.py': 1498,  # 지금 1398 + 100

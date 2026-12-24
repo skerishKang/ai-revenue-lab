@@ -622,60 +622,6 @@
     return syntheticSseResponse(data);
   }
 
-  async function clawLiveEventsAvailable(signal) {
-    // Readiness only. No execution, quota consumption, read ACK, or retry.
-    try {
-      const response = await fetch("/api/claw/general/capabilities", {
-        method: "GET",
-        headers: { "Accept": "application/json" },
-        cache: "no-store",
-        signal,
-      });
-      if (!response.ok) return false;
-      const data = await response.json().catch(() => null);
-      return !!(data && data.live_events_available === true);
-    } catch (error) {
-      if (error?.name === "AbortError") throw error;
-      return false; // Conservative completed-path behavior, before dispatch.
-    }
-  }
-
-  async function requestClawGeneral(payload, signal) {
-    // #3539: the B54 Claw general composer runs on the canonical P01 Engine
-    // lane. There is deliberately NO fallback to the standalone B62
-    // /api/chat/stream direct-B14 route: an unavailable P01 lane surfaces as a
-    // bounded error instead of silently changing products.
-    const liveReady = await clawLiveEventsAvailable(signal);
-    // Reuse the existing owner-scoped PC chooser; no manual device ID input.
-    // The selected id is only a hint: canonical Identity/Broker decide authority.
-    const wired = withDeviceSelection(withCardCapability(payload));
-    // #2505: an attached document uses the same wire as Chat, including the
-    // binary frame for a PDF/DOCX/PPTX/XLSX original.
-    const { body, contentType: requestContentType } = attachmentRequestBody(wired);
-    const headers = { "Content-Type": requestContentType, "Accept": "text/event-stream", "Accept-Language": requestLanguage() };
-    if (liveReady) headers["X-Padiem-Claw-Live"] = "p01-events-v1";
-    const response = await fetch("/api/claw/general", {
-      method: "POST",
-      headers,
-      body,
-      signal,
-    });
-    const contentType = (response.headers.get("content-type") || "").toLowerCase();
-    if (!response.ok || !contentType.startsWith("text/event-stream")) {
-      const data = await response.json().catch(() => null);
-      const error = errorFor(data, "AI 작업을 하지 못했습니다. 다시 시도해 주세요.");
-      // #3566: preserve ONLY the closed, source-owned rate-limit classification
-      // for Claw presentation. Never trust a provider message as the category.
-      if ((response.status === 200 || response.status === 502)
-          && data?.error?.code === "engine_execution_failed"
-          && data?.error?.detail === "engine_provider_rate_limited") {
-        error.clawFailureDetail = "engine_provider_rate_limited";
-      }
-      throw error;
-    }
-    return response;
-  }
-
   // #9591 2단계: 끊긴 마지막 턴의 이어 쓰기 스트림. 서버가 저장된 일부 답의
   // 끝을 이어 쓰기 자료로 보내므로 본문은 대화 지정뿐이다.
   async function requestContinuation(payload, signal) {
@@ -833,7 +779,6 @@
     parseSseFrame,
     readSseEvents,
     requestCompleted,
-    requestClawGeneral,
     requestStreaming,
     requestContinuation,
     orchestrationReady,

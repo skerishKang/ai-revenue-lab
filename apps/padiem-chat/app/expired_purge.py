@@ -15,10 +15,10 @@ once the 30-day window closes. That pass is the second one this daily run makes;
 it is not a table in ``PURGE_TARGETS`` because it needs three stores in one
 transaction, not a single-table column cutoff.
 
-Repositories that already delete their own expired rows are not purged twice
-here: ``claw_coding_conversation_grant`` is cleaned by its own store
-(claw_first_turn_authority.cleanup_abandoned / release_expired), and
-``oracle_mesh_dispatch`` is documented as never deleted by the application
+``claw_coding_conversation_grant`` is not purged here either: nothing writes or
+reads it any more (its feature was never switched on and is gone), a row lost
+its meaning ten minutes after it was made, and account deletion removes the
+member's rows. ``oracle_mesh_dispatch`` is documented as never deleted by the application
 (migration 047: expired or consumed rows stay fail-closed for replay
 protection).
 
@@ -102,7 +102,7 @@ class PurgeTarget:
 
 # Stage-1 survey (docs/operations/EXPIRED_PURGE_20261103.md): one-shot data
 # whose deadline already passed. Deliberately absent from this list:
-# claw_coding_conversation_grant (self-cleaning store), oracle_mesh_dispatch
+# claw_coding_conversation_grant (no writer or reader left), oracle_mesh_dispatch
 # (never deleted by the application), every audit/consent/identity/connection
 # table, and conversations/messages (decided separately, #7388: the marked-row
 # pass in app.conversation_purge, which must remove messages and R2 originals
