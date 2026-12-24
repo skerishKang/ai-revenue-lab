@@ -6,7 +6,11 @@ user command row, ``{"shell": "session", "command": <the operation>, ...}``, as 
 
 * Off unless MESH_QUEUE_PC_HELPER_SESSIONS=on, on top of the helper commands and the public stop read,
   and only to a helper whose last ask said it serves them (``commands_level`` 3).
-* Opening, reading, stopping and the status. An input stays with the executor.
+* Opening, reading, stopping, the status, and (``commands_level`` 4) the inputs.
+* Inputs of one session go in the order they were staged, whichever way each goes: neither claim gate
+  gives one out while an earlier one of that session is not over (``INPUT_ORDER_SQL``).
+* An input's text is never in the row. The helper that holds the job asks for it (pc_helper_job_data);
+  it waits in this process's memory only and is dropped as soon as that helper says it has it all.
 * The session must be this owner's on this very PC: the operation's session number is the job that opened
   it, and that job's row is looked at. Two accounts may share one PC and so one helper; the helper
   cannot tell them apart, the queue can.
@@ -20,13 +24,40 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 
-LEVEL_SESSIONS = 3
+from app.mcp_gateway_session import session_input_refs
+from desktop_text_store import DEFAULT_TTL_SECONDS
+
+LEVEL_SESSIONS, LEVEL_SESSION_INPUT = 3, 4
 #: How every session row's text begins, for the queries and before anything is parsed.
 SESSION_ROW = '{"shell":"session"'
 _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
 _SESSION = re.compile(r"[0-9a-f]{32}")
-_SERVED = frozenset({"start", "read", "stop", "status"})
+_SERVED = frozenset({"start", "read", "stop", "status", "input"})
+#: How the row of an input begins. Three bytes are four letters of Base64, and both cuts fall on such a
+#: border, so equal letters are the same operation on the same session and nothing has to be decoded.
+_INPUT_HEAD = SESSION_ROW + ',"command":"' + base64.b64encode(b'{"v":1,"op":"input","session":').decode("ascii")
+_INPUT_NAME = len(_INPUT_HEAD) + len(base64.b64encode(b'"' + b"0" * 32))
+
+
+def _is_input_sql(row) -> str:
+    return f"substr(COALESCE({row}.command_text,''),1,{len(_INPUT_HEAD)})='{_INPUT_HEAD}'"
+
+
+#: Binds the present instant once. An earlier input counts until it is over; one nobody took counts only
+#: while somebody still could.
+INPUT_ORDER_SQL = f"""NOT ({_is_input_sql('candidate')} AND EXISTS (
+    SELECT 1 FROM oracle_mesh_dispatch AS earlier
+    WHERE earlier.state='pending' AND earlier.node_ref=candidate.node_ref
+      AND substr(earlier.command_text,1,{_INPUT_NAME})=substr(candidate.command_text,1,{_INPUT_NAME})
+      AND (earlier.created_at<candidate.created_at
+           OR (earlier.created_at=candidate.created_at AND earlier.rowid<candidate.rowid))
+      AND (earlier.nonce_sha256 IS NOT NULL
+           OR (earlier.expires_at>? AND COALESCE(earlier.termination,'')<>'cancelled'))))"""
+#: An input the helper has yet to take holds back the later ones of its session and no other command.
+WAITING_INPUT_SQL = f"""({_is_input_sql('waiting')} AND EXISTS (
+    SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=waiting.dispatch_id AND h.state='assigned'))"""
 
 _OPENED_HERE = """
     SELECT 1 FROM oracle_mesh_dispatch AS d
@@ -52,6 +83,15 @@ def _operation(command_text) -> tuple[dict, dict] | None:
     return (material, operation) if type(operation) is dict else None
 
 
+def _input_named(command_text, material, operation) -> bool:
+    """An input whose row begins the way the order is kept by, with a text's marker or a key alone."""
+    if not command_text.startswith(_INPUT_HEAD) or "text_b64" in operation:
+        return False
+    if "session_input" in material:
+        return bool(session_input_refs(command_text, allow_parts=True))
+    return isinstance(operation.get("key"), str)
+
+
 def session_job(arguments, job_operation, background) -> dict | None:
     """The session operation a staged command is, if the helper serves it: its op and whose session."""
     found = _operation(arguments.get("command_text")) if (
@@ -63,7 +103,10 @@ def session_job(arguments, job_operation, background) -> dict | None:
     op, scope = operation.get("op"), material.get("session_scope")
     starting = op == "start"
     session = {"start": None, "status": scope}.get(op, operation.get("session"))
-    if (op not in _SERVED or set(material) - {"session_scope"} != _MATERIAL
+    if op == "input" and not _input_named(arguments["command_text"], material, operation):
+        return None
+    if (op not in _SERVED or set(material) - {"session_scope", "session_input"} != _MATERIAL
+            or op != "input" and "session_input" in material
             or (op == "status") != ("session_scope" in material)
             or background is not starting or job_operation != ({"op": "session"} if starting else None)
             or not (starting or isinstance(session, str) and _SESSION.fullmatch(session))):
@@ -79,11 +122,49 @@ async def opened_here(db, session, arguments) -> bool:
         "dsp_" + session["session"], arguments.get("user_id"), arguments.get("node_ref")).first() is not None
 
 
-def helper_material(command_text) -> str:
-    """What the helper is handed: the request without the scope, which is the server's own."""
+def session_level(command_text) -> int:
+    return LEVEL_SESSION_INPUT if command_text.startswith(_INPUT_HEAD) else LEVEL_SESSIONS
+
+
+def session_work(command_text) -> dict:
+    """What the helper is handed: the request without the scope, which is the server's own, and what
+    it may check an input's text by. A secret's marker names its lengths and no digest."""
     material = json.loads(command_text)
     material.pop("session_scope", None)
-    return json.dumps(material, separators=(",", ":"))
+    marker = material.pop("session_input", None)
+    return {"command_text": json.dumps(material, separators=(",", ":")),
+            **({"input": {name: marker[name] for name in ("chars", "bytes", "sha256_prefix") if name in marker}}
+               if marker is not None else {})}
+
+
+class SessionTexts:
+    """The texts of inputs being handed over: in memory, for the one attempt that holds the job."""
+
+    def __init__(self, texts):
+        self._texts = texts
+        self._held: dict[str, tuple[float, int, bytes]] = {}
+
+    async def of(self, dispatch_id, attempt, command_text) -> bytes:
+        now = time.monotonic()
+        self._held = {job: held for job, held in self._held.items() if held[0] > now}
+        if dispatch_id not in self._held:
+            parts = [await self._texts.take_desktop_text(ref=ref)
+                     for ref in session_input_refs(command_text, allow_parts=True)]
+            if not parts or not all(parts):
+                return b""
+            self._held[dispatch_id] = (now + DEFAULT_TTL_SECONDS, attempt, "".join(parts).encode("utf-8"))
+        _, holder, data = self._held[dispatch_id]
+        return data if holder == attempt else b""
+
+    def drop(self, dispatch_id) -> None:
+        self._held.pop(dispatch_id, None)
+
+    async def sweep(self, db) -> None:
+        """A text whose job is not held any more has nobody left to ask for it."""
+        for dispatch_id in list(self._held):
+            if await db.prepare("SELECT 1 FROM queue_helper_jobs WHERE dispatch_id=? AND state='leased'"
+                                ).bind(dispatch_id).first() is None:
+                self.drop(dispatch_id)
 
 
 def session_final(row) -> dict:

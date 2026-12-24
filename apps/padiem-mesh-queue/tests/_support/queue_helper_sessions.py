@@ -60,6 +60,7 @@ class SessionPc(Pc):
         self.store = manager or new_store()
         super().__init__(make_loop, tmp_path, monkeypatch, sessions=self.store)
         self.execute, self.pipe = helper._refuse, Pipe(self.store)
+        self.loop.queue.state.settings.mcp_pc_session_enabled = True
         self.receipts = str(tmp_path / "receipts")
 
     async def put(self, op, *, way="direct", session=None, owner=OWNER, marker=None, material=None, **fields):

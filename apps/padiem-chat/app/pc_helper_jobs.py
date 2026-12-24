@@ -53,7 +53,8 @@ fixed read-only commands and commands with a large input. The latter carry ``"in
 the material, and the helper asks for its bytes like those of a large write.
 
 ``3`` says it serves the interactive sessions as well: such a job is a command whose text names
-``"shell":"session"`` and the operation, and only a queue with MESH_QUEUE_PC_HELPER_SESSIONS=on hands one over.
+``"shell":"session"`` and the operation, and only a queue with MESH_QUEUE_PC_HELPER_SESSIONS=on hands one over. ``4`` adds the inputs: ``"input"`` then
+names the text's lengths, and its digest's first letters unless it is a secret.
 
 A helper that sends ``X-Padiem-Device-Wait: <seconds>`` waits for its next job: with none there
 the request is held until one is assigned to its PC, for at most that long and never longer than
@@ -98,6 +99,7 @@ COMMANDS_LEVEL_HEADER = "X-Padiem-Device-Commands-Level"
 MORE_COMMANDS = 2
 #: ... and the interactive sessions, whichever way they were opened.
 SESSION_COMMANDS = 3
+SESSION_INPUTS = 4
 WAIT_HEADER = "X-Padiem-Device-Wait"
 PC_HELPER_JOBS_TAKE_PATH = JOBS_TAKE_PATH
 _JOB_FIELDS = (
@@ -165,8 +167,13 @@ def _job(value: Any) -> dict[str, Any] | None:
     return job
 
 
-def _input(value: Any) -> dict[str, str] | None:
-    """A large input as the helper is told of it: its digest and nothing else."""
+def _input(value: Any, commands_level: int) -> dict[str, Any] | None:
+    """A large input as the helper is told of it, its digest and nothing else; or a session input's lengths."""
+    if commands_level >= SESSION_INPUTS and isinstance(value, dict) and set(value) - {"sha256_prefix"} == {"chars", "bytes"}:
+        prefix = value.get("sha256_prefix", "0" * 8)
+        good = (type(value["chars"]) is int and type(value["bytes"]) is int and 0 < value["chars"] <= value["bytes"]
+                and isinstance(prefix, str) and len(prefix) == 8 and set(prefix) <= set("0123456789abcdef"))
+        return dict(value) if good else None
     digest = value.get("sha256") if isinstance(value, dict) and set(value) == {"sha256"} else None
     return {"sha256": digest} if isinstance(digest, str) and hex_32_bytes(digest) else None
 
@@ -194,7 +201,7 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
         if browser_opt_in and outcome["job"].get("browser_op") in PC_BROWSER_CLAIMED_OPS:
             job["browser_op"] = outcome["job"]["browser_op"]
         if "input" in outcome["job"]:
-            told = _input(outcome["job"]["input"]) if commands_level >= MORE_COMMANDS else None
+            told = _input(outcome["job"]["input"], commands_level) if commands_level >= MORE_COMMANDS else None
             if told is None:
                 return _error(404, "not_found")
             job["input"] = told
@@ -261,7 +268,7 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     browser_opt_in = (cancel_opt_in and request.headers.get(BROWSER_OPT_IN_HEADER) == "1"
                       and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
     files_level = _files_level(request) if cancel_opt_in else 0
-    commands_level = {str(level): level for level in (MORE_COMMANDS, SESSION_COMMANDS)}.get(
+    commands_level = {str(level): level for level in (MORE_COMMANDS, SESSION_COMMANDS, SESSION_INPUTS)}.get(
         request.headers.get(COMMANDS_LEVEL_HEADER), 0) if cancel_opt_in else 0
     try:
         options = {"cancel_opt_in": True} if cancel_opt_in else {}

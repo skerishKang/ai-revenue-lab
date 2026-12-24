@@ -69,7 +69,7 @@ from .helper_command_input import (
     COMMANDS_LEVEL, COMMANDS_LEVEL_HEADER, gather_input, input_request, is_read_only_request, serve_with_input,
 )
 from .helper_file_wire import FILES_LEVEL, READ_LENGTH_MAX
-from .helper_session_ops import SESSIONS_LEVEL, serve_session, session_request
+from .helper_session_ops import SESSIONS_LEVEL, serve_session, serve_session_input, session_request
 from .phone_files import build_phone_request
 from .swallowed_failure_log import log_and_return
 
@@ -690,18 +690,21 @@ class DirectHelper:
                          request=file_op, wait=self._job_wait or stop.wait, clock=self.door.now)
             self._launch(run)
             return
+        if (session := session_request(job)) is not None:
+            once = self._once(job, session) if self.sessions is not None else None
+            serve = serve_session_input if "document" in session else serve_session
+            run = JobRun(job, jobs=self.jobs, execute=partial(serve, self.sessions) if once else _refuse,
+                         request=once, wait=self._job_wait or stop.wait, clock=self.door.now)
+            session.update(gather=lambda: gather_input(**self._asking(job, run.stop)),
+                           taken=lambda size: self.jobs.data(job, size))
+            self._launch(run)
+            return
         if "input" in job:
             large = self._once(job, input_request(job, lambda whole: build_request(whole, self._secret)))
             run = JobRun(job, jobs=self.jobs, execute=serve_with_input if large else _refuse,
                          request=large, wait=self._job_wait or stop.wait, clock=self.door.now)
             if large is not None:
                 large.update(execute=self._execute, gather=lambda: gather_input(**self._asking(job, run.stop)))
-            self._launch(run)
-            return
-        if (session := session_request(job)) is not None:
-            once = self._once(job, session) if self.sessions is not None else None
-            run = JobRun(job, jobs=self.jobs, execute=partial(serve_session, self.sessions) if once else _refuse,
-                         request=once, wait=self._job_wait or stop.wait, clock=self.door.now)
             self._launch(run)
             return
         request = build_request(job, self._secret)

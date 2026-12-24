@@ -72,6 +72,7 @@ from app.mcp_device_selection import device_id6
 from app.held_request import STOP_LOOK
 from app.stop_notice import server_stopping
 from pc_helper_door_store import Knock
+from pc_helper_sessions import INPUT_ORDER_SQL
 from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
 from padiem_ai_core.pc_file_op_wire import files_level_under
 from pc_helper_job_data import job_data
@@ -183,6 +184,7 @@ _CANDIDATES = f"""
     FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS candidate ON candidate.dispatch_id=h.dispatch_id
     WHERE h.link_id=? AND h.state IN ('assigned', 'leased') AND candidate.state='pending'
+      AND {INPUT_ORDER_SQL}
     ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT ?
 """
 
@@ -217,6 +219,8 @@ class PcHelperJobStore:
         self.file_writes = False
         #: Interactive sessions: set only while the sessions switch is on (and the stop read with it).
         self.sessions = False
+        #: ... and the texts of the inputs being handed over (pc_helper_sessions).
+        self.session_texts = None
         #: #105: set only while the helper browser switch is on (and the stop read with it).
         self.browser_jobs = False
         #: Step six: a job the helper runs itself never holds the PC's console, so its take marks
@@ -272,6 +276,8 @@ class PcHelperJobStore:
         # #9124 files: the same for a file read the helper no longer says it runs.
         await sweep_waiting_files(self)
         await sweep_waiting_commands(self)
+        if self.session_texts is not None:
+            await self.session_texts.sweep(self.db)
 
     async def assign_pc_helper_job(self, *, dispatch_id):
         """Give one never-claimed user-mode command to the helper path (internal RPC, step six calls it)."""
@@ -439,7 +445,7 @@ class PcHelperJobStore:
         # never offered again; then the rows nobody can take are ended.
         await self.history.settle_unredeliverable_oracle_mesh_claims()
         await self.sweep()
-        waiting = await self.db.prepare(_CANDIDATES).bind(link_id, TAKE_CANDIDATES).all()
+        waiting = await self.db.prepare(_CANDIDATES).bind(link_id, _now_iso(), TAKE_CANDIDATES).all()
         connection = self.db.connection
         for row in waiting:
             dispatch_id, attempt = row["dispatch_id"], row["attempt"] + 1

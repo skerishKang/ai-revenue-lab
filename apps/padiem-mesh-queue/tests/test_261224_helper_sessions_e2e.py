@@ -278,7 +278,8 @@ def test_the_helper_is_handed_no_scope_and_nothing_it_does_not_know(pc):
 def test_the_helpers_words_are_the_servers():
     import pc_helper_sessions as queue_side
 
-    assert ops.SESSIONS_LEVEL == queue_side.LEVEL_SESSIONS == door.SESSION_COMMANDS
+    assert ops.SESSIONS_LEVEL == queue_side.LEVEL_SESSION_INPUT == door.SESSION_INPUTS
+    assert queue_side.LEVEL_SESSIONS == door.SESSION_COMMANDS
     assert ops.SERVED == queue_side._SERVED
 
 
