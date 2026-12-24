@@ -57,6 +57,7 @@ from pc_helper_file_jobs import file_read_job, file_write_job, final_kind
 from pc_helper_job_store import attempt_nonce
 from pc_helper_more_commands import LEVEL_PLAIN, command_level, is_large_input, is_read_only_request
 from pc_helper_report_store import _RECORDED, _STOP_RECORDED
+from pc_helper_sessions import opened_here, session_final, session_job
 
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
@@ -155,6 +156,8 @@ class PcHelperCommandStore:
     files = False
     #: #9124 files level 3: header-led changes too. Set only while the file writes switch is on.
     file_writes = False
+    #: Interactive sessions too (pc_helper_sessions). Set only while the sessions switch is on.
+    sessions = False
 
     def __init__(self, db, history, jobs, reports, *, now=None):
         self.db = db
@@ -194,6 +197,12 @@ class PcHelperCommandStore:
             if not self.file_writes:
                 return "file_writes_switch_off"
             browser, assign, change = False, None, True
+        elif (session := session_job(arguments, job_operation, background)) is not None:
+            if not self.sessions:
+                return "sessions_switch_off"
+            if not await opened_here(self.db, session, arguments):
+                return "not_this_accounts_session"
+            browser, assign = False, self.jobs.assign_pc_helper_job
         else:
             return "not_a_direct_command"
         owner_and_pc = (arguments.get("user_id"), arguments.get("node_ref"))
@@ -260,7 +269,8 @@ class PcHelperCommandStore:
                 "status": final["status"], "exit_code": final["exit_code"],
                 **{stream + "_sha256": final[stream + "_sha256"] for stream in _STREAMS},
                 # Only a file the helper fetched says so: its bytes are then shaped as that file.
-                **final_kind(row)}
+                # A session's answer says so too: it is checked before it is stored.
+                **final_kind(row), **session_final(row)}
 
     async def result_of(self, dispatch_id) -> dict | None:
         """The names ``read_helper_result`` asks for, of the helper attempt that holds the job.
@@ -288,6 +298,7 @@ class PcHelperCommandStore:
             return None
         row = await self.db.prepare(_ONE_FINAL).bind(dispatch_id, user_id, node_ref, attempt).first()
         job = None if row is None else self._final_job(row)
+        # A session's answer is not among them: it goes only the way that checks it, the executor's.
         if job is None or (job := {"kind": row["kind"], **job})["kind"] not in HOST_KINDS:
             return None
         if stream is None:
