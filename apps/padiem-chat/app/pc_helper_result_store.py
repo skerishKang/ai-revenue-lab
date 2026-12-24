@@ -15,12 +15,18 @@ answer tells the helper that its result is stored, and the helper drops its copy
   ``ANSWER_WITHIN`` after the report came in; the storing itself goes on.
 * At most ``AT_ONCE`` results are read into memory at a time; the others wait in the queue's files.
 * A sort of result this host does not know is left to the executor.
+* What waits is looked for (``_look``). A host that stopped in the middle, or a PC that went off before
+  its final was answered, leaves a result in the queue that nobody speaks of again. So every process of
+  this host asks the queue once when it starts, and again only while the queue says that something waits,
+  after as long as the queue says: a minute after a result came in, then more and more seldom for one that
+  cannot be stored. With nothing waiting the queue is not asked at all, until a storing here fails.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
 import hashlib
+import json
 import logging
 import os
 import time
@@ -32,6 +38,8 @@ from padiem_ai_core.pc_file_result import helper_outcome
 from padiem_ai_core.pc_result_text import result_payload
 
 from .history_mesh_original import ORACLE_MESH_ORIGINAL_MAX_BYTES
+from .lifespan_hooks import lifespan_hooks
+from .queue_store_proxy import QueueUnavailable
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger("padiem.pc_helper_result_store")
@@ -39,8 +47,10 @@ HELPER_RESULTS_ENV = "MESH_QUEUE_PC_HELPER_RESULTS"
 #: Half of the time the helper's connection waits for an answer.
 ANSWER_WITHIN = 5
 AT_ONCE = 4
+#: A queue that did not answer the look is asked again after as long as a helper waits between its reports.
+QUEUE_AWAY = 20
 
-__all__ = ["HELPER_RESULTS_ENV", "install_pc_helper_results", "stored_answer"]
+__all__ = ["HELPER_RESULTS_ENV", "install_pc_helper_results", "keep_looking", "look_again", "stored_answer"]
 
 
 def install_pc_helper_results(app: Any, env: Any = None) -> bool:
@@ -48,8 +58,33 @@ def install_pc_helper_results(app: Any, env: Any = None) -> bool:
     env = os.environ if env is None else env
     if str(env.get(HELPER_RESULTS_ENV, "") or "").strip().lower() != "on":
         return False
-    app.state.pc_helper_results = SimpleNamespace(tasks={}, seats=asyncio.Semaphore(AT_ONCE))
+    app.state.pc_helper_results = SimpleNamespace(
+        tasks={}, seats=asyncio.Semaphore(AT_ONCE), wake=asyncio.Event(), looker=None)
     return True
+
+
+def keep_looking(app: Any) -> None:
+    """Look for waiting results while this host runs. Registers nothing while the switch is off."""
+    state = getattr(app.state, "pc_helper_results", None)
+    if state is None:
+        return
+
+    async def start_looking() -> None:
+        state.looker = asyncio.create_task(_look(app, state))
+
+    async def stop_looking() -> None:
+        if state.looker is not None:
+            state.looker.cancel()
+
+    lifespan_hooks(app).on_startup.append(start_looking)
+    lifespan_hooks(app).on_shutdown.append(stop_looking)
+
+
+def look_again(app: Any) -> None:
+    """Something of a helper may have been left in the queue: ask it what waits."""
+    state = getattr(app.state, "pc_helper_results", None)
+    if state is not None:
+        state.wake.set()
 
 
 class _StoredByChat:
@@ -71,24 +106,62 @@ async def stored_answer(app: Any, dispatch_id: str, outcome: Any, started: float
     names = outcome.get("result_of") if isinstance(outcome, dict) else None
     if state is None or not isinstance(names, dict):
         return outcome
-    task = state.tasks.get(dispatch_id)
-    if task is None:
-        work = _follow if outcome.get("outcome") == "released" else _store
-        task = state.tasks[dispatch_id] = asyncio.create_task(_guarded(state, work, app, dispatch_id, names))
-        task.add_done_callback(lambda _: state.tasks.pop(dispatch_id, None))
+    task = _task(app, state, dispatch_id, names, outcome.get("outcome") == "released")
     done, _ = await asyncio.wait({task}, timeout=max(0, started + ANSWER_WITHIN - time.monotonic()))  # tier-limit-keep: 3 받는 쪽 한계 - PC 요청이 끊기기 전에 답해야 한다
     if done and not task.cancelled() and task.result() is True:
         return {"outcome": "released"}
     return outcome
 
 
+def _task(app: Any, state: Any, dispatch_id: str, names: dict[str, Any], stored: bool) -> asyncio.Task:
+    """The one task of this process for this job, whoever asks for it."""
+    task = state.tasks.get(dispatch_id)
+    if task is None:
+        task = state.tasks[dispatch_id] = asyncio.create_task(
+            _guarded(state, _follow if stored else _store, app, dispatch_id, names))
+        task.add_done_callback(lambda _: state.tasks.pop(dispatch_id, None))
+    return task
+
+
 async def _guarded(state: Any, work: Any, app: Any, dispatch_id: str, names: dict[str, Any]) -> bool:
     async with state.seats:
         try:
-            return await work(app, dispatch_id, names)
+            done = await work(app, dispatch_id, names)
         except Exception as exc:
             log_swallowed_failure(_LOG, event="pc_helper_result_store", stage=work.__name__, exc=exc)
-            return False
+            _LOG.warning("pc_helper_result=left tries=%d reason=%s", names.get("tries", 0), type(exc).__name__)
+            done = False
+    if not done:
+        state.wake.set()
+    return done
+
+
+async def _look(app: Any, state: Any) -> None:
+    """This process's search for what waits; see the module text for how seldom it asks."""
+    while True:
+        state.wake.clear()
+        pause = await _look_once(app, state)
+        try:
+            await asyncio.wait_for(state.wake.wait(), pause)
+        except asyncio.TimeoutError:
+            continue
+
+
+async def _look_once(app: Any, state: Any) -> float | None:
+    """Do everything the queue hands out now; the seconds until it will have more, None when nothing waits."""
+    while True:
+        try:
+            told = await app.state.queue_client.call("waiting_helper_results")
+        except Exception as away:
+            # A queue that does not know the question has nothing for this host.
+            if isinstance(away, QueueUnavailable) and away.status_code == 400:
+                return None
+            log_swallowed_failure(_LOG, event="pc_helper_result_store", stage="look", exc=away)
+            return QUEUE_AWAY
+        if not isinstance(told, dict) or not told.get("results"):
+            return told.get("again_in") if isinstance(told, dict) else None
+        await asyncio.gather(*(
+            _task(app, state, names["dispatch_id"], names, names["stored"] is True) for names in told["results"]))
 
 
 async def _follow(app: Any, dispatch_id: str, names: dict[str, Any]) -> bool:
@@ -96,14 +169,20 @@ async def _follow(app: Any, dispatch_id: str, names: dict[str, Any]) -> bool:
 
     await follow_stored_result(app.state.history_store, user_id=names["user_id"], dispatch_id=dispatch_id,
                                tool_call_ref=names.get("tool_call_ref"))
+    if "stored" in names:      # handed out by the queue, which still keeps the job's row for this
+        await app.state.queue_client.call("helper_result_followed", **_which(dispatch_id, names))
     return True
+
+
+def _which(dispatch_id: str, names: dict[str, Any]) -> dict[str, Any]:
+    return {"dispatch_id": dispatch_id, **{name: names[name] for name in ("user_id", "node_ref", "attempt")}}
 
 
 async def _store(app: Any, dispatch_id: str, names: dict[str, Any]) -> bool:
     from .oracle_mesh_result_routes import store_helper_result
 
     call = app.state.queue_client.call
-    which = {"dispatch_id": dispatch_id, **{name: names[name] for name in ("user_id", "node_ref", "attempt")}}
+    which = _which(dispatch_id, names)
     job = await call("read_helper_result", **which)
     if not isinstance(job, dict) or job.get("names_storer") is not True:
         return False
@@ -120,8 +199,12 @@ async def _store(app: Any, dispatch_id: str, names: dict[str, Any]) -> bool:
     answer = await store_helper_result(
         SimpleNamespace(app=app), _StoredByChat(app.state.history_store), *result)
     if answer.status_code != 200:
-        _LOG.warning("pc_helper_result=left reason=status_%d", answer.status_code)
-    return answer.status_code == 200
+        _LOG.warning("pc_helper_result=left tries=%d reason=%s", names.get("tries", 0),
+                     json.loads(answer.body)["error"]["code"])
+        return False
+    if job.get("asks_follow") is True:
+        await call("helper_result_followed", **which)
+    return True
 
 
 async def _stream(call: Any, which: dict[str, Any], name: str, size: int) -> bytes | None:

@@ -509,6 +509,9 @@ def _install_pc_queue_stores(app: Any):
         # #9124 step five: its job table's way out, only on top of that door.
         from .pc_helper_jobs import install_pc_helper_jobs
         install_pc_helper_jobs(app, os.environ)
+        # #9124: results a stopped host or a PC that went off left in the queue.
+        from .pc_helper_result_store import keep_looking
+        keep_looking(app)
         # #6617: the queue client is pooled for the life of the host.
         lifespan_hooks(app).on_shutdown.append(queue_client.aclose)
         _install_context_mark_drain(app, queue_client)

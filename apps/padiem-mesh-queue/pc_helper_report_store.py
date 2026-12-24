@@ -75,6 +75,17 @@ _DIRECT_JOB = (
     "EXISTS (SELECT 1 FROM queue_helper_jobs AS helper WHERE helper.dispatch_id=d.dispatch_id "
     "AND (helper.state='assigned' OR helper.nonce_sha256=d.nonce_sha256))"
 )
+#: A final nobody has stored yet, of the helper attempt that holds (or last held) the job.
+_UNSTORED = (
+    "inbox.final_json IS NOT NULL AND inbox.refused IS NULL "
+    "AND EXISTS (SELECT 1 FROM queue_helper_jobs AS h JOIN oracle_mesh_dispatch AS d "
+    "ON d.dispatch_id=h.dispatch_id AND d.nonce_sha256=h.nonce_sha256 WHERE h.dispatch_id=inbox.dispatch_id) "
+    "AND NOT " + _RECORDED % "inbox.dispatch_id" + " AND NOT ("
+    "json_extract(inbox.final_json,'$.status')='cancelled' AND " + _STOP_RECORDED % "inbox.dispatch_id" + ")"
+)
+#: ``last_kind`` of a job whose result the Chat host stores itself, until that host has said that what
+#: follows a stored result (the run's end, an attachment's answer) is done too.
+STORED = "stored"
 _COLUMNS = ("next_seq", "stdout_bytes", "stderr_bytes", "last_kind", "last_sha256",
             "final_json", "refused", "attempt", "first_at", "last_at")
 
@@ -459,15 +470,21 @@ class PcHelperReportStore:
         ).bind(dispatch_id).first()
         return None if row is None else datetime.fromisoformat(row["last_at"].replace("Z", "+00:00"))
 
-    async def settled(self, dispatch_id, *, heard=False):
+    async def mark_stored(self, dispatch_id):
+        """The Chat host is about to end this job: its row stays until that host says it did what follows."""
+        await self.db.prepare(
+            "UPDATE queue_helper_report_inbox SET last_kind=? WHERE dispatch_id=? AND final_json IS NOT NULL"
+        ).bind(STORED, dispatch_id).run()
+
+    async def settled(self, dispatch_id, *, by_host=False):
         """A result was just recorded: a file it was read from leaves the disk now, not at the next report.
 
-        ``heard``: the helper is told so in the answer it waits for, so it will not ask again and nothing
-        of this job is needed here any more.
+        ``by_host``: the Chat host stored it and tells the helper so. Its bytes are not needed here any
+        more, whatever they are; the row is (``mark_stored``).
         """
-        if heard:
+        if by_host:
             async with self._turn(dispatch_id):
-                await self._forget(dispatch_id)
+                await asyncio.to_thread(self._unlink, dispatch_id)
             return
         async with self._turn(dispatch_id):
             job = await self.db.prepare(
@@ -478,9 +495,11 @@ class PcHelperReportStore:
 
     async def _drop_unwanted_files(self):
         """Members' files whose read is over, with or without a row that says they are here."""
-        rows = await self.db.prepare("SELECT dispatch_id FROM queue_helper_report_inbox").all()
+        rows = await self.db.prepare("SELECT dispatch_id, last_kind FROM queue_helper_report_inbox").all()
+        # The Chat host has stored these: their bytes are gone already, and the row is that host's note.
+        noted = {row["dispatch_id"] for row in rows if row["last_kind"] == STORED}
         held = await asyncio.to_thread(self._held)
-        for dispatch_id in sorted({row["dispatch_id"] for row in rows} | held):
+        for dispatch_id in sorted(({row["dispatch_id"] for row in rows} | held) - noted):
             async with self._turn(dispatch_id):
                 job = await self.db.prepare(
                     "SELECT " + COLUMNS + " FROM oracle_mesh_dispatch WHERE dispatch_id=?").bind(dispatch_id).first()
@@ -488,14 +507,19 @@ class PcHelperReportStore:
                     await self._forget(dispatch_id)
 
     async def prune(self, *, force=False):
-        """Drop inboxes whose result is recorded, files nobody waits for, and what nobody wrote to for a day."""
+        """Drop inboxes whose result is recorded, files nobody waits for, and what nobody wrote to for a day.
+
+        A whole result nobody could store yet is not dropped by its age: it is the only copy once its PC
+        is off. It goes with its job.
+        """
         moment = time.monotonic()
         if not force and moment < self._next_prune:
             return
         self._next_prune = moment + 60
         await self._drop_unwanted_files()
         cutoff = self._now() - timedelta(seconds=_QUIET_SECONDS)
-        stale = "inbox.last_at<? OR " + _RECORDED % "inbox.dispatch_id"
+        stale = ("inbox.last_at<? AND NOT (" + _UNSTORED + ") OR inbox.last_kind<>'" + STORED + "' AND "
+                 + _RECORDED % "inbox.dispatch_id")
         rows = await self.db.prepare(
             "SELECT inbox.dispatch_id FROM queue_helper_report_inbox AS inbox WHERE " + stale
         ).bind(_iso(cutoff)).all()

@@ -55,7 +55,7 @@ from .oracle_mesh_http import _channel_source, _error, _response
 from .pc_device_key_wire import (
     REPORT_NONCE_HEADER, REPORT_PUBLIC_HEADER, REPORT_TIME_HEADER, source_digest, valid_report_proof,
 )
-from .pc_helper_result_store import stored_answer
+from .pc_helper_result_store import look_again, stored_answer
 
 HELPER_REPORT_PATH = ORACLE_MESH_HELPER_REPORT_PATH
 DISPATCH_HEADER = "X-Padiem-Report-Dispatch"
@@ -265,6 +265,7 @@ async def oracle_mesh_helper_report(request: Request) -> JSONResponse:
                                  encoded_body=base64.b64encode(raw).decode("ascii"),
                                  device_proof=device_proof)
         except Exception:
+            look_again(request.app)      # the queue may have taken a final whose answer was lost
             return _error(503, "helper_report_unavailable")
         # With its switch on, this host stores a finished result itself before it answers.
         return _answer(await stored_answer(request.app, dispatch_id, outcome, started))

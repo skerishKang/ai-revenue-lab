@@ -44,7 +44,7 @@ the helper's part and comes separately.
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 
@@ -53,18 +53,24 @@ from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 
 from app.claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS, browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
+from app.history_text import _iso
 from pc_helper_file_jobs import file_read_job, file_write_job, final_kind
 from pc_helper_job_store import attempt_nonce
 from pc_helper_more_commands import LEVEL_PLAIN, command_level, is_large_input, is_read_only_request
-from pc_helper_report_store import _RECORDED, _STOP_RECORDED
+from pc_helper_report_store import _QUIET_SECONDS, _RECORDED, _STOP_RECORDED, STORED
 
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
 _STREAMS = ("stdout", "stderr")
 #: The Chat host's read of one finished job (service secret, internal store door only).
-HELPER_RESULT_METHODS = frozenset({"read_helper_result"})
+HELPER_RESULT_METHODS = frozenset({"read_helper_result", "waiting_helper_results", "helper_result_followed"})
 #: The sorts of result that host knows how to store. Any other stays with the executor.
 HOST_KINDS = frozenset({"command", "read", "document"})
+#: How many results one ask of that host is handed.
+HANDED_AT_ONCE = 16
+#: In claim leases: how long a result is left alone after it came in, then after each time it was handed
+#: to the host and is still here. One that cannot be stored is tried less and less often, and never dropped.
+_LEFT_ALONE = (1, 1, 2, 5, 10, 30)
 
 _LINK = """
     SELECT l.link_id FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
@@ -86,19 +92,26 @@ _CURRENT = """
       AND d.nonce_sha256=h.nonce_sha256
 """
 
-#: Whole finals of the attempt that holds (or last held) the claim, result not recorded yet.
-_FINALS = """
+#: Whole finals of the attempt that holds (or last held) the claim.
+_ALL_FINALS = """
     SELECT d.dispatch_id, d.node_ref, d.kind, d.command_text, d.root_ref, d.path_relative, d.file_path,
            d.tool_request_ref, COALESCE(d.user_mode,0) AS user_mode,
            COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END) AS read_only,
-           h.attempt, h.link_id, i.final_json,
-           i.stdout_bytes, i.stderr_bytes, """ + _STOP_RECORDED % "d.dispatch_id" + """ AS stop_recorded
+           d.user_id, d.tool_call_ref, h.attempt, h.link_id, i.final_json, i.last_at, i.last_kind,
+           i.stdout_bytes, i.stderr_bytes, """ + _STOP_RECORDED % "d.dispatch_id" + """ AS stop_recorded,
+           """ + _RECORDED % "d.dispatch_id" + """ AS recorded
     FROM queue_helper_report_inbox AS i
     JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=i.dispatch_id
     JOIN queue_helper_jobs AS h ON h.dispatch_id=d.dispatch_id AND h.nonce_sha256=d.nonce_sha256
-    WHERE i.final_json IS NOT NULL AND i.refused IS NULL AND NOT """ + _RECORDED % "d.dispatch_id" + """
+    WHERE i.final_json IS NOT NULL AND i.refused IS NULL
 """
-_FINALS_IN_ORDER = _FINALS + " ORDER BY i.last_at, d.dispatch_id"
+#: The same, result not recorded yet.
+_FINALS = _ALL_FINALS + " AND NOT " + _RECORDED % "d.dispatch_id"
+_IN_ORDER = " ORDER BY i.last_at, d.dispatch_id"
+_FINALS_IN_ORDER = _FINALS + _IN_ORDER
+#: What the Chat host still has to do: store a result, or finish what follows one it stored.
+_FOR_HOST = _ALL_FINALS + " AND i.attempt=h.attempt AND (i.last_kind='" + STORED + "' OR NOT " + (
+    _RECORDED % "d.dispatch_id") + ")" + _IN_ORDER
 #: One of them, for a caller that names whose job it is, on which PC, and which attempt ran it.
 _ONE_FINAL = _FINALS + " AND d.dispatch_id=? AND d.user_id=? AND d.node_ref=? AND h.attempt=? AND i.attempt=h.attempt"
 
@@ -166,6 +179,8 @@ class PcHelperCommandStore:
         #: When the Chat host first read a result. The executor waits one lease from then, and no longer
         #: however often the host comes back: a result the host cannot store must reach the executor.
         self._host_read: dict[str, int] = {}
+        #: When a waiting result was last handed to the Chat host, and how often so far.
+        self._handed: dict[str, tuple[int, int]] = {}
 
     async def offer(self, row, arguments, job_operation, *, background=False) -> bool:
         """Hand one freshly staged command to its PC's helper when it qualifies; else leave it."""
@@ -296,15 +311,61 @@ class PcHelperCommandStore:
                 return None
             # The executor leaves it alone for one lease; after that it may bring it, and either is one result.
             self._host_read.setdefault(dispatch_id, int(self._now().timestamp()))
-            return {**job, **{name + "_bytes": size for name, size in sizes.items()}, "names_storer": True}
+            return {**job, **{name + "_bytes": size for name, size in sizes.items()},
+                    "names_storer": True, "asks_follow": True}
         block = await self.reports.read_helper_output(dispatch_id=dispatch_id, stream=stream, offset=offset)
         if block is None:
             return None
         return {"offset": offset, "size": row[stream + "_bytes"], "data": base64.b64encode(block).decode("ascii")}
 
+    async def waiting_helper_results(self) -> dict:
+        """The finished jobs the Chat host still has something to do for, oldest first, a few at a time.
+
+        Each is handed to one asker and then left alone for a while (``_LEFT_ALONE``), so several host
+        processes share the work and one that cannot be stored never stands in front of the others. With
+        nothing to hand out now, ``again_in`` says in how many seconds there will be; None when nothing waits.
+        """
+        now = int(self._now().timestamp())
+        rows = await self.db.prepare(_FOR_HOST).all()
+        waiting = {row["dispatch_id"] for row in rows}
+        self._handed = {job: told for job, told in self._handed.items() if job in waiting}
+        results, soonest = [], None
+        for row in rows:
+            dispatch_id = row["dispatch_id"]
+            stored = bool(row["recorded"]) or self._final_job(row) is None
+            if stored and row["last_kind"] != STORED:
+                continue
+            if not stored and {"kind": row["kind"], **final_kind(row)}["kind"] not in HOST_KINDS:
+                continue
+            came = int(datetime.fromisoformat(row["last_at"].replace("Z", "+00:00")).timestamp())
+            at, tries = self._handed.get(dispatch_id, (came, 0))
+            ready = at + ORACLE_MESH_CLAIM_LEASE_SECONDS * _LEFT_ALONE[tries]
+            if ready > now or len(results) == HANDED_AT_ONCE:
+                soonest = ready if soonest is None or ready < soonest else soonest
+                continue
+            self._handed[dispatch_id] = (now, tries + 1 if tries + 1 < len(_LEFT_ALONE) else tries)
+            results.append({"dispatch_id": dispatch_id, "stored": stored, "tries": tries, **{
+                name: row[name] for name in ("user_id", "node_ref", "attempt", "tool_call_ref")}})
+        return {"results": results, "again_in": None if soonest is None else soonest - now if soonest > now else 1}
+
+    async def helper_result_followed(self, *, dispatch_id, user_id, node_ref, attempt) -> bool:
+        """The Chat host stored this job's result and did what follows it: nothing of it is needed here."""
+        row = await self.db.prepare(
+            _ALL_FINALS + " AND i.last_kind='" + STORED + "' AND d.dispatch_id=? AND d.user_id=? "
+            "AND d.node_ref=? AND h.attempt=? AND i.attempt=h.attempt"
+        ).bind(dispatch_id, user_id, node_ref, attempt).first()
+        if row is None or not (row["recorded"] or self._final_job(row) is None):
+            return False
+        await self.reports.forget([dispatch_id])
+        return True
+
     async def next_final(self):
-        """The oldest whole final not handed out within one lease, or None."""
+        """The oldest whole final not handed out within one lease, or None.
+
+        One that has waited for more than a day is left to the Chat host, as it was once dropped by then.
+        """
         epoch = int(self._now().timestamp())
+        a_day_ago = _iso(self._now() - timedelta(seconds=_QUIET_SECONDS))
         self._offered = {job: at for job, at in self._offered.items()
                          if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
         rows = await self.db.prepare(_FINALS_IN_ORDER).all()
@@ -312,7 +373,7 @@ class PcHelperCommandStore:
         self._host_read = {job: at for job, at in self._host_read.items() if job in waiting}
         for row in rows:
             dispatch_id = row["dispatch_id"]
-            if (dispatch_id in self._offered
+            if (dispatch_id in self._offered or row["last_at"] < a_day_ago
                     or self._host_read.get(dispatch_id, 0) > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS):
                 continue
             job = self._final_job(row)
