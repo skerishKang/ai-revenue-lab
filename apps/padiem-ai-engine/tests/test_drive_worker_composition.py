@@ -37,7 +37,6 @@ from app.connector_bindings import (
     gmail_tool_binding,
 )
 from app.connector_grants_d1 import CloudflareD1ConnectorGrantStore
-from app.drive_port_httpx import HttpxDriveReadPort
 from app.tool_execution_service import ToolExecutionEngineService
 from app.tool_projection import EngineToolProjectionError
 
@@ -450,19 +449,6 @@ def test_caller_payload_cannot_mint_drive_scope_or_binding_ref() -> None:
             actor_ref="actor",
             granted_capabilities=("drive.readonly",),
         )
-
-
-def test_drive_write_scope_or_operation_absent() -> None:
-    src = (APP_ROOT / "app" / "drive_port_httpx.py").read_text(encoding="utf-8")
-    assert "DRIVE_READONLY_SCOPE" in src
-    assert "DRIVE_FULL_SCOPE" not in src
-
-
-def test_no_secret_value_in_drive_port_errors() -> None:
-    src = (APP_ROOT / "app" / "drive_port_httpx.py").read_text(encoding="utf-8")
-    assert "ENGINE_GOOGLE_OAUTH_CLIENT_ID" in src
-    assert "ENGINE_GOOGLE_OAUTH_CLIENT_SECRET" in src
-    assert "ENGINE_GOOGLE_OAUTH_REFRESH_TOKEN" in src
 
 
 def test_gmail_and_drive_resolvers_coexist() -> None:

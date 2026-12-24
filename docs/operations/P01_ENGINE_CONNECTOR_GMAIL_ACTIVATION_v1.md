@@ -67,9 +67,8 @@ Properties:
 - provider HTTP 401 permits one fresh CP lease and one retry only;
 - no Gmail write/draft/send capability.
 
-The older `app/gmail_port_httpx.py` direct-refresh implementation may remain
-as legacy/test source, but it is not the canonical Production Worker
-composition and must never become a silent fallback.
+The older direct-refresh implementation (`app/gmail_port_httpx.py`) was removed
+on 2026-12-24. There is no direct-refresh fallback.
 
 ### 4. Worker composition
 
