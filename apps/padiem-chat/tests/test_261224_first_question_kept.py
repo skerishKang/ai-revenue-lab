@@ -28,8 +28,6 @@ from app.chat_failed_turn import COPY_GENERIC
 from app.history_constants import PRODUCT_SCOPE_CHAT
 from app.orchestration_bridge import B62OrchestrationError
 
-pytestmark = pytest.mark.no_model
-
 DONE = (ANSWER, "done")
 KEPT = [[("user", QUESTION, "complete"), ("assistant", ANSWER, "complete")]]
 
