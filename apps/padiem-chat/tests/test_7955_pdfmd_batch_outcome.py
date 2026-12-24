@@ -14,6 +14,7 @@ import http.server
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import threading
 from datetime import datetime, timedelta, timezone
@@ -26,7 +27,6 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - CI without a browser
     sync_playwright = None
 
-from app.document_convert_com2 import Com2SqliteLedger
 from app.document_convert_store import (
     ABANDONED_AFTER_SECONDS,
     JOB_STATUS_DONE,
@@ -36,6 +36,7 @@ from app.document_convert_store import (
     JOB_STATUS_WORKING,
     ConvertItemRecord,
     ConvertJobRecord,
+    D1DocumentConvertStore,
     job_outcome_counts,
 )
 
@@ -127,8 +128,41 @@ def test_a_job_without_counts_does_not_invent_them() -> None:
     assert "outcomes" not in _job().public_dict()
 
 
-def test_the_com2_ledger_counts_only_the_owners_own_items(tmp_path) -> None:
-    ledger = Com2SqliteLedger(tmp_path / "ledger.sqlite3")
+def _store() -> D1DocumentConvertStore:
+    """The live ledger over SQLite running the shipped migration."""
+
+    migration = ROOT / "migrations" / "066_document_convert_jobs.sql"
+    conn = sqlite3.connect(":memory:", isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(migration.read_bytes().decode("utf-8"))
+
+    class _Statement:
+        def __init__(self, sql: str, params: tuple = ()) -> None:
+            self.sql, self.params = sql, params
+
+        def bind(self, *params):
+            return _Statement(self.sql, params)
+
+        async def first(self):
+            row = conn.execute(self.sql, self.params).fetchone()
+            return dict(row) if row else None
+
+        async def all(self):
+            return [dict(row) for row in conn.execute(self.sql, self.params).fetchall()]
+
+        async def run(self):
+            cursor = conn.execute(self.sql, self.params)
+            return {"meta": {"changes": cursor.rowcount}}
+
+    class _Db:
+        def prepare(self, sql: str):
+            return _Statement(sql)
+
+    return D1DocumentConvertStore(_Db())
+
+
+def test_the_ledger_counts_only_the_owners_own_items() -> None:
+    ledger = _store()
 
     async def complete(user_id: str, item_id: str) -> None:
         await ledger.complete_item(
@@ -161,41 +195,8 @@ def test_the_com2_ledger_counts_only_the_owners_own_items(tmp_path) -> None:
     assert [job.public_dict().get("first_item_name") for job in theirs] == ["남의것.pdf"]
 
 
-def test_the_d1_ledger_counts_a_split_batch_too(tmp_path) -> None:
-    """The Cloudflare-shaped ledger answers the same counts as COM2."""
-
-    import sqlite3
-
-    from app.document_convert_store import D1DocumentConvertStore
-
-    migration = ROOT / "migrations" / "066_document_convert_jobs.sql"
-    conn = sqlite3.connect(":memory:", isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.executescript(migration.read_bytes().decode("utf-8"))
-
-    class _Statement:
-        def __init__(self, sql: str, params: tuple = ()) -> None:
-            self.sql, self.params = sql, params
-
-        def bind(self, *params):
-            return _Statement(self.sql, params)
-
-        async def first(self):
-            row = conn.execute(self.sql, self.params).fetchone()
-            return dict(row) if row else None
-
-        async def all(self):
-            return [dict(row) for row in conn.execute(self.sql, self.params).fetchall()]
-
-        async def run(self):
-            cursor = conn.execute(self.sql, self.params)
-            return {"meta": {"changes": cursor.rowcount}}
-
-    class _Db:
-        def prepare(self, sql: str):
-            return _Statement(sql)
-
-    store = D1DocumentConvertStore(_Db())
+def test_the_ledger_counts_a_split_batch() -> None:
+    store = _store()
 
     async def journey():
         job = await store.create_job(OWNER, mode="fast")
@@ -218,17 +219,18 @@ def test_the_d1_ledger_counts_a_split_batch_too(tmp_path) -> None:
     assert [job.public_dict().get("first_item_name") for job in jobs] == ["성공.pdf"]
 
 
-def test_an_empty_batch_carries_no_counts(tmp_path) -> None:
-    ledger = Com2SqliteLedger(tmp_path / "ledger.sqlite3")
+def test_an_empty_batch_carries_no_counts() -> None:
+    ledger = _store()
 
     async def journey():
-        await ledger.create_job(OWNER, mode="fast")
-        return await ledger.list_jobs(OWNER, limit=50)
+        created = await ledger.create_job(OWNER, mode="fast")
+        return await ledger.list_jobs(OWNER, limit=50), await ledger.get_job(OWNER, created.id)
 
-    jobs = asyncio.run(journey())
+    listed, job = asyncio.run(journey())
 
-    assert len(jobs) == 1
-    assert "outcomes" not in jobs[0].public_dict()
+    # An empty batch is not history; read by id it still invents no counts.
+    assert listed == []
+    assert job is not None and "outcomes" not in job.public_dict()
 
 
 # --------------------------------------------------------------------------

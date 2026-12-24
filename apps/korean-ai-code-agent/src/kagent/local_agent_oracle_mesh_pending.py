@@ -100,6 +100,10 @@ class PendingPersistenceMixin:
         if directory is None or self._pending is None:
             return None
         dispatch, outcome = self._pending
+        if dispatch.kind == "document":
+            # #9124: the body is a member's whole file on its way to the parser. It never touches this
+            # disk: the queue still holds it until the result is recorded and hands it over again.
+            return None
         digest = hashlib.sha256(outcome.body).hexdigest()
         body_name = self._pending_body_name(digest)
         meta = {
@@ -235,6 +239,7 @@ class PendingPersistenceMixin:
         persist_error: Any = None
         if self._pending is not None and self._pending_dir:
             body = outcome.body if outcome is not None else b""
+            keep_body = dispatch.kind != "document"          # a member's own file is never kept as evidence
             record.update({
                 "dispatch_id": dispatch.dispatch_id,
                 "nonce_sha256": hashlib.sha256(dispatch.nonce.encode("utf-8")).hexdigest(),
@@ -251,10 +256,10 @@ class PendingPersistenceMixin:
             base = os.path.join(self._pending_dir, "quarantine-" + stem)
             quarantine_path = base + ".json"
             body_name = os.path.basename(base) + ".body"
-            record["body_name"] = body_name
+            record["body_name"] = body_name if keep_body else None
             persist_error: Any = None
             try:
-                if not os.path.exists(base + ".body"):
+                if keep_body and not os.path.exists(base + ".body"):
                     self._atomic_write(self._pending_dir, body_name, body)
                 if not os.path.exists(quarantine_path):
                     self._atomic_write(
