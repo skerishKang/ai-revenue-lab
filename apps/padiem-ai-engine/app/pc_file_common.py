@@ -20,6 +20,10 @@ PC_WRITE_ACCOUNT_PREFIX = "PADIEM_PC_ACCOUNT="
 PC_WRITE_REASONS = frozenset({"backup_failed", "target_exists", "path_invalid", "failed",
                                # #9124-13: a member's write whose parent folder is absent.
                                "parent_missing",
+                               # #9124 files: the PC helper writes with the member's own rights.
+                               "access_denied",
+                               # Its delete goes to the member's Recycle Bin or does not happen.
+                               "recycle_unavailable",
                                # #7065: the ways a find-and-replace refuses: the text
                                # was not there, it was there more than once, or the
                                # file is not UTF-8 at all (a cp949/ANSI file would

@@ -98,7 +98,8 @@ class DoorAnswer:
 Post = Callable[[str, "dict[str, str]", bytes], DoorAnswer]
 
 
-def https_post(host: str, *, context: ssl.SSLContext | None = None) -> Post:
+def https_post(host: str, *, context: ssl.SSLContext | None = None,
+               answer_bytes: int = MAX_RESPONSE_BYTES) -> Post:
     """POST to one pinned HTTPS host on 443: verified TLS, no proxy, no redirect, bounded read."""
 
     def post(path: str, headers: dict[str, str], body: bytes) -> DoorAnswer:
@@ -107,12 +108,12 @@ def https_post(host: str, *, context: ssl.SSLContext | None = None) -> Post:
         try:
             connection.request("POST", path, body=body, headers=headers)
             response = connection.getresponse()
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            raw = response.read(answer_bytes + 1)
             names = {name.lower(): value for name, value in response.getheaders()}
             status = response.status
         finally:
             connection.close()
-        if len(raw) > MAX_RESPONSE_BYTES:
+        if len(raw) > answer_bytes:
             raise OSError("door answer too large")
         return DoorAnswer(status, names, raw)
 

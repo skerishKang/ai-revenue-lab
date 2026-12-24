@@ -10,6 +10,7 @@ import re
 import time
 from typing import Any, Mapping
 
+from padiem_ai_core.pc_action_verification import PC_ACCESS_DENIED_ANSWER, PC_RECYCLE_UNAVAILABLE_ANSWER
 from padiem_ai_core.tool_runtime import ToolHandlerError
 
 from kagent.pc_query_adapter import (
@@ -393,6 +394,8 @@ _PC_REFUSAL_HINTS = {
     ),
     # #9124-13: one sentence for a member's write with no parent folder.
     "pc_write_parent_missing": "부모 폴더가 없습니다.",
+    "pc_write_access_denied": PC_ACCESS_DENIED_ANSWER,
+    "pc_write_recycle_unavailable": PC_RECYCLE_UNAVAILABLE_ANSWER,
     # #8037: the share command's own 20 s bound closed it. The network share
     # could not be reached; this is not a path-rule violation.
     "pc_share_unavailable": (

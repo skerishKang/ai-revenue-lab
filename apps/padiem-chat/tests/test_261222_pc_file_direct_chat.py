@@ -7,36 +7,28 @@ operation on only with its own switch, and drops anything that is not a checked 
 """
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
-import secrets
 import sys
-import time
 from pathlib import Path
 
-import httpx
 import pytest
-from starlette.applications import Starlette
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 import app.pc_file_exchange_routes as exchange  # noqa: E402
 import _support.pc_device_pairing as pairing  # noqa: E402
+from _support.pc_helper_door_take import CANCEL, FILE_OP, FILES, Queue, take as _take  # noqa: E402
 from _support.pc_file_exchange import QUARTERLY, _Request, _answer, _state  # noqa: E402
 from app import claw_pc_read_command as read_command  # noqa: E402
 from app.claw_pc_read_command import (  # noqa: E402
     PC_READ_CHUNK_MAX_BYTES, PC_READ_OFFSET_MAX, pc_read_chunk_command,
 )
-from app.direct_door import DirectDoorMiddleware  # noqa: E402
 from app.oracle_mesh_pc_paths import PC_FILES_LIST_PAGE_SIZE, PC_FILES_MAX_PATH_CHARS  # noqa: E402
 from app.oracle_mesh_pc_read import _pc_files_command  # noqa: E402
 from app.oracle_mesh_pc_walk import list_pc_page  # noqa: E402
 from app.pc_file_direct import files_switch_on, list_header, read_chunk_header  # noqa: E402
-from app.pc_helper_jobs import (  # noqa: E402
-    BROWSER_OPT_IN_HEADER, FILES_LEVEL_HEADER, FILES_OPT_IN_HEADER, PC_HELPER_JOBS_TAKE_PATH,
-    install_pc_helper_jobs,
-)
+from app.pc_helper_jobs import BROWSER_OPT_IN_HEADER, FILES_LEVEL_HEADER, FILES_OPT_IN_HEADER  # noqa: E402
 from app.pc_helper_update_routes import is_control_command  # noqa: E402
 from app.pc_share_timeout import share_command_prefix  # noqa: E402
 from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
@@ -229,47 +221,6 @@ def test_another_accounts_link_gets_no_command_with_the_switch_on(on, monkeypatc
 
 
 # -- the jobs door ---------------------------------------------------------------------------------
-FILE_OP = {"v": 1, "op": "list", "root": ROOT_DIR, "relative": "", "offset": 0, "page_size": 50}
-
-
-class Queue:
-    def __init__(self, job_extra):
-        self.calls, self.job_extra = [], job_extra
-
-    async def call(self, name, **arguments):
-        self.calls.append((name, arguments))
-        job = {"dispatch_id": "dsp_" + "a" * 32, "attempt": 1, "lease_until": int(time.time()) + 60,
-               "kind": "command", "command_text": wire.file_op_header(FILE_OP) + "Get-ChildItem",
-               "operation": None, "read_only": True, "expires_at": "2099-01-01T00:00:00Z",
-               **self.job_extra}
-        return {"outcome": "taken", "job": job, "server_time": int(time.time())}
-
-
-def _take(files_switch, headers, queue):
-    app = Starlette(routes=[])
-    app.state.pc_helper_door_enabled = True
-    app.state.queue_client = queue
-    assert install_pc_helper_jobs(app, {"MESH_QUEUE_PC_HELPER_JOBS": "on",
-                                        **({"MESH_QUEUE_PC_HELPER_FILES": files_switch} if files_switch else {})})
-    door = DirectDoorMiddleware(app, port=9443, doors={"door.invalid": {PC_HELPER_JOBS_TAKE_PATH}})
-    body = json.dumps({"node": "node//helper-direct-alpha"}).encode()
-    sent = {"X-Padiem-Device-Public-Key": secrets.token_hex(32), "X-Padiem-Device-Time": str(int(time.time())),
-            "X-Padiem-Device-Nonce": secrets.token_hex(16), "X-Padiem-Device-Proof": secrets.token_hex(64),
-            "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.7", **headers}
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=door, client=("127.0.0.1", 443)),
-                                     base_url="https://door.invalid:9443") as http:
-            return await http.post(PC_HELPER_JOBS_TAKE_PATH, headers=sent, content=body)
-
-    answer = asyncio.run(run())
-    return answer.status_code, answer.json()
-
-
-CANCEL = {"X-Padiem-Device-Cancel": "1"}
-FILES = {**CANCEL, FILES_OPT_IN_HEADER: "1"}
-
-
 def test_the_door_passes_the_files_opt_in_and_the_operation_only_with_its_switch_on():
     queue = Queue({"file_op": FILE_OP})
     status, answer = _take("on", FILES, queue)
@@ -308,7 +259,8 @@ DEEP_OP = {"v": 1, "op": "list_deep", "root": ROOT_DIR, "relative": "", "depth":
 
 @pytest.mark.parametrize("said,level,given", [
     ({FILES_LEVEL_HEADER: "2"}, 2, True), ({}, None, False), ({FILES_LEVEL_HEADER: "1"}, None, False),
-    ({FILES_LEVEL_HEADER: "3"}, None, False), ({FILES_LEVEL_HEADER: "two"}, None, False),
+    # A level-three helper runs the second slice too; without the writes switch that is all it is given.
+    ({FILES_LEVEL_HEADER: "3"}, 2, True), ({FILES_LEVEL_HEADER: "two"}, None, False),
 ])
 def test_a_second_slice_read_is_passed_only_to_a_helper_that_says_the_second_level(said, level, given):
     queue = Queue({"file_op": DEEP_OP})

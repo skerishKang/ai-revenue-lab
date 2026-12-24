@@ -26,6 +26,7 @@ from .oracle_mesh_dispatch import _dispatch_workspace_id, dispatch_oracle_mesh_c
 from .oracle_mesh_engine_auth import _verify_engine_proof, _engine_pc_scope_claim, _engine_pc_files_owner, _engine_pc_files_target
 from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF, _pc_files_pick_root, _PC_FILES_OPS, _pc_files_read_only, _PC_WRITE_OPS, _pc_files_claim_op, _pc_files_search_roots
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
+from .pc_file_write_direct import led_write_command, refused_change_path
 from padiem_ai_core.pc_action_verification import pc_written_bytes
 from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
 from .pc_document_parser_ready import paired_document_parser_ready
@@ -662,6 +663,8 @@ async def _engine_pc_files_call_dispatch(
             # the way the listing builds its folder - the root the server picked
             # plus the relative path the caller named - so a request never
             # carries an absolute target of its own.
+            if refused_change_path(relative):
+                return _error(422, "oracle_mesh_file_path_invalid"), {}
             resolved = root.rstrip("/") + ("/" + relative if relative else "")
             content_b64, append, error = _file_write_content(payload, job_operation)
             if error is not None:
@@ -689,7 +692,7 @@ async def _engine_pc_files_call_dispatch(
                 if picked_destination is None:
                     return _error(422, "oracle_mesh_file_path_invalid"), {}
                 destination_root, destination_relative = picked_destination
-                if destination_root != root or not destination_relative:
+                if destination_root != root or not destination_relative or refused_change_path(destination_relative):
                     # A move stays inside the folder this link was granted, and
                     # never onto the granted root itself: replacing a whole
                     # folder is not what moving one file means.
@@ -697,7 +700,8 @@ async def _engine_pc_files_call_dispatch(
                 destination_path = destination_root.rstrip("/") + "/" + destination_relative
                 if job_operation is not None:
                     job_operation["destination"] = payload["destination"]
-            command = _pc_write_command(
+            command = led_write_command(
+                _pc_write_command,
                 op=op,
                 root=root,
                 target=resolved,

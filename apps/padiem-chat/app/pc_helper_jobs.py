@@ -37,7 +37,9 @@ four ops). Off, the header is never passed on and the answer is the one above.
 to the queue, and a file read it is handed carries ``"file_op"`` (the checked operation, see
 padiem_ai_core.pc_file_op_wire). Off, the header is never passed on and the answer is the one above.
 ``X-Padiem-Device-Files-Level: 2`` beside it says the helper also runs the second slice's reads; a
-helper that does not send it is given the first slice's two only.
+helper that does not send it is given the first slice's two only. ``3`` adds the changes (write, edit,
+new folder), ``4`` the moves, deletes and chat attachments, and only while MESH_QUEUE_PC_HELPER_FILE_WRITES=on in the Chat host too: such a job
+carries ``"file_op"``, the bytes it names in ``"file_data"``, and no command text.
 """
 from __future__ import annotations
 
@@ -50,13 +52,15 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from padiem_ai_core.pc_file_op_wire import (
-    LEVEL_FIRST, LEVEL_SEARCH, SWITCH_ENV as HELPER_FILES_ENV, checked_file_op, op_level,
+    LEVEL_FIRST, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
+    checked_file_data, checked_file_op, is_change, op_level,
 )
 
 from .claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS
 from .direct_door import door_host
 from .oracle_mesh_http import _error, _response
 from .pc_device_key_wire import JOBS_TAKE_PATH, hex_32_bytes
+from .pc_file_write_direct import writes_switch_on
 from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
 
 HELPER_JOBS_ENV = "MESH_QUEUE_PC_HELPER_JOBS"
@@ -99,7 +103,21 @@ def install_pc_helper_jobs(app: Any, env: Any = None) -> bool:
     # #9124 files: the same for "I run file reads".
     app.state.pc_helper_files_enabled = (
         str(env.get(HELPER_FILES_ENV, "") or "").strip().lower() == "on")
+    app.state.pc_helper_file_writes_enabled = writes_switch_on(env)
     return True
+
+
+def _files_level(request: Request) -> int:
+    """The level of file work this ask may be given: the helper's own word under this host's switches."""
+    if request.headers.get(FILES_OPT_IN_HEADER) != "1":
+        return 0
+    levels = {str(level): level for level in (LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE)}
+    said = levels.get(request.headers.get(FILES_LEVEL_HEADER), LEVEL_FIRST)
+    if said >= LEVEL_WRITE and getattr(request.app.state, "pc_helper_file_writes_enabled", False) is True:
+        return said
+    if getattr(request.app.state, "pc_helper_files_enabled", False) is not True:
+        return 0
+    return min(said, LEVEL_SEARCH)
 
 
 def _job(value: Any) -> dict[str, Any] | None:
@@ -142,6 +160,12 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
             file_op = checked_file_op(outcome["job"].get("file_op"))
             if file_op is not None and op_level(file_op) <= files_level:
                 job["file_op"] = file_op
+                if is_change(file_op):
+                    data = outcome["job"].get("file_data")
+                    # A change without exactly the bytes it names is no job for anybody.
+                    if checked_file_data(file_op, data) is None:
+                        return _error(404, "not_found")
+                    job.update(file_data=data, command_text=None)
         return _response({"ok": True, "job": job, "server_time": moment})
     return _error(404, "not_found")
 
@@ -167,17 +191,12 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     cancel_opt_in = request.headers.get(CANCEL_OPT_IN_HEADER) == "1"
     browser_opt_in = (cancel_opt_in and request.headers.get(BROWSER_OPT_IN_HEADER) == "1"
                       and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
-    files_opt_in = (cancel_opt_in and request.headers.get(FILES_OPT_IN_HEADER) == "1"
-                    and getattr(request.app.state, "pc_helper_files_enabled", False) is True)
-    files_level = 0
-    if files_opt_in:
-        files_level = (LEVEL_SEARCH if request.headers.get(FILES_LEVEL_HEADER) == str(LEVEL_SEARCH)
-                       else LEVEL_FIRST)
+    files_level = _files_level(request) if cancel_opt_in else 0
     try:
         options = {"cancel_opt_in": True} if cancel_opt_in else {}
         if browser_opt_in:
             options["browser_opt_in"] = True
-        if files_opt_in:
+        if files_level:
             options["files_opt_in"] = True
         if files_level > LEVEL_FIRST:
             options["files_level"] = files_level
