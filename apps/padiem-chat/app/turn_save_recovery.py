@@ -37,21 +37,18 @@ async def finish_save(save: Awaitable[Any]) -> Any:
     task = asyncio.ensure_future(save)
     loop = asyncio.get_running_loop()
     cancelled: asyncio.CancelledError | None = None
-    timeout = None
+    deadline = None
     while not task.done():
-        started = loop.time()
+        left = None if deadline is None else deadline - loop.time()
+        if left is not None and left <= 0:
+            _LOG.warning("답 저장 대기가 상한을 넘어 돌아갑니다")
+            break
         try:
-            done, _waiting = await asyncio.wait({task}, timeout=timeout)
+            await asyncio.wait({task}, timeout=left)
         except asyncio.CancelledError as exc:
             if cancelled is None:
                 cancelled = exc
-                timeout = chat_failed_turn.SAVE_WAIT_CAP_SECONDS
-            else:
-                timeout = max(timeout - (loop.time() - started), 0)
-            continue
-        if not done:
-            _LOG.warning("답 저장 대기가 상한을 넘어 돌아갑니다")
-            break
+                deadline = loop.time() + chat_failed_turn.SAVE_WAIT_CAP_SECONDS
     if cancelled is None:
         return task.result()
     if task.done() and not task.cancelled() and task.exception() is not None:
