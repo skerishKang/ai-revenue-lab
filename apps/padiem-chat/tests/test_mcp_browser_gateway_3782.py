@@ -46,8 +46,8 @@ def test_read_cannot_choose_url_or_consent(args):
         parse_pc_gateway(wire("browser_read", args))
 
 
-def test_private_browser_context_cannot_escape_public_url_contract():
-    for url in ("http://127.0.0.1/", "file:///C:/secret", "javascript:alert(1)"):
+def test_private_browser_context_cannot_escape_the_browser_address_rule():
+    for url in ("http://192.168.0.1/", "file:///C:/secret", "javascript:alert(1)"):
         with pytest.raises(ValueError):
             parse_pc_gateway(wire("browser_read", {}, browser_context={"url": url}))
     with pytest.raises(ValueError):
@@ -85,7 +85,7 @@ def test_context_unavailable_never_fabricates_page(tmp_path):
         assert await load_browser_context(History(None), PRINCIPAL) is None
         assert not await save_browser_context(History(None), PRINCIPAL, url="https://example.com/", conversation_id=CONVERSATION)
         with pytest.raises(ValueError):
-            await save_browser_context(History(LocalDiskR2(tmp_path)), PRINCIPAL, url="http://127.0.0.1", conversation_id=CONVERSATION)
+            await save_browser_context(History(LocalDiskR2(tmp_path)), PRINCIPAL, url="http://192.168.0.1", conversation_id=CONVERSATION)
     asyncio.run(scenario())
 
 
@@ -131,7 +131,7 @@ def test_browser_http_tools_execute_without_file_approval(gateway, name, args):
 
 
 @pytest.mark.parametrize("name,args", [
-    ("pc_browser_open", {"url": "http://127.0.0.1/"}),
+    ("pc_browser_open", {"url": "http://192.168.0.1/"}),
     ("pc_browser_read", {"url": "https://example.com/"}),
     ("pc_browser_act", {"action": "click", "name": "Send", "confirmed": "true"}),
     ("pc_browser_act", {"action": "click"}),

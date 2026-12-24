@@ -191,7 +191,7 @@ def test_body_and_scope_proofs_are_both_required(lane, headers):
 
 
 @pytest.mark.parametrize("changes", [{"device_id": "other-device"}, {"subject_id": "sub_other"},
-    {"run_id": "run_other"}, {"op": "read"}, {"arguments": {"url": "http://127.0.0.1"}},
+    {"run_id": "run_other"}, {"op": "read"}, {"arguments": {"url": "http://192.168.0.1"}},
     {"arguments": {"url": "https://example.com", "cookie": "never-dispatch"}}])
 def test_foreign_targets_and_closed_argument_shape_refused(lane, changes):
     client, state = lane
