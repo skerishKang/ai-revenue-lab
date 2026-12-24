@@ -23,8 +23,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "claw-connect"))
 from app import pc_helper_result_store as direct  # noqa: E402
 from app.history_constants import CONNECTOR_RUN_TITLE_PREFIX  # noqa: E402
-from kagent.local_agent_oracle_mesh_executor import RESULT_PATH  # noqa: E402
-from test_9124_helper_commands import CONV, OUTPUT, OWNER, RUN, _run, make_loop  # noqa: E402,F401
+from kagent.local_agent_oracle_mesh_executor import RESULT_PATH, OracleMeshExecutor  # noqa: E402
+from test_9124_helper_commands import BROWSER, CONV, OUTPUT, OWNER, RUN, _run, _step, make_loop  # noqa: E402,F401
 
 WORDS = OUTPUT.decode("utf-8").strip()
 ON = {direct.HELPER_RESULTS_ENV: "on"}
@@ -161,6 +161,65 @@ def test_the_wait_line_names_nobody_and_shows_nothing_of_the_result(make_loop, c
     line, = [line for line in capsys.readouterr().out.splitlines() if line.startswith("pc_helper_result=")]
     assert SETTLED.fullmatch(line) and "outcome=failed" in line
     assert not any(word in line for word in (dispatch_id, OWNER, RUN, WORDS, "node"))
+
+
+# -- every sort of work ------------------------------------------------------------------------
+def test_a_browser_step_is_stored_by_the_host_too(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        _switch(loop, True)
+        key = await loop.enrolled()
+        assert await loop.take(key, headers=BROWSER) is None
+        dispatch_id = await loop.stage(text=_step(), user_mode=False, tool_ref="pc_browser:browser_open:" + "0" * 8)
+        assert (await loop.take(key, headers=BROWSER))["dispatch_id"] == dispatch_id
+        shown = b'{"ok":true,"url":"https://example.com/","title":"' + "보기".encode() + b'"}'
+        answers, *_ = await loop.run_job(key, dispatch_id, stdout=shown)
+        assert answers[-1].json() == {"ok": True, "released": True}
+        assert loop.dispatch(dispatch_id)[0] == "done" and len(_receipts(loop)) == 1
+        assert await _executor(loop) is None and RESULT_PATH not in loop.asked
+        await loop.client.aclose()
+
+    _run(run())
+
+
+CORE = Path(__file__).resolve().parents[3] / "packages" / "padiem-ai-core" / "tests" / "fixtures"
+CASES = [{"kind": "command", "status": "ok", "exit_code": 0, **case} for case in json.loads(
+    (CORE / "pc_result_text_261224.json").read_text("utf-8"))["cases"]] + json.loads(
+    (CORE / "pc_file_result_261224.json").read_text("utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case["name"])
+def test_the_host_and_the_executor_send_the_same_result_to_the_same_steps(case):
+    """The receipt is recognised by these bytes, so they must be equal for every sort of output."""
+    def whole(parts):
+        return b"".join(base64.b64decode(piece) * count for piece, count in parts)
+
+    stdout = whole(case["stdout"])
+    stderr = whole(case["stderr"]) if isinstance(case["stderr"], list) else base64.b64decode(case["stderr"])
+    which = {"dispatch_id": "dsp_" + "a" * 32, "node_ref": "node//golden"}
+    job = {"nonce": "b" * 64, "status": case["status"], "exit_code": case["exit_code"], "kind": case["kind"]}
+    for name, data in (("stdout", stdout), ("stderr", stderr)):
+        job[name + "_sha256"] = hashlib.sha256(data).hexdigest()
+    sent = []
+
+    def transport(path, payload):
+        if path != RESULT_PATH:
+            told = {name: value for name, value in job.items() if name != "kind" or value != "command"}
+            return 200, {"ok": True, "job": {**told, **which, "stdout_b64": base64.b64encode(stdout).decode(),
+                                            "stderr_b64": base64.b64encode(stderr).decode()}}
+        sent.append(payload)
+        return 200, {"ok": True}
+
+    executor = OracleMeshExecutor(
+        chat_origin="https://chat.invalid", channel_secret="c" * 40, queue_origin="https://queue.invalid",
+        read_port=type("NoRead", (), {"read_bytes": lambda *_, **__: None})(), transport=transport, helper_results=True)
+    assert executor.run_once()["ok"] is True
+    wire, blob = direct._result(job, which, stdout, stderr)
+    if blob is None:
+        assert sent == [wire]
+    else:
+        size = int.from_bytes(sent[0][:4], "big")
+        assert (json.loads(sent[0][4:4 + size]), sent[0][4 + size:]) == (wire, blob)
 
 
 # -- two at once ----------------------------------------------------------------------------
