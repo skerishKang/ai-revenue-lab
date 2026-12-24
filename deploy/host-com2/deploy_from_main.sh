@@ -333,9 +333,133 @@ end_deploy_maintenance() {
   maintenance_id=''
 }
 
+# --- no service stays off that was on before the run -------------------------
+# The service this run is working on right now, and whether its stop has begun. A run
+# that ends in between (a signal, a lost connection, a failed command) takes that one
+# service back from the EXIT trap; every other service is up, on the old or new release.
+run_service=''
+run_touched=0
+# 1 for a service that was running when the run began, before anything started it.
+declare -A on_before=()
+
+service_unit() {
+  case $1 in
+    chat) printf '%s' "$CHAT_UNIT" ;;
+    p01) printf '%s' "$P01_UNIT" ;;
+    b14) printf '%s' "$B14_UNIT" ;;
+    queue) printf '%s' "$QUEUE_UNIT" ;;
+    executor) printf '%s' "$EXECUTOR_UNIT" ;;
+  esac
+}
+
+# The code half of a rollback alone, for a rollback that stopped before or inside its
+# install. Same sources as the rollback_* functions; nothing here picks another release.
+put_last_good_code() {
+  local base=${rollback_base[$1]:-} source
+  case $1 in
+    chat)
+      source="$previous_dir/$base"
+      [[ -n $base && -d $source/deploy/host-com2/chat ]] || return 1
+      bash "$source/deploy/host-com2/chat/install.sh" --switch --source-root "$source" ;;
+    p01)
+      # The very tree the engine ran before this run. A real directory was replaced
+      # by a link, so its old path no longer names it.
+      [[ -n $p01_live_before && -d $p01_live_before ]] || return 1
+      [[ $(readlink -f -- "$p01_live_before") == "$p01_live_before" ]] || return 1
+      if p01_app_unchanged; then return 0; fi
+      link_p01_app "$p01_live_before" ;;
+    b14)
+      source=$(b14_rollback_source) || return 1
+      link_b14_app "$source" ;;
+    queue)
+      source=$(queue_rollback_source) || return 1
+      stage_queue_code "$source" "${source%/apps/padiem-mesh-queue}" || return 1
+      restore_queue_installer_files "$resolved" ;;
+    executor)
+      source=$(executor_rollback_source) || return 1
+      link_executor_source "$source" || return 1
+      restore_executor_unit_file "$resolved" ;;
+  esac
+}
+
+# $1 a service whose rollback failed. When that left it stopped, put the last good code
+# in place and start it, once. Without that code it starts on what its link holds, as
+# the B14 and queue rollbacks already do. The step stays ROLLBACK_FAILED either way.
+start_stopped_service() {
+  local service=$1 unit
+  unit=$(service_unit "$service")
+  (( ${on_before[$service]:-0} )) || return 0
+  if unit_running_or_restarting "$unit"; then return 0; fi
+  if put_last_good_code "$service"; then
+    say "LAST_GOOD_CODE=$service"
+  else
+    say "LAST_GOOD_CODE_FAILED=$service"
+  fi
+  if "$systemctl_bin" start "$unit"; then
+    wait_for_health "${service^^}_LAST_TRY" running_service_healthy "$service" || true
+  fi
+  return 0
+}
+
+# One line per service of this run: what is up and what is not when it ends badly.
+report_services_up() {
+  local service release
+  for service in b14 p01 chat queue executor; do
+    [[ -n ${on_before[$service]:-} ]] || continue
+    release=$(running_release "$service")
+    if [[ $service == p01 ]]; then release=$(readlink -f -- "$p01_root/app" 2>/dev/null || true); fi
+    release="release=${release:-UNKNOWN}"
+    if (( ! on_before[$service] )) && ! unit_active "$(service_unit "$service")"; then
+      say_journal "SERVICE_OFF=$service reason=OFF_BEFORE_THIS_RUN"
+    elif ! unit_active "$(service_unit "$service")"; then
+      say_journal "SERVICE_DOWN=$service $release"
+    elif running_service_healthy "$service" >/dev/null 2>&1; then
+      say_journal "SERVICE_UP=$service $release"
+    else
+      say_journal "SERVICE_UP=$service $release health=FAIL"
+    fi
+  done
+}
+
+# From the EXIT trap only, so once per run.
+recover_cut_off_service() {
+  local service=$run_service
+  [[ -n $service ]] || return 0
+  run_service=''
+  (( run_touched )) || return 0
+  # The reader of the output may be what went away. The installers stop on a failed
+  # write, so everything from here goes to a file instead.
+  if ! say "INTERRUPTED=$service" 2>/dev/null; then
+    exec >"$state_dir/last-interrupted-run.log" 2>&1 || exec >/dev/null 2>&1
+  fi
+  if (( ${on_before[$service]:-0} )); then
+    if [[ $service == p01 ]]; then find_p01_run_snapshot; fi
+    if timed_restart "$service-rollback" "rollback_$service"; then
+      record_rolled_back "$service"
+      report_rollback done "$service" run_interrupted
+    else
+      report_rollback failed "$service" run_interrupted
+      start_stopped_service "$service"
+    fi
+  fi
+  report_services_up
+}
+
+arm_exit_traps() {
+  trap cleanup_deploy EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 141' PIPE
+  trap 'exit 143' TERM
+}
+
 cleanup_deploy() {
+  # A second signal, or a failed step, must not end the way back half way.
+  trap '' HUP INT PIPE TERM
+  set +e
+  recover_cut_off_service
   end_deploy_maintenance
-  resume_cron_timer || true
+  resume_cron_timer
   release_deploy_lock
   rm -f -- "$PADIEM_COM2_DEPLOY_REEXEC_COPY"
 }
@@ -400,6 +524,8 @@ acquire_deploy_lock() {
 # has to name `good`, or a release in `tried`.
 declare -A release_good=() release_tried=() release_pending=()
 declare -A rollback_base=() rollback_from=()
+# The releases that were on their way in when this run began, plus its own.
+declare -A tried_before=() tried_chain=()
 
 is_release_sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
 
@@ -480,6 +606,8 @@ running_service_healthy() {
       "$ops_checkout/deploy/host-com2/b14/health.py" --url "$b14_health_url" ;;
     queue) unit_active "$QUEUE_UNIT" && queue_health_ok bash "$queue_root/deploy/health_check.sh" ;;
     executor) executor_process_alive ;;
+    p01) unit_active "$P01_UNIT" && "$python_bin" \
+      "$ops_checkout/deploy/host-com2/p01/health.py" --url "$p01_health_url" ;;
     *) return 1 ;;
   esac
 }
@@ -608,6 +736,7 @@ rollback_this_run() {
   local reason=$1 line held=''
   for line in executor queue chat p01 b14; do
     [[ ${result[$line]} == PASS ]] || continue
+    run_touched=0
     if [[ -n $halt_service ]]; then
       result[$line]=HELD
       held+="${held:+,}$line"
@@ -615,13 +744,16 @@ rollback_this_run() {
       # Not running before this run: a rollback would start it, so the code stays
       # for a person to put back, as before.
       result[$line]=ROLLBACK_REQUIRED
-    elif take_service_back "$line"; then
+    elif run_service=$line && take_service_back "$line"; then
+      run_service=''
       result[$line]=ROLLBACK
       record_rolled_back "$line"
       report_rollback done "$line" "$reason"
     else
       result[$line]=ROLLBACK_FAILED
       report_rollback failed "$line" "$reason"
+      start_stopped_service "$line"
+      run_service=''
       halt_service=$line
     fi
   done
@@ -660,9 +792,7 @@ main() {
   parse_args "$@"
   if [[ -n ${PADIEM_COM2_DEPLOY_REEXEC_COPY:-} ]]; then
     # This process is the immutable copy; remove it when the run ends.
-    trap cleanup_deploy EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    arm_exit_traps
   fi
   if [[ -z ${PADIEM_COM2_DEPLOY_REEXEC:-} ]]; then
     export PADIEM_COM2_DEPLOY_REEXEC=1
@@ -949,6 +1079,7 @@ cron_timer_word() {
 with_service_stopped() {
   local unit=$1 label=${2:-} port=${3:-}
   unit_loaded "$unit" || return 0
+  run_touched=1
   "$systemctl_bin" stop "$unit" || return 1
   if [[ -n $label ]]; then
     if [[ -n $port ]]; then
@@ -1442,25 +1573,44 @@ deploy_chat() {
 # named before it (see rollback_p01). Empty until deploy_p01 runs.
 p01_run_snapshot=''
 p01_live_before=''
+p01_snapshots_before=''
 
 p01_snapshots() { ls -1d "$p01_root"/rollback/p01.* 2>/dev/null || true; }
 
+p01_app_unchanged() {
+  [[ -n $p01_live_before ]] \
+    && [[ $(readlink -f -- "$p01_root/app" 2>/dev/null || true) == "$p01_live_before" ]]
+}
+
+# For a run that was cut off: the installer copies the snapshot before it switches the
+# app, so a snapshot beside an unswitched app may be half a copy and is not used.
+find_p01_run_snapshot() {
+  p01_run_snapshot=''
+  if p01_app_unchanged; then return 0; fi
+  newest_p01_snapshot
+}
+
+newest_p01_snapshot() {
+  local candidate
+  while IFS= read -r candidate; do
+    [[ -n $candidate ]] || continue
+    grep -Fxq -- "$candidate" <<<"$p01_snapshots_before" && continue
+    p01_run_snapshot=$candidate
+    break
+  done < <(ls -1dt "$p01_root"/rollback/p01.* 2>/dev/null || true)
+}
+
 deploy_p01() {
-  local before_active=0 snapshots_before install_rc=0 candidate
+  local before_active=0 install_rc=0
   if unit_running_or_restarting "$P01_UNIT"; then before_active=1; fi
-  snapshots_before=$(p01_snapshots)
+  p01_snapshots_before=$(p01_snapshots)
   p01_live_before=$(readlink -f -- "$p01_root/app" 2>/dev/null || true)
   p01_run_snapshot=''
   with_service_stopped "$P01_UNIT" P01 "$p01_port" || return 1
   bash "$staged/deploy/host-com2/p01/install.sh" \
     --apply --source-root "$staged" || install_rc=$?
   # Even a failed install may have snapshotted the app before it switched it.
-  while IFS= read -r candidate; do
-    [[ -n $candidate ]] || continue
-    grep -Fxq -- "$candidate" <<<"$snapshots_before" && continue
-    p01_run_snapshot=$candidate
-    break
-  done < <(ls -1dt "$p01_root"/rollback/p01.* 2>/dev/null || true)
+  newest_p01_snapshot
   say "P01_RUN_SNAPSHOT=${p01_run_snapshot:-NONE}"
   (( install_rc == 0 )) || return 1
   local live
@@ -1609,8 +1759,7 @@ rollback_p01() {
   local snapshot=$p01_run_snapshot
   if [[ -z $snapshot || ! -d $snapshot ]]; then
     say 'P01_ROLLBACK=NO_SNAPSHOT_FROM_THIS_RUN'
-    if [[ -n $p01_live_before ]] \
-       && [[ $(readlink -f -- "$p01_root/app" 2>/dev/null || true) == "$p01_live_before" ]]; then
+    if p01_app_unchanged; then
       # The installer stopped before it switched the app: the previous release is
       # still the live one, so only the unit needs to come back. Still reported
       # as a failed rollback — no snapshot of this run proves what it runs.
@@ -1626,8 +1775,15 @@ rollback_p01() {
   # cannot be read is no rollback at all, so fix it and then prove it.
   chmod -R a+rX,u+w,go-w "$snapshot" || return 1
   assert_service_readable P01_ROLLBACK "$snapshot" padiem-p01 || return 1
+  link_p01_app "$snapshot" || return 1
+  "$systemctl_bin" start "$P01_UNIT" || return 1
+  wait_service_ready P01_ROLLBACK "$P01_UNIT" "$p01_port" "$python_bin" "$staged/deploy/host-com2/p01/health.py" --url "$p01_health_url"
+}
+
+# $1 the tree P01 must run. A real app directory is displaced, never deleted.
+link_p01_app() {
   local next="$p01_root/.app-rollback-$$" displaced=""
-  ln -s "$snapshot" "$next" || return 1
+  ln -sfn "$1" "$next" || return 1
   if [[ -d $p01_root/app && ! -L $p01_root/app ]]; then
     install -d -m 0755 "$p01_root/releases" || { rm -f "$next"; return 1; }
     displaced=$(mktemp -d "$p01_root/releases/p01.displaced.XXXXXXXX") || { rm -f "$next"; return 1; }
@@ -1639,8 +1795,6 @@ rollback_p01() {
     rm -f "$next"
     return 1
   fi
-  "$systemctl_bin" start "$P01_UNIT" || return 1
-  wait_service_ready P01_ROLLBACK "$P01_UNIT" "$p01_port" "$python_bin" "$staged/deploy/host-com2/p01/health.py" --url "$p01_health_url"
 }
 
 rollback_b14() {
@@ -2895,8 +3049,6 @@ run_deploy() {
   declare -A wanted=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
   declare -A reason_files=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
   declare -A result=([chat]=SKIP [p01]=SKIP [b14]=SKIP [queue]=SKIP [executor]=SKIP)
-  # The releases that were on their way in when this run began, plus its own.
-  declare -A tried_before=() tried_chain=()
   local diff_base candidate not_landed='' since_checkout='' queue_running=''
 
   "$git_bin" -C "$ops_checkout" fetch --quiet origin main || fail GIT_FETCH_FAILED
@@ -3246,6 +3398,13 @@ run_deploy() {
   # that is running (bounded, never killed), and abort here if it will not end.
   pause_cron_timer
 
+  # Before the next step, which starts an enabled unit that was off.
+  for line in b14 p01 chat queue executor; do
+    (( wanted[$line] )) || continue
+    on_before[$line]=0
+    if unit_running_or_restarting "$(service_unit "$line")"; then on_before[$line]=1; fi
+  done
+
   ensure_target_units_ready "$services"
 
   for line in b14 chat queue executor; do
@@ -3280,8 +3439,11 @@ run_deploy() {
       begin_deploy_maintenance
     fi
     deploy_status=0
+    run_touched=0
+    run_service=$line
     timed_restart "$line" "deploy_$line" || deploy_status=$?
     if (( deploy_status == 0 )); then
+      run_service=''
       result[$line]=PASS
       # A unit that was not running was not started either, so nothing answered; the queue
       # still has its presence check ahead.
@@ -3301,7 +3463,9 @@ run_deploy() {
     else
       result[$line]=ROLLBACK_FAILED
       report_rollback failed "$line" deploy_failed
+      start_stopped_service "$line"
     fi
+    run_service=''
     # #10022: whatever became of this service, the ones behind it would start on a
     # release the service in front of them does not run. End the run here; the next
     # run redeploys what did not land.
@@ -3441,6 +3605,7 @@ run_deploy() {
   if [[ -n $manual ]]; then
     say_journal "ROLLBACK_ACTION=OPERATOR_REQUIRED services=$manual"
   fi
+  if [[ $manual == *:ROLLBACK_FAILED* ]]; then report_services_up; fi
   if (( failed )); then say_journal "$(final_state_line)"; else say "$(final_state_line)"; fi
   record_run_end
   local file_lane_word; file_lane_word=$(file_lane_summary_word)

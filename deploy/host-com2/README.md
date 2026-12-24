@@ -128,6 +128,12 @@ HEAD(`source=CHECKOUT`), 기록이 없거나 어긋나는데 지금 도는 코�
 - 멈추면 `HALT=<서비스> result=… stage=deploy|rollback not_attempted=…|held=…` 한 줄과
   `SUMMARY` 끝의 `halt:<서비스>`가 남는다. 스크립트가 되돌리지 못한 서비스(`ROLLBACK_FAILED`,
   `ROLLBACK_REQUIRED`)가 있으면 `ROLLBACK_ACTION=OPERATOR_REQUIRED services=…`로 사람을 부른다.
+- 도중에 끊겨도(연결 끊김, TERM·HUP, 명령 실패) 실행 전에 켜져 있던 서비스는 꺼진 채 두지 않는다. 손대던
+  서비스를 되돌리기로 한 번 되돌리고, 되돌리기까지 실패해 꺼져 있으면 정상 판 코드로 한 번만 더 켠다.
+  정상 판 코드를 놓지 못하면(`LAST_GOOD_CODE_FAILED`) 지금 링크가 가리키는 판으로 켠다. 결과는
+  `SERVICE_UP=`·`SERVICE_DOWN=`·`SERVICE_OFF=`(실행 전부터 꺼져 있던 서비스) 줄로 서비스마다 남고 실행은 실패로
+  끝난다. 출력을 받을 곳이 사라졌으면 `STATE_DIR/last-interrupted-run.log`와 저널에 남는다. 강제 종료(KILL)와
+  전원 차단은 스크립트가 되돌릴 수 없다.
 - 실행 끝에 `FINAL_STATE=b14:… p01:… chat:… queue:… executor:… new=<sha> previous=<sha>` 한 줄이
   서비스마다 지금 도는 판을 적는다: `new`(이번 판), `previous`(되돌릴 판이 HEAD와 다르면 끝에 `previous_by_service=<서비스>:<sha>`), `unknown`(되돌리기 실패,
   사람이 확인), `unchanged`(이번 실행 대상 아님). 실패한 실행이면 `HALT`·`ROLLBACK_ACTION`과 함께
