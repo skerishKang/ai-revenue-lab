@@ -99,7 +99,6 @@ const ANSWER_GENERATION_PATHS = new Set([
   "/api/orchestration/resume",
   "/api/chat",
   "/api/chat/stream",
-  "/api/claw/general",
   "/api/claw/manual-intake/execute",
   "/api/claw/manual-intake/preview",
   "/api/b66/ai/chat",

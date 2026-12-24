@@ -25,7 +25,6 @@ const ANSWER_PATHS = [
   "/api/orchestration/resume",
   "/api/chat",
   "/api/chat/stream",
-  "/api/claw/general",
   "/api/claw/manual-intake/execute",
   "/api/claw/manual-intake/preview",
   "/api/b66/ai/chat",
@@ -94,7 +93,7 @@ for (const path of ANSWER_PATHS) {
 }
 
 test("the dedicated window itself still bites: ORCHESTRATION_TIMEOUT_MS wins", async () => {
-  for (const path of ["/api/chat/stream", "/api/chat/continue", "/api/claw/general", "/api/bookai/ask"]) {
+  for (const path of ["/api/chat/stream", "/api/chat/continue", "/api/bookai/ask"]) {
     const handle = createFront({ fetchImpl: (request) => delayedHeader(request, 140) });
     const response = await handle(post(path), {
       ...GENERIC_WINDOW, UPSTREAM_TIMEOUT_MS: "60000", ORCHESTRATION_TIMEOUT_MS: "60",
@@ -232,7 +231,7 @@ test("the timing line names the answer path, not a hard-coded one", async () => 
         status: 200, headers: { "content-type": "application/x-ndjson" },
       }),
     });
-    response = await handle(post("/api/claw/general"), GENERIC_WINDOW);
+    response = await handle(post("/api/chat/stream"), GENERIC_WINDOW);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal(await drain(response), "xy");
@@ -242,7 +241,7 @@ test("the timing line names the answer path, not a hard-coded one", async () => 
   }
   const lines = logs.filter((entry) => entry.includes("orchestration_timing"));
   assert.equal(lines.length, 1, "one timing line per answer: " + logs.join(" | "));
-  assert.match(lines[0], /path=\/api\/claw\/general/);
+  assert.match(lines[0], /path=\/api\/chat\/stream/);
   assert.match(lines[0], /status=200/);
   // The line is exactly four facts: path, status, ttfb, total. No body, no prompt,
   // no cookie, no identity.
