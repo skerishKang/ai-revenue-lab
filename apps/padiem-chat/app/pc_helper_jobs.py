@@ -46,7 +46,7 @@ helper that says either is also given a change staged before the changes switch 
 
 ``7`` adds the writes too long for one answer: such a job names ``write_large`` with an empty
 ``"file_data"``, and the same signed request with the job named in its body asks for the bytes, a piece
-at a time (pc_helper_job_data_door).
+at a time (pc_helper_job_data_door). ``8`` adds the edits too long for one answer (``edit_large``), the same way.
 
 A helper that sends ``X-Padiem-Device-Wait: <seconds>`` waits for its next job: with none there
 the request is held until one is assigned to its PC, for at most that long and never longer than
@@ -66,8 +66,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from padiem_ai_core.pc_file_op_wire import (
-    LEVEL_CONTENT, LEVEL_FILE, LEVEL_FIRST, LEVEL_LARGE, LEVEL_MOVE, LEVEL_SEARCH, files_level_under,
-    OP_WRITE_LARGE, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
+    LEVEL_CONTENT, LEVEL_FILE, LEVEL_FIRST, LEVEL_LARGE, LEVEL_LARGE_EDIT, LEVEL_MOVE, LEVEL_SEARCH,
+    files_level_under, LARGE_OPS, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
     checked_file_data, checked_file_op, is_change, op_level,
 )
 
@@ -134,7 +134,8 @@ def _files_level(request: Request) -> int:
     if request.headers.get(FILES_OPT_IN_HEADER) != "1":
         return 0
     levels = {str(level): level for level in (
-        LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE, LEVEL_CONTENT, LEVEL_LARGE)}
+        LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE, LEVEL_CONTENT, LEVEL_LARGE,
+        LEVEL_LARGE_EDIT)}
     return files_level_under(
         levels.get(request.headers.get(FILES_LEVEL_HEADER), LEVEL_FIRST),
         reads=getattr(request.app.state, "pc_helper_files_enabled", False) is True,
@@ -185,7 +186,7 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                 if is_change(file_op):
                     data = outcome["job"].get("file_data")
                     # A change without exactly the bytes it names is no job for anybody.
-                    if (data != {} if file_op["op"] == OP_WRITE_LARGE else checked_file_data(file_op, data) is None):
+                    if (data != {} if file_op["op"] in LARGE_OPS else checked_file_data(file_op, data) is None):
                         return _error(404, "not_found")
                     job.update(file_data=data, command_text=None)
         return _response({"ok": True, "job": job, "server_time": moment})

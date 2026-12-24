@@ -28,17 +28,22 @@ WRITE_OPS = (OP_WRITE, OP_EDIT, OP_MKDIR)
 #: Level 7: a write whose bytes do not fit the answer that hands a job over. The helper is given the
 #: operation alone and asks for the bytes piece by piece; everything else about it is ``write``.
 OP_WRITE_LARGE = "write_large"
+#: Level 8: the same for a find-and-replace; its two texts are asked for as one run of bytes, old then new.
+OP_EDIT_LARGE = "edit_large"
+LARGE_FORMS = {OP_WRITE: OP_WRITE_LARGE, OP_EDIT: OP_EDIT_LARGE}
+LARGE_OPS = tuple(LARGE_FORMS.values())
 OP_MOVE, OP_DELETE = "move", "delete"
 OP_ATTACH_CHUNK, OP_ATTACH_COMMIT = "attachment_chunk", "attachment_commit"
 MOVE_OPS = (OP_MOVE, OP_DELETE, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT)
-CHANGE_OPS = WRITE_OPS + MOVE_OPS + (OP_WRITE_LARGE,)
+CHANGE_OPS = WRITE_OPS + MOVE_OPS + LARGE_OPS
 #: One whole file as it is on the disk (level 5). It has no command text and so no header: the queue
 #: says it from the staged read's own row.
 OP_READ_FILE = "read_file"
 #: Level 1 is the first slice (list, read_chunk); level 2 adds the other reads, level 3 the
 #: writes, edits and new folders, level 4 the moves, deletes and chat attachments, level 5 a whole
-#: file, level 6 the searches inside files and the file panel's search by name, level 7 a large write.
-FILES_LEVEL = 7
+#: file, level 6 the searches inside files and the file panel's search by name, level 7 a large write,
+#: level 8 a large edit.
+FILES_LEVEL = 8
 #: Copies of the server's limits (see the module text); they bound what an operation may ask.
 LIST_PAGE_ROWS_MAX = 2000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 목록 명령의 쪽 크기와 같은 값
 READ_LENGTH_MAX = 1_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 범위 크기와 같은 값
@@ -77,6 +82,7 @@ _KEYS = {
     OP_ATTACH_COMMIT: _WRITE_KEYS | {"token", "bytes", "sha256"},
 }
 _KEYS[OP_WRITE_LARGE] = _KEYS[OP_WRITE]
+_KEYS[OP_EDIT_LARGE] = _KEYS[OP_EDIT]
 _KEYS[OP_WALK_CONTENT] = _KEYS[OP_WALK] | {"content_max_bytes"}
 _KEYS[OP_SEARCH_CONTENT] = _KEYS[OP_SEARCH_PAGE] | {"content_max_bytes"}
 _KEYS[OP_FIND_NAMES] = frozenset({"v", "op", "roots", "term", "deep"})
@@ -229,19 +235,29 @@ def _write_ok(op: str, value: dict[str, Any]) -> bool:
                 and _sized(value, "", OFFSET_MAX if whole else READ_LENGTH_MAX)
                 and (whole or _int(value["offset"], 0, OFFSET_MAX)))
     whole = op in (OP_WRITE, OP_WRITE_LARGE)
-    if not all(_sized(value, name, OFFSET_MAX if op == OP_WRITE_LARGE else READ_LENGTH_MAX)
+    if not all(_sized(value, name, OFFSET_MAX if op in LARGE_OPS else READ_LENGTH_MAX)
                for name in (("",) if whole else ("old_", "new_"))):
         return False
-    if op == OP_EDIT:
+    if op in (OP_EDIT, OP_EDIT_LARGE):
         return (type(value["replace_all"]) is bool and _int(value["preview_bytes"], 1, COUNT_MAX)
                 and value["old_bytes"] > 0
-                and value["old_bytes"] + value["new_bytes"] <= READ_LENGTH_MAX)
+                and (op == OP_EDIT_LARGE or value["old_bytes"] + value["new_bytes"] <= READ_LENGTH_MAX))
     return type(value["append"]) is bool and type(value["create_parents"]) is bool
+
+
+_WHOLE, _TEXTS = {"content": ""}, {"old": "old_", "new": "new_"}
+#: The bytes each change carries, in the order a large one is asked for them, and its fields' prefix.
+_PAYLOADS = {OP_WRITE: _WHOLE, OP_WRITE_LARGE: _WHOLE, OP_ATTACH_CHUNK: _WHOLE, OP_EDIT: _TEXTS, OP_EDIT_LARGE: _TEXTS}
+
+
+def payload_sizes(op: dict[str, Any]) -> dict[str, int]:
+    """How many bytes each payload of this (checked) change has, in the order they are asked for."""
+    return {name: op[field + "bytes"] for name, field in _PAYLOADS.get(op["op"], {}).items()}
 
 
 def checked_file_data(op: dict[str, Any], data: Any) -> dict[str, bytes] | None:
     """The bytes one (checked) change carries, only when they are exactly the ones it names."""
-    names = {OP_WRITE: {"content": ""}, OP_WRITE_LARGE: {"content": ""}, OP_ATTACH_CHUNK: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
+    names = _PAYLOADS.get(op["op"], {})
     if not isinstance(data, dict) or set(data) != set(names):
         return None
     raw: dict[str, bytes] = {}
