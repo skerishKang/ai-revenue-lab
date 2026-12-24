@@ -834,7 +834,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             "- claw.pc.write_file {\"path\":\"<approved absolute or relative path>\",\"content\":\"<file text>\"}: create a file, or replace one that exists; the previous contents are kept as a backup and its location is reported.\n"
             "- claw.pc.edit_file {\"path\":\"<approved absolute or relative path>\",\"old_text\":\"<text>\",\"new_text\":\"<replacement>\",\"replace_all\":false}: replace part of an existing file; original backed up first.\n"
             "- claw.pc.move_file {\"path\":\"<approved absolute or relative path>\",\"destination\":\"<approved absolute or relative path>\"}: move or rename a file; anything the move would replace is backed up first and its location is reported.\n"
-            "- claw.pc.delete_file {\"path\":\"<approved absolute or relative path>\"}: delete a file. " + PC_DELETE_WAY_BACK + "\n"
+            "- claw.pc.delete_file {\"path\":\"<approved absolute or relative path>\"}: delete " + PC_DELETE_WAY_BACK + ".\n"
             "- claw.pc.mkdir {\"path\":\"<approved absolute or relative folder path>\"}: create a folder inside an approved folder.\n"
             "- claw.pc.read_output {\"handle\":\"<stored handle>\",\"offset\":0,\"length\":65536}: read requested byte range; keep paging for more.\n"
             "- claw.pc.search_output {\"handle\":\"<stored handle>\",\"query\":\"<literal text>\"}: locate matching output bytes.\n"

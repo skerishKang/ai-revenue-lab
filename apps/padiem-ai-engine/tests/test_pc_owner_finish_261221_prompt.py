@@ -99,7 +99,12 @@ def test_the_delete_line_holds_for_the_recycle_bin_and_for_a_backup(monkeypatch)
 
     line = next(line for line in _first_prompt(monkeypatch).splitlines() if line.startswith("- claw.pc.delete_file "))
     # The two places the model reads about a delete say the one sentence, and neither promises a backup.
-    assert line.endswith(PC_DELETE_WAY_BACK) and pc_delete_file_tool_spec().description.endswith(PC_DELETE_WAY_BACK)
-    for said in ("Recycle Bin", "or a backup copy is kept", "nothing is deleted and the reason is reported"):
+    described = pc_delete_file_tool_spec().description
+    assert line.endswith(PC_DELETE_WAY_BACK + ".") and described.endswith(PC_DELETE_WAY_BACK)
+    for said in ("only if", "Recycle Bin or a backup", "the result says which"):
         assert said in PC_DELETE_WAY_BACK
-    assert "after copying it to a backup" not in line
+    # No longer than the words they replaced: the rest of the turn lives in what is left.
+    said_before = "delete a file after copying it to a backup, whose location is reported."
+    assert len(line.partition("}: ")[2]) <= len(said_before)
+    assert len(described) <= len("Delete one file inside the approved scope on the verified owner PC after copying it "
+                                 "to a backup location")
