@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from app.auth import SESSION_COOKIE
 from app.b54_canonical_session import resolve_current_b54_canonical_session
 
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 from _support.claw_general_modules import bound_patch
 
 

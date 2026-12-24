@@ -25,7 +25,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.history import D1HistoryStore
-from app.claw_general_routes import _requested_natural_pc_query
+from app.claw_general_pc_intent import _requested_natural_pc_query
 from kagent.p01_adapter import P01AdapterError, P01DispatchClass
 from padiem_ai_core.orchestration_events import OrchestrationEventKind
 from _support.live_sse_relay import _event, _streaming_adapter

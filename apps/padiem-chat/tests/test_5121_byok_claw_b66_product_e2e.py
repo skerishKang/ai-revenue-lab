@@ -317,7 +317,7 @@ async def seed_saved_skill(store: D1SavedQuoteSkillStore, uid: str) -> str:
     return saved["saved_skill_id"]
 
 
-def claw_payload(content: str, *, conversation_id: str | None = None) -> dict:
+def chat_payload(content: str, *, conversation_id: str | None = None) -> dict:
     body = {
         "messages": [{"role": "user", "content": content}],
         "custom": custom(),
@@ -359,7 +359,7 @@ async def test_claw_byok_saves_restores_and_keeps_the_sse_contract():
 
     first = await request(
         harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("첫 번째 Claw 질문"),
+        json_body=chat_payload("첫 번째 Claw 질문"),
     )
     assert first.status_code == 200, first.text
     events = sse_events(first.text)
@@ -387,7 +387,7 @@ async def test_claw_byok_saves_restores_and_keeps_the_sse_contract():
 
     second = await request(
         harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("두 번째 Claw 질문", conversation_id=conversation_id),
+        json_body=chat_payload("두 번째 Claw 질문", conversation_id=conversation_id),
     )
     assert second.status_code == 200, second.text
     assert sse_events(second.text)[1][1]["conversation_id"] == conversation_id
@@ -406,22 +406,22 @@ async def test_claw_byok_saves_restores_and_keeps_the_sse_contract():
 
 
 @pytest.mark.asyncio
-async def test_claw_byok_isolates_owner_keys_conversations_and_runs():
+async def test_chat_byok_isolates_owner_keys_conversations_and_runs():
     harness = Harness()
     await save_key(harness.app, OWNER, CUSTOM_KEY)
     await save_key(harness.app, OTHER, OTHER_KEY)
 
     owner_turn = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("소유자 Claw 질문"),
+        harness.app, "POST", "/api/chat", uid=OWNER,
+        json_body=chat_payload("소유자 질문"),
     )
     other_turn = await request(
-        harness.app, "POST", "/api/claw/general", uid=OTHER,
-        json_body=claw_payload("다른 고객 Claw 질문"),
+        harness.app, "POST", "/api/chat", uid=OTHER,
+        json_body=chat_payload("다른 고객 질문"),
     )
     assert owner_turn.status_code == 200 and other_turn.status_code == 200
-    owner_cid = sse_events(owner_turn.text)[1][1]["conversation_id"]
-    other_cid = sse_events(other_turn.text)[1][1]["conversation_id"]
+    owner_cid = owner_turn.json()["conversation_id"]
+    other_cid = other_turn.json()["conversation_id"]
     assert owner_cid != other_cid
     assert harness.recorder.authorization(0) == "Bearer " + CUSTOM_KEY
     assert harness.recorder.authorization(1) == "Bearer " + OTHER_KEY
@@ -430,7 +430,9 @@ async def test_claw_byok_isolates_owner_keys_conversations_and_runs():
         owner_cid: OWNER,
         other_cid: OTHER,
     }
-    assert harness.d1.claw_runs() == []
+    assert {row["conversation_id"] or row["title"]: row["user_id"] for row in harness.d1.claw_runs()} == {
+        "Chat: 소유자 질문": OWNER, "Chat: 다른 고객 질문": OTHER,
+    }
     assert CUSTOM_KEY.encode() not in b"".join(
         value.encode() for value in harness.d1.sealed_credentials()
     )
@@ -442,8 +444,8 @@ async def test_claw_byok_isolates_owner_keys_conversations_and_runs():
 
     before = len(harness.recorder.requests)
     leaked_continue = await request(
-        harness.app, "POST", "/api/claw/general", uid=OTHER,
-        json_body=claw_payload("남의 Claw 대화 이어쓰기", conversation_id=owner_cid),
+        harness.app, "POST", "/api/chat", uid=OTHER,
+        json_body=chat_payload("남의 대화 이어쓰기", conversation_id=owner_cid),
     )
     assert leaked_continue.status_code == 404
     assert leaked_continue.json()["error"]["code"] == "conversation_not_found"
@@ -463,14 +465,14 @@ async def test_claw_byok_never_bypasses_the_tool_or_live_approval_boundary():
 
     tool = await request(
         harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("내 PC 파일 목록 보여줘"),
+        json_body=chat_payload("내 PC 파일 목록 보여줘"),
     )
     assert tool.status_code == 422
     assert tool.json()["error"]["code"] == "custom_tool_unsupported"
 
     live = await request(
         harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("안녕하세요"),
+        json_body=chat_payload("안녕하세요"),
         headers={"X-Padiem-Claw-Live": "p01-events-v1"},
     )
     assert live.status_code == 422
@@ -700,9 +702,9 @@ async def test_all_byok_products_complete_with_failing_b14_router_and_catalog():
     await save_key(harness.app, OWNER, CUSTOM_KEY)
     saved_skill_id = await seed_saved_skill(harness.skill_store, OWNER)
 
-    claw = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("B14 없이 Claw"),
+    turn = await request(
+        harness.app, "POST", "/api/chat", uid=OWNER,
+        json_body=chat_payload("B14 없이 Chat"),
     )
     quote = await request(
         harness.app, "POST", "/api/b66/quote/interpret", uid=OWNER,
@@ -717,7 +719,7 @@ async def test_all_byok_products_complete_with_failing_b14_router_and_catalog():
         json_body=ai_chat_payload("B14 없이 B66 대화"),
     )
 
-    assert claw.status_code == 200, claw.text
+    assert turn.status_code == 200, turn.text
     assert quote.status_code == 200, quote.text
     assert chat.status_code == 200, chat.text
     assert len(harness.recorder.requests) == 3
@@ -736,8 +738,8 @@ async def test_byok_key_rotation_and_deletion_apply_to_every_product():
     await save_key(harness.app, OWNER, CUSTOM_KEY)
 
     first = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("회전 전 Claw"),
+        harness.app, "POST", "/api/chat", uid=OWNER,
+        json_body=chat_payload("회전 전 Chat"),
     )
     assert first.status_code == 200
     assert harness.recorder.authorization(0) == "Bearer " + CUSTOM_KEY
@@ -746,8 +748,8 @@ async def test_byok_key_rotation_and_deletion_apply_to_every_product():
     assert rotated.json()["credential"]["key_last4"] == ROTATED_KEY[-4:]
 
     second = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("회전 후 Claw"),
+        harness.app, "POST", "/api/chat", uid=OWNER,
+        json_body=chat_payload("회전 후 Chat"),
     )
     assert second.status_code == 200
     assert harness.recorder.authorization(1) == "Bearer " + ROTATED_KEY
@@ -760,9 +762,9 @@ async def test_byok_key_rotation_and_deletion_apply_to_every_product():
 
     before = len(harness.recorder.requests)
     conversations_before = harness.d1.conversations_with_scope()
-    refused_claw = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("삭제 후 Claw"),
+    refused_turn = await request(
+        harness.app, "POST", "/api/chat", uid=OWNER,
+        json_body=chat_payload("삭제 후 Chat"),
     )
     refused_quote = await request(
         harness.app, "POST", "/api/b66/quote/interpret", uid=OWNER,
@@ -776,7 +778,7 @@ async def test_byok_key_rotation_and_deletion_apply_to_every_product():
         harness.app, "POST", "/api/b66/ai/chat", uid=OWNER,
         json_body=ai_chat_payload("삭제 후 B66", turn_token="b" * 32),
     )
-    for response in (refused_claw, refused_quote, refused_chat):
+    for response in (refused_turn, refused_quote, refused_chat):
         assert response.status_code == 409
         assert response.json()["error"]["code"] == "custom_credential_required"
     assert len(harness.recorder.requests) == before
@@ -792,7 +794,7 @@ async def test_byok_key_rotation_and_deletion_apply_to_every_product():
         (500, 502, "custom_provider_unavailable"),
     ],
 )
-async def test_provider_failures_keep_only_the_claw_question(
+async def test_provider_failures_keep_only_the_chat_question(
     provider_status, expected_status, code,
 ):
     recorder = ProviderRecorder(
@@ -807,9 +809,9 @@ async def test_provider_failures_keep_only_the_claw_question(
         user_id=OWNER, provider_id=PROVIDER_ID, api_key=CUSTOM_KEY
     )
 
-    claw = await request(
-        harness.app, "POST", "/api/claw/general", uid=OWNER,
-        json_body=claw_payload("공급사 오류 Claw"),
+    turn = await request(
+        harness.app, "POST", "/api/chat", uid=OWNER,
+        json_body=chat_payload("공급사 오류 Chat"),
     )
     quote = await request(
         harness.app, "POST", "/api/b66/quote/interpret", uid=OWNER,
@@ -824,17 +826,17 @@ async def test_provider_failures_keep_only_the_claw_question(
         json_body=ai_chat_payload("공급사 오류 B66"),
     )
 
-    for response in (claw, quote, chat):
+    for response in (turn, quote, chat):
         assert response.status_code == expected_status
         assert response.json()["error"]["code"] == code
         assert "vendor" not in response.text
 
-    # Claw 길의 질문만 실패 안내와 함께 남는다. 견적과 B66 대화는 아무것도 만들지 않는다.
+    # Chat 길의 질문만 실패 안내와 함께 남는다. 견적과 B66 대화는 아무것도 만들지 않는다.
     assert harness.d1.conversations_with_scope() == [
-        {"id": claw.json()["conversation_id"], "user_id": OWNER, "product_scope": PRODUCT_SCOPE_CHAT}
+        {"id": turn.json()["conversation_id"], "user_id": OWNER, "product_scope": PRODUCT_SCOPE_CHAT}
     ]
-    assert [row["content"] for row in harness.d1.messages(claw.json()["conversation_id"])] == [
-        "공급사 오류 Claw", COPY_GENERIC,
+    assert [row["content"] for row in harness.d1.messages(turn.json()["conversation_id"])] == [
+        "공급사 오류 Chat", COPY_GENERIC,
     ]
     for response in (quote, chat):
         assert "conversation_id" not in response.json()

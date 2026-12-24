@@ -12,12 +12,9 @@ import json
 
 import pytest
 
-from _support.claw_general_modules import patch_bound
-from _support.claw_general_routing import _make_adapter, _make_outcome
-from _support.live_sse_relay import HEADERS as LIVE_HEADERS, _streaming_adapter
 from _support.turn_save import (
     ANSWER, BrokenStore, HeldStore, PART, QUESTION, ScriptedBridge, ScriptedModel, body, chat_app,
-    claw_body, claw_client, last_sse, open_store, orchestrate, post, questions, saved_turns, sign_in,
+    last_sse, open_store, orchestrate, post, questions, saved_turns, sign_in,
 )
 from app import chat_continue_routes, chat_routes
 from app.b14_client import ChatRuntimeError, ChatStreamEvent
@@ -227,7 +224,6 @@ def own_key(monkeypatch):
         return {"answer": ANSWER}
 
     monkeypatch.setattr(chat_routes, "_complete_custom_chat", complete)
-    patch_bound(monkeypatch, "complete_request_custom", complete)
 
 
 @pytest.mark.parametrize("lane", SAVING_LANES)

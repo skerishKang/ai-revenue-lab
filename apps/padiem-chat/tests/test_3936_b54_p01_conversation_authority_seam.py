@@ -48,7 +48,7 @@ from app.app_factory import create_app
 from app.auth import SESSION_COOKIE, create_session_token
 from app.history import PRODUCT_SCOPE_CHAT
 
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 from _support.live_sse_relay import HEADERS as LIVE_HEADERS, _streaming_adapter
 
 GENERAL = base.GENERAL_ROUTE_PATH

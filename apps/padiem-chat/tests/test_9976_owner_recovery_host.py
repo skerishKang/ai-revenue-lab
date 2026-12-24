@@ -13,6 +13,7 @@ from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
 
 from _support import pc_device_pairing as pairing
 from _support.connector_one_click import session
+from _support.owner_pc_command_route import OWNER_PC_COMMAND_PATH, mount_owner_pc_command
 from app import cpython_shared_login
 from app.control_plane_identity import IdentityBridgeError
 from app.connector_account_shadow import AccountConnectorReadClient
@@ -123,6 +124,7 @@ def host(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(cpython_shared_login, "NativeES256Signer", lambda: object())
     monkeypatch.setattr(cpython_shared_login, "NativeTokenVerifier", lambda audience: Verifier())
     app = build_app()
+    mount_owner_pc_command(app)
     assert app.state.settings.connector_account_key_enabled is (mode == "account-key")
     assert app.state.settings.pc_scope_tenant_only_enabled is (mode == "tenant-only")
     identity = Identity()
@@ -156,7 +158,7 @@ async def send(app, *, origin=True, device=None):
     headers = {"Origin": ORIGIN} if origin is True else ({"Origin": ""} if origin == "empty" else {"x-test-no-origin": "1"})
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN,
                                  cookies={ACCESS_COOKIE: TOKEN}, timeout=20) as client:
-        return await client.post("/api/claw/general", headers=headers, json=payload)
+        return await client.post(OWNER_PC_COMMAND_PATH, headers=headers, json=payload)
 
 
 def dispatch_count(tmp_path):

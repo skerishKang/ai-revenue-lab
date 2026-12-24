@@ -3,7 +3,6 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from _support.claw_general_modules import server_facts as claw_general_server_facts
 from _support.verified_model_choices import (
     choice_guard_facts,
     index_ids_and_scripts,
@@ -196,22 +195,8 @@ def test_admin_model_choices_require_server_verified_admin(monkeypatch):
 
 
 def test_claw_admin_exact_model_is_server_owned():
-    routes = claw_general_server_facts()
     # #5223: the administrator lane and its denial are resolved by the ONE
-    # shared grade authority, so the lane's own copy of the admin comparison
-    # and the admin denial moved to that authority.  The ownership properties
-    # are unchanged: the lane is still selected on the server, the admin
-    # denial is still the operator admin authority, and the browser still
-    # cannot pick the administrator model.
-    assert ("admin_lane", "grade.admin_lane") in routes["assignments"]
-    assert ("claw_execution_tier_denial", "request, user_id, grade") in routes["calls"]
-    assert "declared_model_id != claw_route.model_id" in routes["comparisons"]
-    assert ("claw_route", "SimpleNamespace(...)") in routes["assignments"]
-    assert ("claw_route", "resolve_claw_tier_model(...)") in routes["assignments"]
-    assert "admin_lane" in routes["if_conditions"]
-    assert "not claw_route.ok or not claw_route.model_id" in routes["if_conditions"]
-
-    # The shared authority is the one that still refuses a forged admin.
+    # shared grade authority, which still refuses a forged admin.
     shared = server_facts("member_grade_access")
     assert "grade.admin_lane" in shared["if_conditions"]
     assert ("selected_admin_denial", "request, user_id") in shared["calls"]

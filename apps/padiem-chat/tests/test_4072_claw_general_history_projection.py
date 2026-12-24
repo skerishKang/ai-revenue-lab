@@ -20,7 +20,7 @@ from app.claw_general_run_history import project_completed_general_run
 # read를 갖지 않는다.
 from _support import claw_static
 
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 
 
 class OwnerStore:

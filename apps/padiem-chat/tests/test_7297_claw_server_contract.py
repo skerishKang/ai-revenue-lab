@@ -22,7 +22,7 @@ from starlette.testclient import TestClient
 from app.app_factory import create_app
 from app.auth import SESSION_COOKIE, create_session_token
 
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 import test_history_workspace_linkage as d1_fixture
 
 RUN_OF_SAME_TEXT = "run_" + "a" * 24
@@ -441,10 +441,6 @@ def test_claw_surface_allows_image_and_custom_input_on_direct_path():
         )
         assert stream_res.status_code == 200, stream_res.text
         assert "Claw Custom 답변" in stream_res.text
-
-        # (C) /api/claw/general endpoint remains mounted for rollback
-        cap_res = client.get("/api/claw/general/capabilities")
-        assert cap_res.status_code == 200
 
     titles = [r["title"] for r in store.runs]
     assert "Claw: 이 사진 설명해줘" in titles

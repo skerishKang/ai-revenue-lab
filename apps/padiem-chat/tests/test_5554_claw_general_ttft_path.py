@@ -33,7 +33,7 @@ from app.history import HistoryContextIncomplete
 from app import claw_routes as claw_routes_module
 from app import request_telemetry as telemetry_module
 
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 from _support.claw_general_modules import patch_bound
 
 GENERAL_ROUTE_PATH = "/api/claw/general"

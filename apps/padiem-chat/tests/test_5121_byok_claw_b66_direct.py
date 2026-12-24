@@ -290,7 +290,7 @@ async def test_claw_custom_ignores_tier_and_rejects_tools_or_missing_key():
 
 @pytest.mark.asyncio
 async def test_claw_without_custom_keeps_the_managed_p01_lane():
-    from test_b54_claw_general_p01_routing import _make_adapter
+    from _support.claw_general_routing import _make_adapter
 
     adapter = _make_adapter()
     app, _, _, recorder = build_app(adapter=adapter)

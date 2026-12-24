@@ -34,7 +34,7 @@ import app.pc_work_context as pc_work_context_module
 from padiem_control_plane import product_tier_routes
 from padiem_control_plane import product_tier_routes_private
 
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 from _support.claw_general_modules import patch_bound
 
 GENERAL_ROUTE_PATH = "/api/claw/general"

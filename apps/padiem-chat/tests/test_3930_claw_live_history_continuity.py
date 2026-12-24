@@ -9,7 +9,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 from _support.live_sse_relay import HEADERS, SUBJECT, _streaming_adapter
 from app.chat_failed_turn import SAVE_FAILED_NOTICE_TEXTS
 from test_4072_claw_general_history_projection import _ClawThreadStore, owner_client

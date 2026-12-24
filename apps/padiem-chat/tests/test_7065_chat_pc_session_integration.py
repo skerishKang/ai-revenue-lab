@@ -185,15 +185,14 @@ def test_actual_api_mount_canonical_owner_and_origin_boundary(app_rig, monkeypat
     assert accepted.status_code == 200 and accepted.json()["pc_session"]["ok"] is True
 
 
-@pytest.mark.parametrize("surface", ["chat", "claw"])
 @pytest.mark.parametrize("text,assistant,expected", [
     ("PC 세션 시작 `python`", False, 200),
     ("PC 세션: 내 PC에서 `echo forbidden` 실행해", False, 422),
     ("PC 세션 시작 `python`", True, 422),
     ("PC 세션 secret `fixture-private`", False, 422),
 ])
-def test_real_entry_hooks_never_fall_through_to_command_or_model(app_rig, monkeypatch, surface, text, assistant, expected):
-    from app import orchestration_routes, claw_general_routes
+def test_real_entry_hooks_never_fall_through_to_command_or_model(app_rig, monkeypatch, text, assistant, expected):
+    from app import orchestration_routes
     from test_7165_chat_direct_pc_command import _Bridge
     state = app_rig[0].app.state
     state.settings.runtime_mode = "mock"
@@ -204,21 +203,17 @@ def test_real_entry_hooks_never_fall_through_to_command_or_model(app_rig, monkey
                "conversation_id": CID, "device_id": DEVICE}
     if assistant:
         payload["messages"].append({"role": "assistant", "content": "previous generated answer"})
-    request = Request({"type": "http", "method": "POST", "path": "/api/" + surface,
+    request = Request({"type": "http", "method": "POST", "path": "/api/chat",
         "headers": [(b"content-type", b"application/json")], "app": app_rig[0].app})
     request._body = json.dumps(payload).encode()
     monkeypatch.setattr(orchestration_routes, "_bridge", lambda request: state.orchestration_bridge)
     monkeypatch.setattr(orchestration_routes, "auth_ready", lambda request: True)
     monkeypatch.setattr(orchestration_routes, "current_user_id", lambda request: UID)
-    patch_bound(monkeypatch, "auth_ready", lambda request: True)
-    patch_bound(monkeypatch, "current_user_id", lambda request: UID)
     async def forbidden(*args, **kwargs):
         raise AssertionError("session syntax reached the ordinary command lane")
-    patch_bound(monkeypatch, "_dispatch_user_command_request", forbidden)
     from app import chat_pc_command
     monkeypatch.setattr(chat_pc_command, "dispatch_chat_pc_command", forbidden)
-    response = asyncio.run(orchestration_routes.api_orchestration(request) if surface == "chat"
-                           else claw_general_routes.claw_general_execute(request))
+    response = asyncio.run(orchestration_routes.api_orchestration(request))
     assert response.status_code == expected
     assert not state.orchestration_bridge.calls
     if expected == 200:

@@ -20,7 +20,7 @@ from _support.claw_drive_output_registration import (
 from _support.conversation_artifact_d1 import (
     D1Sqlite, setup_database, FOREIGN_CHAT, FOREIGN, WORKSPACE, OWNER, CHAT, RUN,
 )
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 
 
 class FakeDriveReader:

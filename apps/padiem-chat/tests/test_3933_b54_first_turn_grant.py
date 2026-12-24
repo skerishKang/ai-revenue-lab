@@ -64,7 +64,7 @@ from app.claw_first_turn_authority import (
 )
 from app.history import PRODUCT_SCOPE_CHAT, validate_conversation_id
 
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 
 GRANT_SQL = grant_sql()
 
