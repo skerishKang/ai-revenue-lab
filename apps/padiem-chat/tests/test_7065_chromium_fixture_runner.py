@@ -1,11 +1,14 @@
 """The browser fixture runner's process and loopback protocols, without launching a browser."""
+import ctypes
 import json
+import os
 import subprocess
 import sys
+import time
 
 import pytest
 
-from test_7065_session_card_browser import capture_fixture
+from test_7065_session_card_browser import capture_fixture, _spawn_browser, _terminate
 
 
 @pytest.fixture(autouse=True)
@@ -125,3 +128,101 @@ def test_loopback_process_exit_without_a_report_is_failure(tmp_path):
     with pytest.raises(AssertionError, match="exited without a completed report"):
         capture_fixture(command(source) + ["unused"], tmp_path, timeout=3,
                         fixture_file=loopback_fixture(tmp_path))
+
+
+# #261224: the browser close must end the whole tree, including a child the
+# launcher spawned after the launcher itself was already gone. A python
+# grandchild stands in for chromium's renderers: the old taskkill-by-PID close
+# was skipped exactly when the launcher was gone, leaving such a child behind.
+
+_GRANDCHILD = "import time; time.sleep(60)"
+
+
+def _tree_launcher(pid_file, *, exit_after_spawn):
+    """A python stand-in browser: one grandchild, then exit or keep living."""
+    tail = "sys.exit(0)" if exit_after_spawn else "time.sleep(60)"
+    return (
+        "import pathlib, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', " + repr(_GRANDCHILD) + "])\n"
+        "pathlib.Path(" + repr(str(pid_file)) + ").write_text(str(child.pid), encoding='utf-8')\n"
+        + tail + "\n"
+    )
+
+
+def _pid_exists(pid):
+    """Existence probe: OpenProcess on Windows, signal 0 elsewhere.
+
+    os.kill(pid, 0) is not usable on Windows: signal 0 is CTRL_C_EVENT there,
+    and a process still finishing its termination makes it raise SystemError
+    instead of OSError. OpenProcess fails cleanly once the pid is gone.
+    """
+    if os.name == "nt":
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel.CloseHandle.restype = ctypes.c_int
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        kernel.CloseHandle(handle)
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _wait_for_pid(pid_file, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pid_file.exists():
+            return int(pid_file.read_text(encoding="utf-8"))
+        time.sleep(.02)
+    raise AssertionError("the launcher never recorded its grandchild")
+
+
+def _grandchild_gone(pid, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _pid_exists(pid):
+            return True
+        time.sleep(.05)
+    return False
+
+
+def test_launcher_death_first_leaves_no_child_behind(tmp_path):
+    pid_file = tmp_path / "grandchild.pid"
+    process, job = _spawn_browser(
+        command(_tree_launcher(pid_file, exit_after_spawn=True)),
+        subprocess.DEVNULL)
+    grandchild = _wait_for_pid(pid_file)
+    deadline = time.monotonic() + 10
+    while process.poll() is None and time.monotonic() < deadline:
+        time.sleep(.02)
+    assert process.poll() is not None  # the tracked process died on its own
+    _terminate(process, job)
+    assert _grandchild_gone(grandchild)
+
+
+def test_a_late_close_still_takes_the_whole_tree(tmp_path):
+    pid_file = tmp_path / "grandchild.pid"
+    process, job = _spawn_browser(
+        command(_tree_launcher(pid_file, exit_after_spawn=False)),
+        subprocess.DEVNULL)
+    grandchild = _wait_for_pid(pid_file)
+    assert process.poll() is None  # the launcher is still running
+    time.sleep(.5)  # the close arrives late
+    _terminate(process, job)
+    assert process.poll() is not None
+    assert _grandchild_gone(grandchild)
+
+
+def test_an_exception_path_still_closes_the_job(tmp_path):
+    pid_file = tmp_path / "grandchild.pid"
+    source = _tree_launcher(pid_file, exit_after_spawn=False)
+    with pytest.raises(AssertionError, match="did not complete before its deadline"):
+        capture_fixture(command(source), tmp_path, timeout=1)
+    grandchild = int(pid_file.read_text(encoding="utf-8"))
+    assert _grandchild_gone(grandchild)

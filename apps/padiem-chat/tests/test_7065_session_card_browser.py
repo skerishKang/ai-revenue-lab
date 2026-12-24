@@ -1,4 +1,5 @@
 """Real Chromium mask checks in a fresh, signed-out local profile."""
+import ctypes
 import html
 import json
 import os
@@ -23,12 +24,123 @@ STATIC = sheets.static_root()
 FIXTURE_BASE_PLACEHOLDER = "__FIXTURE_BASE__"
 
 
-def _terminate(process):
+# Windows job objects are the unit of browser closing: one job per launch,
+# and closing the job ends every process inside it — the launcher, its
+# renderers, and any child a launcher spawned after the launcher itself was
+# already gone. The handle lives in the pytest process, so even a hard-killed
+# pytest takes the whole tree down with it. ctypes only: no new package.
+
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
+
+
+class _IoCounters(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint64) for name in (
+        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+
+class _JobBasicLimit(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", ctypes.c_uint32),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", ctypes.c_uint32),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", ctypes.c_uint32),
+        ("SchedulingClass", ctypes.c_uint32),
+    ]
+
+
+class _JobExtendedLimit(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _JobBasicLimit),
+        ("IoInfo", _IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+class _BrowserJob:
+    """One job around one browser launch; closing it ends the whole tree."""
+
+    def __init__(self) -> None:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = ctypes.c_void_p
+        kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        kernel.SetInformationJobObject.restype = ctypes.c_int
+        kernel.SetInformationJobObject.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        kernel.AssignProcessToJobObject.restype = ctypes.c_int
+        kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel.CloseHandle.restype = ctypes.c_int
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        self._kernel = kernel
+        handle = kernel.CreateJobObjectW(None, None)
+        if not handle:
+            raise OSError(ctypes.get_last_error(), "the job object could not be created")
+        self._handle = handle
+        limits = _JobExtendedLimit()
+        limits.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel.SetInformationJobObject(
+                handle, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                ctypes.byref(limits), ctypes.sizeof(limits)):
+            error = ctypes.get_last_error()
+            kernel.CloseHandle(handle)
+            raise OSError(error, "the job limit could not be set")
+
+    def assign(self, process: subprocess.Popen) -> bool:
+        """Put the just-started browser in the job before it spawns anything."""
+        handle = getattr(process, "_handle", None)
+        if self._handle is None or handle is None:
+            return False
+        return bool(self._kernel.AssignProcessToJobObject(self._handle, int(handle)))
+
+    def close(self) -> None:
+        """End every process inside the job. This is the browser's close."""
+        if self._handle is not None:
+            handle, self._handle = self._handle, None
+            self._kernel.CloseHandle(handle)
+
+
+def _spawn_browser(argv, stdout):
+    """Start one browser launch bound to its own kill-on-close job.
+
+    The job is created before the process so a failed launch cannot leave an
+    unbound browser behind, and the binding happens before the browser can
+    spawn anything: every process it ever creates ends up inside the job,
+    which is what _terminate closes to end the whole tree. Linux keeps its
+    own process-group story and gets no job.
+    """
+    job = None
     if os.name == "nt":
-        if process.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=10, check=False)
+        job = _BrowserJob()
+    process = subprocess.Popen(argv, stdout=stdout, stderr=subprocess.DEVNULL,
+                               start_new_session=os.name != "nt")
+    if job is not None and not job.assign(process):
+        job.close()
+        process.kill()
+        process.wait(timeout=10)
+        raise OSError("the browser could not be assigned to its job")
+    return process, job
+
+
+def _terminate(process, job=None):
+    """End one browser launch: its job first, then the process itself.
+
+    Closing the job ends every process inside it — renderers, crashpad, and
+    children a launcher spawned after the launcher itself was already gone.
+    That is the case taskkill-by-PID used to miss: it was skipped exactly
+    when the launcher was gone, and a taskkill that ran past its own timeout
+    raised before the rest could close. Linux keeps killing the group.
+    """
+    if os.name == "nt":
+        if job is not None:
+            job.close()
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -181,9 +293,7 @@ def _capture_over_loopback(command, tmp_path, *, timeout, fixture_file, static_r
             argv = [("--user-data-dir=" + profile) if arg.startswith("--user-data-dir=")
                     else arg for arg in rewritten]
             with output.open("w", encoding="utf-8") as stdout:
-                process = subprocess.Popen(
-                    argv, stdout=stdout, stderr=subprocess.DEVNULL,
-                    start_new_session=os.name != "nt")
+                process, job = _spawn_browser(argv, stdout)
                 try:
                     started = time.monotonic()
                     while not page_seen.wait(timeout=0.05):
@@ -211,7 +321,7 @@ def _capture_over_loopback(command, tmp_path, *, timeout, fixture_file, static_r
                     # a browser startup stall, so do not respawn it.
                     break
                 finally:
-                    _terminate(process)
+                    _terminate(process, job)
             if reported or exited:
                 break
     finally:
@@ -226,8 +336,7 @@ def _capture_over_loopback(command, tmp_path, *, timeout, fixture_file, static_r
 
 def _capture_with_subprocess(command, tmp_path, *, timeout, output):
     with output.open("w", encoding="utf-8") as stdout:
-        process = subprocess.Popen(command, stdout=stdout,
-                                   stderr=subprocess.DEVNULL, start_new_session=os.name != "nt")
+        process, job = _spawn_browser(command, stdout)
         try:
             deadline = time.monotonic() + timeout
             while True:
@@ -249,7 +358,7 @@ def _capture_with_subprocess(command, tmp_path, *, timeout, output):
                     raise AssertionError("The isolated fixture did not complete before its deadline")
                 time.sleep(.02)
         finally:
-            _terminate(process)
+            _terminate(process, job)
 
 
 def chromium():
