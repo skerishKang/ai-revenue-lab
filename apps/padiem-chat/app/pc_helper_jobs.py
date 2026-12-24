@@ -43,11 +43,18 @@ carries ``"file_op"``, the bytes it names in ``"file_data"``, and no command tex
 file and is a read, so it goes by the reads switch: a job of kind ``read`` with its ``"file_op"``. ``6``
 adds the searches inside files and the file panel's search by name, reads as well. A
 helper that says either is also given a change staged before the changes switch went off.
+
+A helper that sends ``X-Padiem-Device-Wait: <seconds>`` waits for its next job: with none there
+the request is held until one is assigned to its PC, for at most that long and never longer than
+the queue holds one. An empty answer then carries ``"ask_again": true`` when the helper should ask
+again at once. Without the header, or with a queue that does not know the wait, the answer is
+immediate and is the one above.
 """
 from __future__ import annotations
 
 import hashlib
 import os
+import time
 from typing import Any
 
 from starlette.requests import Request
@@ -61,10 +68,12 @@ from padiem_ai_core.pc_file_op_wire import (
 
 from .claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS
 from .direct_door import door_host
+from .held_request import CallerGone, ServerStopping, answer_while_connected
 from .oracle_mesh_http import _error, _response
 from .pc_device_key_wire import JOBS_TAKE_PATH, hex_32_bytes
 from .pc_file_write_direct import writes_switch_on
 from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
+from .queue_store_proxy import QueueUnavailable
 
 HELPER_JOBS_ENV = "MESH_QUEUE_PC_HELPER_JOBS"
 HELPER_BROWSER_ENV = "MESH_QUEUE_PC_HELPER_BROWSER"
@@ -72,6 +81,7 @@ CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
 BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
 FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
 FILES_LEVEL_HEADER = "X-Padiem-Device-Files-Level"
+WAIT_HEADER = "X-Padiem-Device-Wait"
 PC_HELPER_JOBS_TAKE_PATH = JOBS_TAKE_PATH
 _JOB_FIELDS = (
     "dispatch_id", "attempt", "lease_until", "kind", "command_text", "operation",
@@ -81,7 +91,7 @@ _JOB_FIELDS = (
 __all__ = [
     "BROWSER_OPT_IN_HEADER", "FILES_LEVEL_HEADER", "FILES_OPT_IN_HEADER", "HELPER_BROWSER_ENV", "HELPER_FILES_ENV",
     "HELPER_JOBS_ENV", "PC_HELPER_JOBS_TAKE_PATH",
-    "helper_jobs_requested",
+    "WAIT_HEADER", "helper_jobs_requested",
     "install_pc_helper_jobs", "pc_helper_take",
 ]
 
@@ -151,7 +161,8 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
     if type(moment) is not int or moment <= 0:
         return _error(404, "not_found")
     if word == "empty":
-        return _response({"ok": True, "job": None, "server_time": moment})
+        return _response({"ok": True, "job": None, "server_time": moment,
+                          **({"ask_again": True} if outcome.get("ask_again") is True else {})})
     job = _job(outcome.get("job")) if word == "taken" else None
     if job is not None:
         if cancel_opt_in:
@@ -173,6 +184,30 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                     job.update(file_data=data, command_text=None)
         return _response({"ok": True, "job": job, "server_time": moment})
     return _error(404, "not_found")
+
+
+def _wait(request: Request) -> int:
+    """How long this helper says it waits; anything but a plain number of seconds is no wait."""
+    said = request.headers.get(WAIT_HEADER, "")
+    return int(said) if len(said) <= len("60") and said.isascii() and said.isdecimal() else 0
+
+
+async def _take(request: Request, call: Any, wait: int, arguments: dict[str, Any]) -> Any:
+    if not wait:
+        return await call("take_pc_helper_job", **arguments)
+    try:
+        return await answer_while_connected(
+            request, call("take_pc_helper_job", **arguments, wait=wait))
+    except QueueUnavailable as refused:
+        if refused.status_code != 502:
+            raise
+        # A queue from before the wait does not know the word and refused it before it read the
+        # request, so the same request is asked plainly. If it had been read, its nonce is spent
+        # and the answer is a refusal, which says nothing about this helper.
+        outcome = await call("take_pc_helper_job", **arguments)
+        if isinstance(outcome, dict) and outcome.get("outcome") == "unknown":
+            raise
+        return outcome
 
 
 async def pc_helper_take(request: Request) -> JSONResponse:
@@ -205,8 +240,11 @@ async def pc_helper_take(request: Request) -> JSONResponse:
             options["files_opt_in"] = True
         if files_level > LEVEL_FIRST:
             options["files_level"] = files_level
-        outcome = await call("take_pc_helper_job", node=node,
-                             body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options)
+        outcome = await _take(request, call, _wait(request), dict(
+            node=node, body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options))
+    except (CallerGone, ServerStopping):
+        # Nobody hears this, or the server is going away: no job, and the helper's usual pause.
+        return _response({"ok": True, "job": None, "server_time": int(time.time())})
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
     return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in,

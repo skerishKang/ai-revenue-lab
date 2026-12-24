@@ -99,12 +99,15 @@ Post = Callable[[str, "dict[str, str]", bytes], DoorAnswer]
 
 
 def https_post(host: str, *, context: ssl.SSLContext | None = None,
-               answer_bytes: int = MAX_RESPONSE_BYTES) -> Post:
-    """POST to one pinned HTTPS host on 443: verified TLS, no proxy, no redirect, bounded read."""
+               answer_bytes: int = MAX_RESPONSE_BYTES, waits: float = 0) -> Post:
+    """POST to one pinned HTTPS host on 443: verified TLS, no proxy, no redirect, bounded read.
+
+    ``waits`` is how long the caller asked the server to hold its answer, on top of the usual time.
+    """
 
     def post(path: str, headers: dict[str, str], body: bytes) -> DoorAnswer:
         connection = http.client.HTTPSConnection(
-            host, 443, timeout=DEFAULT_TIMEOUT_SECONDS, context=context or ssl.create_default_context())
+            host, 443, timeout=DEFAULT_TIMEOUT_SECONDS + waits, context=context or ssl.create_default_context())
         try:
             connection.request("POST", path, body=body, headers=headers)
             response = connection.getresponse()
