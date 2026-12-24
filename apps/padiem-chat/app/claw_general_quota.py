@@ -23,7 +23,7 @@ from .claw_first_turn_authority import (
     fail_first_turn_grant,
     reserve_first_turn_grant,
 )
-from .claw_general_conversation import _record_completed_claw_result
+from .claw_general_conversation import _record_completed_claw_result, claw_save_notice
 from .claw_general_response import _claw_general_sse
 from .claw_general_stage import CLAW_STAGE_QUOTA, _claw_stage
 from .claw_live_canary import live_stream_allowed
@@ -175,7 +175,7 @@ async def _claw_general_quota_gate(
             native_answer = str(native_result.get("question", "일정 정보가 필요합니다."))
         _clear_reservation()
         saved_conversation_id = await _record_completed_claw_result(request, run_id=run.run_id, conversation_id=conversation_id, user_text=user_text, answer=native_answer, authorized_workspace_id=authorized_workspace_id, first_turn_grant=first_turn_context)
-        return _claw_general_sse(native_answer, None, conversation_id=saved_conversation_id), None
+        return _claw_general_sse(native_answer, None, conversation_id=saved_conversation_id, save_notice=claw_save_notice(request)), None
     return None, {
         "first_turn_context": first_turn_context,
     }

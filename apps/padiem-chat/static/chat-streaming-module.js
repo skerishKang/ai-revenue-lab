@@ -105,10 +105,7 @@
       used.textContent = deps.uiT("project-files-used", { count: data.project_files_used });
       article.querySelector(".assistant-content").appendChild(used);
     }
-    if (typeof data.save_notice === "string" && data.save_notice.trim()) {
-      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: data.save_notice });
-      article.querySelector(".assistant-content").appendChild(note).setAttribute("role", "status");
-    }
+    window.PadiemAnswerNotice?.renderSave?.(article.querySelector(".assistant-content"), data);
     deps.renderWebGroundingNotice(article.querySelector(".assistant-content"), data.notice, data.metadata);
     // #5573: the live PC scope notice is its own line above the answer.
     window.PadiemChatPcScopeNotice?.render?.(
@@ -135,6 +132,7 @@
       // retry affordance, never as a completed answer.
       deps.renderStreamError(article, "", outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.MESSAGE_LIFECYCLE.FAILED, null, typeof data.error_code === "string" ? data.error_code : "");
     } else {
+      if (data.answer_incomplete === true) window.PadiemAnswerNotice?.renderIncomplete?.(article, data, answer);
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
     }
     window.PadiemHistorySummary?.render?.(article, contextSnapshot.historyReferenceUsed);
@@ -516,11 +514,7 @@
           }
           // #9632 후속: 실패로 저장된 턴의 대화 ID를 이어받아 재시도가 같은
           // 대화에 닿는다(새 대화가 생기지 않는다).
-          if (data && typeof data.conversation_id === "string" && data.conversation_id) {
-            contextSnapshot.conversationId = data.conversation_id;
-            deps.conversationState.setConversationId?.(data.conversation_id, contextSnapshot.product);
-            window.PadiemConversationOptions?.saveForNewConversation?.(data.conversation_id, contextSnapshot);
-          }
+          if (data?.conversation_id) deps.conversationState.continueFailedTurn(contextSnapshot, data.conversation_id);
           // Retryability modifies only the closed Engine failure category.
           const clawFailure = clawGeneralRequest && data && data.error
               && data.error.code === "engine_execution_failed" && data.error.retryable === true
@@ -831,6 +825,8 @@
         return false;
       }
       if (requestEpoch !== deps.conversationEpoch) return false;
+      // 스트림이 열리기 전에 거절된 응답도 실패를 남긴 대화를 알려 준다.
+      if (error?.conversationId) deps.conversationState.continueFailedTurn(contextSnapshot, error.conversationId);
       deps.handleCustomRequestFailure(error);
       // A guest that bypassed the pre-send gate (stale auth state) still gets
       // the login path, never a raw provider error. #7960: a live Chat session
@@ -928,7 +924,7 @@
     let answerText = typeof initialText === "string" && initialText ? initialText : paragraph?.textContent || "";
     let textNode = paragraph?.firstChild && paragraph.firstChild.nodeType === 3
       ? paragraph.firstChild : null;
-    let completed = false;
+    let ending = null;
     let cancelled = false;
     let failure = null;
     try {
@@ -961,21 +957,22 @@
         if (frame.event === "done") {
           let data = null;
           try { data = JSON.parse(frame.data); } catch (_) { data = null; }
-          if (data && data.done === true) completed = true;
+          if (data && data.done === true) ending = data;
           else failure = new Error(deps.uiT("stream-complete-invalid"));
         }
         return false;
       });
       if (failure) throw failure;
-      if (!completed) throw new Error(deps.uiT("stream-incomplete"));
-      return { completed: true };
+      if (!ending) throw new Error(deps.uiT("stream-incomplete"));
+      // 이어 쓴 글도 끝까지 오지 않았으면 단추와 안내를 그대로 둔다.
+      return { completed: ending.answer_incomplete !== true, save_notice: ending.save_notice, text: answerText };
     } catch (error) {
       if (error && error.name === "AbortError") {
         cancelled = true;
-        return { completed: false, cancelled: true, error };
+        return { completed: false, cancelled: true, error, text: answerText };
       }
       const failureError = error instanceof Error ? error : new Error(deps.uiT("stream-continue-failed"));
-      return { completed: false, error: failureError };
+      return { completed: false, error: failureError, text: answerText };
     } finally {
       if (deps.activeRequestController === controller) {
         deps.activeRequestController = null;

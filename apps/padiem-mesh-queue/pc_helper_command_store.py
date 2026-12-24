@@ -32,6 +32,7 @@ the helper's part and comes separately.
   route like any other result: a result still has exactly one way in. A job handed out is not
   handed out again within one lease, so a result the route keeps refusing is asked about once a
   lease, not every round.
+* File reads and changes (#9124 files), each only while its own switch is on: see pc_helper_file_jobs.
 * Browser steps (#105), only while MESH_QUEUE_PC_HELPER_BROWSER=on as well, on top of the
   commands and the public stop read. A step is handed over only when it is byte for byte one
   the server's browser builder made (``browser_step_op``), so the verified-bundle preamble
@@ -54,7 +55,7 @@ from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 
 from app.claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS, browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
-from pc_helper_file_jobs import file_read_job
+from pc_helper_file_jobs import file_read_job, file_write_job
 from pc_helper_job_store import attempt_nonce
 from pc_helper_report_store import _RECORDED
 
@@ -129,6 +130,8 @@ def _kind(arguments, job_operation) -> str:
         return op if op in PC_BROWSER_CLAIMED_OPS else "browser"
     if file_read_job(arguments, job_operation) is not None:
         return "file_read"
+    if file_write_job(arguments, job_operation) is not None:
+        return "file_write"
     if arguments.get("kind") == "command" and arguments.get("user_mode") is True:
         return "user_command"
     return "other"
@@ -139,6 +142,8 @@ class PcHelperCommandStore:
     browser = False
     #: #9124 files: header-led file reads go to the helper too. Set only while the files switch is on.
     files = False
+    #: #9124 files level 3: header-led changes too. Set only while the file writes switch is on.
+    file_writes = False
 
     def __init__(self, db, history, jobs, reports, *, now=None):
         self.db = db
@@ -160,7 +165,7 @@ class PcHelperCommandStore:
         """None once the helper has the command, else the condition that kept it here."""
         if row.get("nonce_sha256") is not None:
             return "already_claimed"
-        file_op = None
+        file_op, change = None, False
         if direct_command(arguments, job_operation):
             browser, assign = False, self.jobs.assign_pc_helper_job
         elif browser_job(arguments, job_operation, background):
@@ -171,6 +176,10 @@ class PcHelperCommandStore:
             if not self.files:
                 return "files_switch_off"
             browser, assign = False, None
+        elif (file_op := file_write_job(arguments, job_operation)) is not None:
+            if not self.file_writes:
+                return "file_writes_switch_off"
+            browser, assign, change = False, None, True
         else:
             return "not_a_direct_command"
         owner_and_pc = (arguments.get("user_id"), arguments.get("node_ref"))
@@ -184,7 +193,7 @@ class PcHelperCommandStore:
             return "helper_does_not_run_this"
         if file_op is not None:
             answer = await self.jobs.assign_file_job(
-                dispatch_id=row["dispatch_id"], roots=op_roots(file_op))
+                dispatch_id=row["dispatch_id"], roots=op_roots(file_op), write=change)
         else:
             answer = await assign(dispatch_id=row["dispatch_id"])
         if answer.get("outcome") != "assigned":

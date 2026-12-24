@@ -94,6 +94,8 @@
     "test_7814_answer_orchestration_table.py": "B14_MANAGED",
     "test_chat_connector_calendar_drive_e2e_261107.py": "B14_MANAGED",
     "test_9632_failed_turn_save.py": "B14_MANAGED",
+    "test_261224_answer_save_truth.py": "B14_MANAGED",
+    "test_261224_answer_notice_browser.py": "B14_MANAGED",
     "test_10034_guard_read_fail_closed.py": "B14_MANAGED",
     "test_10034_chat_remaining_batch13_swallowed_failure.py": "B14_MANAGED",
     "test_10034_behavior_four_261221.py": "B14_MANAGED",
@@ -107,6 +109,8 @@
     "test_oracle_mesh_lane_status_presence_load_261219.py": "NO_MODEL",
     "test_10034_chat_remaining_batch31_swallowed_failure.py": "NO_MODEL",
     "test_10261_pc_save_honesty.py": "B14_MANAGED",
+    "test_261224_first_question_kept.py": "B14_MANAGED",
+    "test_261224_kept_and_truthful_together.py": "B14_MANAGED",
     "test_10290_model_first_json_error.py": "B14_MANAGED"
   }
 }

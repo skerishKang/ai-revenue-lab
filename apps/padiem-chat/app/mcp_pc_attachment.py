@@ -21,14 +21,13 @@ from .history_constants import CONNECTOR_REQUEST_PREFIX, CONNECTOR_RUN_TITLE_PRE
 from .oracle_mesh_dispatch import dispatch_oracle_mesh_command_intent
 from .oracle_mesh_pc_attachment import (
     ATTACHMENT_CHUNK_BYTES,
-    attachment_chunk_command,
     attachment_chunks_at,
-    attachment_commit_command,
     chunk_base64,
     new_attachment_transfer_token,
 )
 from .oracle_mesh_pc_paths import _pc_files_pick_root
 from .oracle_mesh_pc_write import PC_WRITE_ACCOUNT_PREFIX, _pc_backup_dir
+from .pc_file_write_direct import led_attachment_chunk, led_attachment_commit, refused_change_path
 from .swallowed_failure_log import log_swallowed_failure
 from .tus_chat_attachment import ACCEPTED_MEDIA, ATTACHMENT_ID, chat_attachment_store
 from .tus_core import max_upload_bytes
@@ -245,10 +244,12 @@ async def queue_attachment_commands(
     root = target["root"]
     target_path = target["target_path"]
     relative = target["relative"]
+    if refused_change_path(relative):
+        return None, _failure("pc_path_invalid", "저장할 파일 이름이 올바르지 않습니다.")
     backup_dir = _pc_backup_dir(root, datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     chunks = attachment_chunks_at(loaded["body"])
     for offset, chunk in chunks:
-        command = attachment_chunk_command(
+        command = led_attachment_chunk(
             root=root,
             target=target_path,
             backup_dir=backup_dir,
@@ -263,7 +264,7 @@ async def queue_attachment_commands(
         )
         if failure is not None or dispatched is None:
             return None, failure or _failure("pc_attachment_dispatch_failed", "PC로 첨부 전송을 준비하지 못했습니다.")
-    commit = attachment_commit_command(
+    commit = led_attachment_commit(
         root=root,
         target=target_path,
         backup_dir=backup_dir,

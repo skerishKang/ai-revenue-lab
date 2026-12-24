@@ -1,7 +1,7 @@
 """Verify terminal file mutations before returning any edit preview to MCP."""
 
 from padiem_ai_core.pc_action_verification import (
-    FILE_MUTATION_OPERATIONS, created_dirs_from_account, mutation_observation,
+    FILE_MUTATION_OPERATIONS, REFUSAL_ANSWERS, created_dirs_from_account, mutation_observation,
     valid_mutation_job, verify_pc_action,
 )
 
@@ -70,7 +70,6 @@ async def read_mcp_file_mutation_result(request, *, uid, dispatch, private):
         extra.update({"created_dirs": created_dirs,
                       "audit": {"created_dirs_count": len(created_dirs)}})
     text = answer.get(status, unavailable["answer"])
-    if verification.get("reason") == "parent_missing":
-        text = "부모 폴더가 없습니다."
+    text = REFUSAL_ANSWERS.get(verification.get("reason"), text)
     return {**unavailable, **extra, "status": status, "answer": text,
             "action_verification": verification, "output": observed["output"]}

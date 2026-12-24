@@ -16,6 +16,18 @@ FILE_MUTATION_OPERATIONS = frozenset({"write", "edit", "move", "delete", "mkdir"
 
 UTF8_BOM = b"\xef\xbb\xbf"
 
+#: #9124 files: a change the PC helper makes runs with the signed-in member's own Windows rights.
+PC_ACCESS_DENIED_ANSWER = (
+    "이 PC에 로그인한 사용자의 권한으로는 그 위치에 쓸 수 없습니다. "
+    "쓸 수 있는 폴더를 고르거나 PC에서 폴더 권한을 확인해 주세요.")
+#: A delete the helper makes goes to the member's own Recycle Bin, or does not happen at all.
+PC_RECYCLE_UNAVAILABLE_ANSWER = (
+    "휴지통에 넣을 수 없어 지우지 않았습니다. 휴지통이 없는 드라이브이거나, 휴지통에 담기에 너무 크거나, "
+    "휴지통을 쓰지 않도록 설정된 PC일 수 있습니다.")
+#: The closed refusals that have one plain sentence of their own.
+REFUSAL_ANSWERS = {"parent_missing": "부모 폴더가 없습니다.", "access_denied": PC_ACCESS_DENIED_ANSWER,
+                   "recycle_unavailable": PC_RECYCLE_UNAVAILABLE_ANSWER}
+
 
 def pc_written_bytes(path: Any, raw: bytes, *, append: bool = False) -> bytes:
     """The bytes a PC write puts on disk for the caller's request bytes.
@@ -46,7 +58,17 @@ def valid_mutation_job(operation: Any) -> bool:
     if op == "write":
         keys.update(("expected_bytes", "expected_sha256"))
         if "mode" in operation:
-            if operation["mode"] != "append":
+            if operation["mode"] == "attachment":
+                # A chat attachment's last step also names the attachment, and a save Chat itself
+                # started names what its result line needs.
+                keys.update(("attachment_id", "chat_save") if "chat_save" in operation else ("attachment_id",))
+                chat_save = operation.get("chat_save", {})
+                if (not isinstance(operation.get("attachment_id"), str) or not operation["attachment_id"]
+                        or not isinstance(chat_save, dict)
+                        or not all(value is None or isinstance(value, str) for value in chat_save.values())
+                        or not set(chat_save) <= {"name", "target_path"}):
+                    return False
+            elif operation["mode"] != "append":
                 return False
             keys.add("mode")
         if (type(operation.get("expected_bytes")) is not int or operation["expected_bytes"] < 0
@@ -73,6 +95,25 @@ def unavailable_action(operation: str, path: str, *, destination: str | None = N
     return result
 
 
+def _backup_missing(account: Mapping[str, Any], evidence: Mapping[str, Any],
+                    result: dict[str, Any]) -> tuple[str, str] | None:
+    """(status, reason) when a delete that keeps a backup copy cannot show one, else None."""
+    if type(evidence.get("backup_exists")) is not bool:
+        return "unavailable", "evidence_invalid"
+    result["backup_exists"] = evidence["backup_exists"]
+    if not evidence["backup_exists"]:
+        return "failed", "backup_missing"
+    # #71: a folder is backed up as a folder, so only a folder backup proves it.
+    kind = "backup_is_dir" if account.get("kind") == "folder" else "backup_is_file"
+    if type(evidence.get(kind)) is not bool:
+        return "unavailable", "evidence_invalid"
+    if not evidence[kind]:
+        return "failed", "backup_missing"
+    if not isinstance(account.get("backup"), str) or not account["backup"].strip():
+        return "unavailable", "evidence_invalid"
+    return None
+
+
 def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
                      account: Mapping[str, Any] | None, state: str,
                      termination: Any, exit_code: Any,
@@ -94,6 +135,8 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
     if operation == "write" and account.get("ok") is False \
             and account.get("reason") == "parent_missing":
         return finish("failed", "parent_missing")
+    if account.get("ok") is False and account.get("reason") in ("access_denied", "recycle_unavailable"):
+        return finish("failed", account["reason"])
     # The PC's exact refusal must never be projected as a completed edit.
     if operation == "edit" and account.get("ok") is False:
         refused = account.get("reason")
@@ -145,24 +188,13 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
         result["source_exists"] = evidence["source_exists"]
         if evidence["source_exists"]:
             return finish("failed", "source_remaining")
-        if type(evidence.get("backup_exists")) is not bool:
-            return finish("unavailable", "evidence_invalid")
-        result["backup_exists"] = evidence["backup_exists"]
-        if not evidence["backup_exists"]:
-            return finish("failed", "backup_missing")
-        if account.get("kind") == "folder":
-            # #71: a folder is backed up as a folder, so only a folder backup proves it.
-            if type(evidence.get("backup_is_dir")) is not bool:
-                return finish("unavailable", "evidence_invalid")
-            if not evidence["backup_is_dir"]:
-                return finish("failed", "backup_missing")
+        if evidence.get("recycled") is True:
+            # The helper's delete: the way back is the member's Recycle Bin, not a backup copy.
+            result["recycled"] = True
         else:
-            if type(evidence.get("backup_is_file")) is not bool:
-                return finish("unavailable", "evidence_invalid")
-            if not evidence["backup_is_file"]:
-                return finish("failed", "backup_missing")
-        if not isinstance(account.get("backup"), str) or not account["backup"].strip():
-            return finish("unavailable", "evidence_invalid")
+            missing = _backup_missing(account, evidence, result)
+            if missing is not None:
+                return finish(*missing)
     else:
         return finish("unavailable", "evidence_invalid")
 
@@ -296,8 +328,9 @@ def mutation_observation(*, verification: Mapping[str, Any], account=None, final
         data["created_dirs"] = created_dirs
     if account.get("rolled_back") is True:
         data["rolled_back"] = True
-    if verification.get("reason") == "parent_missing":
-        data["answer"] = "부모 폴더가 없습니다."
+    refused = REFUSAL_ANSWERS.get(verification.get("reason"))
+    if refused is not None:
+        data["answer"] = refused
     # Only a verified edit may expose the bounded, two-sided preview to the
     # caller. It is tool output, never a new audit argument or trace entry.
     preview_keys = ("line_start", "line_end", "before_context", "after_context",
@@ -310,8 +343,8 @@ def mutation_observation(*, verification: Mapping[str, Any], account=None, final
                       "audit": {"created_dirs_count": len(created_dirs)}})
     if account.get("rolled_back") is True:
         extra["rolled_back"] = True
-    if verification.get("reason") == "parent_missing":
-        extra["answer"] = "부모 폴더가 없습니다."
+    if refused is not None:
+        extra["answer"] = refused
     output = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     return {"ok": verified, "dispatch_id": dispatch_id, "output": output, "content": output,
             **({key: data[key] for key in preview_keys if key in data}

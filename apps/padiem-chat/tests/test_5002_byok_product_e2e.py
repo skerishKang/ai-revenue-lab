@@ -27,6 +27,7 @@ from app import chat_routes
 from app.auth import SESSION_COOKIE, create_session_token
 from app.b14_client import ChatRuntimeError, PADIEM_IDENTITY_INSTRUCTION
 from app.byok_client import CustomProviderClient
+from app.chat_failed_turn import COPY_GENERIC
 from app.byok_credentials import D1CustomProviderCredentialStore
 from app.config import Settings
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
@@ -71,6 +72,13 @@ from _support.byok_product_e2e import (
 
 
 
+
+
+def assert_only_the_question_is_kept(d1, body, question):
+    """실패한 첫 질문은 실패 안내와 함께 한 번 남고, 응답이 그 대화를 알려 준다."""
+    (stored,) = d1.conversations()
+    assert body["conversation_id"] == stored["id"]
+    assert [row["content"] for row in d1.messages(stored["id"])] == [question, COPY_GENERIC]
 
 
 class FailingCatalog:
@@ -220,7 +228,7 @@ async def test_managed_negative_control_fails_on_injected_b14_failure():
     assert response.json()["error"]["code"] == "b14_injected_failure"
     assert app.state.b14_client.complete_calls == 1
     assert app.state.b14_client.stream_calls == 0
-    assert d1.conversations() == []
+    assert_only_the_question_is_kept(d1, response.json(), "일반 질문")
 
 
 @pytest.mark.asyncio
@@ -372,7 +380,7 @@ async def test_key_rotation_and_deletion_apply_to_the_next_turn():
         (500, 502, "custom_provider_unavailable"),
     ],
 )
-async def test_provider_failures_leave_no_conversation_and_no_vendor_leak(
+async def test_provider_failures_keep_the_question_and_no_vendor_leak(
     provider_status, expected_status, code
 ):
     recorder = ProviderRecorder(
@@ -390,7 +398,7 @@ async def test_provider_failures_leave_no_conversation_and_no_vendor_leak(
     assert response.status_code == expected_status
     assert response.json()["error"]["code"] == code
     assert "vendor" not in response.text
-    assert d1.conversations() == []
+    assert_only_the_question_is_kept(d1, response.json(), "공급사 오류")
     assert app.state.b14_client.calls == 0
 
 
