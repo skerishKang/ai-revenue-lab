@@ -8,9 +8,9 @@ wakes the waiting request. The Chat host may run several workers; their requests
 * One request per PC link waits. A newer one ends the older one with an empty answer.
 * The claim is made last. A request that has been open for longer than FRESH_SECONDS may belong to
   a PC that has gone to sleep without closing it, so it is not given the job: it is told to ask
-  again at once, and the new request, which proves the PC is there, takes it. The two asks this
-  costs stay inside the door's budget: jobs further apart than twice the budget's own spacing are
-  fewer than half of what it allows a minute, and closer ones cost one ask each.
+  again at once, and the new request, which proves the PC is there, takes it. An ask that leaves
+  with a job, and the one that sent it, do not count against the door's budget; empty answers and
+  refusals do.
 * A wake that was missed costs time only. The wait ends by itself and the helper asks again.
 """
 from __future__ import annotations
@@ -37,6 +37,8 @@ class Waiting:
     def __init__(self) -> None:
         self.woken = asyncio.Event()
         self.replaced = False
+        #: Set when it ends because a job is there for the PC's next ask.
+        self.job_there = False
 
     async def wake_within(self, seconds: float) -> bool:
         try:

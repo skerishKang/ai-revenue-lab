@@ -271,7 +271,7 @@ async def test_http_200_retryable_engine_error_keeps_server_error_telemetry():
 
     middleware = RequestTelemetryMiddleware(_app, emitter=events.append)
     await middleware(
-        {"type": "http", "method": "POST", "path": "/api/claw/general", "headers": [], "query_string": b""},
+        {"type": "http", "method": "POST", "path": "/api/chat/stream", "headers": [], "query_string": b""},
         _receive,
         _send,
     )

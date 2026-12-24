@@ -6,7 +6,7 @@ session, and prints the same JSON the command prints, so everything after the pr
 result, the Engine's reading) is the path every other job already takes.
 
 * Only reads: ``list`` (one page of one folder) and ``read_chunk`` (one byte range of one text file)
-  here, ``list_named``, ``list_deep`` and ``read_lines`` in helper_file_more, ``walk`` and
+  here, ``read_file`` (one whole file) in helper_file_whole, ``list_named``, ``list_deep`` and ``read_lines`` in helper_file_more, ``walk`` and
   ``search_page`` in helper_file_walk. Anything else, or a job that is not a read-only command, is
   refused.
 * Confined to the approved folder the operation names, checked here again and not trusted from the
@@ -27,6 +27,7 @@ import base64
 import functools
 import json
 import logging
+import math
 import os
 import stat
 import sys
@@ -35,7 +36,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .helper_file_wire import OP_LIST, OP_READ_CHUNK, OP_SEARCH_PAGE, OP_WALK, checked_op
+from .helper_file_wire import (
+    OP_FIND_NAMES, OP_LIST, OP_READ_CHUNK, OP_READ_FILE, OP_SEARCH_CONTENT, OP_WALK_CONTENT, SEARCH_OPS, WALK_OPS,
+    checked_op,
+)
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -65,9 +69,13 @@ class FileOpRefused(Exception):
 # -- the operation -------------------------------------------------------------------------
 def file_request(job: Any) -> dict[str, Any] | None:
     """The checked operation of a taken job that is a read-only command, else None."""
-    if not isinstance(job, dict) or job.get("kind") != "command" or job.get("read_only") is not True:
+    if not isinstance(job, dict) or job.get("read_only") is not True:
         return None
-    return checked_op(job.get("file_op"))
+    op = checked_op(job.get("file_op"))
+    # A whole file is the one read that is not staged as a command.
+    if op is None or job.get("kind") != ("read" if op["op"] == OP_READ_FILE else "command"):
+        return None
+    return op
 
 
 # -- who is running ---------------------------------------------------------------------------
@@ -109,6 +117,25 @@ def _target(op: Mapping[str, Any]) -> tuple[Path, bool]:
         except FileNotFoundError:
             break
     return (base / op["relative"]) if op["relative"] else base, False
+
+
+def open_handle(path: str, access: int, flags: int = 0) -> int:
+    """A Windows handle on an existing entry that shares it with everybody; OSError with Windows' own word.
+
+    The plain open() tells a file in use from one this user may not touch by the same errno; the
+    system's own error number does not.
+    """
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+                                   ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    share_all, open_existing = 0x1 | 0x2 | 0x4, 3
+    handle = kernel.CreateFileW(path, access, share_all, None, open_existing, flags, None)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return handle
 
 
 def _jdump(value: Any) -> bytes:
@@ -307,10 +334,18 @@ def _runner(name: str) -> Callable[..., bytes]:
         return _list
     if name == OP_READ_CHUNK:
         return _read
-    if name in (OP_WALK, OP_SEARCH_PAGE):
+    if name in WALK_OPS or name in SEARCH_OPS:
         from . import helper_file_walk
 
         return helper_file_walk.RUNNERS[name]
+    if name == OP_READ_FILE:
+        from .helper_file_whole import read_file
+
+        return read_file
+    if name == OP_FIND_NAMES:
+        from . import helper_file_find
+
+        return helper_file_find.RUNNERS[name]
     from . import helper_file_more
 
     return helper_file_more.RUNNERS[name]
@@ -326,7 +361,10 @@ def run_file_op(op: Mapping[str, Any], *, stop: Any = None,
         raise FileOpRefused("file_op_invalid")
     if sys.platform == "win32" and running_as_system(env):
         raise FileOpRefused("file_op_not_user_session")
-    deadline = clock() + FILE_OP_DEADLINE_SECONDS
+    # A search that looks inside files ends its own pages, and one below a whole folder has no page to
+    # end: both go on until they are done or stopped, as the server's commands do.
+    patient = checked["op"] in (OP_WALK_CONTENT, OP_SEARCH_CONTENT, OP_FIND_NAMES)
+    deadline = math.inf if patient else clock() + FILE_OP_DEADLINE_SECONDS
 
     def tick() -> None:
         if stop is not None and stop.is_set():

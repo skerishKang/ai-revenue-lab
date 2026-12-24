@@ -181,6 +181,12 @@ class QueueHistoryStore(D1HistoryStore):
         if not finished and receipt_ref is None:
             # A page reply is inspected, not consumed, so its row is still pending (see page_expiry).
             finished = await finish_open_page(self, dispatch_id, outcome)
+        if finished and self.helper_reports is not None:
+            try:
+                await self.helper_reports.settled(dispatch_id)
+            except Exception:
+                # The result is recorded; the once-a-minute cleanup takes the file instead.
+                logging.getLogger(__name__).warning("pc_helper_report_cleanup=deferred")
         if finished and self.helper_jobs is not None:
             try:
                 await self.helper_jobs.wake_same_pc(dispatch_id)

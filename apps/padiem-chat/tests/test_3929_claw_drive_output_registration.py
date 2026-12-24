@@ -29,7 +29,7 @@ from _support.claw_drive_output_registration import (
     ACTOR, ARTIFACT_ID, BINDING, FILE, FOLDER, NOW, PDF, SHA,
     Approval, ports,
 )
-import test_b54_claw_general_p01_routing as base
+from _support import claw_general_routing as base
 
 class ClawProviderToD1Tests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

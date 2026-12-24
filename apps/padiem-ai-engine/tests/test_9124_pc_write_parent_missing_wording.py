@@ -17,6 +17,15 @@ def test_a_place_the_member_may_not_write_is_said_in_plain_words():
     assert pc_work_failure_answer(pc_work_failure_reason("pc_write_access_denied")) == PC_ACCESS_DENIED_ANSWER
 
 
+def test_a_file_the_member_may_not_read_or_that_changed_is_said_in_plain_words():
+    from padiem_ai_core.pc_action_verification import PC_READ_CHANGED_ANSWER, PC_READ_DENIED_ANSWER
+    from padiem_ai_core.pc_work_failure import pc_work_failure_answer, pc_work_failure_reason
+
+    for stage, answer in (("pc_file_access_denied", PC_READ_DENIED_ANSWER),
+                          ("pc_file_changed_during_read", PC_READ_CHANGED_ANSWER)):
+        assert _pc_refusal_hint(stage) == pc_work_failure_answer(pc_work_failure_reason(stage)) == answer
+
+
 def test_the_answer_says_the_missing_right_even_when_the_model_does_not():
     from app.pc_action_result_answer import append_pc_action_facts
     from padiem_ai_core.pc_action_verification import PC_ACCESS_DENIED_ANSWER

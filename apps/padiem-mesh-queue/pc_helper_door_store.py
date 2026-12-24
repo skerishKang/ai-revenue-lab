@@ -38,6 +38,17 @@ CONCURRENT_PER_PC = 2  # tier-limit-keep: 1 knocks one PC may have being answere
 SOURCES_TRACKED = 50000  # tier-limit-keep: 4 memory held for per-source failure counts; a full table stops adding sources
 
 
+class Knock:
+    """One counted knock. It is one object, so taking it off the count can only ever take off itself."""
+
+    __slots__ = ("epoch", "after")
+
+    def __init__(self) -> None:
+        self.epoch = 0
+        #: The knock before this one, when that was told to come back for a job.
+        self.after: Knock | None = None
+
+
 class PcHelperDoorStore:
     def __init__(self, device_keys, *, now=None, connects_per_window=CONNECTS_PER_WINDOW,
                  concurrent_per_pc=CONCURRENT_PER_PC):
@@ -46,6 +57,8 @@ class PcHelperDoorStore:
         self._connects_per_window = connects_per_window
         self._concurrent_per_pc = concurrent_per_pc
         self._connects: dict[tuple[str, str], deque] = {}
+        #: A knock that was told to come back at once for a job, until the PC's next knock.
+        self._sent_back: dict[tuple[str, str], Knock] = {}
         self._in_flight: dict[tuple[str, str], int] = {}
         self._failures: dict[tuple[int, str], int] = {}
         self._turned_away: set[tuple[int, str]] = set()
@@ -70,17 +83,39 @@ class PcHelperDoorStore:
         if key in self._failures or len(self._failures) < SOURCES_TRACKED:
             self._failures[key] = self._failures.get(key, 0) + 1
 
-    def _admit(self, key: tuple[str, str], epoch: int, per_window: int) -> int:
-        """0 when the PC may knock at this door now, else the seconds it should wait."""
+    def _admit(self, key: tuple[str, str], epoch: int, per_window: int, knock: Knock) -> int:
+        """0 when the PC may knock at this door now, else the seconds it should wait.
+
+        A PC told to come back for a job is let in on that knock's place in the count; both stay
+        counted unless the job is then taken (``uncount``).
+        """
         recent = self._connects.setdefault(key, deque())
-        while recent and recent[0] <= epoch - BUDGET_WINDOW_SECONDS:
+        while recent and recent[0].epoch <= epoch - BUDGET_WINDOW_SECONDS:
             recent.popleft()
-        if len(recent) >= per_window:
-            return recent[0] + BUDGET_WINDOW_SECONDS - epoch
+        after = self._sent_back.get(key)
+        over = len(recent) - (after in recent) - per_window
+        if over >= 0:
+            return recent[over].epoch + BUDGET_WINDOW_SECONDS - epoch
         if self._in_flight.get(key, 0) >= self._concurrent_per_pc:
             return 1
-        recent.append(epoch)
+        knock.epoch, knock.after = epoch, self._sent_back.pop(key, None)
+        recent.append(knock)
         return 0
+
+    def uncount(self, kind: str, link_id: str, knock: Knock) -> None:
+        """This knock left with a job: it, and the one that sent it, no longer use the budget.
+
+        Only these very knocks are removed, once, and only while they are still counted, so other
+        knocks in between change nothing and the count never goes below what is left.
+        """
+        recent = self._connects.get((kind, link_id), ())
+        for spent in (knock, knock.after):
+            if spent in recent:
+                recent.remove(spent)
+
+    def send_back(self, kind: str, link_id: str, knock: Knock) -> None:
+        """This knock is told to come back at once because a job is there."""
+        self._sent_back[(kind, link_id)] = knock
 
     async def connect_pc_helper(self, *, node, body_sha256, device_proof, install_receipt=False):
         async def answer(link_id, epoch):
@@ -98,13 +133,13 @@ class PcHelperDoorStore:
             device_proof=device_proof, work=answer)
 
     async def guarded(self, *, kind, head, authorize, per_window, node, body_sha256,
-                      device_proof, work):
+                      device_proof, work, knock=None):
         """One knock at one door: source budget, key check, PC budget, then the door's own work.
 
         ``work(link_id, epoch)`` runs only for a verified key inside the PC's budget and
         returns ``(reply, audit result, audit reason, audit tail)``. The budgets are kept
         per door (``kind``) and per PC link, so a busy jobs door never uses up the connect
-        door's turns.
+        door's turns. ``knock`` is the caller's own name for this one, to take it off later.
         """
         source = device_proof.get("source_sha256") if isinstance(device_proof, dict) else None
         source = source if isinstance(source, str) else ""
@@ -124,7 +159,7 @@ class PcHelperDoorStore:
             return {"outcome": "unknown"}
         link_id = verdict["link_id"]
         key = (kind, link_id)
-        wait = self._admit(key, epoch, per_window)
+        wait = self._admit(key, epoch, per_window, knock or Knock())
         if wait:
             if self._limited_said.get(key, epoch - BUDGET_WINDOW_SECONDS - 1) <= epoch - BUDGET_WINDOW_SECONDS:
                 self._limited_said[key] = epoch

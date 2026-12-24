@@ -68,11 +68,13 @@ from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_F
 from app.mcp_device_selection import device_id6
 from app.held_request import STOP_LOOK
 from app.stop_notice import server_stopping
+from pc_helper_door_store import Knock
 from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
-from padiem_ai_core.pc_file_op_wire import LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
+from padiem_ai_core.pc_file_op_wire import files_level_under
+from pc_helper_job_data import job_data
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
 
-HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
+HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job", "read_pc_helper_job_data"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
 TAKE_CANDIDATES = 8  # tier-limit-keep: 4 how many waiting jobs one take looks at before it answers "none"
 ATTEMPT_DOMAIN = "padiem-helper-attempt:v1"
@@ -181,6 +183,7 @@ _CANDIDATES = f"""
 
 _JOB = """
     SELECT d.dispatch_id, d.kind, d.command_text, d.expires_at, d.tool_request_ref,
+           d.root_ref, d.path_relative, d.file_path,
            COALESCE(d.user_mode,0) AS user_mode,
            COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END) AS read_only,
            b.job_operation_json
@@ -288,9 +291,7 @@ class PcHelperJobStore:
 
     def _files_said(self, level) -> int:
         """The level of file work an ask counts for under this queue's own two switches."""
-        if level >= LEVEL_WRITE and self.file_writes:
-            return min(level, LEVEL_MOVE)
-        return min(level, LEVEL_SEARCH) if self.file_jobs else 0
+        return files_level_under(level, reads=self.file_jobs, writes=self.file_writes)
 
     async def _node_of(self, dispatch_id):
         row = await self.db.prepare(
@@ -333,9 +334,11 @@ class PcHelperJobStore:
         # #9124 files: a helper reads files itself only with the stop read, like a browser step.
         files = self._files_said(files_level) if (
             files_opt_in and cancel_opt_in and self.cancel_fields is not None) else 0
-        held = None
+        held, knock = None, Knock()
 
-        def taken(job, epoch):
+        def taken(link_id, job, epoch):
+            # An ask that leaves with a job is not one of the asks the budget is there to hold back.
+            self.door.uncount("take", link_id, knock)
             if cancel_opt_in and self.cancel_fields is not None:
                 job.update(self.cancel_fields(job["dispatch_id"]))
             return {"outcome": "taken", "job": job, "server_time": epoch}
@@ -350,25 +353,32 @@ class PcHelperJobStore:
             if job is None:
                 reply = {"outcome": "empty", "server_time": epoch}
                 return reply, "empty", "none_waiting", " attempt=none"
-            return taken(job, epoch), "taken", "leased", " attempt=%d" % job["attempt"]
+            return taken(link_id, job, epoch), "taken", "leased", " attempt=%d" % job["attempt"]
 
         try:
             reply = await self.door.guarded(
                 kind="take", head="pc_helper_job action=take",
                 authorize=self.door.device_keys.authorize_take, per_window=TAKES_PER_WINDOW,
-                node=node, body_sha256=body_sha256, device_proof=device_proof, work=take)
+                node=node, body_sha256=body_sha256, device_proof=device_proof, work=take,
+                knock=knock)
             if held is None or reply["outcome"] != "empty":
                 return reply
             job = await self._held(*held, node, device_proof["public"], min(wait, HOLD_SECONDS))
             if type(job) is not dict:
+                if held[1].job_there:
+                    self.door.send_back("take", held[0], knock)
                 return ({"outcome": "unknown"} if job is None else
                         {**reply, "server_time": self._epoch_now(), **({"ask_again": True} if job else {})})
             self.door._audit("taken", "leased_waiting", node, device_proof["source_sha256"],
                              head="pc_helper_job action=take", tail=" attempt=%d" % job["attempt"])
-            return taken(job, self._epoch_now())
+            return taken(held[0], job, self._epoch_now())
         finally:
             if held is not None:
                 self.waiting.leave(*held)
+
+    async def read_pc_helper_job_data(self, **asked):
+        """The next bytes of a large write this helper holds (pc_helper_job_data)."""
+        return await job_data(self, per_window=TAKES_PER_WINDOW, **asked)
 
     def _epoch_now(self) -> int:
         return int(self.door._now().timestamp())
@@ -390,6 +400,7 @@ class PcHelperJobStore:
             if await self.db.prepare(_STILL_ITS_KEY).bind(link_id, fingerprint).first() is None:
                 return None
             if clock() - asked > fresh_seconds(TAKES_PER_WINDOW):
+                waiting.job_there = True
                 return True
             job = await self._take(link_id)
             if job is not None:

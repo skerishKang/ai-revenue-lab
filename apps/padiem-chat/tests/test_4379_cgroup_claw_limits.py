@@ -7,18 +7,6 @@ platform's own request limit is the only ceiling.
 from __future__ import annotations
 
 
-def test_the_claw_routes_declare_no_padiem_byte_total() -> None:
-    from app.claw_general_routes import (
-        MAX_CLAW_GENERAL_BODY_BYTES,
-        P01_ENGINE_REQUEST_ENVELOPE_BYTES,
-    )
-    from app.request_contract import MAX_BROWSER_BODY_BYTES
-
-    assert MAX_CLAW_GENERAL_BODY_BYTES is None
-    assert P01_ENGINE_REQUEST_ENVELOPE_BYTES is None
-    assert MAX_BROWSER_BODY_BYTES is None
-
-
 def test_the_request_reader_stays_incremental_without_a_total() -> None:
     import asyncio
 

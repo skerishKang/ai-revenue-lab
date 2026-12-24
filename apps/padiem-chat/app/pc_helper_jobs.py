@@ -39,7 +39,14 @@ padiem_ai_core.pc_file_op_wire). Off, the header is never passed on and the answ
 ``X-Padiem-Device-Files-Level: 2`` beside it says the helper also runs the second slice's reads; a
 helper that does not send it is given the first slice's two only. ``3`` adds the changes (write, edit,
 new folder), ``4`` the moves, deletes and chat attachments, and only while MESH_QUEUE_PC_HELPER_FILE_WRITES=on in the Chat host too: such a job
-carries ``"file_op"``, the bytes it names in ``"file_data"``, and no command text.
+carries ``"file_op"``, the bytes it names in ``"file_data"``, and no command text. ``5`` adds one whole
+file and is a read, so it goes by the reads switch: a job of kind ``read`` with its ``"file_op"``. ``6``
+adds the searches inside files and the file panel's search by name, reads as well. A
+helper that says either is also given a change staged before the changes switch went off.
+
+``7`` adds the writes too long for one answer: such a job names ``write_large`` with an empty
+``"file_data"``, and the same signed request with the job named in its body asks for the bytes, a piece
+at a time (pc_helper_job_data_door).
 
 A helper that sends ``X-Padiem-Device-Wait: <seconds>`` waits for its next job: with none there
 the request is held until one is assigned to its PC, for at most that long and never longer than
@@ -59,7 +66,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from padiem_ai_core.pc_file_op_wire import (
-    LEVEL_FIRST, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
+    LEVEL_CONTENT, LEVEL_FILE, LEVEL_FIRST, LEVEL_LARGE, LEVEL_MOVE, LEVEL_SEARCH, files_level_under,
+    OP_WRITE_LARGE, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
     checked_file_data, checked_file_op, is_change, op_level,
 )
 
@@ -69,6 +77,7 @@ from .held_request import CallerGone, ServerStopping, answer_while_connected
 from .oracle_mesh_http import _error, _response
 from .pc_device_key_wire import JOBS_TAKE_PATH, hex_32_bytes
 from .pc_file_write_direct import writes_switch_on
+from .pc_helper_job_data_door import data_ask, job_data_answer
 from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
 from .queue_store_proxy import QueueUnavailable
 
@@ -121,13 +130,12 @@ def _files_level(request: Request) -> int:
     """The level of file work this ask may be given: the helper's own word under this host's switches."""
     if request.headers.get(FILES_OPT_IN_HEADER) != "1":
         return 0
-    levels = {str(level): level for level in (LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE)}
-    said = levels.get(request.headers.get(FILES_LEVEL_HEADER), LEVEL_FIRST)
-    if said >= LEVEL_WRITE and getattr(request.app.state, "pc_helper_file_writes_enabled", False) is True:
-        return said
-    if getattr(request.app.state, "pc_helper_files_enabled", False) is not True:
-        return 0
-    return min(said, LEVEL_SEARCH)
+    levels = {str(level): level for level in (
+        LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE, LEVEL_CONTENT, LEVEL_LARGE)}
+    return files_level_under(
+        levels.get(request.headers.get(FILES_LEVEL_HEADER), LEVEL_FIRST),
+        reads=getattr(request.app.state, "pc_helper_files_enabled", False) is True,
+        writes=getattr(request.app.state, "pc_helper_file_writes_enabled", False) is True)
 
 
 def _job(value: Any) -> dict[str, Any] | None:
@@ -174,7 +182,7 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                 if is_change(file_op):
                     data = outcome["job"].get("file_data")
                     # A change without exactly the bytes it names is no job for anybody.
-                    if checked_file_data(file_op, data) is None:
+                    if (data != {} if file_op["op"] == OP_WRITE_LARGE else checked_file_data(file_op, data) is None):
                         return _error(404, "not_found")
                     job.update(file_data=data, command_text=None)
         return _response({"ok": True, "job": job, "server_time": moment})
@@ -220,6 +228,9 @@ async def pc_helper_take(request: Request) -> JSONResponse:
         return _error(400, "pc_helper_door_invalid")
     if raw is None:
         return _error(413, "pc_helper_door_too_large")
+    asked = data_ask(raw)
+    if asked is not None:
+        return await job_data_answer(call, asked, raw, proof)
     node = node_of_body(raw)
     if node is None:
         return _error(404, "not_found")

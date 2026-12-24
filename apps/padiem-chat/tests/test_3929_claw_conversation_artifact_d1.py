@@ -152,7 +152,7 @@ class ClawOwnerConversationD1Tests(unittest.IsolatedAsyncioTestCase):
         from starlette.testclient import TestClient
         from app.app_factory import create_app
         from app.auth import SESSION_COOKIE, create_session_token
-        import test_b54_claw_general_p01_routing as base
+        from _support import claw_general_routing as base
 
         self.assertTrue(await self.store.register_owner_conversation_artifact(
             user_id=OWNER, conversation_id=CHAT,

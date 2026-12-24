@@ -208,7 +208,7 @@ def build_chat_pc_files_write_agent_plan() -> dict[str, Any]:
             },
             {
                 "step_id": "delete_file",
-                "objective": "Delete one file already copied to the backup folder",
+                "objective": "Delete one file inside the approved folder",
                 "tool_id": "claw.pc.delete_file",
             },
         ],

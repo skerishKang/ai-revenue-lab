@@ -92,3 +92,19 @@ def test_write_and_edit_are_offerable_scopes_and_context_tools_are_shown(monkeyp
     assert "claw.pc.mkdir {\"path\":" in prompt
     assert "claw.pc.edit_file {" in prompt
     assert '"tools": ["claw.pc.write_file", "claw.pc.edit_file"' in prompt
+
+
+def test_the_delete_line_holds_for_the_recycle_bin_and_for_a_backup(monkeypatch):
+    from kagent.pc_query_adapter import PC_DELETE_WAY_BACK, pc_delete_file_tool_spec
+
+    line = next(line for line in _first_prompt(monkeypatch).splitlines() if line.startswith("- claw.pc.delete_file "))
+    # The two places the model reads about a delete say the one sentence, and neither promises a backup.
+    described = pc_delete_file_tool_spec().description
+    assert line.endswith(PC_DELETE_WAY_BACK + ".") and described.endswith(PC_DELETE_WAY_BACK)
+    for said in ("only if", "Recycle Bin or a backup", "the result says which"):
+        assert said in PC_DELETE_WAY_BACK
+    # No longer than the words they replaced: the rest of the turn lives in what is left.
+    said_before = "delete a file after copying it to a backup, whose location is reported."
+    assert len(line.partition("}: ")[2]) <= len(said_before)
+    assert len(described) <= len("Delete one file inside the approved scope on the verified owner PC after copying it "
+                                 "to a backup location")

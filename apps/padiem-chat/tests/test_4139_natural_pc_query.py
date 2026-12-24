@@ -3,7 +3,7 @@
 No live Mesh: these tests pin the conservative detector so ordinary prose
 never becomes remote execution while clear PC-state questions do.
 """
-from app.claw_general_routes import _requested_natural_pc_query
+from app.claw_general_pc_intent import _requested_natural_pc_query
 
 
 def test_natural_pc_query_detects_database_question() -> None:

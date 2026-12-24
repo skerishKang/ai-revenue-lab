@@ -21,10 +21,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import app.pc_file_exchange_routes as exchange  # noqa: E402
 import _support.pc_device_pairing as pairing  # noqa: E402
-from _support.claw_general_modules import patch_bound  # noqa: E402
 from _support.pc_file_exchange import QUARTERLY, _Request, _answer, _state  # noqa: E402
 from app import chat_pc_command as chat_lane  # noqa: E402
-from app import claw_general_pc_command as claw_lane  # noqa: E402
 from app.claw_general_pc_intent import _natural_pc_query_command  # noqa: E402
 
 DRIVES = _natural_pc_query_command("내 PC 드라이브 목록 보여줘")
@@ -102,48 +100,12 @@ def _chat_dispatch(command):
     ))
 
 
-def _claw_dispatch(monkeypatch, command):
-    async def session_reference(request, data):
-        return None, None
-
-    async def stage(**fields):
-        return "claw_conversation_52"
-
-    async def workspace(request, uid):
-        return "w"
-
-    import app.claw_memory_routes as memory
-
-    for name, value in (
-        ("_resolve_intake_session_reference", session_reference),
-        ("auth_ready", lambda request: True),
-        ("current_user_id", lambda request: "owner"),
-        ("_claw_general_sse", lambda *args, **kwargs: SimpleNamespace(status_code=200)),
-    ):
-        patch_bound(monkeypatch, name, value, modules=[claw_lane])
-    monkeypatch.setattr(memory, "_resolve_memory_workspace", workspace)
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        history_store=SimpleNamespace(record_txt_pending_run=stage))))
-    return asyncio.run(claw_lane._dispatch_user_command_request(
-        request, user_text="내 PC 확인", command=command, data={"device_id": "dev_52"}))
-
-
 @pytest.mark.parametrize("command,read_only", [
     (DRIVES, True), (HOST, True), (DATABASES, False), ("Remove-Item C:/temp/x.txt", False),
 ])
 def test_the_chat_lane_marks_only_the_fixed_short_reads(monkeypatch, command, read_only):
     calls = _recording_intent(monkeypatch)
     assert _chat_dispatch(command).status_code == 200
-    assert calls[0]["command"] == command
-    assert calls[0].get("read_only", False) is read_only
-
-
-@pytest.mark.parametrize("command,read_only", [
-    (DRIVES, True), (HOST, True), (DATABASES, False), ("Remove-Item C:/temp/x.txt", False),
-])
-def test_the_claw_lane_marks_only_the_fixed_short_reads(monkeypatch, command, read_only):
-    calls = _recording_intent(monkeypatch)
-    assert _claw_dispatch(monkeypatch, command).status_code == 200
     assert calls[0]["command"] == command
     assert calls[0].get("read_only", False) is read_only
 
