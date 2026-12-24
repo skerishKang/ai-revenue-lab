@@ -20,6 +20,9 @@ same places the server's command ends it.
   (the folder changed or vanished, a disk error) and the start folder itself still end the read as
   they always did. The helper reads as the signed-in user while the PowerShell command read as
   SYSTEM, so this reaches folders the command rarely met.
+* The same two pages also look inside files (``walk_content``, ``search_content``; helper_file_content
+  says how). One page starts at most one batch of documents. A file that could not be looked into makes
+  the finished search say so, on whichever page it was met: the cursor carries that one fact along.
 * A cursor only works for the search it was given for, and never reaches outside the operation's own
   approved folders: it holds numbers, not a path.
 """
@@ -37,9 +40,10 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterator, Mapping, NamedTuple
 
+from .helper_file_content import NOTHING, Found, is_document, look_into, looks_inside
 from .helper_file_more import HIDDEN_SYSTEM_LINK, attributes_of, holds, printed_bytes
 from .helper_file_ops import _CHECK_EVERY, _fail, _inside, _jdump, _spell, _target, _ticks
-from .helper_file_wire import OP_SEARCH_PAGE, OP_WALK
+from .helper_file_wire import OP_SEARCH_CONTENT, OP_SEARCH_PAGE, OP_WALK, OP_WALK_CONTENT
 
 _LINK = 0x400
 _SYSTEM = 0x4
@@ -48,6 +52,8 @@ WALK_PAGE_ENTRIES = 2000  # tier-limit-keep: 4 서버 명령이 한 답에서 �
 WALK_PAGE_BYTES = 49_152  # tier-limit-keep: 4 서버 명령의 한 답 크기와 같은 값(표식으로 이어짐)
 PAGE_SLICE_MS = 20_000  # tier-limit-keep: 2 한 쪽이 쓰는 시간 조각(표식으로 이어짐, 총량 제한 아님)
 _PLACES_KEPT = 64  # tier-limit-keep: 4 기억해 두는 멈춘 자리 수(잊어도 답은 같고 시간만 더 듦)
+_DOCUMENTS_A_PAGE = 8
+_LEFT_OUT = 0x80  # the bit beside the page size (at most 50): some file could not be looked into
 _ROWS_COUNTED = 0xFFFF  # tier-limit-keep: 4 표식에 적는 줄 수의 칸 크기(총 줄 상한은 2,000)
 
 #: The one clock a cursor's start is measured on; a test may move it.
@@ -71,17 +77,22 @@ class Place(NamedTuple):
     started: int
     page_size: int
     check: str
+    deferred: bool = False
+
+    def told(self) -> Place:
+        """The place with the one fact written beside its page size read out of it."""
+        return self._replace(page_size=self.page_size & ~_LEFT_OUT, deferred=bool(self.page_size & _LEFT_OUT))
 
 
 def cursor_of(place: Place, binding: str) -> str:
     return "%08x%04xf%08x%02x%s%s" % (place.visited, min(place.rows, _ROWS_COUNTED), place.started,
-                                      place.page_size, place.check, binding[:5])  # tier-limit-keep: 3 표식의 칸 자리(형식)
+                                      place.page_size | (_LEFT_OUT if place.deferred else 0), place.check, binding[:5])  # tier-limit-keep: 3 표식의 칸 자리(형식)
 
 
 def place_of(cursor: str) -> Place:
     digits = cursor[-32:]
     return Place(int(digits[:8], 16), int(digits[8:12], 16), int(digits[13:21], 16),  # tier-limit-keep: 3 표식의 칸 자리(형식)
-                 int(digits[21:23], 16), digits[23:27])  # tier-limit-keep: 3 표식의 칸 자리(형식)
+                 int(digits[21:23], 16), digits[23:27]).told()  # tier-limit-keep: 3 표식의 칸 자리(형식)
 
 
 # -- the walk itself ------------------------------------------------------------------------
@@ -122,7 +133,7 @@ class _Trail:
     def __init__(self, folders: list[str], *, tick: Callable[[], None], changed: str,
                  may_open: Callable[[str, str], bool], deepest: int | None = None) -> None:
         self._folders = folders
-        self._tick = tick
+        self.tick = self._tick = tick
         self._changed = changed
         self._may_open = may_open
         self._deepest = deepest
@@ -132,6 +143,9 @@ class _Trail:
         self.skipped = 0  # folders below the start this account may not open, left out of the walk
         self._next: Visit | None = None
         self._again = False
+
+    def folder_of(self, visit: Visit) -> str:
+        return self._folders[visit.root]
 
     def _leave(self, frame: _Frame) -> None:
         frame.close()
@@ -326,6 +340,8 @@ class _Page:
             0, 0, int(wall_clock()), op["page_size"], "")
         self.rows: list[dict[str, Any]] = []
         self.visited = 0
+        self.deferred = 0  # files of this page that could not be looked into
+        self.office = "none"
         self._began = time.monotonic()
         self._skipped = 0
 
@@ -364,6 +380,26 @@ class _Page:
         most = PAGE_SLICE_MS if slice_ms is None else min(slice_ms, PAGE_SLICE_MS)
         return (time.monotonic() - self._began) * 1000 >= most
 
+    @property
+    def left_out(self) -> bool:
+        return self.place.deferred or self.deferred > 0
+
+    def inside(self, visit: Visit, *, whole_line: bool, bounded_text: bool) -> Found:
+        """Look into one visited file, and keep what the page has to say about it."""
+        if visit.attributes & _NOT_DOWNLOADED:
+            found = Found("deferred", reason="not_downloaded")
+        else:
+            path = os.path.join(self.trail.folder_of(visit), visit.relative)
+            found = look_into(path, visit.status.st_size, self.op, self.trail.tick,
+                              whole_line=whole_line, bounded_text=bounded_text)
+            if is_document(visit.name):
+                if found.reason == "extractor_unavailable":
+                    self.office = "unavailable" if self.office == "none" else self.office
+                elif found.state != "deferred" or bounded_text:
+                    self.office = "parser"
+        self.deferred += found.state == "deferred"
+        return found
+
     def add(self, row: dict[str, Any] | None) -> None:
         if row is not None:
             self.rows.append(row)
@@ -374,7 +410,7 @@ class _Page:
         """The cursor of the place this page ends at."""
         self.trail.settle()
         place = Place(self.trail.visited, self.total, self.place.started, self.place.page_size,
-                      self.trail.check())
+                      self.trail.check(), self.left_out)
         cursor = self._prefix + cursor_of(place, self.op["binding"])
         _remember(cursor, self.trail.kept())
         return cursor
@@ -397,26 +433,38 @@ def _walk_may_open(listing: bool) -> Callable[[str, str], bool]:
     return may_open
 
 
-def _walk_row(op: Mapping[str, Any], visit: Visit) -> dict[str, Any] | None:
+def _walk_row(page: _Page, visit: Visit) -> dict[str, Any] | None:
+    op = page.op
     size = 0 if visit.folder else visit.status.st_size
     if op["mode"] == "list":
         return {"Name": visit.name, "Length": size, "Modified": _ticks(visit.status),
                 "PSIsContainer": visit.folder, "relative_path": visit.relative, "depth": visit.level}
-    if visit.attributes & HIDDEN_SYSTEM_LINK or not holds(
-            unicodedata.normalize("NFC", visit.name), op["query"]):
+    if visit.attributes & HIDDEN_SYSTEM_LINK:
+        return None
+    named = holds(unicodedata.normalize("NFC", visit.name), op["query"])
+    offline = bool(visit.attributes & _NOT_DOWNLOADED)
+    found = NOTHING
+    if op["op"] == OP_WALK_CONTENT:
+        if visit.folder:
+            return None
+        if not offline and looks_inside(visit.name):
+            found = page.inside(visit, whole_line=True, bounded_text=False)
+            # The server's command shows a text file only for what is in it, a document for its name too.
+            named = named and is_document(visit.name)
+    if not named and found.state != "matched":
         return None
     label = op["roots"][visit.root]["label"]
     several = len(op["roots"]) > 1  # tier-limit-keep: 3 옛 명령과 같은 모양: 폴더가 여럿이면 이름표를 붙임
     return {"path": label + "/" + visit.relative if several else visit.relative,
             "size_bytes": size, "modified_utc": _ticks(visit.status),
-            "content_state": "not_downloaded" if visit.attributes & _NOT_DOWNLOADED else "name_only",
-            "line": None, "snippet": "", "reason": ""}
+            "content_state": "not_downloaded" if offline else "name_only" if found is NOTHING else found.state,
+            "line": found.line, "snippet": found.snippet, "reason": found.reason}
 
 
 def _walk_rows(page: _Page, stopped: threading.Event) -> tuple[str, str]:
     """Fill the page: (``more``, ``end``, ``budget`` or ``cancelled``, why)."""
     op, trail = page.op, page.trail
-    used = 0
+    used = documents = 0
     if page.session_over():
         return "budget", "session_time_limit"
     while True:
@@ -431,9 +479,16 @@ def _walk_rows(page: _Page, stopped: threading.Event) -> tuple[str, str]:
             return "more", "page_full"
         if page.visited >= WALK_PAGE_ENTRIES:
             return "more", "scan_page_limit"
+        if op["op"] == OP_WALK_CONTENT and is_document(visit.name) and not (
+                visit.folder or visit.attributes & (HIDDEN_SYSTEM_LINK | _NOT_DOWNLOADED)):
+            if documents >= _DOCUMENTS_A_PAGE:
+                return "more", "office_page_limit"
+            documents += 1
         if page.visited and page.slice_over(op["slice_ms"]):
             return "more", "page_time_limit"
-        row = _walk_row(op, visit)
+        row = _walk_row(page, visit)
+        if stopped.is_set():
+            return "cancelled", "cancelled"
         if row is not None:
             size = printed_bytes(row) + 1
             if page.rows and used + size > WALK_PAGE_BYTES:
@@ -476,11 +531,13 @@ def _walk(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
                        "next_cursor": here if more else None, "skipped_folders": skipped,
                        "items": page.rows})
     status = {"more": "running", "end": "completed", "budget": "truncated"}.get(ending, ending)
+    if ending == "end" and page.left_out:
+        status, reason = "truncated", "content_deferred"
     return _jdump({
         "ok": True, "status": status, "truncation_reason": reason, "mode": op["mode"],
-        "query": op["query"], "engine": "bounded-stream", "office": "none", "search_id": here,
+        "query": op["query"], "engine": "bounded-stream", "office": page.office, "search_id": here,
         "next_cursor": here if more else None, "continuation_allowed": more,
-        "has_more": more or ending == "budget", "truncated": ending == "budget",
+        "has_more": more or ending == "budget", "truncated": status == "truncated",
         "scan_truncated": reason == "scan_total_limit",
         "time_truncated": reason == "session_time_limit", "count": len(page.rows),
         "skipped_folders": skipped, "entries": page.rows})
@@ -491,13 +548,21 @@ def _search_may_open(path: str, _folder: str) -> bool:
     return _is_folder(path, HIDDEN_SYSTEM_LINK)
 
 
-def _search_row(op: Mapping[str, Any], visit: Visit) -> dict[str, Any] | None:
-    if visit.attributes & HIDDEN_SYSTEM_LINK or not holds(visit.name, op["query"]):
+def _search_row(page: _Page, visit: Visit) -> dict[str, Any] | None:
+    if visit.attributes & HIDDEN_SYSTEM_LINK:
+        return None
+    named, found = holds(visit.name, page.op["query"]), NOTHING
+    if page.op["op"] == OP_SEARCH_CONTENT:
+        if visit.folder or not looks_inside(visit.name):
+            return None
+        found = page.inside(visit, whole_line=False, bounded_text=True)
+        named = named and is_document(visit.name)
+    if not named and found.state != "matched":
         return None
     return {"path": visit.relative,
             "size_bytes": 0 if visit.folder else visit.status.st_size,  # tier-limit-keep: 3 옛 답의 칸 이름(상한 아님)
-            "modified_utc": _ticks(visit.status), "content_state": "name_only", "line": None,
-            "snippet": ""}
+            "modified_utc": _ticks(visit.status), "line": found.line,
+            "content_state": "name_only" if found is NOTHING else found.state, "snippet": found.snippet}
 
 
 def _search_limit(page: _Page, stopped: threading.Event) -> tuple[str, str] | None:
@@ -532,8 +597,11 @@ def _search_rows(page: _Page, stopped: threading.Event, visible: bool) -> tuple[
         except (OSError, WalkRefused):  # as the server's command: such a folder ends the search here
             return "truncated", "directory_changed"
         if visit is None:
-            return "completed", "none"
-        page.add(_search_row(page.op, visit) if visible else None)
+            return ("truncated", "content_deferred") if page.left_out else ("completed", "none")
+        row = _search_row(page, visit) if visible else None
+        if stopped.is_set():
+            return "cancelled", "cancelled"
+        page.add(row)
     if ending[0] == "running" and page.results_reached():
         return "truncated", "result_limit"
     return ending
@@ -580,12 +648,13 @@ def _search_page(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
         "next_cursor": here if running else None, "continuation_allowed": running,
         "has_more": status in ("running", "truncated"), "truncated": status == "truncated",
         "scan_truncated": reason in ("scan_total_limit", "session_time_limit", "directory_changed",
-                                     "result_limit"),
-        "engine": "list", "office": "none", "parser_error": "", "page_size": page.place.page_size,
+                                     "result_limit", "content_deferred"),
+        "engine": "bounded-stream" if op["op"] == OP_SEARCH_CONTENT else "list", "office": page.office,
+        "parser_error": "parser_not_installed" if page.office == "unavailable" else "", "page_size": page.place.page_size,
         "session_time_ms": op["session_ms"], "count": len(page.rows), "total_results": page.total,
-        "scanned_page": page.visited, "scanned_total": trail.visited, "deferred_files": 0,
+        "scanned_page": page.visited, "scanned_total": trail.visited, "deferred_files": page.deferred,
         "skipped_folders": skipped,
         "expires_utc": _expiry(op, page.place.started), "entries": page.rows})
 
 
-RUNNERS = {OP_WALK: _walk, OP_SEARCH_PAGE: _search_page}
+RUNNERS = {OP_WALK: _walk, OP_WALK_CONTENT: _walk, OP_SEARCH_PAGE: _search_page, OP_SEARCH_CONTENT: _search_page}

@@ -108,8 +108,6 @@ async def project_completed_general_run(
     return True
 
 
-
-
 async def project_completed_chat_turn(
     request: Request,
     *,

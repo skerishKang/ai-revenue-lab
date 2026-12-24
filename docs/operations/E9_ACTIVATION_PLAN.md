@@ -1,5 +1,7 @@
 # E9 Engine Capability Activation Plan and Infrastructure Audit
 
+> 2026-12-24: 이미 켜진 A3 Tool Runtime과 A5-Agent의 켜기 점검 파일(`tool_runtime_activation.py`, `agent_runtime_activation.py`)은 지웠다. 아래 기록은 당시 그대로 둔다.
+
 - Issue: #1753
 - Parent program: #1743
 - Repository: skerishKang/ai-revenue-lab

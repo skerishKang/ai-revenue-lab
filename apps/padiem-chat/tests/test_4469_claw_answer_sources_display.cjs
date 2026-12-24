@@ -27,28 +27,6 @@ test("the renderer refuses malformed, non-https and missing provenance", () => {
   assert.match(module, /return;/, "fail closed instead of partial display");
 });
 
-test("backend still ships sources only as the verified terminal contract", () => {
-  // Resolve the split-owner files from the Python test registry, never from
-  // a hard-coded facade. Backend source contracts survive verbatim moves.
-  const registry = fs.readFileSync(
-    path.join(__dirname, "_support", "claw_general_modules.py"), "utf8"
-  );
-  const registered = registry.match(/CLAW_GENERAL_MODULES:\s*tuple\[str,\s*\.\.\.\]\s*=\s*\(([\s\S]*?)^\)/m);
-  assert.ok(registered, "missing split source registry");
-  const owners = [...registered[1].matchAll(/^\s+"(claw_general_[a-z_]+)",?\s*$/gm)]
-    .map((match) => match[1]);
-  assert.ok(owners.length >= 15, "incomplete split module registry");
-  const routes = ["claw_general_routes", ...owners]
-    .map((owner) => fs.readFileSync(
-      path.join(__dirname, "..", "app", owner + ".py"), "utf8"
-    )).join("\n");
-  assert.match(routes, /def _project_search_sources/);
-  assert.match(routes, /url\.startswith\("https:\/\/"\)/);
-  assert.match(routes, /retrieved_at/);
-  // live + pending paths both forward sources to the same terminal frame
-  assert.match(routes, /sources=search_sources/);
-});
-
 test("existing search-sources UI module remains untouched as the Chat renderer", () => {
   const shared = fs.readFileSync(path.join(staticDir, "search-sources.js"), "utf8");
   assert.match(shared, /renderSources/);

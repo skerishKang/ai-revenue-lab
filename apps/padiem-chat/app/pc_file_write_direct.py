@@ -12,7 +12,9 @@ the executor. The builder asks the same question before it lets a header out.
 
 A change travels to the helper inside one answer of the jobs door, and the helper reads an answer up
 to one read's length (``READ_LENGTH_MAX``). The command is always longer than that answer, so a
-command within the length fits; a longer one gets no header and stays with the executor.
+command within the length fits. A longer whole-file write is led as ``write_large``: the helper is given
+the operation alone and asks for the bytes piece by piece (pc_helper_job_data). Any other change that
+long gets no header and stays with the executor.
 """
 from __future__ import annotations
 
@@ -22,11 +24,12 @@ from base64 import b64decode
 from typing import Any, Callable, Mapping
 
 from padiem_ai_core.pc_file_op_wire import (
-    CHANGE_OPS, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT, OP_EDIT, OP_MOVE, OP_WRITE, READ_LENGTH_MAX,
+    CHANGE_OPS, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT, OP_EDIT, OP_MOVE, OP_WRITE, OP_WRITE_LARGE, READ_LENGTH_MAX,
     WRITE_SWITCH_ENV, checked_file_data, checked_file_op, decode_file_op, file_op_header,
 )
 from padiem_ai_core.pc_tool_limits import EDIT_PREVIEW_BYTES
 
+from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_ROW_BYTES
 from .oracle_mesh_pc_attachment import attachment_chunk_command, attachment_commit_command
 from .oracle_mesh_pc_backup_prune import BACKUP_RETENTION_DAYS
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
@@ -34,7 +37,7 @@ from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
 #: The one statement each payload rides in (oracle_mesh_pc_write._pc_write_input_statements, and
 #: ``$chunk`` in oracle_mesh_pc_attachment).
 _STATEMENT = "; %s = [Convert]::FromBase64String('"
-_PAYLOADS = {OP_WRITE: {"content": "$payload"}, OP_EDIT: {"old": "$oldText", "new": "$newText"},
+_PAYLOADS = {OP_WRITE: {"content": "$payload"}, OP_WRITE_LARGE: {"content": "$payload"}, OP_EDIT: {"old": "$oldText", "new": "$newText"},
              OP_ATTACH_CHUNK: {"content": "$chunk"}}
 
 
@@ -76,7 +79,9 @@ def _operation(parts: Mapping[str, Any]) -> dict[str, Any] | None:
         value.update(token=parts["token"], offset=parts["offset"], **_measured("", parts["chunk_b64"]))
     elif op == OP_ATTACH_COMMIT:
         value.update(token=parts["token"], bytes=parts["expected_bytes"], sha256=parts["expected_sha256"])
-    return checked_file_op(value)
+    checked = checked_file_op(value)
+    # More bytes than one answer may name at all: only the form that sends them apart can say it.
+    return checked_file_op({**value, "op": OP_WRITE_LARGE}) if checked is None and op == OP_WRITE else checked
 
 
 def _command_of(op: Mapping[str, Any], data: Mapping[str, str]) -> str:
@@ -90,7 +95,7 @@ def _command_of(op: Mapping[str, Any], data: Mapping[str, str]) -> str:
         return attachment_commit_command(relative=relative, token=op["token"], expected_bytes=op["bytes"],
                                          expected_sha256=op["sha256"], **where)
     return _pc_write_command(
-        op=op["op"], relative=relative, **where,
+        op=OP_WRITE if op["op"] == OP_WRITE_LARGE else op["op"], relative=relative, **where,
         destination=folder + op["destination"] if op["op"] == OP_MOVE else None,
         content_b64=data.get("content"), old_text_b64=data.get("old"), new_text_b64=data.get("new"),
         append=op.get("append", False), replace_all=op.get("replace_all", False),
@@ -100,7 +105,7 @@ def _command_of(op: Mapping[str, Any], data: Mapping[str, str]) -> str:
 def staged_write(command_text: Any) -> tuple[dict[str, Any], dict[str, str]] | None:
     """(operation, payload texts) of a header-led change exactly as this server builds it, else None."""
     op = decode_file_op(command_text)
-    if (op is None or op["op"] not in CHANGE_OPS or len(command_text) > READ_LENGTH_MAX
+    if (op is None or op["op"] not in CHANGE_OPS or (len(command_text) > READ_LENGTH_MAX) != (op["op"] == OP_WRITE_LARGE)
             or op["backup_keep_days"] != BACKUP_RETENTION_DAYS
             or op.get("preview_bytes", EDIT_PREVIEW_BYTES) != EDIT_PREVIEW_BYTES):
         return None
@@ -138,8 +143,11 @@ def _led(command: str, parts: Mapping[str, Any]) -> str:
     operation = _operation(parts) if writes_switch_on() else None
     if operation is None:
         return command
-    led = file_op_header(operation) + command
-    return led if staged_write(led) is not None else command
+    forms = [operation] + ([{**operation, "op": OP_WRITE_LARGE}] if operation["op"] == OP_WRITE else [])
+    # The header must never be what makes a row too long: such a write stays the command it always was.
+    room = MAX_MESH_ROW_BYTES - MAX_MESH_PATH_CHARS
+    return next((led for led in (file_op_header(form) + command for form in forms)
+                 if len(led) <= room and staged_write(led) is not None), command)
 
 
 __all__ = ["led_attachment_chunk", "led_attachment_commit", "led_write_command", "refused_change_path", "staged_write", "writes_switch_on"]

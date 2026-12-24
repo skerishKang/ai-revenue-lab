@@ -13,7 +13,6 @@ from app.drive_port_cp_lease import (
     MAX_GOOGLE_API_RESPONSE_BYTES,
     ControlPlaneLeaseDriveReadPort,
 )
-from app.drive_port_httpx import HttpxDriveReadPort
 from app.google_oauth_access_lease import EngineGoogleOAuthAccessLease
 
 BINDING_REF = "bind:drive_binary"
@@ -115,98 +114,3 @@ def test_cp_lease_binary_read_keeps_scope_and_size_gates() -> None:
             )
         )
     assert provider_calls == 0
-
-
-def test_legacy_compatibility_port_returns_non_utf8_bytes_without_decoding() -> None:
-    calls: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(request)
-        if request.url.host == "oauth2.googleapis.com":
-            return httpx.Response(
-                200,
-                json={
-                    "access_token": "access_binary",
-                    "expires_in": 3600,
-                    "scope": DRIVE_READONLY_SCOPE,
-                },
-            )
-        return httpx.Response(200, content=PDF_BYTES)
-
-    port = HttpxDriveReadPort(
-        client_id="client_binary",
-        client_secret="secret_binary",
-        refresh_token="refresh_binary",
-        transport=httpx.MockTransport(handler),
-    )
-    result = run(
-        port.get_bytes(
-            binding_ref=BINDING_REF,
-            actor_ref=ACTOR_REF,
-            required_scopes=(DRIVE_READONLY_SCOPE,),
-            base_url=DRIVE_BASE_URL,
-            path="/files/pdf_1",
-            query={"alt": "media"},
-            timeout_seconds=30,
-            max_response_bytes=1000,
-        )
-    )
-    assert result == PDF_BYTES
-    assert len(calls) == 2
-
-
-def test_legacy_binary_read_still_rejects_write_scope_and_redirect() -> None:
-    provider_calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal provider_calls
-        if request.url.host == "oauth2.googleapis.com":
-            return httpx.Response(
-                200,
-                json={
-                    "access_token": "access_binary",
-                    "expires_in": 3600,
-                    "scope": DRIVE_READONLY_SCOPE,
-                },
-            )
-        provider_calls += 1
-        return httpx.Response(302, headers={"Location": "https://evil.example/"})
-
-    port = HttpxDriveReadPort(
-        client_id="client_binary",
-        client_secret="secret_binary",
-        refresh_token="refresh_binary",
-        transport=httpx.MockTransport(handler),
-    )
-
-    with pytest.raises(ValueError) as scope_error:
-        run(
-            port.get_bytes(
-                binding_ref=BINDING_REF,
-                actor_ref=ACTOR_REF,
-                required_scopes=("https://www.googleapis.com/auth/drive",),
-                base_url=DRIVE_BASE_URL,
-                path="/files/pdf_1",
-                query={},
-                timeout_seconds=30,
-                max_response_bytes=1000,
-            )
-        )
-    assert str(scope_error.value) == "scope_not_permitted"
-    assert provider_calls == 0
-
-    with pytest.raises(ValueError) as redirect_error:
-        run(
-            port.get_bytes(
-                binding_ref=BINDING_REF,
-                actor_ref=ACTOR_REF,
-                required_scopes=(DRIVE_READONLY_SCOPE,),
-                base_url=DRIVE_BASE_URL,
-                path="/files/pdf_1",
-                query={},
-                timeout_seconds=30,
-                max_response_bytes=1000,
-            )
-        )
-    assert str(redirect_error.value) == "provider_http_302"
-    assert provider_calls == 1

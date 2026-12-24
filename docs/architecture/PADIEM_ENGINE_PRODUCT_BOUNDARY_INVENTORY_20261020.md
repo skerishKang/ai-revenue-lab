@@ -63,7 +63,6 @@ Engine의 `claw_pc_query_step_driver.py` 는 **호환 재수출**이 되었다(�
 | `web_xlsx_p01_tool_binding.py:198` | `if app_id == APP_ID` | Web XLSX 바인딩 |
 | `web_xlsx_quote_write_tool_binding.py:234` | `if app_id == APP_ID` | XLSX 견적 쓰기 바인딩 |
 | `approval_smoke_binding.py:162` | `if app_id == APPROVAL_SMOKE_APP_ID` | 승인 스모크 바인딩 |
-| `agent_runtime_activation.py:33` | `AGENT_REFERENCE_CONSUMERS` | `("b54-padiem-claw", "b62-padiem-chat")` |
 | `document_runtime_activation.py:84` | `DOCUMENT_REFERENCE_CONSUMERS` | `("b54-padiem-claw", "b62-padiem-chat")` |
 | `multimodal_runtime_activation.py:58` | `MULTIMODAL_REFERENCE_CONSUMERS` | `("b54-padiem-claw", "b62-padiem-chat")` |
 

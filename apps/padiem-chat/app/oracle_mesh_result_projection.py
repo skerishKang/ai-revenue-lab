@@ -708,6 +708,9 @@ async def _oracle_mesh_read_result_verify(
     result_dispatch_id = _result_dispatch_id(wire.get("dispatch_id")) or "none"
     result_log = _RESULT_LOG
     result_log.info("pc_result stage=received run_hash=%s dispatch_id=%s", result_run_hash, result_dispatch_id)
+    # #9124: a document the PC helper fetched becomes the answer its command would have printed.
+    from .pc_document_result import read_document_source
+    wire, result_blob_raw = await read_document_source(dispatch, wire, result_blob_raw)
     claim = dispatch.get("claim")
     if claim not in ("first", "retry", "preview"):
         return _error(503, "oracle_mesh_dispatch_unavailable"), {}

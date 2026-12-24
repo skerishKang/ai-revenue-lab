@@ -98,7 +98,6 @@ def test_byok_product_e2e_is_direct():
 def test_mock_modules_are_never_reported_as_live_e2e():
     # A substitute transport or relay is a logic contract, not LIVE evidence.
     for name in (
-        "test_3930_b54_live_sse_relay.py",
         "test_4379_local5_chat_core_integration.py",
         "test_b66_3906_reasoning_level.py",
     ):

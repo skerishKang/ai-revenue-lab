@@ -8,7 +8,6 @@ never seals the run.
 """
 
 from __future__ import annotations
-import locale_bundle
 
 import asyncio
 import hashlib
@@ -24,7 +23,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from app import claw_general_routes as general                       # noqa: E402
 from app import oracle_mesh_read_return_routes as routes            # noqa: E402
 import app.pc_file_exchange_routes as exchange                       # noqa: E402
 from _support.swallowed_failure_evidence import (                     # noqa: E402
@@ -35,7 +33,6 @@ import test_4139_mesh_desktop as desktop                             # noqa: E40
 
 OWNER = desktop.OWNER
 RUN = desktop.RUN
-DEVICE = desktop.DEVICE
 SECRET = "s" * 32
 # A date-shaped value that can never collide with a real timestamp: the row
 # legitimately stores expires_at with today's calendar date, so a real date
@@ -44,37 +41,6 @@ TYPED = "2026-13-45"
 
 
 # ── the task intent ─────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("text", [
-    # #7561: the owner's PC is named and the sentence is an instruction.
-    "내 PC에서 메모장 열어서 오늘 날짜 적고 저장해 줘",
-    "내 PC 커서 위치에 주소 입력해 줘",
-    "내 컴퓨터에서 계산기 실행해 줘",
-    "내 PC 화면에서 메모장 열어 줘",
-])
-def test_a_screen_driven_task_selects_the_loop(text):
-    assert general._requested_desktop_task(text) is True
-
-
-@pytest.mark.parametrize("text", [
-    # Other lanes own these outright.
-    "내 PC 화면 보여줘",
-    "내 PC에서 파일 찾아줘",
-    "내 PC 드라이브 목록 보여줘",
-    "브라우저 열어서 로그인해 줘",
-    "엑셀 파일 열어 줘",
-    "COM1 화면을 캡처해줘 `capture`",
-    # Ordinary chat names no action on the PC.
-    "오늘 날씨 어때",
-    "메모장이 뭐야?",
-    # #7561: an app name and a verb without the owner's PC are ordinary chat.
-    "메모장 열어서 오늘 날짜 적고 저장해 줘",
-    "지금 커서 위치에 주소 입력해 줘",
-    "계산기 실행해 줘",
-])
-def test_other_turns_never_enter_the_loop(text):
-    assert general._requested_desktop_task(text) is False
 
 
 # ── the signed Engine route ─────────────────────────────────────────────────

@@ -87,8 +87,8 @@ def test_off_a_trailing_dot_is_what_it_always_was(off, monkeypatch):
 
 
 @pytest.mark.parametrize("given", [{"root": "//server/share"}, {"relative": "NUL"}, {"relative": "안/com1.txt"},
-                                   {"relative": ""}, {"content": "가" * 400_000}],
-                         ids=["share", "device-name", "device-name-below", "the-folder-itself", "longer-than-one-answer"])
+                                   {"relative": ""}, {"content": "가" * 600_000}],
+                         ids=["share", "device-name", "device-name-below", "the-folder-itself", "longer-than-the-queue-takes"])
 def test_what_a_header_cannot_say_stays_the_plain_command(on, given):
     root, relative = given.get("root", ROOT_DIR), given.get("relative", "글.txt")
     parts = dict(op="write", root=root, target=root + "/" + relative, relative=relative,
@@ -218,12 +218,9 @@ def test_a_change_leaves_the_door_with_its_bytes_and_without_the_command(on):
 
 def test_the_longest_change_the_header_allows_fits_the_answer_the_helper_reads(on):
     text = "가" * 240_000
-    while True:                                              # the last length that still gets a header
-        try:
-            operation, data = _staged(text)
-            break
-        except TypeError:
-            text = text[1000:]
+    while (staged := _staged(text))[0]["op"] != "write":     # the last length that still goes in one answer
+        text = text[1000:]
+    operation, data = staged
     queue = Queue({"file_op": operation, "file_data": data, "read_only": False, "command_text": None})
     status, answer = take(None, THIRD, queue, **{SWITCH: "on"})
     assert status == 200 and len(str(answer).encode("utf-8")) < wire.READ_LENGTH_MAX
@@ -246,7 +243,7 @@ def test_a_level_four_change_is_not_given_to_a_level_three_helper(on):
     parts = dict(op="delete", root=ROOT_DIR, target=ROOT_DIR + "/글.txt", relative="글.txt",
                  backup_dir=_pc_backup_dir(ROOT_DIR, "2026-12-24"))
     operation, data = direct.staged_write(direct.led_write_command(_pc_write_command, **parts))
-    for level, given in (("3", False), ("4", True), ("5", False)):
+    for level, given in (("3", False), ("4", True), ("5", True), ("6", True), ("7", True), ("8", False)):
         queue = Queue({"file_op": operation, "file_data": data, "read_only": False})
         _status, answer = take("on", {**FILES, FILES_LEVEL_HEADER: level}, queue, **{SWITCH: "on"})
         assert (answer["job"].get("file_op") == operation) is given
