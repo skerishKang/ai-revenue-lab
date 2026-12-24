@@ -31,7 +31,8 @@ import hashlib
 import re
 import time
 
-from padiem_ai_core.pc_result_text import combine_process_streams, helper_ending
+from padiem_ai_core.pc_file_result import helper_outcome
+from padiem_ai_core.pc_result_text import helper_ending
 
 HELPER_FINALS_PATH = "/api/claw/connector/mesh-reads/helper-finals"
 _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
@@ -40,45 +41,6 @@ _JOB_KEYS = frozenset({
     "dispatch_id", "nonce", "node_ref", "status", "exit_code",
     "stdout_b64", "stdout_sha256", "stderr_b64", "stderr_sha256",
 })
-#: The words a helper ends a whole-file read with; any other is the general one.
-_READ_REFUSALS = frozenset({
-    "link_refused", "not_found", "too_large", "access_denied", "changed_during_read", "read_failed"})
-
-
-def _read_outcome(executor, dispatch, status, exit_code, stdout, stderr):
-    from .local_agent_oracle_mesh_executor import PC_FILE_ERROR_PREFIX, OracleMeshExecutionOutcome
-
-    if status == "cancelled":
-        return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None)
-    if status == "ok" and exit_code == 0 and not stderr:
-        return executor._shape_read(dispatch, stdout, time.monotonic())
-    word = stderr.decode("ascii", "replace")
-    marker = PC_FILE_ERROR_PREFIX + (word if word in _READ_REFUSALS else "read_failed")
-    return OracleMeshExecutionOutcome(termination="exited", exit_code=1, body=marker.encode("ascii"))
-
-
-#: The same words as the document command prints them.
-_DOCUMENT_REFUSALS = {
-    "link_refused": "link_refused", "not_found": "not_a_file", "too_large": "source_limit_exceeded",
-    "access_denied": "access_denied", "changed_during_read": "source_changed",
-}
-
-
-def _document_result(job, stdout, stderr):
-    """A fetched document as its own bytes, or the line that says why there is none."""
-    from .local_agent_oracle_mesh_executor import OracleMeshDispatch, OracleMeshExecutionOutcome
-
-    fetched = job["status"] == "ok" and job["exit_code"] == 0 and not stderr
-    source = fetched and bool(stdout)
-    dispatch = OracleMeshDispatch(
-        dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"], file_path="file",
-        command_id="", run_id="", kind="document" if source else "command")
-    if job["status"] == "cancelled":
-        return dispatch, OracleMeshExecutionOutcome(termination="cancelled", exit_code=None)
-    word = "invalid_document" if fetched else _DOCUMENT_REFUSALS.get(
-        stderr.decode("ascii", "replace"), "read_failed")
-    body = stdout if source else ('{"ok":false,"error":"%s"}' % word).encode("ascii")
-    return dispatch, OracleMeshExecutionOutcome(termination="exited", exit_code=0, body=body)
 
 
 def _stream(job, name):
@@ -115,19 +77,16 @@ def completed_helper_job(executor):
     stdout, stderr = _stream(job, "stdout"), _stream(job, "stderr")
     if stdout is None or stderr is None:
         return None
-    if kind == "document":
-        return _document_result(job, stdout, stderr)
-    if kind == "read":
-        dispatch = OracleMeshDispatch(dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
-                                      file_path="file", command_id="", run_id="", kind="read")
-        return dispatch, _read_outcome(executor, dispatch, job["status"], job["exit_code"], stdout, stderr)
-    termination, exit_code = helper_ending(job["status"], job["exit_code"])
+    told = helper_outcome(kind or "command", job["status"], job["exit_code"], stdout, stderr)
     dispatch = OracleMeshDispatch(
         dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
-        file_path="command", command_id="", run_id="", kind="command", user_mode=True,
+        file_path="file" if kind else "command", command_id="", run_id="", kind=told.kind,
+        **({} if kind else {"user_mode": True}),
     )
+    if told.shape is not None and told.shape.phase is not None:
+        executor._trace_read(dispatch, told.shape.phase, time.monotonic(), **told.shape.facts)
     outcome = OracleMeshExecutionOutcome(
-        termination=termination, exit_code=exit_code, body=combine_process_streams(stdout, stderr),
-        stream_stdout=stdout, stream_stderr=stderr,
+        termination=told.termination, exit_code=told.exit_code, body=told.body,
+        stream_stdout=told.stream_stdout, stream_stderr=told.stream_stderr, content_is_image=told.content_is_image,
     )
     return dispatch, outcome
