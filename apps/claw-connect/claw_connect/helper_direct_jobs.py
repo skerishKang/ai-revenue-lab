@@ -447,7 +447,9 @@ class JobRun:
             # Only the reports are needed from here on, to be sent again if the server asks.
             self._request = self._cancel_job = None
             self.told = True
-            self.place = min(1.0, sum(map(len, self._bodies)) / PLACE_OF_WAITING)
+            kept = sum(map(len, self._bodies))
+            if kept < PLACE_OF_WAITING:
+                self.place = kept / PLACE_OF_WAITING
         if self.on_told is not None:
             self.on_told()
 
