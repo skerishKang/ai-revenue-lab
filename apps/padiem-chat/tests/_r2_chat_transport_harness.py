@@ -150,7 +150,7 @@ async function requestSurface() {
   const payload = { messages: [{ role: "user", content: "질문" }], tier: "plus" };
   const intent = { continuation_id: "cont_1" };
 
-  await transport.requestOrchestrationStream(payload, null, true);
+  await transport.requestOrchestrationStream(payload, null);
   await transport.resumeOrchestration(intent, null);
   await transport.cancelOrchestration(intent, null);
   const completed = await transport.requestCompleted(payload, null);
@@ -230,7 +230,7 @@ async function syntheticDone() {
     }),
   };
   const { transport } = loadTransport(routes);
-  const stream = await transport.requestOrchestrationStream({ messages: [] }, null, true);
+  const stream = await transport.requestOrchestrationStream({ messages: [] }, null);
   const text = await stream.text();
   const frames = text.split("\n\n").filter(Boolean).map((block) => {
     const frame = transport.parseSseFrame(block);
