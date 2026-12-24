@@ -25,7 +25,7 @@ from app import native_calendar_adapter as adapter
 from app import calendar_routes
 from app.app_factory import create_app
 from app.calendar_store import InMemoryCalendarStore
-from test_b54_claw_general_p01_routing import (
+from _support.claw_general_routing import (
     SESSION_COOKIE,
     _AuthStore,
     _make_adapter,

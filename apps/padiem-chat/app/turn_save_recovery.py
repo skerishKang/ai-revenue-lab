@@ -1,7 +1,6 @@
 """질문과 답이 저장 도중에 사라지지 않게 하는 공용 규칙.
 
-작업 길(orchestration_routes)·채팅 길(chat_routes)·Claw 길(claw_general_routes)이 같은
-세 가지를 쓴다.
+작업 길(orchestration_routes)·채팅 길(chat_routes)이 같은 세 가지를 쓴다.
 
 * ``finish_save`` — 저장을 시작했으면 연결이 끊겨도 그 저장은 끝까지 한다.
 * ``unfinished_conversation`` — 대화를 모르고 다시 온 같은 질문은, 방금 답을 못 받고

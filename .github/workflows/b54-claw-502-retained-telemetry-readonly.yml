@@ -60,7 +60,7 @@ jobs:
               "/client/v4/graphql",
               "workflow_dispatch:",
               "CANARY_FROM_MS:",
-              "/api/claw/general",
+              "/api/chat/stream",
               "WORKERS_ANALYTICS_RAW_OUTPUT=0",
               "padiem-chat",
               "padiem-ai-engine",
@@ -301,9 +301,9 @@ jobs:
               if e["service"] == "padiem-chat"
               and e["status"] == 502
               and (
-                  e["path"] in {"/api/claw/manual-intake/execute", "/api/claw/general"}
+                  e["path"] in {"/api/claw/manual-intake/execute", "/api/chat/stream"}
                   or "/api/claw/manual-intake/execute" in e["trigger"]
-                  or "/api/claw/general" in e["trigger"]
+                  or "/api/chat/stream" in e["trigger"]
               )
           ]
           # Some invocation metadata omits URL/route; bounded fallback permits

@@ -13,8 +13,6 @@ from types import SimpleNamespace
 
 from app import chat_pc_command as chat_cmd
 from app import chat_pc_drive as drive
-from app import claw_general_pc_command as claw_cmd
-from app import claw_memory_routes as claw_memory
 from app import oracle_mesh_dispatch as mesh_dispatch
 from app import oracle_mesh_pc_paths as mesh_paths
 from app import oracle_mesh_read_return_routes as mesh_routes
@@ -22,7 +20,6 @@ from app import pc_helper_update_routes as helper_routes
 from app import pc_owner_link as owner_links
 from app import pc_work_context as pc_context
 from app.orchestration_bridge import B62EngineOrchestrationBridge
-from _support import claw_general_modules as cg
 
 TIMEOUT_SECONDS = 30  # tier-limit-keep: 4 시험 한 번이 끝나는 조건(제한 시간)
 
@@ -433,50 +430,6 @@ def test_backtick_legacy_map_account_keeps_user_mode_default(monkeypatch):
     assert row["user_mode"] is False
     assert row["node_ref"] == NODE
     assert row["command_text"] == "Get-Date"
-
-
-def _claw_run(monkeypatch, *, rows):
-    calls = []
-
-    async def fake_intent(request, *, command, wire, **kwargs):
-        calls.append({"command": command, "wire": wire, "kwargs": kwargs})
-        return SimpleNamespace(status_code=200)
-
-    async def reference(request, data): return None, None
-    async def stage(**fields): return CONVERSATION
-    async def workspace(request, uid): return WORKSPACE
-
-    monkeypatch.setattr(mesh_routes, "dispatch_oracle_mesh_command_intent", fake_intent)
-    cg.patch_bound(monkeypatch, "_resolve_intake_session_reference", reference)
-    cg.patch_bound(monkeypatch, "auth_ready", lambda request: True)
-    cg.patch_bound(monkeypatch, "current_user_id", lambda request: OWNER)
-    cg.patch_bound(
-        monkeypatch, "_claw_general_sse", lambda *a, **k: SimpleNamespace(status_code=200))
-    monkeypatch.setattr(claw_memory, "_resolve_memory_workspace", workspace)
-    state = SimpleNamespace(
-        oracle_mesh_return_source=_MapSource(rows), pc_device_pairing_store=_Pairing([_link()]),
-        history_store=SimpleNamespace(record_txt_pending_run=stage),
-    )
-    response = _run(claw_cmd._dispatch_user_command_request(
-        SimpleNamespace(app=SimpleNamespace(state=state)),
-        user_text="내 PC 확인", command="Get-Date", data={},
-    ))
-    return response, calls
-
-
-def test_claw_fills_missing_device_and_sends_user_mode(monkeypatch):
-    response, calls = _claw_run(monkeypatch, rows=[])
-    assert response.status_code == 200
-    assert calls and calls[0]["wire"]["device_id"] == NODE
-    assert calls[0]["kwargs"].get("user_mode") is True
-    assert json.loads(calls[0]["command"])["command"] == "Get-Date"
-
-
-def test_claw_legacy_map_link_does_not_force_user_mode(monkeypatch):
-    _, calls = _claw_run(monkeypatch, rows=[_map_row()])
-    assert calls and calls[0]["wire"]["device_id"] == NODE
-    assert "user_mode" not in calls[0]["kwargs"]
-    assert calls[0]["command"] == "Get-Date"
 
 
 # --- 승인 폴더 · ORACLE_MESH_LEGACY_MAP_LANE off ---------------------------

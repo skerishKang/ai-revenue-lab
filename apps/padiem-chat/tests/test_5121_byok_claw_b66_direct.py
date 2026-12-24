@@ -23,7 +23,6 @@ from test_5121_byok_chat_direct import (
     CUSTOM_KEY,
     CUSTOM_KEY_SECRET,
     MODEL_ID,
-    ORIGIN,
     OWNER,
     PROVIDER_ID,
     SESSION_SECRET,
@@ -34,7 +33,6 @@ from test_5121_byok_chat_direct import (
     SQLiteD1,
     request,
     settings,
-    sse_events,
 )
 
 B66_MODEL = "google/gemini-3.5-flash-lite"
@@ -187,122 +185,6 @@ async def test_session_secret_rotation_keeps_dedicated_key_readable():
 # ---------------------------------------------------------------------------
 # Claw
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_claw_custom_calls_provider_directly_without_engine_or_b14():
-    app, history, credential_store, recorder = build_app(adapter=AdapterBomb())
-    await credential_store.save(user_id=OWNER, provider_id=PROVIDER_ID, api_key=CUSTOM_KEY)
-
-    response = await request(
-        app, "POST", "/api/claw/general", uid=OWNER,
-        json_body={
-            "messages": [{"role": "user", "content": "안녕하세요"}],
-            "custom": custom(),
-        },
-    )
-    assert response.status_code == 200, response.text
-    events = sse_events(response.text)
-    assert [name for name, _ in events] == ["delta", "done"]
-    assert events[0][1] == {"delta": "custom 답변"}
-    conversation_id = events[1][1]["conversation_id"]
-    assert conversation_id.startswith("chat_")
-    assert CUSTOM_KEY not in response.text
-    assert B14Bomb.touches == 0
-    assert AdapterBomb.calls == 0
-
-    assert len(recorder.requests) == 1
-    wire = recorder.requests[0]
-    assert str(wire.url) == "https://opencode.ai/inference/go/v1/chat/completions"
-    assert wire.headers["authorization"] == "Bearer " + CUSTOM_KEY
-    sent = json.loads(wire.content)
-    assert sent["model"] == "beam-free"
-    assert sent["messages"][1] == {"role": "user", "content": "안녕하세요"}
-
-    saved = history.conversations[conversation_id]
-    assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
-    assert saved["messages"][1]["content"] == "custom 답변"
-
-
-@pytest.mark.asyncio
-async def test_claw_custom_ignores_tier_and_rejects_tools_or_missing_key():
-    app, _, credential_store, recorder = build_app(adapter=AdapterBomb())
-    await credential_store.save(user_id=OWNER, provider_id=PROVIDER_ID, api_key=CUSTOM_KEY)
-
-    tier_ignored = await request(
-        app, "POST", "/api/claw/general", uid=OWNER,
-        json_body={
-            "messages": [{"role": "user", "content": "안녕"}],
-            "tier": "plus",
-            "custom": custom(),
-        },
-    )
-    assert tier_ignored.status_code == 200
-    assert len(recorder.requests) == 1
-    assert json.loads(recorder.requests[0].content)["model"] == "beam-free"
-    recorder.requests.clear()
-    assert AdapterBomb.calls == 0
-
-    tool = await request(
-        app, "POST", "/api/claw/general", uid=OWNER,
-        json_body={
-            "messages": [{"role": "user", "content": "내 PC 파일 목록 보여줘"}],
-            "custom": custom(),
-        },
-    )
-    assert tool.status_code == 422
-    assert tool.json()["error"]["code"] == "custom_tool_unsupported"
-
-    missing_app, _, _, _ = build_app(adapter=AdapterBomb())
-    missing = await request(
-        missing_app, "POST", "/api/claw/general", uid=OWNER,
-        json_body={
-            "messages": [{"role": "user", "content": "안녕"}],
-            "custom": custom(),
-        },
-    )
-    assert missing.status_code == 409
-    assert missing.json()["error"]["code"] == "custom_credential_required"
-
-    unsupported = await request(
-        app, "POST", "/api/claw/general", uid=OWNER,
-        json_body={
-            "messages": [{"role": "user", "content": "안녕"}],
-            "custom": {"provider": PROVIDER_ID, "model": "opencode-go/not-a-model"},
-        },
-    )
-    assert unsupported.status_code == 422
-    assert unsupported.json()["error"]["code"] == "custom_provider_unsupported"
-
-    anonymous = await request(
-        app, "POST", "/api/claw/general",
-        json_body={
-            "messages": [{"role": "user", "content": "안녕"}],
-            "custom": custom(),
-        },
-    )
-    assert anonymous.status_code == 401
-
-    assert recorder.requests == []
-    assert B14Bomb.touches == 0
-    assert AdapterBomb.calls == 0
-
-
-@pytest.mark.asyncio
-async def test_claw_without_custom_keeps_the_managed_p01_lane():
-    from test_b54_claw_general_p01_routing import _make_adapter
-
-    adapter = _make_adapter()
-    app, _, _, recorder = build_app(adapter=adapter)
-
-    response = await request(
-        app, "POST", "/api/claw/general", uid=OWNER,
-        json_body={"messages": [{"role": "user", "content": "일반 요청입니다."}], "tier": "plus"},
-    )
-    assert response.status_code == 200, response.text
-    assert "P01 결과" in response.text
-    assert adapter.execute.await_count == 1
-    assert recorder.requests == []
 
 
 # ---------------------------------------------------------------------------

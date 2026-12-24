@@ -138,9 +138,12 @@ class Both:
             led = direct.led_write_command(_pc_write_command, backup_dir=_pc_backup_dir(parts["root"], DAY), **parts)
             operation, data = direct.staged_write(led)
             self.monkeypatch.setattr(backups, "backup_place", lambda _root, place=backup.parent: place)
+            sent = {} if operation["op"] == "write_large" else data          # its bytes are asked for apart
             request = changes.write_request({"kind": "command", "read_only": False, "command_text": None,
-                                             "file_op": operation, "file_data": data})
-            accounts.append(_account(changes.run_file_write(request["op"], request["data"])))
+                                             "file_op": operation, "file_data": sent})
+            whole = {name: base64.b64decode(text) for name, text in data.items()} if operation[
+                "op"] == "write_large" else request["data"]                   # what the helper asks for piece by piece
+            accounts.append(_account(changes.run_file_write(request["op"], whole)))
         return _plain(accounts[0], self.old), _plain(accounts[1], self.new)
 
     def same(self, op: str, relative: str, **given) -> dict:
@@ -174,6 +177,9 @@ WRITES = {
     "quotes-and-brackets": ("it's a [name].txt", dict(content="x")),
     "read-only-target": ("읽기전용.txt", dict(content="바뀜")),
     "big": ("큰 파일.txt", dict(content="가나다라\r\n" * 40_000)),
+    "too-long-for-one-answer": ("아주 큰 파일.txt", dict(content="가나다라 마바사\r\n" * 50_000)),
+    "append-too-long-for-one-answer": ("글.txt", dict(content="가나다라 마바사\r\n" * 50_000, append=True)),
+    "too-long-with-parents": ("큰/깊은/파일.txt", dict(content="가나다라 마바사\r\n" * 50_000, parents=True)),
     "append": ("글.txt", dict(content="덧붙임\n", append=True)),
     "append-nothing": ("글.txt", dict(content="", append=True)),
     "append-to-empty": ("빈 파일.txt", dict(content="첫 줄", append=True)),

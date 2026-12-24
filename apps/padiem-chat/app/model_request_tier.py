@@ -8,7 +8,7 @@ import padiem_ai_core.tier_limits as tier_limits
 current_model_limits = ContextVar("model_request_limits", default=tier_limits.MEMBER_LIMITS)
 MODEL_PATHS = frozenset({
     "/api/chat", "/api/chat/stream", "/api/orchestration", "/api/orchestration/resume",
-    "/api/claw/general", "/api/b66/ai/chat", "/api/b66/ai/conversation",
+    "/api/b66/ai/chat", "/api/b66/ai/conversation",
     "/api/files/capabilities", "/api/byok/detect", "/api/byok/register",
     "/api/chat/custom/credential", "/api/chat/custom/credential/test",
     "/api/chat/custom/models", "/api/b66/quote/interpret",

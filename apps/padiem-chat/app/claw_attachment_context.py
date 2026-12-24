@@ -5,8 +5,7 @@ provider-bound document text contract (``app/documents.py``). The Claw turn
 reuses both instead of growing a second parser, a second normalizer or a second
 reference-context preamble:
 
-* the browser sends the same ``attachments`` array on ``POST /api/claw/general``
-  that it already sends on ``POST /api/chat``;
+* the browser sends the same ``attachments`` array on ``POST /api/chat``;
 * a document becomes the same untrusted reference context Chat builds, so the
   model reads it as data and never as an instruction;
 * the document text travels on the existing ``additional_system_context`` seam

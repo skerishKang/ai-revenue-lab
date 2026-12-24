@@ -629,29 +629,6 @@ def test_capture_retrieval_refuses_foreign_and_unknown_ids(monkeypatch):
     assert status == 404
 
 
-def test_intent_requires_an_explicit_delimited_desktop_op():
-    from app.claw_general_routes import _requested_local_desktop
-
-    assert _requested_local_desktop("COM1 화면을 캡처해줘 `capture`") == (True, "desktop:capture")
-    assert _requested_local_desktop("내 PC 메모장에 입력해줘 `type:hello`") == (
-        True, "desktop:type\nhello")
-    assert _requested_local_desktop("COM1에서 `keys:ctrl+s` 눌러줘") == (
-        True, "desktop:keys\nctrl+s")
-    assert _requested_local_desktop("로컬PC 화면 클릭해줘 `click:960,540`") == (
-        True, "desktop:click\n960,540")
-    # Prose about the screen is not an operation order.
-    assert _requested_local_desktop("내 PC 화면 설정을 알려줘") == (False, None)
-    # No delimiter, two spans, no marker, or an unparsable span: not this lane.
-    assert _requested_local_desktop("COM1 화면을 캡처해줘") == (False, None)
-    assert _requested_local_desktop("COM1 화면 `capture` `click:1,2` 보여줘") == (False, None)
-    assert _requested_local_desktop("화면을 캡처해줘 `capture`") == (False, None)
-    assert _requested_local_desktop("COM1 화면 보여줘 `screenshot`") == (False, None)
-    assert _requested_local_desktop("COM1 화면 보여줘 `capture:extra`") == (False, None)
-    # A delimited shell command stays the command lane's business here.
-    assert _requested_local_desktop("내 PC에서 `hostname.exe` 실행해줘") == (False, None)
-
-
-
 def _signed_engine_request(state, *, subject_id="sub_verified", secret="s" * 32):
     import hmac
     import time
@@ -756,7 +733,6 @@ def test_signed_engine_desktop_command_grant_off_rejected():
     assert state.history_store.rows == {}
 
 
-
 def test_signed_engine_status_returns_owner_pinned_result():
     import hmac
     import time
@@ -786,7 +762,6 @@ def test_signed_engine_status_returns_owner_pinned_result():
     assert data["dispatch"]["state"] == "done"
     assert data["dispatch"]["result_sha256"] == "a" * 64
     assert data["dispatch"]["run_id"] == RUN
-
 
 
 def test_signed_engine_image_fetch_returns_actual_pinned_jpeg():
