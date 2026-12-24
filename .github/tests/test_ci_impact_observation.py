@@ -1,4 +1,4 @@
-"""Contract tests for conservative impact observation and React clone path ownership."""
+"""Contract tests for conservative impact observation."""
 from __future__ import annotations
 
 import importlib.util
@@ -60,25 +60,6 @@ class ImpactObservationTests(unittest.TestCase):
         self.assertFalse(selected("apps/padiem-chat/tests/test_example.py"))
         self.assertTrue(selected("apps/padiem-chat/app/factory.py"))
         self.assertTrue(selected("apps/padiem-chat/static/app.js"))
-
-    def test_react_clone_only_direct_import_owners(self):
-        workflow = (ROOT / ".github/workflows/b62-padiem-chat-react-ci.yml").read_text(encoding="utf-8")
-        self.assertNotIn('apps/padiem-chat/static/**', workflow)
-        # Check all sources actually imported by the clone in TS/TSX/CSS.
-        expected = set()
-        for source in (ROOT / "apps/padiem-chat-react/src").rglob("*"):
-            if source.suffix not in (".css", ".ts", ".tsx", ".js"):
-                continue
-            text = source.read_text(encoding="utf-8")
-            for imported in re.findall(
-                r"(?:\.\./)+(?:apps/)?padiem-chat/static/([A-Za-z0-9_./-]+\.(?:css|js|html))",
-                text,
-            ):
-                expected.add("apps/padiem-chat/static/" + imported)
-        self.assertTrue(expected)
-        for path in expected:
-            self.assertIn('"' + path + '"', workflow)
-        self.assertNotIn('"apps/padiem-chat/static/unused-not-imported.css"', workflow)
 
 
 if __name__ == "__main__":

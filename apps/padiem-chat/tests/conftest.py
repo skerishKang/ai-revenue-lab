@@ -138,7 +138,6 @@ _HOLD_POLICY_MODULES = {
     "test_saved_outputs.py",
     "test_tier_route_consumer_coverage.py",
     "test_unassigned_profile_gate.py",
-    "test_b54_claw_general_hold_quota_and_evidence.py",
     # Derivation/identity tests that pin the real shared declaration, plus the
     # admin-gate tests that need the real executable set, must not run against
     # the synthetic Plus route.

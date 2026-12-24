@@ -212,7 +212,7 @@ def test_the_refused_wire_is_the_list_plus_read_ceiling_the_engine_executes() ->
 
     # #5573 (3-C-2): the model's tool call is what started this lane, and it is
     # exactly one call. No PC execution and no second Engine attempt followed.
-    _assert_b14_tool_calls(harness)
+    _assert_b14_tool_calls(harness, choice="required")
     assert transport.statuses == [ENGINE_REFUSAL_STATUS]
 
 
@@ -248,7 +248,7 @@ def test_a_refused_pc_turn_is_a_refusal_and_never_a_general_answer() -> None:
 
     row = harness.store.runs[minted]
     assert row["status"] != "completed", row
-    _assert_b14_tool_calls(harness)
+    _assert_b14_tool_calls(harness, choice="required")
 
 
 def test_the_same_real_chain_completes_when_the_engine_answers() -> None:
@@ -273,6 +273,6 @@ def test_the_same_real_chain_completes_when_the_engine_answers() -> None:
 
     row = harness.store.runs[minted]
     assert row["status"] == "completed", row
-    _assert_b14_tool_calls(harness)
+    _assert_b14_tool_calls(harness, choice="required")
     assert row["result_summary"] == ENGINE_EXECUTOR_SUMMARY, row
     assert row["conversation_id"] == step["conversation_id"], row

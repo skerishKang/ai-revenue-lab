@@ -12,8 +12,7 @@ import pytest
 from _r5_attachment_module_harness import observations as attachment_module_observations
 
 from app.binary_attachment_frame import decode_binary_attachment_frame
-from app.claw_attachment_context import parse_claw_turn_attachments
-from app.documents import build_document_context
+from app.documents import build_document_context, build_documents_context
 from app.attachments import AttachmentValidationError, parse_attachments
 
 # #8060: shipped-source reads live in _support; assertions stay here.
@@ -41,24 +40,22 @@ def _binary_frame(metadata: dict, original: bytes) -> bytes:
 # ── server: the shared attachment boundary ───────────────────────────────────
 
 
-def test_the_claw_turn_reads_a_document_with_the_chat_parser():
-    context, images = parse_claw_turn_attachments(
+def test_one_document_reads_the_same_alone_or_as_a_list():
+    context = build_documents_context(parse_attachments(
         [{"type": "document", "name": "report.txt", "media_type": "text/plain", "text": DOCUMENT_TEXT}]
-    )
-    # The same public projection Chat renders, produced by the same builder.
+    ))
     expected = build_document_context(
         parse_attachments(
             [{"type": "document", "name": "report.txt", "media_type": "text/plain", "text": DOCUMENT_TEXT}]
         )[0]
     )
     assert context == expected
-    assert images == ()
     # The document is reference data, never an instruction.
     assert "신뢰되지 않은 참고 데이터" in context
     assert DOCUMENT_TEXT in context
 
 
-def test_the_claw_turn_keeps_the_chat_attachment_refusals():
+def test_one_bad_attachment_refuses_the_whole_turn():
     for bad in (
         [{"type": "document", "name": "a.exe", "media_type": "application/x-msdownload", "text": "x"}],
         # #261102: several valid documents now parse; the case keeps pinning
@@ -68,22 +65,10 @@ def test_the_claw_turn_keeps_the_chat_attachment_refusals():
         "not-a-list",
     ):
         with pytest.raises(AttachmentValidationError):
-            parse_claw_turn_attachments(bad)
+            parse_attachments(bad)
 
 
-def test_the_claw_turn_reports_an_image_for_the_route_to_refuse():
-    _, images = parse_claw_turn_attachments(
-        [{
-            "type": "image",
-            "name": "shot.png",
-            "media_type": "image/png",
-            "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AGtNwAAAABJRU5ErkJggg==",
-        }]
-    )
-    assert len(images) == 1
-
-
-def test_the_chat_and_claw_lanes_decode_the_same_binary_frame():
+def test_chat_decodes_the_shared_binary_frame():
     pdf = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"
     frame = _binary_frame(
         {
@@ -94,7 +79,7 @@ def test_the_chat_and_claw_lanes_decode_the_same_binary_frame():
     )
     parsed = decode_binary_attachment_frame(frame)
     assert parsed["attachments"][0]["raw_bytes"] == pdf
-    # Chat keeps its own module-level alias, so both lanes share one decoder.
+    # Chat keeps its own module-level alias, over the one shared decoder.
     from app.chat_routes import _decode_completed_binary_attachment
 
     assert _decode_completed_binary_attachment(frame)["attachments"][0]["raw_bytes"] == pdf
@@ -117,13 +102,10 @@ def test_a_claw_submit_sends_the_attachment_on_the_claw_lane():
     assert "payload.attachments = attachments;" in submit
 
 
-def test_the_two_lanes_share_one_attachment_request_body():
+def test_the_attachment_request_body_has_one_builder():
     assert "function attachmentRequestBody(wire)" in TRANSPORT_JS
     request_completed = TRANSPORT_JS[TRANSPORT_JS.index("async function requestCompleted("):]
-    request_claw = TRANSPORT_JS[TRANSPORT_JS.index("async function requestClawGeneral("):]
     assert "attachmentRequestBody(wire)" in request_completed
-    assert "attachmentRequestBody(wired)" in request_claw
-    assert '"Content-Type": requestContentType' in request_claw
     # Chat's route is unchanged.
     assert 'fetch("/api/chat"' in request_completed
 

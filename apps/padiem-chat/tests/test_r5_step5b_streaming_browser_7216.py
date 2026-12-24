@@ -99,7 +99,6 @@ const state = {
     createChatPcRunId: () => "chat_pcq_1",
     requestCompleted: async () => ({ answer: "ok", conversation_id: "c1" }),
     requestStreaming: async () => ({ headers: { get: () => "text/event-stream" } }),
-    requestClawGeneral: async () => ({ headers: { get: () => "text/event-stream" } }),
     readSseEvents: async (_r, fn) => {
       await fn({ event: "delta", data: JSON.stringify({ delta: "ok" }) });
       await fn({ event: "done", data: JSON.stringify({ done: true, conversation_id: "c1" }) });

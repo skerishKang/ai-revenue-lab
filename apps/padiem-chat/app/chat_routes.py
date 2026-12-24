@@ -20,6 +20,7 @@ from .auth_routes import auth_ready, current_user_id
 from .journal_host import ensure_journal_visible
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
+from .chat_pc_front import chat_pc_front, pressed_pc_tools, reserved_session_denial
 from .native_calendar_intent import try_native_calendar_chat
 from .native_calendar_turn import calendar_turn, external_calendar_answers
 from .claw_automation_scheduler_state import automation_schedule_note
@@ -476,7 +477,7 @@ async def _connector_tool_lane(
     done_payload: dict[str, Any] = {"done": True, **turn_status_fields(answer)}
     if uid is not None and store is not None and latest_user:
         try:
-            saved_id = await TurnSaveGuard(store, uid, conversation_id, latest_user).success(stored_answer)
+            saved_id = await TurnSaveGuard(store, uid, conversation_id, latest_user).success(stored_answer, retry=True)
         except Exception as exc:
             saved_id = None
             done_payload.update(answer_not_saved(request, exc, stage="connector_answer"))
@@ -627,8 +628,8 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
 
     try:
         raw = (_decode_completed_binary_attachment(body) if request.url.path == "/api/chat" and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream" else json.loads(body.decode("utf-8")))
-        from .chat_pc_session import legacy_turn_error
-        session_denial = legacy_turn_error(request, raw)
+        from .chat_pc_session import malformed_turn_error
+        session_denial = malformed_turn_error(request, raw)
         if session_denial is not None:
             return session_denial, None
         messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom = await _validate_payload_async(raw, file_resolver=file_resolver(request))
@@ -664,6 +665,9 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             {"error": {"code": "unauthorized", "message": "PADIEM Custom을 사용하려면 로그인이 필요합니다."}},
             status_code=401,
         ), None
+    session_denial = reserved_session_denial(request, raw, messages, plain_turn=custom is None and browser_project_id is None)
+    if session_denial is not None:
+        return session_denial, None
     if "tier" in raw:
         if raw.get("tier") == "admin":
             admin_denial = await selected_admin_denial(request, uid)
@@ -805,7 +809,7 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
             custom_done: dict[str, Any] = {"done": True}
             if uid is not None and store is not None and custom_user:
                 try:
-                    saved_id = await guard.success(custom_answer)
+                    saved_id = await guard.success(custom_answer, retry=True)
                 except HistoryForbidden:
                     yield _public_sse(
                         "error",
@@ -988,7 +992,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
                 if uid is not None and store is not None and latest_user_text:
                     done_payload = {"done": True, **native_turn_fields}
                     try:
-                        saved_id = await finish_save(store.append_exchange(uid, conversation_id, latest_user_text, answer, product_scope=PRODUCT_SCOPE_CHAT))
+                        saved_id = await TurnSaveGuard(store, uid, conversation_id, latest_user_text).success(answer, retry=True)
                     except Exception as exc:
                         saved_id = None
                         done_payload.update(answer_not_saved(request, exc, stage="calendar_stream_answer"))
@@ -1087,6 +1091,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
         if google_connector_turn and not connector_tools else ""
     )
     client = apply_guard_to_client(client, guard)
+    pc_tools, tool_choice = pressed_pc_tools(request, pc_tools, _last_user_text(messages), other_tools=connector_tools)
     turn_tools = pc_tools + connector_tools
     # #7165: the context sentence follows the tools on this turn (PC tools
     # present or absent), so the model can never answer "remote AI cannot
@@ -1121,7 +1126,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
         messages,
         skill=skill,
         additional_system_context=join_system_context(reference_context, pc_note, connector_note, automation_note, card_guide),
-        **({"tools": turn_tools, "tool_choice": "auto"} if turn_tools else {}),
+        **({"tools": turn_tools, "tool_choice": tool_choice} if turn_tools else {}),
     )
     timing.mark("lane")
     latest_user = next((item["content"] for item in reversed(messages) if item["role"] == "user"), None)
@@ -1143,6 +1148,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     intake_response, intake_values = await _api_chat_stream_intake(request, timing)
     if intake_response is not None: return intake_response
     raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store = intake_values
+    sent_messages = messages  # 화면이 보낸 글에는 확인 카드의 말이 있고, 저장된 대화에는 없다.
     context_response, context_values = await _api_chat_stream_context(request, timing, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw)
     if context_response is not None: return context_response
     effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
@@ -1151,6 +1157,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context)
     if preflight_response is not None: return preflight_response
     latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context = preflight_values
+    front_response = await chat_pc_front(request, uid=uid, raw=raw, messages=sent_messages, stored_messages=messages, user_text=latest_user_text, conversation_id=conversation_id, store=store, project_turn=browser_project_id is not None, timing=timing)
+    if front_response is not None: return front_response
     calendar_response, util_scope, google_connector_turn = await _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id)
     if calendar_response is not None: return calendar_response
     await record_util_for_request(request, util_scope)
@@ -1272,7 +1280,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     try:
                                         # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
                                         # 성공 답변으로 바꾼다(질문 중복 방지).
-                                        saved_id = await guard.success(answer, done_payload.get("evidence"))
+                                        saved_id = await guard.success(answer, done_payload.get("evidence"), retry=True)
                                     except HistoryForbidden:
                                         yield _public_sse(
                                             "error",
