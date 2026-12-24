@@ -22,6 +22,7 @@ from padiem_ai_core.tool_runtime import ToolHandlerError, ToolRuntime
 from padiem_ai_core.tool_registry import ToolRegistrySnapshot
 from padiem_ai_core.tool_resource_policy import ToolResourcePolicy
 from padiem_ai_core.agent_runtime import AgentRuntimeError
+from padiem_ai_core.pc_browser_failure import BROWSER_HELPER_OUTDATED
 from padiem_ai_core.pc_work_failure import pc_work_failure_answer, pc_work_failure_reason
 
 from kagent.pc_query_adapter import (
@@ -435,6 +436,9 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             return self._finish(_PC_FAILURE_TEXTS["browser"], "failed")
         observation = browser_obs[-1]
         output = observation.get("output")
+        if BROWSER_HELPER_OUTDATED in self._output_codes(output):
+            # Trying again cannot help; only updating the connector does.
+            return self._failed_answer(_PC_BROWSER_UNVERIFIED_TEXT, output)
         if self._command_failed(output):
             raise AgentRuntimeError(PC_WORK_FAILED_CODE, "PC work was not verified.")
         if self._forbidden_output(output):
@@ -510,8 +514,8 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
                 self.scope_state["file_retry_fingerprint"] = self._pc_gateway.value.get("file_retry_fingerprint")
             browser_context = self._pc_gateway.value.get("browser_context")
             if isinstance(browser_context, Mapping):
-                from padiem_ai_core.web_runtime import normalize_public_url
-                self.scope_state["browser_url"] = normalize_public_url(browser_context["url"])
+                from padiem_ai_core.pc_browser_url import normalize_pc_browser_url
+                self.scope_state["browser_url"] = normalize_pc_browser_url(browser_context["url"])
 
     def _decision(self, decision, observations):
         from app.pc_action_result_answer import append_pc_action_facts

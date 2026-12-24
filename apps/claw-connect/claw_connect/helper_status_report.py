@@ -124,7 +124,7 @@ def recorded(record: dict | None) -> dict[str, Any]:
     if record is None or record.get("status") != "installed" or not _matches(_SHA256, record.get("sha256")):
         return {}
     sha = record["sha256"].lower()
-    said: dict[str, Any] = {"helper_status_present": True, "helper_sha256": sha, "helper_build": sha[:12]}
+    said: dict[str, Any] = {"helper_status_present": True, "helper_sha256": sha, "helper_build": sha[:12]}  # tier-limit-keep: 3 받는 쪽 한계 - 서버가 받는 빌드 이름은 해시 앞 12자다
     if _matches(_RELEASE, record.get("version")):
         said["helper_version"] = record["version"]
     for name in ("parser_sha256", "release_manifest_sha256"):

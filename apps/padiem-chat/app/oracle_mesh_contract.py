@@ -191,7 +191,8 @@ _RESULT_OPTIONAL_KEYS = (
 #: lane's file authority.
 _DESKTOP_COMMAND_PREFIX = "desktop:"
 _DESKTOP_OPS = ("capture", "type", "keys", "click")
-_DESKTOP_SHELL_LABEL = "COM1 데스크톱 릴레이 (MeshCentral meshrelay p=2 + MSC)"
+#: What a member reads as the name of this lane.
+_DESKTOP_SHELL_LABEL = "연결된 PC"
 #: The only screenshot media type the executor produces. The browser renders
 #: it; anything else is refused, never stored or served as an image.
 _DESKTOP_SCREENSHOT_MEDIA_TYPE = "image/jpeg"

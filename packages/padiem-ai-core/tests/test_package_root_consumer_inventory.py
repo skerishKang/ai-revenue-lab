@@ -37,6 +37,10 @@ EXPECTED_RUNTIME_ROOT_IMPORTS = {
     "apps/korean-ai-code-agent/src/kagent/ops_customer_quote_send.py": frozenset(
         {"ApprovalOutcome", "VerifiedApprovalDecision"}
     ),
+    # #9124: the PC result rules the executor shares with the Chat host, a real module of the package.
+    "apps/korean-ai-code-agent/src/kagent/local_agent_result_payload.py": frozenset(
+        {"pc_result_text"}
+    ),
     "apps/korean-ai-code-agent/src/kagent/ops_delivery_communication.py": frozenset(
         {"ApprovalOutcome", "VerifiedApprovalDecision"}
     ),
@@ -320,11 +324,15 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-mesh-queue/tests/test_261224_helper_source_files.py", "pc_file_op_wire"),
     ("apps/padiem-mesh-queue/tests/test_261224_helper_large_write_e2e.py", "pc_file_op_wire"),
     ("apps/padiem-mesh-queue/tests/test_261224_helper_large_edit_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_status_e2e.py", "pc_helper_ready"),
     ("apps/padiem-chat/tests/test_261224_pc_large_write_door.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_document_parser.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_write.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_move.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_write_powershell_parity.py", "pc_file_op_wire"),
+    # #9124: the PC result rules the executor shares with the Chat host.
+    ("apps/korean-ai-code-agent/src/kagent/local_agent_result_payload.py", "pc_result_text"),
+    ("packages/padiem-ai-core/tests/test_261224_pc_file_result.py", "pc_file_result"),
 }
 
 

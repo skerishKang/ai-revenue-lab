@@ -46,8 +46,8 @@ def test_read_cannot_choose_url_or_consent(args):
         parse_pc_gateway(wire("browser_read", args))
 
 
-def test_private_browser_context_cannot_escape_public_url_contract():
-    for url in ("http://127.0.0.1/", "file:///C:/secret", "javascript:alert(1)"):
+def test_private_browser_context_cannot_escape_the_browser_address_rule():
+    for url in ("http://192.168.0.1/", "file:///C:/secret", "javascript:alert(1)"):
         with pytest.raises(ValueError):
             parse_pc_gateway(wire("browser_read", {}, browser_context={"url": url}))
     with pytest.raises(ValueError):
@@ -85,7 +85,7 @@ def test_context_unavailable_never_fabricates_page(tmp_path):
         assert await load_browser_context(History(None), PRINCIPAL) is None
         assert not await save_browser_context(History(None), PRINCIPAL, url="https://example.com/", conversation_id=CONVERSATION)
         with pytest.raises(ValueError):
-            await save_browser_context(History(LocalDiskR2(tmp_path)), PRINCIPAL, url="http://127.0.0.1", conversation_id=CONVERSATION)
+            await save_browser_context(History(LocalDiskR2(tmp_path)), PRINCIPAL, url="http://192.168.0.1", conversation_id=CONVERSATION)
     asyncio.run(scenario())
 
 
@@ -131,7 +131,7 @@ def test_browser_http_tools_execute_without_file_approval(gateway, name, args):
 
 
 @pytest.mark.parametrize("name,args", [
-    ("pc_browser_open", {"url": "http://127.0.0.1/"}),
+    ("pc_browser_open", {"url": "http://192.168.0.1/"}),
     ("pc_browser_read", {"url": "https://example.com/"}),
     ("pc_browser_act", {"action": "click", "name": "Send", "confirmed": "true"}),
     ("pc_browser_act", {"action": "click"}),
@@ -167,3 +167,36 @@ def test_browser_capture_is_one_image_block_and_never_inline_text(gateway):
     assert images == [{"type": "image", "mimeType": "image/png", "data": encoded}]
     assert encoded not in json.dumps(result["structuredContent"])
     assert encoded not in result["content"][0]["text"]
+
+
+OWN_PC = "http://127.0.0.1:9082/docs"
+
+
+def test_own_pc_page_is_remembered_for_the_next_call(tmp_path):
+    async def scenario():
+        history = History(LocalDiskR2(tmp_path))
+        assert await save_browser_context(history, PRINCIPAL, url=OWN_PC, conversation_id=CONVERSATION)
+        assert (await load_browser_context(history, PRINCIPAL))["url"] == OWN_PC
+    asyncio.run(scenario())
+
+
+def test_open_tool_accepts_an_own_pc_page(gateway):
+    response = post(gateway, "tools/call", params={"name": "pc_browser_open", "arguments": {"url": OWN_PC}})
+    assert response.json()["result"]["isError"] is False
+    assert gateway.calls[0][1:3] == ("pc_browser_open", {"url": OWN_PC})
+
+
+@pytest.mark.parametrize("url", ["http://192.168.0.1/", "file:///C:/x.html", "http://u:p@localhost/", "http://127.1/"])
+def test_refused_address_is_explained(gateway, url):
+    error = post(gateway, "tools/call", params={
+        "name": "pc_browser_open", "arguments": {"url": url}}).json()["error"]
+    assert error["code"] == -32602 and "이 PC 안 주소(localhost, 127.0.0.1, ::1)" in error["message"]
+    assert not gateway.calls
+
+
+@pytest.mark.parametrize("name,arguments", [
+    ("pc_browser_open", {}), ("pc_browser_open", {"url": OWN_PC, "cookie": "x"}), ("pc_browser_act", {"action": "click"}),
+])
+def test_other_invalid_calls_keep_the_general_refusal(gateway, name, arguments):
+    error = post(gateway, "tools/call", params={"name": name, "arguments": arguments}).json()["error"]
+    assert error["message"] == "Unknown tool or invalid arguments"

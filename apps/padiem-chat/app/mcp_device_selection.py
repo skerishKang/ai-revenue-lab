@@ -271,12 +271,18 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
     except McpDeviceRefusal:
         default_device = token_device
     from .chat_pc_drive import _resolve_chat_owner, pc_execution_readiness
+    from .chat_pc_errors import ChatPCDriveError
     from .pc_work_context import resolve_pc_work_context
 
     session = None
     workspace = None
+    login_refusal = None
     try:
         session, _subject, workspace = await _resolve_chat_owner(request, owner_id)
+    except ChatPCDriveError as exc:
+        # 401 is only the ended login; its message says what to do. Any other
+        # refusal stays ``owner_unverified``: signing in again would not help.
+        login_refusal = exc if exc.status_code == 401 else None
     except Exception:
         pass
 
@@ -289,7 +295,7 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
         elif not item["online"]:
             reason = "device_offline"
         elif session is None:
-            reason = "owner_unverified"
+            reason = login_refusal.code if login_refusal else "owner_unverified"
         else:
             try:
                 context = await resolve_pc_work_context(
@@ -312,5 +318,6 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
             "in_scope": in_scope,
             "ready": reason == "ready",
             "reason": reason,
+            **({"guidance": login_refusal.user_message} if login_refusal else {}),
         })
     return results

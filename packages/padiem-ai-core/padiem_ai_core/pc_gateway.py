@@ -7,7 +7,7 @@ owner/device/path checks still authorize the actual tool invocation.
 from collections.abc import Mapping
 import re
 
-from .web_runtime import normalize_public_url
+from .pc_browser_url import normalize_pc_browser_url
 from .pc_document_selectors import valid_pdf_selection, valid_xlsx_selection
 from .pc_file_receipts import ENGINE_FILE_RECEIPT_TOOLS, valid_file_fingerprint
 from .pc_tool_limits import limits_for_admin
@@ -175,7 +175,7 @@ def parse_pc_gateway(value):
         if "approval_id" in value or "search_query" in value:
             raise ValueError("Browser confirmation must use ordinary first-party conversation")
         if tool == "claw.pc.browser_open":
-            normalize_public_url(args["url"])
+            normalize_pc_browser_url(args["url"])
     elif "path" in args and (not args["path"].strip()
                              or ("destination" in args and not args["destination"].strip())):
         raise ValueError("Invalid PC gateway path")
@@ -183,13 +183,13 @@ def parse_pc_gateway(value):
         context = value["browser_context"]
         if not browser or not isinstance(context, Mapping) or set(context) != {"url"}:
             raise ValueError("Invalid PC browser context")
-        normalize_public_url(context["url"])
+        normalize_pc_browser_url(context["url"])
     if "search_query" in value and (tool not in PC_GATEWAY_SEARCH_TOOLS
             or not isinstance(value["search_query"], str) or not value["search_query"].strip()):
         raise ValueError("Invalid PC gateway search")
     result = {**dict(value), "arguments": dict(args)}
     if "browser_context" in result:
-        result["browser_context"] = {"url": normalize_public_url(result["browser_context"]["url"])}
+        result["browser_context"] = {"url": normalize_pc_browser_url(result["browser_context"]["url"])}
     return result
 
 

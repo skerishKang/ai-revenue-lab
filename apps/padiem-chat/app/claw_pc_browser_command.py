@@ -5,7 +5,7 @@ seven ops and its granted-root resolution; the browser never borrows either and
 adds nothing to ``_PC_FILES_OPS``. A browser step is dispatched on its own signed
 endpoint and carries exactly one of four ops:
 
-    browser_open        open one public URL in the work profile
+    browser_open        open one public URL, or a page this PC serves, in the work profile
     browser_read        title / body text / links of the page
     browser_screenshot  exactly one capture, saved on the PC
     browser_act         one click or type by visible text or role+name
@@ -29,7 +29,7 @@ import re
 from typing import Any
 
 from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
-from padiem_ai_core.web_runtime import normalize_public_url
+from padiem_ai_core.pc_browser_url import normalize_pc_browser_url
 from padiem_ai_core.powershell_literal import ps_literal
 
 from .claw_pc_browser_bundle_trust import browser_bundle_trust_ps
@@ -77,21 +77,36 @@ def _ps_literal(value: str) -> str:
     return ps_literal(value)
 
 
-def _public_url(value: Any) -> str:
-    """The canonical public-URL contract decides; this lane never re-implements it.
+#: What a caller reads when the address itself is the problem.
+BROWSER_ADDRESS_REFUSAL = (
+    "열 수 없는 주소입니다. 공개 웹페이지와 이 PC 안 주소(localhost, 127.0.0.1, ::1)만 http·https로 열 수 있습니다. "
+    "공유기나 다른 컴퓨터 주소, file:, javascript:, 아이디·비밀번호가 든 주소는 열지 않습니다."
+)
 
-    Loopback, private, ``file:`` and ``javascript:`` addresses are refused by
-    ``padiem_ai_core.web_runtime.normalize_public_url``, the same authority the
-    PC browser tools already use, so the two can never disagree.
+
+def _page_url(value: Any) -> str:
+    """The PC browser's own address rule decides; this lane never re-implements it.
+
+    ``padiem_ai_core.pc_browser_url`` is the same authority the browser tools on
+    the PC use, so the two can never disagree.
     """
     if not isinstance(value, str) or not value or len(value) > PC_BROWSER_MAX_URL_CHARS:
-        raise PcBrowserCommandError("browser_url_invalid", "A public page address is required")
+        raise PcBrowserCommandError("browser_url_invalid", BROWSER_ADDRESS_REFUSAL)
     try:
-        return normalize_public_url(value)
+        return normalize_pc_browser_url(value)
     except ValueError as exc:
-        raise PcBrowserCommandError(
-            "browser_url_invalid", "A public page address is required",
-        ) from exc
+        raise PcBrowserCommandError("browser_url_invalid", BROWSER_ADDRESS_REFUSAL) from exc
+
+
+def browser_address_refusal(tool_name: Any, arguments: Any) -> str | None:
+    """The refusal text when an open call failed only because of its address."""
+    if tool_name != "pc_browser_open" or not isinstance(arguments, dict):
+        return None
+    try:
+        browser_arguments("browser_open", {key: value for key, value in arguments.items() if key != "device"})
+    except PcBrowserCommandError as exc:
+        return str(exc) if exc.code == "browser_url_invalid" else None
+    return None
 
 
 def browser_arguments(op: Any, arguments: Any) -> dict[str, str]:
@@ -124,7 +139,7 @@ def browser_arguments(op: Any, arguments: Any) -> dict[str, str]:
         if len(value) > PC_BROWSER_MAX_ARGUMENT_CHARS:
             raise PcBrowserCommandError("browser_action_unsupported", "Browser arguments are invalid")
     if op == "browser_open":
-        data["url"] = _public_url(data.get("url"))
+        data["url"] = _page_url(data.get("url"))
     if op == "browser_act":
         if data.get("action") not in {"click", "type"}:
             raise PcBrowserCommandError("browser_action_unsupported", "Only click and type are supported")
@@ -157,7 +172,7 @@ def browser_envelope(op: str, *, page_url: str | None, arguments: dict[str, str]
             raise PcBrowserCommandError(
                 "browser_not_running", "No page is open on this PC yet",
             )
-        envelope["url"] = _public_url(page_url)
+        envelope["url"] = _page_url(page_url)
     if confirmation is not None:
         confirmation_keys = {"action", "target", "url"}
         if data.get("action") == "type":
@@ -168,7 +183,7 @@ def browser_envelope(op: str, *, page_url: str | None, arguments: dict[str, str]
                        for value in confirmation.values())
                 or confirmation["action"] != data.get("action")
                 or data.get("action") == "type" and confirmation["value"] != data.get("value")
-                or _public_url(confirmation["url"]) != envelope["url"]):
+                or _page_url(confirmation["url"]) != envelope["url"]):
             raise PcBrowserCommandError("browser_confirmation_invalid", "Browser confirmation is invalid")
         envelope["confirmation"] = dict(confirmation)
     return envelope
@@ -281,6 +296,7 @@ __all__ = [
     "PC_BROWSER_CLAIMED_OPS",
     "PC_BROWSER_OPS",
     "PcBrowserCommandError",
+    "browser_address_refusal",
     "browser_arguments",
     "browser_envelope",
     "browser_scope_claim",

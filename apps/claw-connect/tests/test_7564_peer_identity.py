@@ -457,6 +457,8 @@ def test_runtime_configuration_cannot_supply_the_peer_verifier(monkeypatch):
     assert service.main(["--device-id", "unit-peer", "--max-requests", "1"]) == 0
     assert len(calls) == 1
     callback = calls[0].pop("announce_ready")
+    # The store of the interactive sessions, which both ways in share; it says nothing about the peer.
+    assert type(calls[0].pop("sessions")) is service.SessionManager
     assert calls == [{"device_id": "unit-peer", "secret": SECRET, "max_requests": 1,
                       "update_requested": update_signal.update_requested}]
     callback()
@@ -502,7 +504,7 @@ def test_source_has_no_environment_cli_or_config_switch_for_peer_admission():
                         and node.func.id == "serve_pipe"]
     assert len(production_calls) == 1
     assert {kw.arg for kw in production_calls[0].keywords} == {
-        "device_id", "secret", "max_requests", "update_requested", "announce_ready",
+        "device_id", "secret", "max_requests", "update_requested", "announce_ready", "sessions",
     }
     callbacks = {kw.arg: kw.value.id for kw in production_calls[0].keywords
                  if kw.arg in {"update_requested", "announce_ready"} and isinstance(kw.value, ast.Name)}

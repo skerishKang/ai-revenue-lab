@@ -23,6 +23,7 @@ from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
+from pc_helper_sessions import INPUT_ORDER_SQL, WAITING_INPUT_SQL
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
@@ -53,6 +54,7 @@ _HELPER_OWNED_BY_LINK_SQL = (
 # Only unclaimed writes enter the FIFO: helper ownership of such a row is
 # precisely an assigned job. Leased rows have already left the waiting line.
 _HELPER_FIFO_SQL = oracle_mesh_command_fifo_sql(same_side=(
+    f"NOT {WAITING_INPUT_SQL} AND "
     "EXISTS (SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=waiting.dispatch_id "
     "AND h.state='assigned') = "
     "EXISTS (SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=candidate.dispatch_id "
@@ -164,9 +166,20 @@ class QueueHistoryStore(D1HistoryStore):
                     "direct_handoff_output=refused kind=%s", type(failed).__name__)
         return key
 
+    async def _final_at(self, dispatch_id):
+        """When a helper's own final of this job came in, for the one line about how long it waited."""
+        if self.helper_reports is None:
+            return None
+        try:
+            return await self.helper_reports.unsettled_final(dispatch_id)
+        except Exception:
+            logging.getLogger(__name__).warning("pc_helper_result=unmeasured")
+            return None
+
     async def finish_oracle_mesh_dispatch(
-        self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None,
+        self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None, stored_by=None,
     ):
+        final_at = await self._final_at(dispatch_id)
         finished = await super().finish_oracle_mesh_dispatch(
             dispatch_id=dispatch_id, outcome=outcome,
             receipt_ref=receipt_ref, original_message_id=original_message_id,
@@ -181,9 +194,14 @@ class QueueHistoryStore(D1HistoryStore):
         if not finished and receipt_ref is None:
             # A page reply is inspected, not consumed, so its row is still pending (see page_expiry).
             finished = await finish_open_page(self, dispatch_id, outcome)
+        if finished and final_at is not None:
+            # How long a finished result waited to be kept, and who kept it. No number of anybody's in it.
+            print("pc_helper_result=settled by=%s ms=%d outcome=%s" % (
+                "chat" if stored_by == "chat" else "executor",
+                (datetime.now(timezone.utc) - final_at) / timedelta(milliseconds=1), outcome), flush=True)
         if finished and self.helper_reports is not None:
             try:
-                await self.helper_reports.settled(dispatch_id)
+                await self.helper_reports.settled(dispatch_id, heard=stored_by == "chat")
             except Exception:
                 # The result is recorded; the once-a-minute cleanup takes the file instead.
                 logging.getLogger(__name__).warning("pc_helper_report_cleanup=deferred")
@@ -358,9 +376,10 @@ class QueueHistoryStore(D1HistoryStore):
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
             f"AND {_HELPER_FIFO_SQL if self.helper_jobs is not None else ORACLE_MESH_COMMAND_FIFO_SQL} "
+            f"AND {INPUT_ORDER_SQL} "
             f"{owned[0] + ' ' if owned[0] else ''}"
             f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1"
-        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now, *owned[1]).first()
+        ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now, now, *owned[1]).first()
         return await self._background_projection(row)
 
     async def claim_oracle_mesh_dispatch(self, *, dispatch_id, nonce_sha256):
@@ -404,10 +423,11 @@ class QueueHistoryStore(D1HistoryStore):
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
             f"AND {_HELPER_FIFO_SQL if self.helper_jobs is not None else ORACLE_MESH_COMMAND_FIFO_SQL} "
+            f"AND {INPUT_ORDER_SQL}"
             f"{' ' + owned_sql if owned_sql else ''}"
         ).bind(
             nonce_sha256, lease,
-            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE, now, *owned_args,
+            now, dispatch_id, now, now, now, MAX_ACTIVE_PER_DEVICE, now, now, *owned_args,
         ).run()
         if _changed_rows(written) != 1:
             return None

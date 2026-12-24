@@ -1,7 +1,7 @@
 """#9124 desktop - run a checked screen step at most once, with a stop look before each.
 
-Not called by anything yet: helper_direct_jobs will hand a taken job here
-(docs/architecture/PADIEM_PC_HELPER_DESKTOP_PARTS.md names the places).
+helper_direct_jobs hands a taken job here through helper_desktop_jobs
+(docs/architecture/PADIEM_PC_HELPER_DESKTOP_PARTS.md).
 
 * Before every step ``confirm`` is asked; only its "running" lets the step begin (the strict stop
   read of ``JobsDoor.cancel_state``). A row of steps asks again before each and ends at the first
