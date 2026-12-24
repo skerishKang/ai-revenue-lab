@@ -81,6 +81,9 @@ _SUBJECT_RE = re.compile(r"sub_[A-Za-z0-9_-]{1,128}")
 _CHAT_PRODUCTS = frozenset({"b62", "b54-padiem-claw"})
 _LOVETREE_PRODUCT = "lovetree-4-0"
 _BOOKAI_PRODUCT = "b61"
+#: Global Classroom keeps conversations and keys in the member's own browser and stores no
+#: member data on a server, so leaving every service only has to remove its account link.
+_CLASSROOM_PRODUCT = "global-classroom"
 _AUTH_ACCOUNT_DELETE_URL = "https://auth.padiem.net/internal/account-delete/prepare"
 _SERVICE_AT = "x-padiem-service-at"
 _SERVICE_ID = "x-padiem-service-id"
@@ -962,7 +965,7 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
             # are revoked below by product user id. Data deletion proceeds.
             subject_id = None
     if subject_id is not None:
-        known = _CHAT_PRODUCTS | {_LOVETREE_PRODUCT, _BOOKAI_PRODUCT}
+        known = _CHAT_PRODUCTS | {_LOVETREE_PRODUCT, _BOOKAI_PRODUCT, _CLASSROOM_PRODUCT}
         if delete_all_services and any(item["product_id"] not in known for item in links):
             return _auth_error(503, "shared_account_service_unavailable", "연결된 서비스 삭제를 완료할 수 없습니다. 데이터는 유지됩니다.")
         links_to_remove = (
@@ -970,10 +973,10 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
             if delete_all_services
             else [item for item in links if item["product_id"] in _CHAT_PRODUCTS]
         )
-        # New BookAI withdrawals need a read-only capability check. An older
+        # BookAI and Global Classroom withdrawals need a read-only capability check. An older
         # authority rejects it before any session, remote data or local row changes.
         if delete_all_services and (bookai_subject_id is not None or any(
-                item["product_id"] == _BOOKAI_PRODUCT for item in links)):
+                item["product_id"] in (_BOOKAI_PRODUCT, _CLASSROOM_PRODUCT) for item in links)):
             try:
                 from .bookai_account_deletion import validate_removal
                 await validate_removal(request, links_to_remove, subject_id)
