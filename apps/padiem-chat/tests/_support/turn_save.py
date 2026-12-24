@@ -268,13 +268,20 @@ def claw_client(store, adapter):
     app.state.claw_live_sse_enabled = True
     with patch("app.b54_canonical_session.resolve_current_b54_canonical_session",
                new=AsyncMock(return_value=SimpleNamespace(auth_session=SimpleNamespace(
-                   subject=SimpleNamespace(subject_id=SUBJECT), tenant_id=None)))):
+                   subject=SimpleNamespace(subject_id=SUBJECT), tenant_id="ws_turn_save")))):
         with TestClient(app, base_url="https://chat.example.test") as client:
             client.cookies.set(
                 SESSION_COOKIE,
                 create_session_token(settings, OWNER, canonical_session_id="session_test_a"),
                 domain="chat.example.test", path="/")
             yield client
+
+
+def claw_headers(client, extra) -> list[tuple[bytes, bytes]]:
+    """``post``로 Claw 길을 부를 때 쓰는 로그인 쿠키와 출처."""
+    cookie = "; ".join(f"{item.name}={item.value}" for item in client.cookies.jar)
+    fields = {"origin": "https://chat.example.test", "cookie": cookie, **extra}
+    return [(name.lower().encode(), value.encode()) for name, value in fields.items()]
 
 
 def claw_body(conversation_id=None, **extra) -> dict:

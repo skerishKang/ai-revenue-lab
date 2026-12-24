@@ -30,7 +30,9 @@ from .claw_general_contract import (
     CLAW_LIVE_REQUEST_HEADER, CLAW_LIVE_REQUEST_MARKER,
     MAX_CLAW_GENERAL_BODY_BYTES,
 )
-from .claw_general_conversation import _owner_claw_context, _record_completed_claw_result
+from .claw_general_conversation import (
+    _owner_claw_context, _record_completed_claw_result, open_claw_turn, refuse_claw_turn,
+)
 from .claw_general_pc_intent import (
     _requested_desktop_task,
     _requested_local_command,
@@ -103,6 +105,7 @@ async def _claw_custom_direct(
             "conversation_authority_unavailable",
             "대화 문맥을 안전하게 확인할 수 없습니다.",
         )
+    open_claw_turn(request, conversation_id, user_text)
     try:
         result = await complete_request_custom(
             request,
@@ -115,11 +118,11 @@ async def _claw_custom_direct(
     except CustomProviderSelectionError as exc:
         return _error(422, "custom_provider_unsupported", str(exc))
     except CustomProviderError as exc:
-        return _error(exc.status_code, exc.code, exc.user_message)
+        return await refuse_claw_turn(request, exc.status_code, exc.code, exc.user_message)
     answer = result.get("answer")
     if not isinstance(answer, str) or not answer.strip():
-        return _error(
-            502,
+        return await refuse_claw_turn(
+            request, 502,
             "malformed_custom_provider_response",
             "PADIEM Custom 공급사 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요.",
         )

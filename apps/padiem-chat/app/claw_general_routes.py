@@ -183,6 +183,10 @@ from .claw_general_conversation import (
     _mark_staged_run_failed,
     _record_completed_claw_result,
     _settle_claw_run_failed,
+    fail_claw_turn,
+    keeps_claw_question,
+    open_claw_turn,
+    refuse_claw_turn,
 )
 
 from .claw_general_catalog import (
@@ -360,6 +364,7 @@ async def _engine_temporary_response(request: Request, detail: str, *, reason_co
                 "detail": detail,
                 "retryable": True,
             },
+            **await fail_claw_turn(request, code),
         },
         status_code=200,
         headers=_NO_STORE_HEADERS,
@@ -440,8 +445,8 @@ async def _claw_general_terminal(
     if status_value == "waiting_approval":
         # The generic lane exposes no approval-consent surface; an
         # approval-requiring run is refused rather than reported as an answer.
-        return _error(
-            409,
+        return await refuse_claw_turn(
+            request, 409,
             "claw_general_approval_required",
             "승인이 필요한 요청입니다. Claw 업무 화면에서 진행해 주세요.",
         ), None
@@ -475,6 +480,7 @@ async def _claw_general_terminal(
     ), None
 
 
+@keeps_claw_question
 async def claw_general_execute(request: Request) -> JSONResponse | Response:
     """Run one generic B54 Claw request through the canonical P01 Engine lane (#3539).
     Reuses the existing #3382 authority end to end: ``claw_p01_adapter`` composed
@@ -591,6 +597,8 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         return run_error
     run = run_bundle["run"]
     evidence_requested = run_bundle["evidence_requested"]
+    if not (initial_pc_capture or initial_pc_drive_query or pc_files_requested or pc_browser_requested):
+        open_claw_turn(request, conversation_id, user_text)  # a PC run stores its question at staging
 
     _grounding_error, grounding = await _claw_general_grounding(
         request, adapter, model_user_text, central_route_model_id,
@@ -684,6 +692,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         return with_history_reference_header(live_skill_response(
             adapter, run, dispatch_args, after_verified_live_completion,
             after_live_terminal_without_answer, search_sources, skill_use,
+            turn=request.state.claw_turn,
         ), history_use)
 
     try:
@@ -720,6 +729,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
                         "code": "tier_unavailable",
                         "message": _MODEL_HOLD_USER_MESSAGE,
                     },
+                    **await fail_claw_turn(request, exc.code),
                 },
                 status_code=503,
                 headers=hold_headers,

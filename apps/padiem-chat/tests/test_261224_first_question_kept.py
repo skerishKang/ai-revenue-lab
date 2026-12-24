@@ -20,7 +20,7 @@ from _support.claw_general_routing import _make_adapter, _make_outcome
 from _support.live_sse_relay import HEADERS as LIVE_HEADERS, _streaming_adapter
 from _support.turn_save import (
     ANSWER, HeldStore, OWNER, PART, QUESTION, ScriptedBridge, ScriptedModel, body,
-    chat_app, claw_body, claw_client, last_sse, open_store, orchestrate, post,
+    chat_app, claw_body, claw_client, claw_headers, last_sse, open_store, orchestrate, post,
     questions, saved_turns, sign_in,
 )
 from app.b14_client import ChatRuntimeError
@@ -275,7 +275,7 @@ def test_claw_sending_again_keeps_the_question_once_and_the_run_finds_its_answer
 def test_claw_leaving_before_the_answer_keeps_the_question(live):
     store, db = open_store()
 
-    async def scenario(app, cookie):
+    async def scenario(app, headers):
         started = asyncio.Event()
 
         async def hold(run, **kwargs):
@@ -283,8 +283,6 @@ def test_claw_leaving_before_the_answer_keeps_the_question(live):
             await asyncio.Event().wait()
 
         app.state.claw_p01_adapter.execute = AsyncMock(side_effect=hold)
-        headers = [(b"cookie", cookie.encode()), *(
-            (name.lower().encode(), value.encode()) for name, value in (LIVE_HEADERS if live else {}).items())]
         task = asyncio.ensure_future(post(app, "/api/claw/general", claw_body(), headers=headers))
         await asyncio.wait_for(started.wait(), timeout=10)
         task.cancel()
@@ -292,8 +290,7 @@ def test_claw_leaving_before_the_answer_keeps_the_question(live):
             await task
 
     with claw_client(store, _streaming_adapter()) as client:
-        cookie = "; ".join(f"{item.name}={item.value}" for item in client.cookies.jar)
-        asyncio.run(scenario(client.app, cookie))
+        asyncio.run(scenario(client.app, claw_headers(client, LIVE_HEADERS if live else {})))
     (turn,) = saved_turns(db)
     assert turn[0] == ("user", QUESTION, "complete")
     assert turn[1][2] == "failed"
@@ -304,10 +301,8 @@ def test_claw_leaving_while_saving_keeps_question_and_answer_once(live):
     store, db = open_store(HeldStore)
     store.held_text = "검증된 답변"
 
-    async def scenario(app, cookie):
+    async def scenario(app, headers):
         store.saving, store.release = asyncio.Event(), asyncio.Event()
-        headers = [(b"cookie", cookie.encode()), *(
-            (name.lower().encode(), value.encode()) for name, value in (LIVE_HEADERS if live else {}).items())]
         task = asyncio.ensure_future(post(app, "/api/claw/general", claw_body(), headers=headers))
         await asyncio.wait_for(store.saving.wait(), timeout=10)
         task.cancel()
@@ -317,8 +312,7 @@ def test_claw_leaving_while_saving_keeps_question_and_answer_once(live):
             await task
 
     with claw_client(store, _claw_answer(live)) as client:
-        cookie = "; ".join(f"{item.name}={item.value}" for item in client.cookies.jar)
-        asyncio.run(scenario(client.app, cookie))
+        asyncio.run(scenario(client.app, claw_headers(client, LIVE_HEADERS if live else {})))
     assert saved_turns(db) == [[
         ("user", QUESTION, "complete"), ("assistant", "검증된 답변", "complete")]]
 

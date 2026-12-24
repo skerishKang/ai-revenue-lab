@@ -414,6 +414,10 @@ class TurnSaveGuard:
         return fields
 
     async def fail(self, copy: str, partial: str = "") -> str | None:
+        """실패를 남긴다. 남기는 도중 끊겨도 저장은 끝까지 하고 취소를 올린다."""
+        return await finish_save(self._save_failure(copy, partial))
+
+    async def _save_failure(self, copy: str, partial: str) -> str | None:
         self.save_notice_fields = {}
         saved = None
         partial_failure: dict[str, bool] = {}

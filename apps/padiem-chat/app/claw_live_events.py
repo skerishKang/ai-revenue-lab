@@ -19,6 +19,7 @@ from kagent.p01_adapter import (
 )
 from padiem_ai_core.orchestration_events import OrchestrationEvent
 
+from .chat_failed_turn import TurnSaveGuard, failure_copy_for
 from .claw_general_contract import _MODEL_HOLD_ERROR_CODES, _MODEL_HOLD_USER_MESSAGE
 from .dispatch_quota import _clear_reservation, _refund_active_reservation
 
@@ -77,6 +78,7 @@ def live_claw_sse(
     on_completed: Callable[[str], Awaitable[str | None]] | None = None,
     on_terminal_without_answer: Callable[[str], Awaitable[None]] | None = None,
     sources: tuple[dict[str, str], ...] = (),
+    turn: TurnSaveGuard | None = None,
 ) -> StreamingResponse:
     """Queue backed SSE; upstream gets cancelled if the browser disconnects.
 
@@ -93,7 +95,16 @@ def live_claw_sse(
     completion that could not be verified are NOT execution failures — they
     are never claimed and the staged run stays where its owner can act on it
     (#5015r). A verified completion still belongs to ``on_completed`` alone.
+
+    ``turn`` keeps the question itself: every end without an answer stores it once
+    and the error frame names its conversation.
     """
+    async def error_frame(error: dict[str, str]) -> bytes:
+        if turn is None:
+            return _frame("error", {"error": error})
+        await turn.fail(failure_copy_for(error["code"], started=False)[1])
+        return _frame("error", {"error": error, **turn.failure_fields})
+
     async def settle_terminal_without_answer(terminal_class: str) -> None:
         if on_terminal_without_answer is None:
             return
@@ -214,7 +225,7 @@ def live_claw_sse(
                             and verified_terminal["kind"] in ("run_failed", "run_cancelled")):
                         yield _frame("p01_event", verified_terminal)
                     await settle_terminal_without_answer(terminal_class)
-                    yield _frame("error", {"error": payload[0]})
+                    yield await error_frame(payload[0])
                     return
                 status = payload.projection.status.value
                 if status == "waiting_approval":
@@ -223,10 +234,10 @@ def live_claw_sse(
                     if (verified_terminal is not None
                             and verified_terminal["kind"] == "approval_paused"):
                         yield _frame("p01_event", verified_terminal)
-                    yield _frame("error", {"error": {
+                    yield await error_frame({
                         "code": "claw_general_approval_required",
                         "message": "승인이 필요한 요청입니다. Claw 업무 화면에서 진행해 주세요.",
-                    }})
+                    })
                     # #5015r: an approval pause is not a PC execution failure.
                     # The run keeps its staged state; only the owner consent
                     # surface can move it forward.
@@ -252,17 +263,17 @@ def live_claw_sse(
                     # #5015r: any other invalid outcome (e.g. a completed
                     # status with an unusable answer) is unverified evidence,
                     # not a proven failure; it stays unclaimed.
-                    yield _frame("error", {"error": {
+                    yield await error_frame({
                         "code": "engine_execution_failed", "message": "Engine 실행이 완료되지 않았습니다.",
-                    }})
+                    })
                     return
                 if verified_terminal is None or verified_terminal["kind"] != "run_completed":
                     # #5015r: without a verified terminal this outcome's
                     # verdict is unknown. Never claim a PC execution failure
                     # for uncertainty; leave the staged run with its owner.
-                    yield _frame("error", {"error": {
+                    yield await error_frame({
                         "code": "engine_execution_failed", "message": "Engine 완료 상태를 확인할 수 없습니다.",
-                    }})
+                    })
                     return
                 # One post-completion owner-history projection. The signed
                 # route owns the callback; this SSE relay never mints threads
@@ -284,6 +295,10 @@ def live_claw_sse(
                 yield _frame("delta", {"delta": payload.answer})
                 yield _frame("done", terminal)
                 return
+        except (asyncio.CancelledError, GeneratorExit) as exc:
+            if turn is not None:
+                await turn.interrupt(exc)
+            raise
         finally:
             # #5015r: a browser disconnect or upstream cancel says nothing
             # about whether the PC command ran. Claiming "failed" here would
