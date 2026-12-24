@@ -364,6 +364,7 @@ def settings_from_worker_bindings(
         connector_account_shadow_enabled=binding_value(env, "PADIEM_CHAT_CONNECTOR_ACCOUNT_SHADOW_ENABLED"),
         connector_account_key_enabled=binding_value(env, "PADIEM_CHAT_CONNECTOR_ACCOUNT_KEY_ENABLED"),
         pc_scope_tenant_only_enabled=binding_value(env, "PADIEM_CHAT_PC_SCOPE_TENANT_ONLY_ENABLED"),
+        connector_token_account_enabled=binding_value(env, "PADIEM_CHAT_CONNECTOR_TOKEN_ACCOUNT_ENABLED"),
     )
     if not binding_value(env, "PADIEM_CHAT_RUNTIME_MODE"):
         # No runtime-mode binding: the mock above is a default, not a choice.
