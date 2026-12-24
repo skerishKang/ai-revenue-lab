@@ -663,7 +663,7 @@ async def _engine_pc_files_call_dispatch(
             # the way the listing builds its folder - the root the server picked
             # plus the relative path the caller named - so a request never
             # carries an absolute target of its own.
-            if op in ("write", "edit", "mkdir") and refused_change_path(relative):
+            if refused_change_path(relative):
                 return _error(422, "oracle_mesh_file_path_invalid"), {}
             resolved = root.rstrip("/") + ("/" + relative if relative else "")
             content_b64, append, error = _file_write_content(payload, job_operation)
@@ -692,7 +692,7 @@ async def _engine_pc_files_call_dispatch(
                 if picked_destination is None:
                     return _error(422, "oracle_mesh_file_path_invalid"), {}
                 destination_root, destination_relative = picked_destination
-                if destination_root != root or not destination_relative:
+                if destination_root != root or not destination_relative or refused_change_path(destination_relative):
                     # A move stays inside the folder this link was granted, and
                     # never onto the granted root itself: replacing a whole
                     # folder is not what moving one file means.

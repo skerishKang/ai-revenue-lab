@@ -597,7 +597,7 @@ def test_the_two_copies_hold_the_same_limits_and_this_helper_runs_the_second_lev
         assert getattr(mine, name) == getattr(wire, name), name
     assert mine._KEYS == wire._KEYS
     assert max(wire.op_level({"op": name}) for name in wire.FILE_OPS) == 2
-    assert mine.FILES_LEVEL == max(wire.op_level({"op": name}) for name in wire.WRITE_OPS) == 3
+    assert mine.FILES_LEVEL == max(wire.op_level({"op": name}) for name in wire.CHANGE_OPS) == 4
 
 
 def test_the_take_says_the_level_only_when_file_reads_are_run(tree):
@@ -613,7 +613,7 @@ def test_the_take_says_the_level_only_when_file_reads_are_run(tree):
     for files in (True, False):
         jobs = direct.JobsDoor(door=door, key=key, take_post=take_post, report_post=None, files=files)
         assert jobs.take()[0] == "empty"
-        assert sent.get(direct.FILES_LEVEL_HEADER) == ("3" if files else None)
+        assert sent.get(direct.FILES_LEVEL_HEADER) == (str(mine.FILES_LEVEL) if files else None)
         assert sent.get(direct.FILES_OPT_IN_HEADER) == ("1" if files else None)
 
 

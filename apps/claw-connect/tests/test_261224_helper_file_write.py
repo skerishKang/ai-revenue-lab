@@ -86,7 +86,7 @@ def test_the_two_copies_of_the_change_rules_judge_the_same(root):
     bad += [{**good[1], "old_bytes": 0}, {**good[1], "replace_all": "yes"}, {**good[1], "preview_bytes": 0}]
     for value in good:
         assert mine.checked_op(value) == wire.checked_file_op(value) == value
-        assert wire.op_level(value) == mine.FILES_LEVEL == wire.LEVEL_WRITE
+        assert wire.op_level(value) == wire.LEVEL_WRITE <= mine.FILES_LEVEL
     for value in bad:
         assert mine.checked_op(value) is None and wire.checked_file_op(value) is None, value
     assert mine.WRITE_OPS == wire.WRITE_OPS and mine._KEYS == wire._KEYS
@@ -380,6 +380,15 @@ def test_a_taken_change_is_made_once_and_never_a_second_time(root, member):
     assert _account(base64.b64decode(jobs.reports[1]["data"]))["verification"]["append_bytes"] == len(NEW)
     _drive(helper, job)
     assert (root / "글.txt").read_bytes() == OLD + NEW and jobs.reports[-1]["status"] == "error"
+
+
+def test_only_while_a_change_is_being_let_go_the_helper_asks_again_soon(root, member):
+    helper = _helper(Jobs())
+    assert helper._pause() == direct.IDLE_TAKE
+    run = direct.JobRun(_taken(_op(root, "글.txt"), _data()), jobs=helper.jobs, execute=direct._refuse, request=None,
+                        wait=lambda _seconds: True, clock=helper.door.now)
+    helper._runs[run.dispatch_id] = run
+    assert helper._pause() == direct.SOON_TAKE < direct.IDLE_TAKE
 
 
 @pytest.mark.parametrize("state,ends", [("cancelled", "cancelled"), ("unconfirmed", "error")])

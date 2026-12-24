@@ -61,7 +61,7 @@ from .auth_routes import auth_ready, current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import HistoryError, validate_conversation_id
 from .pc_device_pairing_store import is_pc_device_id
-from padiem_ai_core.pc_action_verification import PC_ACCESS_DENIED_ANSWER
+from padiem_ai_core.pc_action_verification import REFUSAL_ANSWERS
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -1213,13 +1213,13 @@ async def pc_file_exchange_move(request: Request) -> JSONResponse:
     if picked is None:
         return _error(422, "oracle_mesh_file_path_invalid")
     root, relative = picked
-    if not relative:
+    if not relative or refused_change_path(relative):
         return _error(422, "oracle_mesh_file_path_invalid")
     picked_destination = _resolve_path(link["roots"], body.get("destination"))
     if picked_destination is None:
         return _error(422, "oracle_mesh_file_path_invalid")
     destination_root, destination_relative = picked_destination
-    if destination_root != root or not destination_relative:
+    if destination_root != root or not destination_relative or refused_change_path(destination_relative):
         return _error(422, "oracle_mesh_file_path_invalid")
     name = destination_relative.rsplit("/", 1)[-1]
     run = await _stage_run(request, uid=uid, workspace_id=workspace_id,
@@ -1228,7 +1228,8 @@ async def pc_file_exchange_move(request: Request) -> JSONResponse:
         return run
     answer = await dispatch_oracle_mesh_command_intent(
         request,
-        command=_pc_write_command(
+        command=led_write_command(
+            _pc_write_command,
             op="move",
             root=root,
             target=root.rstrip("/") + "/" + relative,
@@ -1274,6 +1275,8 @@ async def pc_file_exchange_delete(request: Request) -> JSONResponse:
         # Deleting the granted folder itself is not one file, and a backup of it
         # would be a second copy of everything inside.
         return _error(422, "oracle_mesh_file_path_invalid")
+    if refused_change_path(relative):
+        return _error(422, "oracle_mesh_file_path_invalid")
     name = relative.rsplit("/", 1)[-1]
     run = await _stage_run(request, uid=uid, workspace_id=workspace_id,
                            note="내 PC에서 파일을 지웠습니다: " + name)
@@ -1281,7 +1284,8 @@ async def pc_file_exchange_delete(request: Request) -> JSONResponse:
         return run
     answer = await dispatch_oracle_mesh_command_intent(
         request,
-        command=_pc_write_command(
+        command=led_write_command(
+            _pc_write_command,
             op="delete",
             root=root,
             target=root.rstrip("/") + "/" + relative,
@@ -1341,8 +1345,8 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
             if account.get("reason") == "parent_missing":
                 # #9124-13: one clear sentence for a member write with no parent.
                 saved["answer"] = "부모 폴더가 없습니다."
-            elif account.get("reason") == "access_denied":
-                saved["answer"] = PC_ACCESS_DENIED_ANSWER
+            elif account.get("reason") in ("access_denied", "recycle_unavailable"):
+                saved["answer"] = REFUSAL_ANSWERS[account["reason"]]
             return _response(saved)
         command_text = str(dispatch.get("command_text") or "")
         if _FOUND_MARK in command_text:

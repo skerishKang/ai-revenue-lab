@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .helper_file_ops import _is_link
+from .helper_recycle_bin import recycle
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -93,24 +94,6 @@ def keep_original(target: str, *, place: Path, day: str, name: str, keep_days: i
 
 
 # -- the cleaning ------------------------------------------------------------------------------------
-def recycle(path: str) -> None:
-    """Send one path to this user's Recycle Bin without a dialog; an error is raised, never shown."""
-    import ctypes
-    from ctypes import wintypes
-
-    class Operation(ctypes.Structure):
-        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
-                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("aborted", wintypes.BOOL),
-                    ("mappings", ctypes.c_void_p), ("title", wintypes.LPCWSTR)]
-
-    names = ctypes.create_unicode_buffer(os.path.abspath(path) + "\0")
-    # FO_DELETE; allow undo (the Recycle Bin), no confirmation, no progress window, no error window.
-    asked = Operation(None, 3, ctypes.cast(names, wintypes.LPCWSTR), None, 0x40 | 0x10 | 0x4 | 0x400,
-                      False, None, None)
-    if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(asked)) != 0 or asked.aborted:
-        raise OSError("the entry did not go to the Recycle Bin")
-
-
 def _day_of(name: str) -> date | None:
     try:
         return date.fromisoformat(name) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", name) else None
@@ -135,7 +118,7 @@ def prune(store: Path, keep_days: int) -> dict[str, Any]:
             try:
                 try:
                     recycle(entry.path)
-                except (OSError, AttributeError):
+                except OSError:
                     shutil.rmtree(entry.path)
                 result["removed"] += 1
             except OSError as exc:

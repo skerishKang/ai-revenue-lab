@@ -8,6 +8,7 @@ is a temporary one on both sides, so this PC's own backups are never looked at.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -85,6 +86,8 @@ def _parts(root: Path, op: str, relative: str, given: dict) -> dict:
     if op == "edit":
         parts.update(old_text_b64=_b64(given["old"]), new_text_b64=_b64(given["new"]),
                      replace_all=given.get("all", False))
+    if op == "move":
+        parts.update(destination=_stored(root) + "/" + given["destination"])
     return parts
 
 
@@ -218,7 +221,7 @@ def test_a_new_folder_leaves_the_same_tree_and_the_same_account(both, relative):
 
 
 @pytest.mark.parametrize("op,given", [("write", dict(content="x")), ("edit", dict(old="밖", new="안")),
-                                      ("mkdir", {})])
+                                      ("mkdir", {}), ("move", dict(destination="나온 것.txt"))])
 @pytest.mark.parametrize("relative", ["지름길/비밀.txt", "지름길/새 것"])
 def test_a_junction_on_the_way_is_refused_in_the_same_words_and_nothing_outside_changes(
         both, tmp_path, op, given, relative):
@@ -236,6 +239,53 @@ def test_a_junction_on_the_way_is_refused_in_the_same_words_and_nothing_outside_
     finally:
         for root in both.roots.values():
             os.rmdir(root / "지름길")
+
+
+MOVES = {
+    "rename": ("글.txt", "새 이름.txt"), "into-a-folder": ("글.txt", "하위/글.txt"), "over-an-old-one": ("lf.txt", "글.txt"),
+    "over-a-read-only-one": ("lf.txt", "읽기전용.txt"), "a-read-only-one": ("읽기전용.txt", "하위/읽기전용.txt"),
+    "missing": ("없음.txt", "새.txt"), "no-such-folder": ("글.txt", "없는 폴더/글.txt"), "a-folder": ("하위", "새 폴더"),
+    "quotes": ("it's a [name].txt", "it's [another].txt"), "only-the-case": ("bom.txt", "BOM.txt"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(MOVES))
+def test_a_move_leaves_the_same_files_and_the_same_account(both, name):
+    relative, destination = MOVES[name]
+    both.same("move", relative, destination=destination)
+
+
+@pytest.mark.parametrize("name", ["new", "over-an-old-one", "wrong-digest", "twice", "no-parent", "folder", "empty"])
+def test_a_chat_attachment_leaves_the_same_files_and_the_same_accounts(both, monkeypatch, name):
+    raw = b"" if name == "empty" else os.urandom(100_000)
+    relative = {"over-an-old-one": "글.txt", "no-parent": "없는 폴더/a.bin", "folder": "하위"}.get(name, "첨부 파일.bin")
+    pieces = [(at, raw[at:at + 65_536]) for at in range(0, len(raw), 65_536)] or [(0, b"")]
+    if name == "twice":
+        pieces.insert(1, pieces[0])
+    expected = hashlib.sha256(raw if name != "wrong-digest" else b"other").hexdigest()
+    monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
+    told = []
+    for base, root in both.roots.items():
+        where = dict(root=_stored(root), target=_stored(root) + "/" + relative, token="0123456789abcdef")
+        backup = str(base / "backup" / DAY) if base == both.old else _pc_backup_dir(where["root"], DAY)
+        steps = [(direct.led_attachment_chunk, dict(offset=at, chunk_b64=_b64(piece))) for at, piece in pieces]
+        steps.append((direct.led_attachment_commit, dict(relative=relative, expected_bytes=len(raw),
+                                                         expected_sha256=expected)))
+        monkeypatch.setattr(backups, "backup_place", lambda _root, place=base / "backup": place)
+        answers = []
+        for build, step in steps:
+            if base == both.old:
+                monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "off")
+                answers.append(_powershell(build(backup_dir=backup, **where, **step), base))
+                monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
+                continue
+            operation, data = direct.staged_write(build(backup_dir=backup, **where, **step))
+            request = changes.write_request({"kind": "command", "read_only": False, "command_text": None,
+                                             "file_op": operation, "file_data": data})
+            answers.append(_account(changes.run_file_write(request["op"], request["data"])))
+        told.append([_plain({"backup": None, **answer}, base) for answer in answers])
+    assert told[0] == told[1]
+    assert _content(both.roots[both.new]) == _content(both.roots[both.old])
 
 
 def test_a_target_that_is_a_folder_is_not_written_and_nothing_is_dropped_into_it(both):

@@ -27,8 +27,8 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
   accepts a job that carries ``file_op``: a listing, a name search page or a text range, done by the helper itself in this user session (``helper_file_ops``), never as a
   shell command. A read may run again after its lease ran out; it changes nothing on the PC.
 * File changes (#9124 files level 3). A job that carries ``file_op`` with the bytes in ``file_data`` is
-  a write, an edit or a new folder, made by the helper itself in this user session
-  (``helper_file_write``). Like a browser step it starts only after the strict stop read confirms it
+  a write, an edit, a new folder, a move, a delete or a piece of a chat attachment, made by the helper
+  itself in this user session (``helper_file_write``, ``helper_file_move``). Like a browser step it starts only after the strict stop read confirms it
   is not stopped, and is never run twice.
 * Browser steps (#105). On Windows the helper says at every take that it runs browser steps
   (``X-Padiem-Device-Browser: 1``, beside the stop opt-in) and accepts a job that names one
@@ -82,6 +82,10 @@ STATUS_NAME = "helper-direct-status.json"
 #: While idle, ask again after half of the first wait: inside the one lease in which the queue
 #: counts this helper as present (#9542), and far inside the jobs door's budget (#9533).
 IDLE_TAKE = FIRST_WAIT / 2
+#: While a file change of this helper is being told and let go, ask again this soon (seconds): the next
+#: change of the same PC (an attachment's next piece) waits for exactly that. It is half of what the
+#: jobs door allows one PC in a minute, and only as long as such a job is there.
+SOON_TAKE = 2
 _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
 _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
 _JOB_FIELDS = frozenset({"dispatch_id", "attempt", "lease_until", "kind", "command_text",
@@ -522,6 +526,10 @@ class DirectHelper:
         with self._lock:
             return len(self._runs)
 
+    def _pause(self) -> float:
+        with self._lock:
+            return SOON_TAKE if any(run._file_change for run in self._runs.values()) else IDLE_TAKE
+
     def _write_status(self) -> None:
         if self._status_path is None:
             return
@@ -658,7 +666,7 @@ class DirectHelper:
             if outcome == "empty":
                 if self._status_stale:
                     self._write_status()
-                if pause_for(IDLE_TAKE):
+                if pause_for(self._pause()):
                     break
                 continue
             connected = False
