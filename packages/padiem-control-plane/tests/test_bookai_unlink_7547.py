@@ -113,7 +113,8 @@ def test_validation_refuses_inactive_link_without_mutation():
     assert snapshot(do) == before
 
 
-@pytest.mark.parametrize("configured", [None, "", "b61", "b62,b54-padiem-claw,lovetree-4-0", DEPLOYED_PRODUCTS + ",unknown"])
+@pytest.mark.parametrize("configured", [None, "", "b61", "b62,b54-padiem-claw,lovetree-4-0",
+                                        "b62,b54-padiem-claw,lovetree-4-0,b61", DEPLOYED_PRODUCTS + ",unknown"])
 def test_code_and_removal_configuration_must_match_before_startup(configured):
     env = types.SimpleNamespace(CONTROL_PLANE_ALLOWED_PRODUCTS=DEPLOYED_PRODUCTS,
                                 CONTROL_PLANE_IDENTITY_LOOKUP_KEY=_KEY, GOOGLE_CONNECT_TICKET_KEY=_KEY)
@@ -127,7 +128,7 @@ def test_code_and_removal_configuration_must_match_before_startup(configured):
 
 def test_removal_set_is_explicit_and_cannot_register_a_product():
     assert _worker_mod._LINK_REMOVAL_PRODUCTS <= _worker_mod._ALLOWED_PRODUCTS
-    assert _worker_mod._LINK_ONLY_PRODUCTS == frozenset({BOOKAI})
+    assert _worker_mod._LINK_ONLY_PRODUCTS == frozenset({BOOKAI, "global-classroom"})
     kwargs = {"lookup_key": b"K" * 32, "allowed_product_ids": _worker_mod._ALLOWED_PRODUCTS,
               "link_only_product_ids": _worker_mod._LINK_ONLY_PRODUCTS}
     store = CloudflareCanonicalIdentityAuthorityStore(_AlarmStorage(), **kwargs)

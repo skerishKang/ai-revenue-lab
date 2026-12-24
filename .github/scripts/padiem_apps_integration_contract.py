@@ -91,13 +91,13 @@ MAX_STORED_TEXT_BYTES = 2_097_152
 #: needs its own canonical product id must change that allowlist and its
 #: Production environment together; recording the current set here is what keeps
 #: an app from quietly assuming such an id exists.
-IDENTITY_PRODUCTS = frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61"})
+IDENTITY_PRODUCTS = frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61", "global-classroom"})
 
 #: Products admitted only so the common login can obtain an account number
 #: for a first-time user (#7541). They hold a product link and nothing else:
 #: no session, no reverse lookup. Moving a product in or out of this tier is
 #: a change to the same allowlist and is reported as the same drift.
-IDENTITY_LINK_ONLY_PRODUCTS = frozenset({"b61"})
+IDENTITY_LINK_ONLY_PRODUCTS = frozenset({"b61", "global-classroom"})
 
 #: Restated in the contract document; kept here so a reader cannot mistake an
 #: app-side convenience for a new authority.
