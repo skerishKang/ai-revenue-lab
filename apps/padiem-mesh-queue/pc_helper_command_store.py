@@ -55,7 +55,7 @@ from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 
 from app.claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS, browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
-from pc_helper_file_jobs import file_read_job, file_write_job
+from pc_helper_file_jobs import file_read_job, file_write_job, final_kind
 from pc_helper_job_store import attempt_nonce
 from pc_helper_report_store import _RECORDED
 
@@ -85,7 +85,10 @@ _CURRENT = """
 
 #: Whole finals of the attempt that holds (or last held) the claim, result not recorded yet.
 _FINALS = """
-    SELECT d.dispatch_id, d.node_ref, d.kind, h.attempt, h.link_id, i.final_json,
+    SELECT d.dispatch_id, d.node_ref, d.kind, d.command_text, d.root_ref, d.path_relative, d.file_path,
+           d.tool_request_ref, COALESCE(d.user_mode,0) AS user_mode,
+           COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END) AS read_only,
+           h.attempt, h.link_id, i.final_json,
            i.stdout_bytes, i.stderr_bytes
     FROM queue_helper_report_inbox AS i
     JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=i.dispatch_id
@@ -247,8 +250,8 @@ class PcHelperCommandStore:
                    "nonce": attempt_nonce(dispatch_id, row["attempt"], row["link_id"]),
                    "node_ref": row["node_ref"], "status": final["status"],
                    "exit_code": final["exit_code"],
-                   # Only a whole-file read says so: the executor then shapes the bytes as a file.
-                   **({"kind": "read"} if row["kind"] == "read" else {})}
+                   # Only a file the helper fetched says so: its bytes are then shaped as that file.
+                   **final_kind(row)}
             for stream in _STREAMS:
                 data = await self._stream(dispatch_id, stream, row[stream + "_bytes"])
                 if data is None or hashlib.sha256(data).hexdigest() != final[stream + "_sha256"]:

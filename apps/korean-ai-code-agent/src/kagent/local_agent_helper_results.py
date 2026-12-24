@@ -17,6 +17,9 @@ helper's attempt holds. This module is the hand-over and nothing else:
 * A whole file the helper read (``kind`` "read") becomes the outcome this executor makes of a file it
   fetched itself: the same text decoding, picture envelope and refusals. What the helper could not
   read is one closed word on stderr and becomes the marker this lane already reports.
+* A document the helper fetched for a part of it (``kind`` "document") is handed to the result route as
+  the bytes it is, in the same frame a screenshot uses; the server's parser reads the part there. What
+  could not be fetched is the one JSON line the command would have printed.
 * Nothing from the job is logged here; ``submit`` keeps its own bounded phase lines.
 """
 
@@ -55,6 +58,30 @@ def _read_outcome(executor, dispatch, status, exit_code, stdout, stderr):
     return OracleMeshExecutionOutcome(termination="exited", exit_code=1, body=marker.encode("ascii"))
 
 
+#: The same words as the document command prints them.
+_DOCUMENT_REFUSALS = {
+    "link_refused": "link_refused", "not_found": "not_a_file", "too_large": "source_limit_exceeded",
+    "access_denied": "access_denied", "changed_during_read": "source_changed",
+}
+
+
+def _document_result(job, stdout, stderr):
+    """A fetched document as its own bytes, or the line that says why there is none."""
+    from .local_agent_oracle_mesh_executor import OracleMeshDispatch, OracleMeshExecutionOutcome
+
+    fetched = job["status"] == "ok" and job["exit_code"] == 0 and not stderr
+    source = fetched and bool(stdout)
+    dispatch = OracleMeshDispatch(
+        dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"], file_path="file",
+        command_id="", run_id="", kind="document" if source else "command")
+    if job["status"] == "cancelled":
+        return dispatch, OracleMeshExecutionOutcome(termination="cancelled", exit_code=None)
+    word = "invalid_document" if fetched else _DOCUMENT_REFUSALS.get(
+        stderr.decode("ascii", "replace"), "read_failed")
+    body = stdout if source else ('{"ok":false,"error":"%s"}' % word).encode("ascii")
+    return dispatch, OracleMeshExecutionOutcome(termination="exited", exit_code=0, body=body)
+
+
 def _stream(job, name):
     try:
         data = base64.b64decode(job[name + "_b64"], validate=True)
@@ -76,8 +103,8 @@ def completed_helper_job(executor):
     except OracleMeshChannelRefused:
         return None
     job = data.get("job") if status == 200 and data.get("ok") is True else None
-    is_read = type(job) is dict and job.get("kind") == "read"
-    if (type(job) is not dict or set(job) != (_JOB_KEYS | {"kind"} if is_read else _JOB_KEYS)
+    kind = job.get("kind") if type(job) is dict else None
+    if (type(job) is not dict or set(job) != (_JOB_KEYS | {"kind"} if kind in ("read", "document") else _JOB_KEYS)
             or not isinstance(job["dispatch_id"], str) or not _DISPATCH.fullmatch(job["dispatch_id"])
             or not isinstance(job["nonce"], str) or not _HEX.fullmatch(job["nonce"])
             or not isinstance(job["node_ref"], str) or not job["node_ref"]
@@ -89,7 +116,9 @@ def completed_helper_job(executor):
     stdout, stderr = _stream(job, "stdout"), _stream(job, "stderr")
     if stdout is None or stderr is None:
         return None
-    if is_read:
+    if kind == "document":
+        return _document_result(job, stdout, stderr)
+    if kind == "read":
         dispatch = OracleMeshDispatch(dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
                                       file_path="file", command_id="", run_id="", kind="read")
         return dispatch, _read_outcome(executor, dispatch, job["status"], job["exit_code"], stdout, stderr)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import unittest
 
 from kagent.local_agent_helper_results import HELPER_FINALS_PATH, completed_helper_job
@@ -157,6 +158,24 @@ class HelperResultsRelayTests(unittest.TestCase):
         self.assertEqual(read(status="cancelled", exit_code=None)[1].termination, "cancelled")
         self.assertEqual(read(b"PK\x03\x04\x00\xff")[1].body, b"PADIEM_PC_FILE_ERROR:binary_not_supported")
         self.assertIsNone(completed_helper_job(_executor(Channel((200, {"ok": True, "job": _job(kind="command")})))))
+
+    def test_a_document_the_helper_fetched_goes_as_its_own_bytes_in_one_frame(self):
+        source = b"%PDF-1.4 \x00\xff"
+        channel = Channel((200, {"ok": True, "job": _job(source, kind="document")}))
+        self.assertEqual(_executor(channel).run_once().get("ok"), True)
+        path, frame = channel.calls[-1]
+        size = int.from_bytes(frame[:4], "big")
+        header, body = json.loads(frame[4:4 + size]), frame[4 + size:]
+        self.assertEqual((path, body), (RESULT_PATH, source))
+        self.assertEqual((header["content_utf8"], header["termination"], header["exit_code"]), ("", "exited", 0))
+        self.assertEqual(header["content_blob_media_type"], "application/x-padiem-document-source")
+        self.assertEqual(header["content_sha256"], hashlib.sha256(source).hexdigest())
+        for stderr, said in ((b"not_found", "not_a_file"), (b"too_large", "source_limit_exceeded"),
+                             (b"changed_during_read", "source_changed"), (b"odd", "read_failed"), (b"", "invalid_document")):
+            job = _job(b"", stderr, kind="document", **({"status": "error", "exit_code": 1} if stderr else {}))
+            dispatch, outcome = completed_helper_job(_executor(Channel((200, {"ok": True, "job": job}))))
+            self.assertEqual((dispatch.kind, outcome.exit_code, json.loads(outcome.body)),
+                             ("command", 0, {"ok": False, "error": said}))
 
     def test_a_standby_host_carries_nothing(self):
         channel = Channel((200, {"ok": True, "job": _job()}))

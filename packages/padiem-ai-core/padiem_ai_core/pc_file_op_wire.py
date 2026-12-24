@@ -61,6 +61,12 @@ CHANGE_OPS = WRITE_OPS + MOVE_OPS
 #: One whole file as it is on the disk (level 5). It has no command text and so no header: the queue
 #: says it from the staged read's own row.
 OP_READ_FILE = "read_file"
+#: One part of a PDF, Excel, Word or HWPX file. Only the server knows this one: the queue asks the helper
+#: for the whole file instead (`helper_file_op`), and the server's own parser reads the part from it.
+OP_READ_DOCUMENT = "read_document"
+DOCUMENT_EXTENSIONS = (".pdf", ".xlsx", ".docx", ".hwpx")
+#: How the executor names the bytes of such a file when it hands them to the result route.
+DOCUMENT_SOURCE_MEDIA = "application/x-padiem-document-source"
 #: What a helper must say it runs before it is given an operation (1 is the first slice).
 LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE = 1, 2, 3, 4, 5
 
@@ -104,6 +110,8 @@ _KEYS = {
     OP_ATTACH_CHUNK: _WRITE_KEYS | {"token", "offset", "bytes", "sha256"},
     OP_ATTACH_COMMIT: _WRITE_KEYS | {"token", "bytes", "sha256"},
 }
+#: Everything a header may say: what a helper runs, and the one the queue turns into a file read.
+_HEADER_KEYS = {**_KEYS, OP_READ_DOCUMENT: frozenset({"v", "op", "root", "relative", "max_bytes", "select"})}
 _DRIVE = re.compile(r"[A-Za-z]:")
 _SEGMENT_BAD = re.compile(r'[<>:"|?*\x00-\x1f\x7f\\]')
 _BINDING = re.compile(r"[0-9a-f]{64}")
@@ -199,8 +207,31 @@ def _walk_ok(value: dict[str, Any]) -> bool:
             and _page_ok(value, "walk_"))
 
 
+def _document_ok(value: dict[str, Any]) -> bool:
+    """Which part of a document is asked for: characters, PDF pages, Excel cells, or the sheet names."""
+    select, name = value["select"], value["relative"].lower()
+    if not isinstance(select, dict) or not _maybe(value["max_bytes"]) or not name.endswith(DOCUMENT_EXTENSIONS):
+        return False
+    keys = set(select)
+    if select.get("mode") == "extract":
+        return (keys == {"mode", "offset", "length"} and _int(select["offset"], 0, OFFSET_MAX)
+                and _int(select["length"], 1, READ_LENGTH_MAX))
+    if select.get("mode") == "sheets":
+        return keys == {"mode"} and name.endswith(".xlsx")
+    if select.get("mode") != "select" or select.get("unbounded", True) is not True:
+        return False
+    keys.discard("unbounded")
+    if keys == {"mode", "page", "page_count"}:
+        return (name.endswith(".pdf") and _int(select["page"], 1, OFFSET_MAX)
+                and _int(select["page_count"], 1, COUNT_MAX))
+    return (keys == {"mode", "sheet", "range"} and name.endswith(".xlsx")
+            and all(_plain(select[key], limit=PATH_CHARS_MAX) and select[key] != "" for key in ("sheet", "range")))
+
+
 def _shape_ok(op: str, value: dict[str, Any]) -> bool:
     """The fields of one operation other than its folder and path."""
+    if op == OP_READ_DOCUMENT:
+        return _document_ok(value)
     if op == OP_LIST_DEEP:
         return _int(value["depth"], 2, COUNT_MAX) and _int(value["max_rows"], 1, DEEP_ROWS_MAX)
     if op == OP_READ_FILE:
@@ -277,24 +308,37 @@ def checked_file_op(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict) or type(value.get("v")) is not int or value["v"] != 1:
         return None
     op = value.get("op")
-    keys = _KEYS.get(op) if isinstance(op, str) else None
+    keys = _HEADER_KEYS.get(op) if isinstance(op, str) else None
     if keys is None or set(value) != keys:
         return None
     if op == OP_WALK:
         return copy.deepcopy(value) if _walk_ok(value) else None
     if not valid_root(value["root"]) or not valid_relative(
-            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, OP_READ_FILE, *CHANGE_OPS)):
+            value["relative"], allow_empty=op not in (
+                OP_READ_CHUNK, OP_READ_LINES, OP_READ_FILE, OP_READ_DOCUMENT, *CHANGE_OPS)):
         return None
-    return dict(value) if (_write_ok if op in CHANGE_OPS else _shape_ok)(op, value) else None
+    return copy.deepcopy(value) if (_write_ok if op in CHANGE_OPS else _shape_ok)(op, value) else None
 
 
 def op_level(op: dict[str, Any]) -> int:
     """What a helper must say it runs before it is given this (checked) operation."""
     if op["op"] in CHANGE_OPS:
         return LEVEL_WRITE if op["op"] in WRITE_OPS else LEVEL_MOVE
-    if op["op"] == OP_READ_FILE:
+    if op["op"] in (OP_READ_FILE, OP_READ_DOCUMENT):
         return LEVEL_FILE
     return LEVEL_FIRST if op["op"] in (OP_LIST, OP_READ_CHUNK) else LEVEL_SEARCH
+
+
+def helper_file_op(op: dict[str, Any], *, most_bytes: int) -> dict[str, Any]:
+    """What the helper itself is asked to do for this (checked) operation.
+
+    ``most_bytes`` is what one helper job may report; it bounds a document nobody else bounds.
+    """
+    if op["op"] != OP_READ_DOCUMENT:
+        return op
+    asked = op["max_bytes"]
+    return {"v": op["v"], "op": OP_READ_FILE, "root": op["root"], "relative": op["relative"],
+            "max_bytes": most_bytes if asked is None else min(asked, most_bytes)}
 
 
 def is_change(op: dict[str, Any]) -> bool:
@@ -313,7 +357,7 @@ def op_job(op: dict[str, Any]) -> str:
         return "write" if op["op"] in (OP_ATTACH_CHUNK, OP_ATTACH_COMMIT) else op["op"]
     if op["op"] == OP_READ_FILE:
         return "read"
-    if op["op"] in (OP_READ_CHUNK, OP_READ_LINES):
+    if op["op"] in (OP_READ_CHUNK, OP_READ_LINES, OP_READ_DOCUMENT):
         return "read_chunk"
     searching = op["op"] == OP_SEARCH_PAGE or (op["op"] == OP_WALK and op["mode"] != "list")
     return "search" if searching else "list"
@@ -361,7 +405,7 @@ def root_key(root: str) -> str:
 
 
 __all__ = [
-    "FILE_OPS", "HEADER_CLOSE", "HEADER_OPEN", "LEVEL_FIRST", "LEVEL_SEARCH", "LEVEL_WRITE",
+    "DOCUMENT_EXTENSIONS", "DOCUMENT_SOURCE_MEDIA", "FILE_OPS", "OP_READ_DOCUMENT", "helper_file_op", "HEADER_CLOSE", "HEADER_OPEN", "LEVEL_FIRST", "LEVEL_SEARCH", "LEVEL_WRITE",
     "LIST_PAGE_ROWS_MAX", "OFFSET_MAX", "OP_EDIT", "OP_MKDIR", "OP_WRITE", "WRITE_OPS",
     "WRITE_SWITCH_ENV", "checked_file_data", "CHANGE_OPS", "LEVEL_FILE", "LEVEL_MOVE", "OP_READ_FILE", "MOVE_OPS", "OP_ATTACH_CHUNK",
     "OP_ATTACH_COMMIT", "OP_DELETE", "OP_MOVE", "is_change", "OP_LIST", "OP_LIST_DEEP", "OP_LIST_NAMED", "OP_READ_CHUNK", "OP_READ_LINES",

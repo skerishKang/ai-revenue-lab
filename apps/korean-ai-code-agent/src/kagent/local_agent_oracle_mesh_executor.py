@@ -9,6 +9,7 @@ answered by resending the bytes it already holds.
 """
 from __future__ import annotations
 from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
+from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
 from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
     USER_SESSION_UNAVAILABLE,
@@ -2255,7 +2256,9 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         if body:
             payload["content_blob_sha256"] = hashlib.sha256(body).hexdigest()
             payload["content_blob_bytes"] = len(body)
-            payload["content_blob_media_type"] = "image/jpeg"
+            # #9124: a document the PC helper fetched rides in the same frame, under its own name.
+            payload["content_blob_media_type"] = (
+                DOCUMENT_SOURCE_MEDIA if dispatch.kind == "document" else "image/jpeg")
             # #4379: the screenshot is the body, not a base64 field. Removing
             # the 4/3 inflation also removes the metadata-only envelope refusal
             # for a JPEG that fits the same byte budget.
@@ -2356,7 +2359,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         held outcome so the caller can drive the retry without touching
         either port.
         """
-        if dispatch.kind == "desktop":
+        if dispatch.kind in ("desktop", "document"):
             return self._submit_desktop(dispatch, outcome)
         payload = result_payload(dispatch, outcome)
         if payload is None:

@@ -36,6 +36,9 @@ job, its reports and its final use #9533, #9292 and the finals route unchanged.
   below it and the size bound are the ones the executor's poll would name for the same row. The
   helper reports the file's bytes as they are; the executor that carries the final gives them the
   shape it gives a file it fetched itself, so the result route sees no difference.
+* A part of a document (PDF, Excel, Word, HWPX) is asked of the helper as that same whole-file read, so
+  the helper needs no document parser and no level of its own for it. The final says it is a document,
+  and Chat's result route reads the part the command's header names with the server's parser.
 """
 from __future__ import annotations
 
@@ -43,12 +46,14 @@ import json
 from typing import Any
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_ATTACH_COMMIT, OP_READ_FILE, checked_file_op, decode_file_op, is_change, op_job, op_level, root_key,
+    OP_ATTACH_COMMIT, OP_READ_DOCUMENT, OP_READ_FILE, checked_file_op, decode_file_op, helper_file_op, is_change,
+    op_job, op_level, root_key,
 )
 
 from app.history import _changed_rows, _now_iso
 from app.oracle_mesh_poll import _oracle_mesh_poll_granted_root, _oracle_mesh_poll_max_bytes
 from app.pc_file_write_direct import staged_write
+from pc_helper_report_store import JOB_BYTES
 
 #: One file read (or change: the last bound value says which). The row must still be unclaimed and not cancelled; the link must be live, and the
 #: header's folders must each be one of its active approved folders (spelled by root_key).
@@ -150,7 +155,18 @@ def file_work_of_row(row) -> dict[str, Any]:
         if staged is not None:
             return {"file_op": staged[0], "file_data": staged[1], "command_text": None}
     operation = file_op_of_row(row)
-    return {} if operation is None else {"file_op": operation}
+    if operation is None:
+        return {}
+    if operation["op"] == OP_READ_DOCUMENT:
+        return {"file_op": helper_file_op(operation, most_bytes=JOB_BYTES), "kind": "read", "command_text": None}
+    return {"file_op": operation}
+
+
+def final_kind(row) -> dict[str, str]:
+    """What a finished file job tells the executor about its bytes; nothing for any other job."""
+    operation = file_op_of_row(row) if row["kind"] == "read" or row["command_text"] else None
+    word = {OP_READ_FILE: "read", OP_READ_DOCUMENT: "document"}.get(operation["op"]) if operation else None
+    return {} if word is None else {"kind": word}
 
 
 def file_op_of_row(row) -> dict[str, Any] | None:

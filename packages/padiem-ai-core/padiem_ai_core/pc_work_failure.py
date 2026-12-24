@@ -32,6 +32,8 @@ _STAGE_REASONS = {
     "pc_write_access_denied": "access_denied",
     "pc_file_access_denied": "read_denied",
     "pc_file_changed_during_read": "read_changed",
+    "pc_chunk_access_denied": "read_denied",
+    "pc_chunk_source_changed": "read_changed",
     "pc_write_recycle_unavailable": "recycle_unavailable",
     "pc_file_arguments_invalid": "arguments_invalid",
     "pc_chunk_arguments_invalid": "arguments_invalid",

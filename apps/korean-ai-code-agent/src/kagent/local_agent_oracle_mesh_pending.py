@@ -352,7 +352,7 @@ class PendingPersistenceMixin:
                 shell_detached=meta.get("shell_detached"),
                 owner_ref=meta.get("owner_ref"),
             )
-            if dispatch.kind not in ("read", "command", "desktop"):
+            if dispatch.kind not in ("read", "command", "desktop", "document"):
                 raise ValueError("pending kind is unknown")
             if dispatch.max_bytes is not None and (
                 dispatch.kind != "read"

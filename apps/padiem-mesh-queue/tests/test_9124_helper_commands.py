@@ -255,13 +255,14 @@ class Loop:
 
         def transport(path, payload):
             loop.asked.append(path)
-            chat = path == RESULT_PATH
+            chat, framed = path == RESULT_PATH, isinstance(payload, bytes)
             send = loop._post(loop.door if chat else loop.queue,
                               "https://chat.invalid" if chat else "https://queue.invalid", path,
                               peer="127.0.0.1",
                               headers={ORACLE_MESH_CHANNEL_HEADER: loop.channel,
-                                       "Content-Type": "application/json"},
-                              content=json.dumps(payload or {}, ensure_ascii=False).encode("utf-8"))
+                                       "Content-Type": "application/octet-stream" if framed else "application/json"},
+                              content=payload if framed else json.dumps(
+                                  payload or {}, ensure_ascii=False).encode("utf-8"))
             answer = asyncio.run_coroutine_threadsafe(send, aloop).result(timeout=30)
             return answer.status_code, (answer.json() if answer.content else {})
 

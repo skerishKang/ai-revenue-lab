@@ -4,7 +4,7 @@ Only the part of the file lane that builds its command asks this module for a he
 an empty text unless MESH_QUEUE_PC_HELPER_FILES=on in the Chat host AND the operation is one the
 header can say (see padiem_ai_core.pc_file_op_wire: listings, name searches and text ranges on a
 local approved drive). An empty text means the command is exactly the command it always was; that
-is the only thing a switch that is off, a share, a search inside files or a document read gets.
+is the only thing a switch that is off, a share or a search inside files gets.
 
 A search page goes back to the lane its cursor came from: the first page may carry a header, and a
 later one only when its cursor is one a helper gave out for this very search.
@@ -21,7 +21,7 @@ import os
 from typing import Any, Iterable, Mapping
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_LIST, OP_LIST_DEEP, OP_LIST_NAMED, OP_READ_CHUNK, OP_READ_LINES, OP_SEARCH_PAGE, OP_WALK,
+    OP_LIST, OP_LIST_DEEP, OP_LIST_NAMED, OP_READ_CHUNK, OP_READ_DOCUMENT, OP_READ_LINES, OP_SEARCH_PAGE, OP_WALK,
     SWITCH_ENV, checked_file_op, file_op_header,
 )
 from padiem_ai_core.pc_tool_limits import PcToolLimits
@@ -67,6 +67,15 @@ def read_lines_header(*, root: Any, relative: Any, start_line: Any, line_count: 
     """The header of one range of whole text lines, or an empty text."""
     return _header({"v": 1, "op": OP_READ_LINES, "root": root, "relative": relative,
                     "start_line": start_line, "line_count": line_count})
+
+
+def read_document_header(*, root: Any, relative: Any, max_bytes: Any, select: dict[str, Any]) -> str:
+    """The header of one part of a PDF, Excel, Word or HWPX file, or an empty text.
+
+    The helper only fetches the file; ``pc_document_result`` reads the part with the server's parser.
+    """
+    return _header({"v": 1, "op": OP_READ_DOCUMENT, "root": root, "relative": relative,
+                    "max_bytes": max_bytes, "select": select})
 
 
 def _approved_part(path: str, approved: Iterable[Any]) -> tuple[str, str] | None:
