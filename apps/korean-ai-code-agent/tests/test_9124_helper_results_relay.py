@@ -11,7 +11,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from kagent.local_agent_helper_results import HELPER_FINALS_PATH, completed_helper_job
 from kagent.local_agent_oracle_mesh_executor import (
@@ -176,6 +178,32 @@ class HelperResultsRelayTests(unittest.TestCase):
             dispatch, outcome = completed_helper_job(_executor(Channel((200, {"ok": True, "job": job}))))
             self.assertEqual((dispatch.kind, outcome.exit_code, json.loads(outcome.body)),
                              ("command", 0, {"ok": False, "error": said}))
+
+    def test_a_members_document_never_reaches_this_disk_however_the_server_answers(self):
+        source = b"%PDF the member's own file"
+        answers = {"not reachable": OracleMeshChannelRefused("down", leg="chat"), "busy": (503, {"ok": False}),
+                   "too large": (413, {}), "refused": (400, {"ok": False, "error": {"code": "x"}}),
+                   "taken": (200, {"ok": True})}
+        for name, answer in answers.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                def transport(path, _payload, answer=answer):
+                    if path == HELPER_FINALS_PATH:
+                        return 200, {"ok": True, "job": _job(source, kind="document")}
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+
+                executor = _executor(transport)
+                executor._pending_dir = folder
+                dispatch, outcome = completed_helper_job(executor)
+                executor.submit(dispatch, outcome)
+                kept = {path.name: path.read_bytes() for path in Path(folder).iterdir()}
+                self.assertFalse([body for body in kept.values() if b"own file" in body], name)
+                # A refusal is still written down, only without the file; a restart holds nothing to send.
+                self.assertEqual(bool(kept), name == "refused")
+                again = _executor(transport)
+                again._pending_dir = folder
+                self.assertFalse(again.load_pending())
 
     def test_a_standby_host_carries_nothing(self):
         channel = Channel((200, {"ok": True, "job": _job()}))

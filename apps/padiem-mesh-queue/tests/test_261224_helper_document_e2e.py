@@ -200,6 +200,33 @@ def test_a_parser_that_dies_over_the_file_is_said_and_the_next_read_works(pc, mo
     run(go())
 
 
+def test_nothing_of_the_file_stays_with_the_server_only_the_part_that_was_read(pc, tmp_path):
+    held, disk = tmp_path / "executor", pc.loop.executor
+    held.mkdir()
+
+    def with_its_own_folder(*args, **more):
+        executor = disk(*args, **more)
+        executor._pending_dir = str(held)
+        return executor
+
+    pc.loop.executor = with_its_own_folder
+    marks = {"보고서.pdf": b"/Type /Catalog", "깨진.pdf": b"not a pdf at all", "글.docx": b"word/document.xml"}
+
+    async def go():
+        async with pc.helper():
+            for name in marks:
+                part = {"page": 1, "page_count": 1} if name.endswith(".pdf") else {"offset": 0, "length": 5}
+                await pc.answered(pc.command(name, **part))
+            assert list(held.iterdir()) == []
+            assert [path for path in tmp_path.rglob("dsp_*") if path.suffix in (".stdout", ".stderr")] == []
+            kept = [path for path in tmp_path.rglob("*") if path.is_file() and pc.root not in path.parents]
+            assert any(path.suffix == ".sqlite3" for path in kept)
+            for path in kept:
+                body = path.read_bytes()
+                assert not [name for name, mark in marks.items() if mark in body], path
+    run(go())
+
+
 def _with_a_note(pc):
     (pc.root / "하위").mkdir()
     (pc.root / "하위" / "메모.txt").write_bytes("첫 줄\n여기 Page two 가 있다\n".encode("utf-8"))
