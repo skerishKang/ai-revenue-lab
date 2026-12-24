@@ -1,4 +1,4 @@
-"""Offline QA login -> orchestration tests. No external requests."""
+"""Offline QA login -> composer stream tests. No external requests."""
 import importlib.util
 import json
 import threading
@@ -13,11 +13,31 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
+CONVERSATION_ID = "chat_" + "a" * 32
+
+
+def stream_reply(handler, *frames):
+    """The composer route's own answer shape: named frames, one after another."""
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/event-stream")
+    handler.end_headers()
+    for name, payload in (("meta", {"stream": True}), *frames):
+        handler.wfile.write(f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode())
+
+
+SAID = ("delta", {"delta": "never print"})
+
+
 @pytest.mark.parametrize(("mode", "expected"), [
     ("ok", ("PASS", "none")),
     ("503", ("FAIL", "entitlement_unavailable")),
     ("401", ("FAIL", "qa_login_refused")),
     ("401_answer", ("FAIL", "unauthorized")),
+    ((SAID,), ("FAIL", "stream_ended_without_done")),
+    ((("delta", {"delta": " \n"}), ("done", {"done": True})), ("FAIL", "empty_answer")),
+    ((SAID, ("error", {"error": {"code": "stream_error"}})), ("FAIL", "stream_error")),
+    ((SAID, ("done", {"done": True, "answer_incomplete": True})), ("FAIL", "answer_cut_short")),
+    ((SAID, ("done", {"done": True, "pc_pending": True})), ("FAIL", "turn_still_running")),
 ])
 def test_login_then_one_answer_or_bounded_failure(monkeypatch, capsys, mode, expected):
     calls = []
@@ -37,16 +57,21 @@ def test_login_then_one_answer_or_bounded_failure(monkeypatch, capsys, mode, exp
             calls.append(self.path)
             if self.path.endswith("/login"):
                 self.reply(401, {"error": {"code": "invalid_credentials"}}, False) if mode == "401" else self.reply(200, {"ok": True}, True)
-            elif self.path == "/api/orchestration":
+            elif self.path == "/api/chat/stream":
                 assert "qa_session=fake" in self.headers.get("Cookie", "")
                 if mode == "401_answer":
                     self.reply(401, {"error": {"code": "unauthorized"}})
                 elif mode == "503":
                     self.reply(503, {"error": {"code": "entitlement_unavailable", "message": "never print"}})
+                elif mode == "ok":
+                    stream_reply(self, SAID, ("done", {"done": True, "conversation_id": CONVERSATION_ID}))
                 else:
-                    self.reply(200, {"answer": "never print"})
+                    stream_reply(self, *mode)
             else:
                 self.reply(404, {})
+        def do_DELETE(self):
+            calls.append("DELETE " + self.path)
+            self.reply(200, {"deleted": True})
         def do_GET(self):
             calls.append(self.path)
             self.reply(200, {"authenticated": True})
@@ -57,7 +82,9 @@ def test_login_then_one_answer_or_bounded_failure(monkeypatch, capsys, mode, exp
     monkeypatch.setenv("QA_DEPLOY_PASSWORD", "synthetic-password")
     try:
         assert check.check(f"http://127.0.0.1:{server.server_port}") == expected
-        assert calls.count("/api/orchestration") == (0 if mode == "401" else 1)
+        assert calls.count("/api/chat/stream") == (0 if mode == "401" else 1)
+        assert "/api/orchestration" not in calls
+        assert calls.count("DELETE /api/conversations/" + CONVERSATION_ID) == (1 if mode == "ok" else 0)
         captured = capsys.readouterr()
         assert "synthetic" not in captured.out + captured.err
         assert "never print" not in captured.out + captured.err
@@ -132,12 +159,12 @@ def test_transport_failure_on_every_attempt_still_fails(monkeypatch):
 def test_a_real_dropped_connection_is_retried_end_to_end(monkeypatch):
     """The retry engages on the real transport error class, not a mock shape.
 
-    The first orchestration POST is answered by closing the socket mid-request
+    The first turn's POST is answered by closing the socket mid-request
     (the URLError/OSError class bounded_call maps to http_transport_unavailable);
     the second attempt gets a normal answer. On the pre-retry check this test
     fails with ("FAIL", "http_transport_unavailable") — the regression proof.
     """
-    state = {"orchestrations": 0}
+    state = {"turns": 0}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -157,13 +184,13 @@ def test_a_real_dropped_connection_is_retried_end_to_end(monkeypatch):
             if self.path.endswith("/login"):
                 self.reply(200, {"ok": True}, True)
                 return
-            if self.path == "/api/orchestration":
-                state["orchestrations"] += 1
-                if state["orchestrations"] == 1:
+            if self.path == "/api/chat/stream":
+                state["turns"] += 1
+                if state["turns"] == 1:
                     # Drop the connection without a response: a transport error.
                     self.connection.close()
                     return
-                self.reply(200, {"answer": "never print"})
+                stream_reply(self, SAID, ("done", {"done": True}))
                 return
             self.reply(404, {})
 
@@ -178,7 +205,7 @@ def test_a_real_dropped_connection_is_retried_end_to_end(monkeypatch):
     monkeypatch.setattr(check.time, "sleep", lambda _s: None)
     try:
         assert check.check(f"http://127.0.0.1:{server.server_port}") == ("PASS", "none")
-        assert state["orchestrations"] == 2
+        assert state["turns"] == 2
     finally:
         server.shutdown()
         thread.join()
