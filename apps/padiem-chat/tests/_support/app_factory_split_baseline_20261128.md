@@ -30,7 +30,6 @@
 - `tests/test_3580_web_xlsx_selection_routes.py`
 - `tests/test_3782_pc_browser_routes.py`
 - `tests/test_3932_artifact_owner_preview_boundary.py`
-- `tests/test_3933_b54_first_turn_grant.py`
 - `tests/test_3933_existing_result_reuse_adopt.py`
 - `tests/test_4139_claw_device_directory_route.py`
 - `tests/test_4139_connector_enrollment_async_routes.py`

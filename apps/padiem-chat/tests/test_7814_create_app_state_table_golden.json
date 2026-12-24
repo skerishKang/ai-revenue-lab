@@ -388,14 +388,6 @@
     "type": "bool"
   },
   {
-    "name": "claw_first_turn_grant_enabled",
-    "type": "bool"
-  },
-  {
-    "name": "claw_first_turn_grant_store",
-    "type": "NoneType"
-  },
-  {
     "name": "claw_p01_continuation_client",
     "type": "NoneType"
   },

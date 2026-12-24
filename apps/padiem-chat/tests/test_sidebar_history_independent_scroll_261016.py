@@ -12,7 +12,7 @@ from css_rules import rules_for_sheet
 
 def test_sidebar_stylesheets_load_once_and_keep_their_handlers():
     markup = markup_facts()
-    for styles in (markup["stylesheets"], markup["react_stylesheets"]):
+    for styles in (markup["stylesheets"],):
         assert styles.count("sidebar.css") == 1
         assert "sidebar-history-scroll.css" not in styles
         assert "sidebar-history-scroll-edge.css" not in styles

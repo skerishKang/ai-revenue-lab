@@ -277,15 +277,6 @@ class TestThemePaletteTokens(unittest.TestCase):
                         chat.index("padiem-dark-contrast.css"))
 
         work = ROOT.parents[1]
-        react = (work / "apps" / "padiem-chat-react" / "src" / "styles"
-                 / "operational.css").read_text(encoding="utf-8")
-        self.assertLess(react.index("static/styles.css"),
-                        react.index("static/padiem-tokens.css"))
-        self.assertLess(react.index("static/padiem-tokens.css"),
-                        react.index("static/padiem-themes.css"))
-        self.assertLess(react.index("static/padiem-tokens.css"),
-                        react.index("static/padiem-dark-contrast.css"))
-
         council = (work / "apps" / "padiem-council-apps" / "static"
                    / "index.html").read_text(encoding="utf-8")
         self.assertLess(council.index("/padiem-tokens.css"),

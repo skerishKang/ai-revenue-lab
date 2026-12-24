@@ -77,7 +77,6 @@ const actor={content:element("div"), marker:element("small"),body:element("div")
    return null;
  },scrollIntoView(){},dispatchEvent(e){this.events.push(e)}};
 const transport={
- requestClawGeneral:async()=>({}),
  requestStreaming:async()=>({}),
  readSseEvents:async(_resp,fn)=>{for(const f of sent){if(await fn(f))break}},
  errorFor:(_data,msg)=>new Error(msg),
