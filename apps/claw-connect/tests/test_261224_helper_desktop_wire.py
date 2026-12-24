@@ -102,7 +102,8 @@ def test_the_limits_and_operations_are_the_servers():
     assert JPEG_BYTES_MAX == picture["ORACLE_MESH_ORIGINAL_MAX_BYTES"]
 
 
-@pytest.mark.parametrize("text", ["안녕하세요 👩‍👩‍👧 é\n둘째 줄\t끝", "x!", "가" * 20000])
+@pytest.mark.parametrize("text", ["안녕하세요 👩‍👩‍👧 é\n둘째 줄\t끝", "x!", "가" * 20000],
+                         ids=["mixed", "short", "longest"])
 def test_a_text_is_taken_only_as_the_one_named_and_never_shown(text):
     request = desktop_request(_job(_type(text), desktop_text=text))
     assert request.text == text and request.name == "type"
