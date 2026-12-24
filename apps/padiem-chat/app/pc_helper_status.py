@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from typing import Any
 
@@ -31,6 +32,9 @@ from .oracle_mesh_contract import _MAX_PRESENCE_BODY_BYTES
 from .oracle_mesh_http import _error, _response
 from .pc_device_key_wire import STATUS_PATH, hex_32_bytes
 from .pc_helper_door import bounded_body, door_proof, waiting_answer
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 HELPER_STATUS_ENV = "MESH_QUEUE_PC_HELPER_STATUS"
 PC_HELPER_STATUS_PATH = STATUS_PATH
@@ -76,7 +80,8 @@ async def pc_helper_status(request: Request) -> JSONResponse:
     try:
         # The bound every other thing a PC says about itself has.
         raw = await bounded_body(request, _MAX_PRESENCE_BODY_BYTES)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_helper_status", stage="read_body", exc=exc)
         return _error(400, "pc_helper_door_invalid")
     if raw is None:
         return _error(413, "pc_helper_door_too_large")
@@ -86,7 +91,8 @@ async def pc_helper_status(request: Request) -> JSONResponse:
     try:
         outcome = await call("report_pc_helper_status", **report,
                              body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_helper_status", stage="queue_call", exc=exc)
         return _error(503, "pc_helper_door_unavailable")
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
