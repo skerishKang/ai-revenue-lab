@@ -357,7 +357,7 @@
 
   // #9615 2차: turn-end state chip. Footer text never renders; only the parsed
   // state from the done frame shows. Unknown (no report) is honest.
-  const TURN_STATE_CATALOG = Object.freeze({ complete: Object.freeze({ ko: "완료", en: "Complete" }), in_progress: Object.freeze({ ko: "진행 중", en: "In progress" }), failed: Object.freeze({ ko: "실패", en: "Failed" }), needs_confirmation: Object.freeze({ ko: "확인 필요", en: "Needs confirmation" }), unknown: Object.freeze({ ko: "결과 보고 없음", en: "No final report" }) });
+  const TURN_STATE_CATALOG = Object.freeze({ complete: Object.freeze({ ko: "완료", en: "Complete" }), in_progress: Object.freeze({ ko: "진행 중", en: "In progress" }), failed: Object.freeze({ ko: "실패", en: "Failed" }), needs_confirmation: Object.freeze({ ko: "확인 필요", en: "Needs confirmation" }), incomplete: Object.freeze({ ko: "끝까지 안 옴", en: "Not finished" }), unknown: Object.freeze({ ko: "결과 보고 없음", en: "No final report" }) });
   function turnStateLabel(status) { const item = TURN_STATE_CATALOG[status] || TURN_STATE_CATALOG.unknown; return text(item.ko, item.en); }
   function renderTurnStateChip(article, fields) {
     if (!article || typeof article.querySelector !== "function") return false;

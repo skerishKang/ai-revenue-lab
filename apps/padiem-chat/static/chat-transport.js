@@ -550,6 +550,7 @@
     // the same notice a reload would show; the answer text is untouched.
     if (typeof data.scope_notice === "string" && data.scope_notice) donePayload.scope_notice = data.scope_notice;
     if (typeof data.save_notice === "string" && data.save_notice) donePayload.save_notice = data.save_notice;
+    if (data.answer_incomplete === true) Object.assign(donePayload, { answer_incomplete: true, continuable: data.continuable === true, turn_status: "incomplete" });
     if (Array.isArray(data.evidence) && data.evidence.length) donePayload.evidence = data.evidence;
     if (data.tool && typeof data.tool === "object") donePayload.tool = data.tool;
     if (data.pc_pending === true || data.decision_status === "pc_command_pending") {
@@ -643,7 +644,7 @@
     // #2505: an attached document uses the same wire as Chat, including the
     // binary frame for a PDF/DOCX/PPTX/XLSX original.
     const { body, contentType: requestContentType } = attachmentRequestBody(wired);
-    const headers = { "Content-Type": requestContentType, "Accept": "text/event-stream" };
+    const headers = { "Content-Type": requestContentType, "Accept": "text/event-stream", "Accept-Language": requestLanguage() };
     if (liveReady) headers["X-Padiem-Claw-Live"] = "p01-events-v1";
     const response = await fetch("/api/claw/general", {
       method: "POST",

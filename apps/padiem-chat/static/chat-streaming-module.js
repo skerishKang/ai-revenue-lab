@@ -105,10 +105,7 @@
       used.textContent = deps.uiT("project-files-used", { count: data.project_files_used });
       article.querySelector(".assistant-content").appendChild(used);
     }
-    if (typeof data.save_notice === "string" && data.save_notice.trim()) {
-      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: data.save_notice });
-      article.querySelector(".assistant-content").appendChild(note).setAttribute("role", "status");
-    }
+    window.PadiemAnswerNotice?.renderSave?.(article.querySelector(".assistant-content"), data);
     deps.renderWebGroundingNotice(article.querySelector(".assistant-content"), data.notice, data.metadata);
     // #5573: the live PC scope notice is its own line above the answer.
     window.PadiemChatPcScopeNotice?.render?.(
@@ -135,6 +132,7 @@
       // retry affordance, never as a completed answer.
       deps.renderStreamError(article, "", outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.MESSAGE_LIFECYCLE.FAILED, null, typeof data.error_code === "string" ? data.error_code : "");
     } else {
+      if (data.answer_incomplete === true) deps.renderIncomplete(article, data, answer);
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
     }
     window.PadiemHistorySummary?.render?.(article, contextSnapshot.historyReferenceUsed);
@@ -928,7 +926,7 @@
     let answerText = typeof initialText === "string" && initialText ? initialText : paragraph?.textContent || "";
     let textNode = paragraph?.firstChild && paragraph.firstChild.nodeType === 3
       ? paragraph.firstChild : null;
-    let completed = false;
+    let ending = null;
     let cancelled = false;
     let failure = null;
     try {
@@ -961,21 +959,22 @@
         if (frame.event === "done") {
           let data = null;
           try { data = JSON.parse(frame.data); } catch (_) { data = null; }
-          if (data && data.done === true) completed = true;
+          if (data && data.done === true) ending = data;
           else failure = new Error(deps.uiT("stream-complete-invalid"));
         }
         return false;
       });
       if (failure) throw failure;
-      if (!completed) throw new Error(deps.uiT("stream-incomplete"));
-      return { completed: true };
+      if (!ending) throw new Error(deps.uiT("stream-incomplete"));
+      // 이어 쓴 글도 끝까지 오지 않았으면 단추와 안내를 그대로 둔다.
+      return { completed: ending.answer_incomplete !== true, save_notice: ending.save_notice, text: answerText };
     } catch (error) {
       if (error && error.name === "AbortError") {
         cancelled = true;
-        return { completed: false, cancelled: true, error };
+        return { completed: false, cancelled: true, error, text: answerText };
       }
       const failureError = error instanceof Error ? error : new Error(deps.uiT("stream-continue-failed"));
-      return { completed: false, error: failureError };
+      return { completed: false, error: failureError, text: answerText };
     } finally {
       if (deps.activeRequestController === controller) {
         deps.activeRequestController = null;
