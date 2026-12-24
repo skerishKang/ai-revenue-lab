@@ -1,4 +1,4 @@
-"""The bytes of a large write, handed to the helper that holds the job (#9124 files level 7).
+"""The bytes of a large write or edit, handed to the helper that holds the job (#9124 files levels 7 and 8).
 
 The jobs door's answer is bounded, so a write longer than one answer is given without its bytes. The
 helper that took it asks for them through the same door, with the same signature: the body names the
@@ -18,6 +18,7 @@ from typing import Any
 
 from app.oracle_mesh_helper_report import PIECE_BYTES
 from app.pc_file_write_direct import staged_write
+from padiem_ai_core.pc_file_op_wire import LARGE_OPS, payload_sizes
 
 _HELD = """
     SELECT d.command_text FROM queue_helper_jobs AS h
@@ -37,7 +38,9 @@ async def job_data(jobs, *, per_window, node, body_sha256, device_proof, dispatc
     async def piece(link_id, epoch):
         row = await jobs.db.prepare(_HELD).bind(dispatch_id, link_id, attempt).first()
         staged = staged_write(row["command_text"]) if row is not None and jobs.file_writes else None
-        content = base64.b64decode(staged[1]["content"]) if staged is not None and "content" in staged[1] else b""
+        large = staged is not None and staged[0]["op"] in LARGE_OPS
+        # An edit's two texts are one run of bytes, in the order both sides know (payload_sizes).
+        content = b"".join(base64.b64decode(staged[1][name]) for name in payload_sizes(staged[0])) if large else b""
         if offset >= len(content):
             return {"outcome": "unknown"}, "refused", "no_such_piece", " attempt=none"
         part = content[offset:offset + PIECE_BYTES]

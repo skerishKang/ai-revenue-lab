@@ -1,4 +1,4 @@
-"""#9124 files level 7 - the bytes of a large write, asked for piece by piece before anything starts.
+"""#9124 files levels 7 and 8 - the bytes of a large write or edit, asked for before anything starts.
 
 The job names the size and the SHA-256 of what is to be written and carries none of it. This module
 asks the door that gave the job for the bytes, in order, keeps them in memory only, and hands them on
@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
+import io
 from typing import Any, Callable, Mapping
 
 from .helper_file_ops import FileOpRefused
+from .helper_file_wire import checked_file_data, payload_sizes
 
 #: One ask for bytes: (word, (content, whole size) or None, seconds to wait or None).
 Ask = Callable[[int], tuple[str, Any, Any]]
@@ -33,25 +34,29 @@ def piece_of(payload: Any, offset: int) -> tuple[bytes, int] | None:
 
 
 def gather(op: Mapping[str, Any], *, ask: Ask, pause: Callable[[Any], bool]) -> dict[str, bytes]:
-    """All the bytes this write names. ``pause`` waits before the same ask again; True ends the job."""
+    """All the bytes this change names, payload by payload. ``pause`` waits before the same ask again; True ends the job."""
     pieces: list[bytes] = []
-    held = 0
-    while held < op["bytes"]:
+    held, sizes = 0, payload_sizes(op)
+    total = sum(sizes.values())
+    while held < total:
         word, piece, wait = ask(held)
         if word in ("unreachable", "throttled"):
             if pause(wait):
                 raise FileOpRefused("file_op_stopped")
             continue
-        if word != "piece" or piece is None or piece[1] != op["bytes"]:
+        if word != "piece" or piece is None or piece[1] != total:
             raise FileOpRefused("file_data_unavailable")
         pieces.append(piece[0])
         held += len(piece[0])
         if pause(0):
             raise FileOpRefused("file_op_stopped")
-    content = b"".join(pieces)
-    if len(content) != op["bytes"] or hashlib.sha256(content).hexdigest() != op["sha256"]:
+    whole, data = io.BytesIO(b"".join(pieces)), {}
+    for name, size in sizes.items():
+        data[name] = whole.read(size)
+    told = {name: base64.b64encode(raw).decode("ascii") for name, raw in data.items()}
+    if held != total or checked_file_data(dict(op), told) is None:
         raise FileOpRefused("file_data_mismatch")
-    return {"content": content}
+    return data
 
 
 __all__ = ["gather", "piece_of"]
