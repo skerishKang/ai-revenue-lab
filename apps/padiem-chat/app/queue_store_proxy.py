@@ -318,8 +318,12 @@ class QueueStoreClient:
         self._on_context_pending: Callable[[int], None] | None = None
         self._on_connection_change: Callable[[], None] | None = None
 
-    def _loop_client(self, timeout_seconds: float | None = None) -> Any:
-        """Pool each loop's ordinary and finish-output clients separately."""
+    def _loop_client(self, timeout_seconds: float | None = None, *, waiting: bool = False) -> Any:
+        """Pool each loop's ordinary, finish-output and waiting clients separately.
+
+        A waiting call keeps its connection for as long as a PC helper waits for a job, so those
+        calls have a pool of their own without the usual size: they never take a connection
+        another call needs."""
         loop = asyncio.get_running_loop()
         timeout = self._timeout if timeout_seconds is None else timeout_seconds
         loop_key = (id(loop), timeout)
@@ -334,6 +338,7 @@ class QueueStoreClient:
             client = httpx.AsyncClient(
                 timeout=httpx.Timeout(self._timeout, connect=3.0),
                 follow_redirects=False,
+                **({"limits": httpx.Limits(max_connections=None)} if waiting else {}),
             )
             _set_total_timeout(client._timeout, timeout)
             self._clients[loop_key] = (loop, client)
@@ -392,6 +397,9 @@ class QueueStoreClient:
         del probe
         timeout_seconds = (FINISH_PC_OUTPUT_TIMEOUT_SECONDS if method == "finish_pc_output"
                            else self._timeout)
+        waiting = method == "take_pc_helper_job" and arguments.get("wait", 0)
+        if waiting:
+            timeout_seconds = waiting + self._timeout
         client_options: dict[str, Any] = {
             "timeout": httpx.Timeout(self._timeout, connect=3.0),
             "follow_redirects": False,
@@ -429,7 +437,7 @@ class QueueStoreClient:
                 async with factory(**client_options) as injected_client:
                     yield injected_client
                 return
-            yield self._loop_client(timeout_seconds)
+            yield self._loop_client(timeout_seconds, waiting=bool(waiting))
 
         try:
             async with client_scope() as client:
