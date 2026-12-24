@@ -168,7 +168,8 @@ def test_route_pins_all_paths_fields_strip_and_continuation_wiring():
     # 커넥터 스트림: done 필드 + 저장·투영 본문 벗기기
     assert 'done_payload: dict[str, Any] = {"done": True, **turn_status_fields(answer)}' in routes
     assert "stored_answer = strip_turn_status_footer(answer)" in routes
-    assert "uid, conversation_id, latest_user, stored_answer, product_scope=PRODUCT_SCOPE_CHAT" in routes
+    # 벗긴 답을 공용 저장 규칙(다시 보낸 질문은 한 번만, 저장은 끝까지)으로 남긴다.
+    assert "TurnSaveGuard(store, uid, conversation_id, latest_user).success(stored_answer)" in routes
     # PC 작업 구간: 벗긴 delta + done 필드
     assert 'yield _public_sse("delta", {"delta": strip_turn_status_footer(lane_answer)})' in routes
     assert 'tool_done: dict[str, Any] = {"done": True, **turn_status_fields(lane_answer)}' in routes

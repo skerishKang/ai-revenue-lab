@@ -31,6 +31,7 @@ from app.b66_saved_quote_skill_store import (
     canonicalize_approved_artifact,
 )
 from app.byok_client import CustomProviderClient
+from app.chat_failed_turn import COPY_GENERIC
 from app.byok_credentials import D1CustomProviderCredentialStore
 from app.history import D1HistoryStore, PRODUCT_SCOPE_B66, PRODUCT_SCOPE_CHAT
 from app.main import create_app
@@ -791,7 +792,7 @@ async def test_byok_key_rotation_and_deletion_apply_to_every_product():
         (500, 502, "custom_provider_unavailable"),
     ],
 )
-async def test_provider_failures_keep_each_product_side_effect_free(
+async def test_provider_failures_keep_only_the_claw_question(
     provider_status, expected_status, code,
 ):
     recorder = ProviderRecorder(
@@ -828,7 +829,15 @@ async def test_provider_failures_keep_each_product_side_effect_free(
         assert response.json()["error"]["code"] == code
         assert "vendor" not in response.text
 
-    assert harness.d1.conversations_with_scope() == []
+    # Claw 길의 질문만 실패 안내와 함께 남는다. 견적과 B66 대화는 아무것도 만들지 않는다.
+    assert harness.d1.conversations_with_scope() == [
+        {"id": claw.json()["conversation_id"], "user_id": OWNER, "product_scope": PRODUCT_SCOPE_CHAT}
+    ]
+    assert [row["content"] for row in harness.d1.messages(claw.json()["conversation_id"])] == [
+        "공급사 오류 Claw", COPY_GENERIC,
+    ]
+    for response in (quote, chat):
+        assert "conversation_id" not in response.json()
     assert harness.d1.claw_runs() == []
     assert len(recorder.requests) == 3
 

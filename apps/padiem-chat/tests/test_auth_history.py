@@ -20,6 +20,7 @@ from app.auth import (
     decode_session_token,
     verify_oauth_state,
 )
+from app.chat_failed_turn import COPY_GENERIC
 from app.config import ConfigError, Settings
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
 # #8060: 시트·서버 모듈 원문 읽기는 _support/claw_static이 담당하고 시험은
@@ -287,11 +288,13 @@ async def test_conversation_delete_is_owner_scoped_and_bounded():
 
 
 @pytest.mark.asyncio
-async def test_failed_model_call_does_not_persist_and_image_base64_never_persists():
+async def test_failed_model_call_keeps_the_question_and_image_base64_never_persists():
     store = MemoryHistoryStore()
     profile = await add_test_user(store)
     failing_settings = google_settings(runtime_mode="b14", b14_base_url="https://b14.example")
     provider_calls = 0
+    attachment = png_attachment()
+    secret_b64 = attachment[0]["base64"]
     async def fail_handler(request):
         nonlocal provider_calls
         provider_calls += 1
@@ -300,19 +303,29 @@ async def test_failed_model_call_does_not_persist_and_image_base64_never_persist
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fail_app), base_url="https://chat.example.test") as client:
         client.cookies.set(SESSION_COOKIE, create_session_token(failing_settings, profile.id, canonical_session_id="session_test_a"), domain="chat.example.test", path="/")
         failed = await client.post("/api/chat", json={"messages": [{"role": "user", "content": "실패"}]})
+        kept_after_text = json.loads(json.dumps(list(store.conversations.values())))
+        failed_image = await client.post("/api/chat", json={
+            "messages": [{"role": "user", "content": "이 사진 실패"}], "attachments": attachment})
     if DEFAULT_B14_MODEL_ID in EXECUTABLE_B14_MODEL_IDS:
         assert failed.status_code == 502
-        assert provider_calls == 1
+        assert provider_calls >= 1
+        # 실패하면 쓴 질문과 실패 안내가 한 번 남고, 응답이 그 대화를 알려 준다.
+        (kept,) = kept_after_text
+        assert failed.json()["conversation_id"] == kept["id"]
+        assert kept["messages"] == [
+            {"role": "user", "content": "실패"}, {"role": "assistant", "content": COPY_GENERIC}]
+        assert failed_image.status_code >= 400
+        assert "이 사진 실패" in json.dumps(store.conversations, ensure_ascii=False)
     else:
+        # 답을 만들기 전에 돌려보낸 요청은 대화를 만들지 않는다.
         assert failed.status_code == 422
         assert failed.json()["error"]["code"] == "tier_unavailable"
         assert provider_calls == 0
-    assert store.conversations == {}
+        assert store.conversations == {}
+    assert secret_b64 not in json.dumps(store.conversations, ensure_ascii=False)
 
     settings = google_settings()
     app = create_app(settings, history_store=store)
-    attachment = png_attachment()
-    secret_b64 = attachment[0]["base64"]
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://chat.example.test") as client:
         client.cookies.set(SESSION_COOKIE, create_session_token(settings, profile.id, canonical_session_id="session_test_a"), domain="chat.example.test", path="/")
         ok = await client.post("/api/chat", json={"messages": [{"role": "user", "content": "이 사진 설명"}], "attachments": attachment})

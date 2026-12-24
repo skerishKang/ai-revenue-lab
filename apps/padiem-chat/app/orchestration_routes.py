@@ -85,6 +85,7 @@ from .answer_save_truth import (
 from .pc_correlation import run_hash
 from .usage_gate import UsageGate
 from .swallowed_failure_log import log_swallowed_failure
+from .turn_save_recovery import finish_save
 
 from .journal_host import ensure_journal_visible
 
@@ -233,7 +234,12 @@ class _TerminalSave:
         self.notice_fields = dict(notice_fields or {})
 
 
-async def _save_terminal_history(
+async def _save_terminal_history(request: Request, **turn: Any) -> _TerminalSave:
+    """끝난 답을 저장한다. 저장하는 순간 연결이 끊겨도 질문과 답을 끝까지 남긴다."""
+    return await finish_save(_store_terminal_history(request, **turn))
+
+
+async def _store_terminal_history(
     request: Request,
     *,
     user_id: str,
@@ -242,6 +248,7 @@ async def _save_terminal_history(
     answer: str | None,
     action: str = "general",
     sources: Any = None,
+    project_id: str | None = None,
 ) -> _TerminalSave:
     if not answer:
         return _TerminalSave(conversation_id)
@@ -251,13 +258,14 @@ async def _save_terminal_history(
     # #9672: 근거가 붙은 답은 화면에 보인 출처를 저장에도 실어, 다시 열어도
     # 같은 출처 목록이 남는다(#9860과 같은 정규화·능력 확인). 출처가 없으면
     # 종전 저장 모양 그대로다.
-    from .chat_failed_turn import append_exchange_with_sources, save_failed_notice_fields
+    from .chat_failed_turn import save_failed_notice_fields, save_success_exchange
     saved = None
     for attempt in range(2):
         try:
-            saved = await append_exchange_with_sources(
+            # 다시 보낸 질문이면 답을 못 받고 남아 있던 자리를 바꿔 채운다(채팅 길과 같은 규칙).
+            saved = await save_success_exchange(
                 store, user_id, conversation_id, user_text, answer,
-                sources=sources, product_scope=PRODUCT_SCOPE_CHAT,
+                project_id=project_id, assistant_sources=sources,
             )
         except HistoryForbidden:
             return _TerminalSave(None)
@@ -309,11 +317,10 @@ def _incomplete_handler(guard: Any):
         if code == "cancelled":
             await guard.interrupt(asyncio.CancelledError(), partial_text)
             return {}
-        from .chat_failed_turn import failure_copy_for
+        from .chat_failed_turn import fail_turn
 
-        _frame_code, copy, _use_copy = failure_copy_for(code, started=started)
-        await guard.fail(copy, partial=partial_text)
-        return dict(getattr(guard, "save_notice_fields", {}) or {})
+        await fail_turn(guard, code, started=started, partial=partial_text)
+        return dict(getattr(guard, "failure_fields", {}) or {})
 
     return _handler
 
@@ -328,10 +335,10 @@ def _guard_for(request, uid, conversation_id, user_text, *, project_id=None, sou
 
 async def _guard_fail_code(guard, code, started, partial=""):
     """#9673: 코드에 맞는 실패 문구로 턴을 남긴다."""
-    from .chat_failed_turn import failure_copy_for
+    from .chat_failed_turn import fail_turn
 
-    await guard.fail(failure_copy_for(code, started=started)[1], partial=partial)
-    return dict(getattr(guard, "save_notice_fields", {}) or {})
+    await fail_turn(guard, code, started=started, partial=partial)
+    return dict(getattr(guard, "failure_fields", {}) or {})
 
 
 async def _guard_fail_generic(guard, partial):
@@ -339,7 +346,7 @@ async def _guard_fail_generic(guard, partial):
     from .chat_failed_turn import COPY_GENERIC
 
     await guard.fail(COPY_GENERIC, partial=partial)
-    return dict(getattr(guard, "save_notice_fields", {}) or {})
+    return dict(getattr(guard, "failure_fields", {}) or {})
 
 
 def _pc_interrupt_handler(finish, uid, pc_run_id, sources):
@@ -381,14 +388,14 @@ def _completed_stream_handler(request, uid, grounded_evidence, guard, grounding_
     """#9673: 끝난 스트림의 답을 저장하고 완료 필드를 만든다."""
 
     async def _handler(result):
+        guard.settled = True
         outcome = await _save_terminal_history(
             request, user_id=uid, conversation_id=result.conversation_id,
             user_text=result.user_text, answer=result.answer,
             action="web_search" if grounded_evidence else "general",
-            sources=grounded_evidence,
+            sources=grounded_evidence, project_id=getattr(guard, "project_id", None),
         )
         saved = outcome.conversation_id
-        guard.settled = True
         fields = {
             "conversation_id": saved or result.conversation_id,
             "message_id": saved or result.conversation_id,
@@ -778,7 +785,7 @@ async def _answer_orchestration_direct(
     본문은 리팩터 전 `_answer_orchestration`의 마지막 연속 구간을 글자 그대로
     옮긴다. `timing.mark` 순서와 elapsed 기준점, await 순서를 그대로 지킨다.
     """
-    from .chat_failed_turn import COPY_GENERIC, failure_copy_for
+    from .chat_failed_turn import COPY_GENERIC, fail_turn, failure_copy_for
 
     guard = _turn_guard(
         request, user_id=uid, conversation_id=conversation_id,
@@ -804,13 +811,13 @@ async def _answer_orchestration_direct(
         await guard.fail(failure_copy_for("upstream_timeout", started=False)[1])
         return _error(
             "upstream_timeout", ENGINE_TIMEOUT_MESSAGE, 504,
-            extra_fields=getattr(guard, "save_notice_fields", None),
+            extra_fields=getattr(guard, "failure_fields", None),
         )
     except B62OrchestrationError as exc:
-        await guard.fail(failure_copy_for(exc.code, started=False)[1])
+        await fail_turn(guard, exc.code, started=False)
         return _error(
             exc.code, exc.user_message, exc.status_code,
-            extra_fields=getattr(guard, "save_notice_fields", None),
+            extra_fields=getattr(guard, "failure_fields", None),
         )
     except asyncio.CancelledError as exc:
         await guard.interrupt(exc, "")
@@ -1449,7 +1456,7 @@ async def _model_first_json(
     last_event = None
     parts: list[str] = []
     first_token_marked = False
-    from .chat_failed_turn import COPY_GENERIC, failure_copy_for
+    from .chat_failed_turn import COPY_GENERIC, fail_turn, failure_copy_for
 
     guard = _turn_guard(
         request, user_id=uid, conversation_id=conversation_id,
@@ -1517,18 +1524,16 @@ async def _model_first_json(
                 "model_first_empty",
                 "AI가 표시할 답변을 만들지 못했습니다.",
                 502,
-                extra_fields=getattr(guard, "save_notice_fields", None),
+                extra_fields=getattr(guard, "failure_fields", None),
             )
     except asyncio.CancelledError as exc:
         await guard.interrupt(exc, "".join(parts))
         raise
     except Exception as exc:
-        await guard.fail(
-            failure_copy_for(_model_first_error_code(exc), started=bool(parts))[1],
-            partial="".join(parts),
-        )
+        await fail_turn(
+            guard, _model_first_error_code(exc), started=bool(parts), partial="".join(parts))
         return _model_first_error_response(
-            exc, extra_fields=getattr(guard, "save_notice_fields", None),
+            exc, extra_fields=getattr(guard, "failure_fields", None),
         )
 
     if tool_call is not None:
@@ -1540,7 +1545,7 @@ async def _model_first_json(
                 "model_first_tool_not_allowed",
                 "요청한 도구를 실행할 수 없습니다.",
                 403,
-                extra_fields=getattr(guard, "save_notice_fields", None),
+                extra_fields=getattr(guard, "failure_fields", None),
             )
         timing.set_path(PATH_TOOL)
         from .chat_pc_errors import ChatPCApprovalPause
@@ -1575,12 +1580,10 @@ async def _model_first_json(
                 paused_payload["conversation_id"] = paused.conversation_id
             return JSONResponse(paused_payload)
         except Exception as exc:
-            await guard.fail(
-                failure_copy_for(_model_first_error_code(exc), started=bool(parts))[1],
-                partial="".join(parts),
-            )
+            await fail_turn(
+                guard, _model_first_error_code(exc), started=bool(parts), partial="".join(parts))
             return _model_first_error_response(
-                exc, extra_fields=getattr(guard, "save_notice_fields", None),
+                exc, extra_fields=getattr(guard, "failure_fields", None),
             )
         if outcome is None:
             await guard.fail(COPY_GENERIC, partial="".join(parts))
@@ -1588,7 +1591,7 @@ async def _model_first_json(
                 "model_first_tool_unavailable",
                 "PC 작업을 시작하지 못했습니다. 다시 시도해 주세요.",
                 502,
-                extra_fields=getattr(guard, "save_notice_fields", None),
+                extra_fields=getattr(guard, "failure_fields", None),
             )
         guard.settled = True
         answer, saved_id = outcome
@@ -1624,7 +1627,7 @@ async def _model_first_json(
         await guard.fail(failure_copy_for("empty_upstream_answer", started=False)[1])
         return _error(
             "model_first_empty", "AI가 표시할 답변을 만들지 못했습니다.", 502,
-            extra_fields=getattr(guard, "save_notice_fields", None),
+            extra_fields=getattr(guard, "failure_fields", None),
         )
     if answer_cut_short(last_event):
         timing.mark("engine")
