@@ -1,8 +1,9 @@
 """#9124 files level 3 - where the helper keeps the originals of what it changes, and for how long.
 
 The server's own command keeps originals in day folders right below the drive's ``.padiem-backup``.
-Those were made with other rights and stay exactly as they are: this module never reads, cleans or
-re-permissions them. The helper has one folder of its own beside them for each Windows user,
+Those were made with other rights: this module never opens or re-permissions what is in them, and only
+sends the days past the period away (``_clean_old_days``), since on a PC whose changes all come to the
+helper nobody else would. The helper has one folder of its own beside them for each Windows user,
 
     <drive>:\\.padiem-backup\\u-<word made from the user's SID>\\<yyyy-MM-dd>\\<stamp>-<name>
 
@@ -34,7 +35,10 @@ _LOG = logging.getLogger(__name__)
 
 BACKUP_FOLDER = ".padiem-backup"
 PRUNE_MARKER = ".last-prune"
+OLD_DAYS_MARKER = ".last-prune-old-days"
 KEEP_DAYS_FILE = ".keep-days"
+#: How the server's command names an original: its time, eight letters, then the file's own name.
+_OLD_ORIGINAL = re.compile(r"[0-9]{14}-[0-9a-f]{8}-.+", re.DOTALL)
 
 
 def backup_place(root: str) -> Path:
@@ -101,25 +105,40 @@ def _day_of(name: str) -> date | None:
         return None
 
 
+def _past_days(folder: Path, keep_days: int) -> list[str]:
+    """The day folders in ``folder`` older than the period: exactly a date by name, and no link."""
+    last = date.today() - timedelta(days=keep_days)
+    past = []
+    for entry in list(os.scandir(folder)):
+        day = _day_of(entry.name)
+        if (day is not None and day <= last and entry.is_dir(follow_symlinks=False)
+                and not _is_link(Path(entry.path))):
+            past.append(entry.path)
+    return past
+
+
+def _first_today(marker: Path) -> bool:
+    """Whether nothing was cleaned here today yet; from now on something was."""
+    today = date.today().isoformat()
+    if marker.exists() and marker.read_text(encoding="ascii", errors="replace").strip() == today:
+        return False
+    marker.write_text(today, encoding="ascii")
+    return True
+
+
 def prune(store: Path, keep_days: int) -> dict[str, Any]:
     """Once a day: this user's own backup days older than the period leave. Never raises."""
     result: dict[str, Any] = {"status": "ok", "removed": 0, "failed": 0}
     try:
-        marker, today = store / PRUNE_MARKER, date.today()
-        if marker.exists() and marker.read_text(encoding="ascii", errors="replace").strip() == today.isoformat():
+        if not _first_today(store / PRUNE_MARKER):
             result["status"] = "not_due"
             return result
-        marker.write_text(today.isoformat(), encoding="ascii")
-        for entry in list(os.scandir(store)):
-            day = _day_of(entry.name)
-            if (day is None or day > today - timedelta(days=keep_days)
-                    or not entry.is_dir(follow_symlinks=False) or _is_link(Path(entry.path))):
-                continue
+        for day in _past_days(store, keep_days):
             try:
                 try:
-                    recycle(entry.path)
+                    recycle(day)
                 except OSError:
-                    shutil.rmtree(entry.path)
+                    shutil.rmtree(day)
                 result["removed"] += 1
             except OSError as exc:
                 result["failed"] += 1
@@ -142,22 +161,61 @@ def _places() -> list[Path]:
     return [Path(drive, BACKUP_FOLDER) for drive in drives if kind(ctypes.c_wchar_p(drive)) in (2, 3)]
 
 
+def _only_originals(day: str) -> bool:
+    """Whether everything in an old day folder is an original by its name; what a user put there is not."""
+    return all(_OLD_ORIGINAL.fullmatch(entry.name) and not _is_link(Path(entry.path)) for entry in os.scandir(day))
+
+
+def _clean_old_days(place: Path, keep_days: int) -> None:
+    """Once a day for a drive: the server command's own days past the period go to the Recycle Bin.
+
+    One that cannot go there, or that this user may not move, stays; the next day asks again. The day is
+    noted in this user's own store and not in the command's marker, which would keep the command, with
+    its wider rights, from cleaning what this user could not.
+    """
+    if _is_link(place) or not _past_days(place, keep_days) or not _first_today(own_store(place) / OLD_DAYS_MARKER):
+        return
+    for day in _past_days(place, keep_days):
+        try:
+            if _only_originals(day):
+                recycle(day)
+        except OSError as exc:
+            log_swallowed_failure(_LOG, event="helper_backup_store", stage="old_day", exc=exc)
+
+
+def _written_period(store: Path) -> int:
+    period = store / KEEP_DAYS_FILE
+    text = period.read_text(encoding="ascii", errors="replace").strip() if period.is_file() else ""
+    return int(text) if text.isdecimal() else 0
+
+
 def clean_all(places: list[Path] | None = None) -> None:
-    """The cleaning without a change: this user's own store on each drive, by its own written period."""
+    """The cleaning without a change: this user's own store on each drive, by its own written period.
+
+    Then the server command's days on every drive, by that drive's period or the one another drive has.
+    """
     if sys.platform != "win32":
         return
     from .user_helper_provisioning import _matches
 
+    periods: dict[Path, int] = {}
     try:
         security = _security()
         user_sid = security.current_user_sid()
         for place in _places() if places is None else places:
-            store = place / _own_name(user_sid)
-            if not store.is_dir() or not _matches(security, store, _sddl(user_sid), user_sid):
+            if not place.is_dir():
                 continue
-            period = store / KEEP_DAYS_FILE
-            text = period.read_text(encoding="ascii", errors="replace").strip() if period.is_file() else ""
-            if text.isdecimal() and int(text):
-                prune(store, int(text))
+            store = place / _own_name(user_sid)
+            own = store.is_dir() and _matches(security, store, _sddl(user_sid), user_sid)
+            periods[place] = _written_period(store) if own else 0
+            if periods[place]:
+                prune(store, periods[place])
     except Exception as exc:
         log_swallowed_failure(_LOG, event="helper_backup_store", stage="clean", exc=exc)
+    known = max(periods.values(), default=0)
+    for place, period in periods.items():
+        try:
+            if period or known:
+                _clean_old_days(place, period or known)
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="helper_backup_store", stage="old_days", exc=exc)

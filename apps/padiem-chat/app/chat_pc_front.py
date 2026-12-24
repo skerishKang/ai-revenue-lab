@@ -119,7 +119,19 @@ async def chat_pc_front(
             response = await answer_pc_command(
                 request, uid=uid, raw=raw, user_text=user_text,
                 conversation_id=conversation_id, store=store, pc_context=pc_context)
+    if response is None and _is_a_card(request.state.pc_confirmation_text):
+        # 이미 답했거나 시간이 지난 카드의 "네"다. 도구를 꼭 부르라는 뜻으로 넘기면 명령은 한 번만
+        # 나가도 모델이 다른 PC 일을 시작한다.
+        request.state.pc_confirmation_text = None
     return None if response is None else _as_chat_stream(response, timing)
+
+
+def _is_a_card(question: Any) -> bool:
+    """스스로 한 번만 답을 받는 카드(명령, 세션, 첨부 저장)의 질문인가."""
+    from .chat_pc_command import CONFIRM_ANSWER_PREFIX
+
+    return isinstance(question, str) and (
+        question.startswith((CONFIRM_ANSWER_PREFIX, "PC 세션 확인: ")) or "첨부를 저장할까요?" in question)
 
 
 def _as_chat_stream(response: JSONResponse, timing: Any) -> Any:
