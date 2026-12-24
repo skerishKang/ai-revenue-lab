@@ -15,3 +15,12 @@ def test_a_place_the_member_may_not_write_is_said_in_plain_words():
     assert "access_denied" in PC_WRITE_REASONS
     assert _pc_refusal_hint("pc_write_access_denied") == PC_ACCESS_DENIED_ANSWER
     assert pc_work_failure_answer(pc_work_failure_reason("pc_write_access_denied")) == PC_ACCESS_DENIED_ANSWER
+
+
+def test_the_answer_says_the_missing_right_even_when_the_model_does_not():
+    from app.pc_action_result_answer import append_pc_action_facts
+    from padiem_ai_core.pc_action_verification import PC_ACCESS_DENIED_ANSWER
+
+    answer = append_pc_action_facts("저장했습니다.", [{"tool_id": "claw.pc.write_file", "output": {
+        "action_verification": {"operation": "write", "status": "failed", "reason": "access_denied", "path": "글.txt"}}}])
+    assert answer.endswith("파일 글.txt: " + PC_ACCESS_DENIED_ANSWER)
