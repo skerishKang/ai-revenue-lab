@@ -91,14 +91,15 @@ def test_the_key_words_are_the_servers_and_the_executors():
 
 
 def test_the_limits_and_operations_are_the_servers():
-    contract = _pick(SERVER.with_name("oracle_mesh_contract.py"), "_DESKTOP_OPS", "_MAX_BODY_BYTES")
+    contract = _pick(SERVER.with_name("oracle_mesh_contract.py"), "_DESKTOP_OPS")
+    picture = _pick(SERVER.with_name("history_mesh_original.py"), "ORACLE_MESH_ORIGINAL_MAX_BYTES")
     text = _pick(SERVER.with_name("desktop_typed_text.py"), "MAX_TYPED_CHARS")
     store = _pick(APPS / "padiem-mesh-queue/desktop_text_store.py", "MAX_TEXT_CHARS")
     from claw_connect.helper_desktop_capture import JPEG_BYTES_MAX
 
     assert set(wire.DESKTOP_OPS) == set(contract["_DESKTOP_OPS"]) == set(wire._FIELDS)
     assert wire.TYPED_CHARS_MAX == text["MAX_TYPED_CHARS"] == store["MAX_TEXT_CHARS"]
-    assert JPEG_BYTES_MAX < contract["_MAX_BODY_BYTES"]
+    assert JPEG_BYTES_MAX == picture["ORACLE_MESH_ORIGINAL_MAX_BYTES"]
 
 
 @pytest.mark.parametrize("text", ["안녕하세요 👩‍👩‍👧 é\n둘째 줄\t끝", "x!", "가" * 20000])

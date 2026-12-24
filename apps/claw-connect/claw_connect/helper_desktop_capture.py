@@ -21,8 +21,8 @@ _LOG = logging.getLogger(__name__)
 
 _QUALITIES = (85, 70, 50)
 _JPEG = b"\xff\xd8\xff"
-#: The result route takes 6,000,000 bytes for the whole frame; the rest is room for its header.
-JPEG_BYTES_MAX = 5_990_000
+#: A copy of the server's limit for one stored picture (ORACLE_MESH_ORIGINAL_MAX_BYTES).
+JPEG_BYTES_MAX = 6_000_000
 
 
 def only_black(pixels: bytes) -> bool:
