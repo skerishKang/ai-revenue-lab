@@ -710,7 +710,7 @@
     owner_setting_missing: "자동 갱신 설정 없음", owner_setting_invalid: "자동 갱신 설정 확인 불가",
     owner_unresolved: "소유자 세션 확인 불가", scope_subject: "소유자 범위 불일치", target_mismatch: "대상 PC 불일치",
     oracle_mesh_unconfigured: "원격 실행 준비 안 됨", reservation_denied: "동시 실행 한도", retry_waits: "재시도 간격 대기",
-    in_flight: "진행 중", receipt_timeout: "응답 시간 초과", precontact_refused: "보내기 전 거절",
+    updater_unreadable: "업데이터 상태를 읽지 못함", in_flight: "진행 중", receipt_timeout: "응답 시간 초과", precontact_refused: "보내기 전 거절",
     attempts_exhausted: "재시도 한도 도달"};
   const retryLabels = {scheduled: "다음 주기에 다시 시도", exhausted: "재시도 한도 도달"};
   function registrationLabel(row) {

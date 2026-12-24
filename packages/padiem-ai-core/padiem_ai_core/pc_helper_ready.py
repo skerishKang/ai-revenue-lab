@@ -31,6 +31,10 @@ HELPER_UPDATE_RESULTS = frozenset({"current", "pending", "success", "hash_mismat
                                    # #8961: the run stopped at a named stage (replace, restart, ...) and said so in the
                                    # install record; the stage word itself stays local to the PC.
                                    "run_failed"})
+#: #8961: the stage a ``run_failed`` run stopped at, in the updater's own fixed words. Nothing else travels.
+HELPER_FAILED_STEPS = frozenset({"run", "status", "manifest", "download", "hash", "replace"})
+#: Who observed the PC, when it was not the executor. The server writes it; no reporter may.
+REPORTED_BY_HELPER = "helper"
 REGISTRATION_ERRORS = frozenset({"updater_running", "excluded_computer", "missing_fixed_source",
                                  "invalid_install_record", "installed_digest_mismatch", "task_registration_failed",
                                  "task_registration_timeout", "task_process_start_failed", "version_unavailable"})
@@ -52,7 +56,11 @@ HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh
                                       "drift_old_sha256", "drift_new_sha256",
                                       # #9124: the PC observed the SYSTEM job runner's installed bundle. Only
                                       # `True` is sent; anything else, or no key, means "not observed" (unsupported).
-                                      "system_helper_present"})
+                                      "system_helper_present",
+                                      "update_failed_step", "reported_by"})
+#: What only an observer outside the helper can say, or only the server may write.
+_NOT_THE_HELPERS_WORD = frozenset({"mesh_agent_version", "self_heal_task_present", "system_helper_present",
+                                   "reported_by"})
 
 
 class HelperReadyError(ValueError):
@@ -194,6 +202,16 @@ def validate_helper_ready(value: Any) -> dict[str, Any]:
         if not isinstance(target, str) or _SHA256.fullmatch(target) is None:
             raise HelperReadyError("invalid target release digest")
         result["update_target_sha256"] = target
+    if "update_failed_step" in value:
+        step = value["update_failed_step"]
+        if (result.get("update_result") != "run_failed" or not isinstance(step, str)
+                or step not in HELPER_FAILED_STEPS):
+            raise HelperReadyError("invalid helper update stage")
+        result["update_failed_step"] = step
+    if "reported_by" in value:
+        if value["reported_by"] != REPORTED_BY_HELPER:
+            raise HelperReadyError("invalid helper report source")
+        result["reported_by"] = REPORTED_BY_HELPER
     for key in ("drift_old_sha256", "drift_new_sha256"):
         if key in value:
             digest = value[key]
@@ -246,6 +264,27 @@ def validate_helper_ready(value: Any) -> dict[str, Any]:
     return result
 
 
-__all__ = ["HELPER_READY_FLAGS", "HELPER_READY_KEYS", "HELPER_READY_OPTIONAL_KEYS",
-           "HelperReadyError", "share_candidate", "validate_helper_ready",
+def validate_helper_own_report(value: Any) -> dict[str, Any]:
+    """What a PC's own helper says about itself (#9124), in the shape every reader already takes.
+
+    A value the helper could not read is ``None`` (the four flags) or simply not there: that is
+    "not known", never "not there". A helper that is running cannot be missing, so a report that
+    says its install record is absent, or that a record is there without the release it names, is
+    refused: the readers take those two for a PC that needs an installation.
+    """
+    if not isinstance(value, dict) or set(value) & _NOT_THE_HELPERS_WORD:
+        raise HelperReadyError("invalid helper report fields")
+    result = validate_helper_ready(value)
+    recorded = result.get("helper_status_present")
+    if recorded is False or bool(recorded) != bool(result.get("helper_sha256")):
+        raise HelperReadyError("invalid helper install record")
+    if result["pipe_open"] is False or result["interactive_session"] is False:
+        raise HelperReadyError("invalid helper presence")
+    result["reported_by"] = REPORTED_BY_HELPER
+    return result
+
+
+__all__ = ["HELPER_FAILED_STEPS", "HELPER_READY_FLAGS", "HELPER_READY_KEYS", "HELPER_READY_OPTIONAL_KEYS",
+           "HelperReadyError", "REPORTED_BY_HELPER", "share_candidate",
+           "validate_helper_own_report", "validate_helper_ready",
            "validate_mesh_agent_version", "validate_share_candidates"]

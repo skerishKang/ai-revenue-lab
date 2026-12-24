@@ -23,6 +23,7 @@ WAITING = frozenset({
     "offline", "owner_auto_update_off", "owner_missing", "owner_ambiguous", "link_missing",
     "owner_setting_missing", "owner_setting_invalid", "owner_unresolved", "scope_subject",
     "target_mismatch", "oracle_mesh_unconfigured", "reservation_denied", "retry_waits", "in_flight",
+    "updater_unreadable",
 })
 
 
@@ -159,9 +160,9 @@ async def consider_unmanaged_device(app, env, store, device, *, now=None, report
     verified_at = latest_verified(history)
     seen = evidence(observation, device, newer_than=verified_at)
     report["maintenance_candidate"] = "self_heal_" + seen
-    if seen in ("current", "not_installed") or (seen == "unknown" and verified_at is not None):
+    if seen in ("current", "not_installed", "unreadable") or (seen == "unknown" and verified_at is not None):
         return verdict({"current": "already_current", "not_installed": "helper_not_installed"}.get(
-            seen, "already_verified"))
+            seen, "updater_unreadable" if verified_at is None else "already_verified"))
     facts = await collect_authority_facts(request, device, now, report)
     intent, reason = admit_self_heal(env=env, **facts, observation=observation, ordinal=ordinal,
                                      verified_at=verified_at)

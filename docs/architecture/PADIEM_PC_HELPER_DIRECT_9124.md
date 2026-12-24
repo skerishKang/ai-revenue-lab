@@ -129,6 +129,7 @@
 | 6-3 | 파일 쓰기(`MESH_QUEUE_PC_HELPER_FILE_WRITES`, 15절) | 큐 먼저, Chat 나중 | off | 6, `MESH_QUEUE_CANCEL_POLL`, 수준 3을 말하는 도우미 | 관리 PC의 시험 폴더에서 쓰기·고치기·새 폴더를 옛 길 결과와 비교, 한 번만 기록 |
 | 6-4 | 대화형 세션(`MESH_QUEUE_PC_HELPER_SESSIONS`, 25절) | 큐 | off | 6, `MESH_QUEUE_CANCEL_POLL`, 명령 수준 3을 말하는 도우미 | 관리 PC에서 세션 하나를 열고 읽고 멈춰 옛 길과 비교, 스위치를 끈 뒤에도 이어서 읽히는지 |
 | 6-5 | 화면 보기와 조작(`MESH_QUEUE_PC_HELPER_DESKTOP`, `PADIEM_PC_HELPER_DESKTOP_PARTS.md` 5절) | 실행기와 큐 먼저, Chat 나중 | off | 6, `MESH_QUEUE_CANCEL_POLL`, 화면 단계를 말하는 도우미 | 관리 PC에서 찍기, 누르기, 글쓰기, 키 조합을 한 번씩 |
+| 6-6 | 상태 알리기(`MESH_QUEUE_PC_HELPER_STATUS`, 26절) | 큐 먼저, Chat 나중 | off | 4, 터널 경로 식에 `/api/pc/helper/status` | 관리 PC의 버전과 드라이브가 옛 보고와 같은지 |
 | 7 | 도우미 0.4 롤아웃 단계 | 서버 manifest | stable 유지 | 0.4 바이트 게시·해시 확인 | internal → percentage → all |
 | 8 | 도우미 직접 문 설정 파일(결정 7) | PC 잠긴 도우미 폴더 | 없음 | 4, 7 | 감사 줄 `accepted`, 간격 |
 | 9 | 설치기 발급 표(8단계) | exe·서버 | 없음 | 3 | 새 설치 PC가 사람 손 없이 키를 받음 |
@@ -407,3 +408,13 @@
 - **답 확인**: 마지막 보고에 세션 일이라는 표시와 요청을 싣고, 실행기가 파이프 답에 하던 확인(`parse_session_helper_outcome`)을 똑같이 한 뒤 저장한다. 상태는 요청한 세션 하나만 남긴다. 확인을 하지 않는 읽기(`read_helper_result`)에는 세션 답을 주지 않는다.
 
 켜는 순서: 실행기, 큐, Chat, 이 수준을 말하는 도우미 순서다. 실행기가 옛 판이면 세션 답을 알아보지 못해 저장하지 못한다.
+
+## 26. 도우미가 자기 상태를 직접 알린다
+
+버전, 업데이트 결과, 파일 해시, 공유 후보, 드라이브 목록을 도우미가 서명해서 `POST /api/pc/helper/status`로 보낸다. 스위치는 `MESH_QUEUE_PC_HELPER_STATUS`이고 기본은 꺼짐이다.
+
+- **서명**: 접속·받기·보고 문과 다른 글(`padiem-pc-device-status:v1`)에 서명한다. 한 문의 서명으로 다른 문을 열 수 없다. 열쇠, 2분 신선도, 한 번 쓰는 번호, 살아 있는 연결 검사는 같다.
+- **서버가 정하는 것**: PC 번호는 열쇠가 연 연결에서, 받은 시각은 큐의 시계에서 온다. 원격 관리 프로그램의 버전은 도우미가 말할 수 없고 마지막으로 알던 값을 남긴다.
+- **저장**: `mesh_device_helper_ready`, `pc_helper_rollout_outcomes`, `mesh_device_drives`를 그대로 쓴다. 상태 안에 `reported_by: helper`를 서버가 적는다.
+- **모름**: 도우미가 못 읽은 값은 빼거나 `null`로 보낸다. "없음"이 아니다. 업데이터 되살리기는 도우미가 보낸 모름에는 명령을 보내지 않는다(`updater_unreadable`). 설치 기록이 없다거나 도우미가 꺼졌다는 도우미의 보고는 거절한다.
+- **쓰임**: 화면과 나눠 내보내기 집계의 근거다. 사용자 프로그램이 보낸 값이므로 권한을 주는 근거로 쓰지 않는다. 공유 폴더는 지금처럼 후보일 뿐이고 주인이 승인해야 열린다.

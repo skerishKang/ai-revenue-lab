@@ -15,8 +15,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.pc_device_key_wire import (
-    CONNECT_SIGNATURE_DOMAIN, JOBS_SIGNATURE_DOMAIN, KEY_WRAP_CONTEXT, connect_message,
-    hex_32_bytes, jobs_message, report_message, valid_report_proof,
+    CONNECT_SIGNATURE_DOMAIN, JOBS_SIGNATURE_DOMAIN, KEY_WRAP_CONTEXT, STATUS_SIGNATURE_DOMAIN,
+    connect_message, hex_32_bytes, jobs_message, report_message, status_message, valid_report_proof,
 )
 from app.pc_device_pairing_store import (
     _STATE_CANDIDATE, _hash, _mesh_node_id, _root_row, _stamp, normalize_root_path,
@@ -422,6 +422,12 @@ class PcDeviceKeyStore:
         if verdict["outcome"] == "verified":
             self.note_working(verdict["link_id"], int(self._now().timestamp()))
         return verdict
+
+    async def authorize_status(self, *, node, body_sha256, device_proof):
+        """The status door: the same check under its own domain. It is not an ask for work."""
+        return await self._authorize_door(
+            STATUS_SIGNATURE_DOMAIN, status_message,
+            node=node, body_sha256=body_sha256, device_proof=device_proof)
 
     async def _authorize_door(self, domain, message, *, node, body_sha256, device_proof,
                               promote_phone: bool = False) -> dict:
