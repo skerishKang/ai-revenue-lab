@@ -243,7 +243,7 @@ def test_a_level_four_change_is_not_given_to_a_level_three_helper(on):
     parts = dict(op="delete", root=ROOT_DIR, target=ROOT_DIR + "/글.txt", relative="글.txt",
                  backup_dir=_pc_backup_dir(ROOT_DIR, "2026-12-24"))
     operation, data = direct.staged_write(direct.led_write_command(_pc_write_command, **parts))
-    for level, given in (("3", False), ("4", True), ("5", True), ("6", True), ("7", True), ("8", False)):
+    for level, given in (("3", False), ("4", True), ("5", True), ("6", True), ("7", True), ("8", True), ("9", False)):
         queue = Queue({"file_op": operation, "file_data": data, "read_only": False})
         _status, answer = take("on", {**FILES, FILES_LEVEL_HEADER: level}, queue, **{SWITCH: "on"})
         assert (answer["job"].get("file_op") == operation) is given
