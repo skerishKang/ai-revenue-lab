@@ -22,7 +22,6 @@ from app import config
 from app import mcp_oauth
 from app import password_rpc
 from app import session_revocation_guard
-from app import shared_auth_compare_routes
 from app import shared_login_flow
 from app import usage_gate
 from _support.account_deletion import (
@@ -300,35 +299,6 @@ def test_logout_record_auth_revocation_success_is_silent(monkeypatch, caplog):
         response = _logout(monkeypatch, record)
     assert response.status_code == 200
     assert recorded == [("sid-synthetic",)]
-    assert_silent(caplog, log)
-
-
-# --- 7. shared_auth_compare_routes.comparison_routes.compare --------------------------
-
-def _compare(comparator):
-    routes = shared_auth_compare_routes.comparison_routes(
-        enabled=True, operator_guard=returns_value(True),
-        complete_flow=returns_value("synthetic-code"), comparator=comparator)
-    return asyncio.run(routes[0].endpoint(request_stub(method="POST")))
-
-
-def test_compare_failure_logs_and_answers_unknown(caplog):
-    log = shared_auth_compare_routes._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        response = _compare(broken)
-    assert response.status_code == 200
-    assert _body(response) == {"result": "UNKNOWN"}
-    entry = only_entry(
-        caplog, log, event="shared_auth_compare_routes", stage="compare")
-    assert entry["at"].endswith(":broken")
-
-
-def test_compare_success_is_silent(caplog):
-    log = shared_auth_compare_routes._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        response = _compare(returns("MATCH"))
-    assert response.status_code == 200
-    assert _body(response) == {"result": "MATCH"}
     assert_silent(caplog, log)
 
 

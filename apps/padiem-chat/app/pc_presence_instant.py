@@ -16,6 +16,10 @@ answer, a queue that answers ``backoff`` (the PC was asked a moment ago and did 
 error all refuse, exactly as before. Nothing here grants execution: the caller's owner, scope and
 grant checks run unchanged after this returns True.
 
+A PC on the direct path is never asked this way: its own helper's requests are the only evidence
+(``mesh_presence_rule.choose_presence``), and an answer over the old path would call it connected
+while no helper is there to take the job.
+
 Three rules keep the check cheap and safe:
 
 * **One ask per PC.** Concurrent requests for the same PC share one confirmation through the
@@ -209,7 +213,7 @@ async def pc_online_now(
 
     Never raises. Errors are "not confirmed".
     """
-    from .mesh_presence_rule import mesh_presence_connected
+    from .mesh_presence_rule import judged_by_helper, mesh_presence_connected
 
     if not isinstance(device_id, str) or not device_id:
         return False
@@ -225,6 +229,8 @@ async def pc_online_now(
     if isinstance(row, Mapping) and row.get("device_id") == device_id:
         if mesh_presence_connected(row, device_id=device_id, now=judged):
             return True
+        if judged_by_helper(row):
+            return False
         absent = False
     else:
         absent = True

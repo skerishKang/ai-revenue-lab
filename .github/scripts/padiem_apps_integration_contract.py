@@ -18,6 +18,7 @@ section), which also fixes `NEW_PYTHON_PACKAGE_FOR_DEPLOYMENT_RUNTIME = NO`.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sys
@@ -29,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CHAT = ROOT / "apps/padiem-chat"
 REQUEST_CONTRACT = CHAT / "app/request_contract.py"
 CHAT_ROUTES = CHAT / "app/chat_routes.py"
+CALENDAR_TURN = CHAT / "app/native_calendar_turn.py"
+WORK_LANE_HANDOVER = CHAT / "app/work_lane_handover.py"
 APP_FACTORY = CHAT / "app/app_factory.py"
 APP_FACTORY_AUTH = CHAT / "app/app_factory_routes_auth.py"
 APP_FACTORY_PROJECTS = CHAT / "app/app_factory_routes_projects.py"
@@ -88,13 +91,13 @@ MAX_STORED_TEXT_BYTES = 2_097_152
 #: needs its own canonical product id must change that allowlist and its
 #: Production environment together; recording the current set here is what keeps
 #: an app from quietly assuming such an id exists.
-IDENTITY_PRODUCTS = frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61"})
+IDENTITY_PRODUCTS = frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61", "global-classroom"})
 
 #: Products admitted only so the common login can obtain an account number
 #: for a first-time user (#7541). They hold a product link and nothing else:
 #: no session, no reverse lookup. Moving a product in or out of this tier is
 #: a change to the same allowlist and is reported as the same drift.
-IDENTITY_LINK_ONLY_PRODUCTS = frozenset({"b61"})
+IDENTITY_LINK_ONLY_PRODUCTS = frozenset({"b61", "global-classroom"})
 
 #: Restated in the contract document; kept here so a reader cannot mistake an
 #: app-side convenience for a new authority.
@@ -134,6 +137,91 @@ def _util_scopes() -> frozenset[str] | None:
     return None if match is None else _quoted_set(match.group(1))
 
 
+def _calls(tree: ast.AST, name: str) -> list[ast.Call]:
+    return [node for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name]
+
+
+def _judges_with_the_declared_scope(function: ast.AST) -> bool:
+    """Every ``calendar_turn`` call here receives the scope the request declared."""
+
+    declared = {"declared_util_scope(raw)"}
+    assigned: dict[str, list[str]] = {}
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                assigned.setdefault(ast.unparse(target), []).append(ast.unparse(node.value))
+    declared |= {name for name, values in assigned.items() if set(values) == {"declared_util_scope(raw)"}}
+    calls = _calls(function, "calendar_turn")
+    return bool(calls) and all(
+        any(item.arg == "util_scope" and ast.unparse(item.value) in declared for item in call.keywords)
+        for call in calls)
+
+
+def _enters_the_calendar_only_when_judged(function: ast.AST) -> bool:
+    """The calendar runs only under ``if needs_native_calendar``, set from that judgement."""
+
+    values = [ast.unparse(node.value) for node in ast.walk(function) if isinstance(node, ast.Assign)
+              and [ast.unparse(target) for target in node.targets] == ["needs_native_calendar"]]
+    judged = {ast.unparse(node.targets[0]) for node in ast.walk(function) if isinstance(node, ast.Assign)
+              and _calls(node.value, "calendar_turn") and isinstance(node.value, ast.Call)
+              and isinstance(node.value.func, ast.Name)}
+    allowed = {f"{name}.op != 'none'" for name in judged}
+    if len(values) != 1 or not (
+        values[0] in allowed
+        or values[0].startswith("calendar_turn(") and values[0].endswith(").op != 'none'")
+    ):
+        return False
+    inside: set[ast.Call] = set()
+    for node in ast.walk(function):
+        if not isinstance(node, ast.If):
+            continue
+        parts = node.test.values if (
+            isinstance(node.test, ast.BoolOp) and isinstance(node.test.op, ast.And)) else [node.test]
+        if any(ast.unparse(part) == "needs_native_calendar" for part in parts):
+            for child in node.body:
+                inside.update(_calls(child, "try_native_calendar_chat"))
+    calls = _calls(function, "try_native_calendar_chat")
+    return bool(calls) and set(calls) == inside
+
+
+def _calendar_branch_guarded() -> bool:
+    """A request that declares its work identifier never reaches the native calendar.
+
+    `try_native_calendar_chat` classifies the text a second time without knowing the
+    identifier, so the caller must keep the declared request out. The judgement lives in
+    `native_calendar_turn.calendar_turn`: it refuses any declared scope before it reads
+    the text, the scope has no default, and all three lanes hand it the declared value.
+    """
+
+    turn = next((node for node in ast.parse(_read(CALENDAR_TURN)).body
+                 if isinstance(node, ast.FunctionDef) and node.name == "calendar_turn"), None)
+    if turn is None:
+        return False
+    scope = [default for item, default in zip(turn.args.kwonlyargs, turn.args.kw_defaults)
+             if item.arg == "util_scope"]
+    if scope != [None]:
+        return False
+    refusal = next((at for at, node in enumerate(turn.body) if isinstance(node, ast.If)
+                    and ast.unparse(node.test) == "util_scope is not None"), None)
+    if refusal is None or [ast.unparse(node) for node in turn.body[refusal].body] != ["return left_to_the_model"]:
+        return False
+    before = turn.body[:refusal]
+    if "left_to_the_model = CalendarTurn('none', latest)" not in [ast.unparse(node) for node in before] or any(
+            isinstance(node, ast.Return) for item in before for node in ast.walk(item)):
+        return False
+
+    lanes = {node.name: node for node in ast.parse(_read(CHAT_ROUTES)).body
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and (_calls(node, "calendar_turn") or _calls(node, "try_native_calendar_chat"))}
+    if set(lanes) != {"_api_chat_stream_calendar", "api_chat"}:
+        return False
+    return all(
+        _judges_with_the_declared_scope(lane) and _enters_the_calendar_only_when_judged(lane)
+        for lane in lanes.values()
+    ) and _judges_with_the_declared_scope(ast.parse(_read(WORK_LANE_HANDOVER)))
+
+
 def findings() -> list[str]:
     """Drift codes, empty when the platform still offers what this contract claims."""
 
@@ -148,8 +236,7 @@ def findings() -> list[str]:
         drift.append("WORK_SCOPE_AUTHORITY_DRIFT")
     if 'raise BrowserRequestError("유틸 업무 식별자가 올바르지 않습니다.", reason="util_scope_invalid")' not in _read(REQUEST_CONTRACT):
         drift.append("WORK_SCOPE_NOT_REFUSED")
-    routes = _read(CHAT_ROUTES)
-    if "declared_util_scope(raw)" not in routes or "util_scope is None" not in routes:
+    if not _calendar_branch_guarded():
         drift.append("CALENDAR_BRANCH_NOT_GUARDED")
 
     guard = _read(ORIGIN_GUARD)

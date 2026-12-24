@@ -14,7 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.pc_work_context import _freshness_reference, _mesh_presence_probe
+from app.mesh_presence_rule import freshness_reference as _freshness_reference
+from app.pc_work_context import _mesh_presence_probe
 
 DEVICE = "fixturedevice00000000000000000000000000000000000000gZbmfi$D62t1"
 

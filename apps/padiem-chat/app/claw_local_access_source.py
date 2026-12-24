@@ -76,6 +76,7 @@ from kagent.local_agent_server_projection import project_server_backed_online_bi
 
 from .mesh_presence_rule import (
     MESH_PRESENCE_MAX_AGE_SECONDS,
+    judged_by_helper,
     _parse_iso,
     mesh_presence_connected,
     mesh_presence_online,
@@ -267,6 +268,7 @@ def mesh_presence_facts(
         "observed_at": observed_at,
         "connected": connected,
         **({"source": "mesh"} if mesh_only else {}),
+        **({"judged_by": row["judged_by"]} if judged_by_helper(row) else {}),
     }
 
 
@@ -478,6 +480,9 @@ class CanonicalClawLocalAccessTruthSource:
                 and mesh.get("workspace_ref") == binding_facts.get("workspace_ref")
                 and mesh_presence_online(mesh, device_id=binding_facts.get("device_id"), now=now)):
             return DeviceLifecycle.ONLINE
+        if judged_by_helper(mesh):
+            # A PC on the direct path: its helper is silent, and no older session says otherwise.
+            return fallback
 
         presence = _mesh_presence_receipt(facts.get("mesh_presence"))
 

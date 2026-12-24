@@ -15,6 +15,8 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
 * Several jobs at once. A job never holds the console, so the helper runs as many as this PC
   has processors, never more than its own connection workers (``MAX_CONNECTION_THREADS``), and
   writes how many it runs to a small status file a measurement on one managed PC can read.
+  A job whose final report was taken gives its place back at once; asking whether the result is kept,
+  and sending it again, goes on beside the jobs (``JobRun.place``).
 * Pacing from the door's own numbers: every ask says how long this helper waits for its answer
   (``X-Padiem-Device-Wait``), and the server answers when a job is there or when it holds the
   request no longer, then with a word to ask again at once. A server that does not say that word
@@ -82,6 +84,11 @@ WAIT_HEADER = "X-Padiem-Device-Wait"
 REPORT_PIECE_BYTES = 256 * 1024  # tier-limit-keep: 3 one output piece, the inbox's own value; longer output is more pieces, never a cut
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 STATUS_NAME = "helper-direct-status.json"
+
+#: A told result stays in memory until the server says it is kept. One this long keeps its job's whole
+#: place meanwhile, a shorter one that part of it. So many small results wait side by side, and long ones
+#: hold new jobs back as they did when every job kept its place until then (at most one place more).
+PLACE_OF_WAITING = 64 * REPORT_PIECE_BYTES
 
 #: While idle, ask again after half of the first wait: inside the one lease in which the queue
 #: counts this helper as present (#9542), and far inside the jobs door's budget (#9533).
@@ -322,6 +329,12 @@ class JobRun:
                  wait: Callable[[float], bool], clock: Callable[[], int],
                  strict_start: bool = False) -> None:
         self.dispatch_id = job["dispatch_id"]
+        #: How much of one of the helper's places this job takes: all of it until it has ended here and
+        #: its final report was taken, then only what its kept result weighs (``PLACE_OF_WAITING``).
+        self.place = 1.0
+        self.told = False
+        self.on_told: Callable[[], None] | None = None
+        self._left = {"child", "final"}
         #: #105: start only after the strict stop read confirmed the job is not stopped.
         self._strict_start = strict_start is True
         self._file_change = "file_data" in job
@@ -396,7 +409,7 @@ class JobRun:
     # -- the run ------------------------------------------------------------------------
     def run(self) -> str:
         """Run and report; the word says how the job ended for this helper."""
-        runner = threading.Thread(target=self._run_child, name="padiem-helper-job", daemon=True)
+        runner = threading.Thread(target=self._run_and_leave, name="padiem-helper-job", daemon=True)
         runner.start()
         try:
             return self._report_all()
@@ -439,6 +452,29 @@ class JobRun:
         except Exception:
             self.send({"status": "error", "exit_code": None})
         self._finish("error", None)
+
+    def _run_and_leave(self) -> None:
+        try:
+            self._run_child()
+        finally:
+            self._leave("child")
+
+    def _leave(self, part: str) -> None:
+        """The child ended, or the final report was taken; after both the place is free."""
+        with self._ready:
+            if part not in self._left:
+                return
+            self._left.discard(part)
+            if self._left:
+                return
+            # Only the reports are needed from here on, to be sent again if the server asks.
+            self._request = self._cancel_job = None
+            self.told = True
+            kept = sum(map(len, self._bodies))
+            if kept < PLACE_OF_WAITING:
+                self.place = kept / PLACE_OF_WAITING
+        if self.on_told is not None:
+            self.on_told()
 
     def _start_state(self) -> str:
         if self._cancel_job is None:
@@ -494,6 +530,8 @@ class JobRun:
                 return "released"
             if word != "accepted":
                 return word
+            if final_seq is not None:
+                self._leave("final")
 
     def _deliver(self, seq: int) -> str:
         """Send one sequence until the inbox took it, resending earlier ones it asks for."""
@@ -570,8 +608,9 @@ class DirectHelper:
         # back to an older picture than the one before it.
         with self._status_lock:
             with self._lock:
-                status = {"limit": self.limit, "running": len(self._runs), "taken": self.taken,
-                          "finished": self.finished,
+                waiting = sum(run.told for run in self._runs.values())
+                status = {"limit": self.limit, "running": len(self._runs) - waiting,
+                          "waiting": waiting, "taken": self.taken, "finished": self.finished,
                           "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
             try:
                 self._status_path.parent.mkdir(parents=True, exist_ok=True)
@@ -648,6 +687,18 @@ class DirectHelper:
                      wait=self._job_wait or stop.wait, clock=self.door.now)
         self._launch(run)
 
+    def _count_places(self) -> None:
+        """Under the lock: is there a place for one more job?"""
+        if sum(run.place for run in self._runs.values()) < self.limit:
+            self._room.set()
+        else:
+            self._room.clear()
+
+    def _told(self) -> None:
+        with self._lock:
+            self._count_places()
+        self._write_status()
+
     def _gather(self, job: dict, op: dict, stopped: threading.Event) -> dict[str, bytes]:
         """The bytes of one large write, asked for until they are here, the job is stopped or its time is up."""
         from .helper_change_data import gather
@@ -660,11 +711,11 @@ class DirectHelper:
         return gather(op, ask=lambda offset: self.jobs.data(job, offset), pause=pause)
 
     def _launch(self, run: JobRun) -> None:
+        run.on_told = self._told
         with self._lock:
             self._runs[run.dispatch_id] = run
             self.taken += 1
-            if len(self._runs) >= self.limit:
-                self._room.clear()
+            self._count_places()
         self._write_status()
 
         def work() -> None:
@@ -674,7 +725,7 @@ class DirectHelper:
                 with self._lock:
                     self._runs.pop(run.dispatch_id, None)
                     self.finished += 1
-                    self._room.set()
+                    self._count_places()
                 self._write_status()
             if word not in ("released",):
                 _LOG.info("helper_direct job_end=%s", word)
