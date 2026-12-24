@@ -355,9 +355,10 @@ async def test_precise_mode_is_refused_with_the_engines_own_code():
 
 @pytest.mark.asyncio
 async def test_another_owner_cannot_reach_the_job_or_its_bytes():
-    shared_r2 = MemoryR2()
-    owner_client, _app = await build_client(r2=shared_r2, user_id=OWNER)
-    intruder, _ = await build_client(r2=shared_r2, user_id=INTRUDER)
+    # One ledger for both: a ledger each would answer 404 with no owner check.
+    d1, shared_r2 = FakeD1(), MemoryR2()
+    owner_client, _app = await build_client(d1=d1, r2=shared_r2, user_id=OWNER)
+    intruder, _ = await build_client(d1=d1, r2=shared_r2, user_id=INTRUDER)
     try:
         job_id = await open_job(owner_client)
         created = await upload(owner_client, job_id, pdf_bytes(texts=["Document 8 page 1"]), name="비공개.pdf")
@@ -396,6 +397,53 @@ async def test_another_owner_cannot_reach_the_job_or_its_bytes():
     finally:
         await owner_client.aclose()
         await intruder.aclose()
+
+
+@pytest.mark.asyncio
+async def test_two_members_converting_together_each_get_their_own_result():
+    d1, r2 = FakeD1(), MemoryR2()
+    owner, _ = await build_client(d1=d1, r2=r2, user_id=OWNER)
+    other, _ = await build_client(d1=d1, r2=r2, user_id=INTRUDER)
+    try:
+        items = []
+        for client, marker in ((owner, "owner marker"), (other, "other marker")):
+            created = await upload(client, await open_job(client), pdf_bytes(texts=[marker]), name="same.pdf")
+            items.append(created.json()["items"][0]["id"])
+        runs = await asyncio.gather(run_item(owner, items[0]), run_item(other, items[1]))
+        assert [run.status_code for run in runs] == [202, 202]
+        for client, item_id, mine, theirs in (
+            (owner, items[0], "owner marker", "other marker"),
+            (other, items[1], "other marker", "owner marker"),
+        ):
+            assert (await wait_item_terminal(client, item_id))["status"] == "reviewed"
+            markdown = await client.get(f"/api/document-conversions/items/{item_id}/markdown")
+            assert markdown.status_code == 200
+            assert mine in markdown.text and theirs not in markdown.text
+    finally:
+        await owner.aclose()
+        await other.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_original_is_recorded_as_failed_not_left_working():
+    r2 = MemoryR2()
+    client, _app = await build_client(r2=r2)
+    try:
+        job_id = await open_job(client)
+        created = await upload(client, job_id, pdf_bytes(texts=["Lost original"]), name="lost.pdf")
+        item_id = created.json()["items"][0]["id"]
+        r2.objects.clear()
+
+        assert (await run_item(client, item_id)).status_code == 202
+        item = await wait_item_terminal(client, item_id)
+        assert item["status"] == "failed"
+        assert item["error_code"]
+        assert item["has_markdown"] is False
+        assert r2.objects == {}, "no result may be stored for a file that is gone"
+        detail = await client.get(f"/api/document-conversions/{job_id}")
+        assert detail.json()["job"]["status"] == "failed"
+    finally:
+        await client.aclose()
 
 
 @pytest.mark.asyncio
