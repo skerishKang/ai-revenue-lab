@@ -234,6 +234,13 @@ class _TerminalSave:
         self.notice_fields = dict(notice_fields or {})
 
 
+def _answer_to_save(answer: str) -> str:
+    """채팅 길과 같은 함수로 상태 꼬리말을 뗀 답. 꼬리말뿐인 답은 그대로 둔다."""
+    from .harness_tool_rules import strip_turn_status_footer
+
+    return strip_turn_status_footer(answer) or answer
+
+
 async def _save_terminal_history(request: Request, **turn: Any) -> _TerminalSave:
     """끝난 답을 저장한다. 저장하는 순간 연결이 끊겨도 질문과 답을 끝까지 남긴다."""
     return await finish_save(_store_terminal_history(request, **turn))
@@ -252,6 +259,7 @@ async def _store_terminal_history(
 ) -> _TerminalSave:
     if not answer:
         return _TerminalSave(conversation_id)
+    answer = _answer_to_save(answer)
     store: HistoryStore | None = request.app.state.history_store
     if store is None:
         return _TerminalSave(conversation_id)
@@ -632,7 +640,15 @@ async def _answer_orchestration_intake(
         # check is bounded (3s, granted result cached 5min, one journal line);
         # grant-less or unverified owners keep this search path unchanged: the
         # check answers False without widening anything.
-        if custom is None and not reserves_turn(request, _latest_user(messages)):
+        from .work_lane_handover import calendar_store_answers, turn_needs_the_chat_lane
+
+        if not reserves_turn(request, _latest_user(messages)):
+            if turn_needs_the_chat_lane(raw, _latest_user(messages)):
+                return _error(
+                    "orchestration_not_applicable",
+                    "이 요청은 기존 채팅 경로에서 처리합니다.",
+                    409,
+                ), {}
             from .chat_connector_tools import (
                 connector_tools_granted_for_fallback,
                 google_connector_broad_intent,
@@ -652,6 +668,12 @@ async def _answer_orchestration_intake(
                 return _error(
                     "orchestration_not_applicable",
                     "이 요청은 커넥터 도구가 있는 기존 채팅 경로에서 처리합니다.",
+                    409,
+                ), {}
+            if calendar_store_answers(request, raw, latest_turn_text, connector_named=explicit_intent):
+                return _error(
+                    "orchestration_not_applicable",
+                    "일정은 달력을 쓰는 기존 채팅 경로에서 처리합니다.",
                     409,
                 ), {}
         # #5015: an explicit browser tier is a preference, not authority.
@@ -1083,13 +1105,13 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             fields = {"conversation_id": saved_id}
             try:
                 await finish(
-                    user_id=uid, run_id=pc_run_id, answer=result.answer,
+                    user_id=uid, run_id=pc_run_id, answer=_answer_to_save(result.answer),
                     **_finish_sources_kwargs(finish, grounded_evidence),
                 )
                 if pc_context["pc_tools"] is None:
                     from .claw_general_run_history import project_completed_chat_turn
                     await project_completed_chat_turn(
-                        request, user_text=user_text, answer=result.answer, conversation_id=saved_id,
+                        request, user_text=user_text, answer=_answer_to_save(result.answer), conversation_id=saved_id,
                     )
             except Exception as exc:
                 # Match normal history-save behavior: a verified answer remains
@@ -2061,7 +2083,7 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
         if isinstance(result.answer, str) and result.answer and callable(finish):
             try:
                 saved_id = await finish(
-                    user_id=uid, run_id=stream_run_id, answer=result.answer,
+                    user_id=uid, run_id=stream_run_id, answer=_answer_to_save(result.answer),
                     **_finish_sources_kwargs(finish, grounded_evidence),
                 )
             except Exception as exc:

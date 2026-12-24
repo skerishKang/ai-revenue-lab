@@ -20,7 +20,8 @@ from .auth_routes import auth_ready, current_user_id
 from .journal_host import ensure_journal_visible
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
-from .native_calendar_intent import parse_native_calendar_intent, try_native_calendar_chat
+from .native_calendar_intent import try_native_calendar_chat
+from .native_calendar_turn import calendar_turn_key, external_calendar_answers, native_calendar_op
 from .claw_automation_scheduler_state import automation_schedule_note
 from .native_calendar_adapter import NativeCalendarAdapterError
 from .chat_connector_tools import GOOGLE_CALENDAR_CONNECT_NOTE, connector_connect_text, google_calendar_named, calendar_read_reachable, CALENDAR_READ_TOOL_NAME, CONNECTOR_UNAVAILABLE_NOTE, google_connector_intent, google_connector_turn_for_text, is_connector_tool_name
@@ -918,14 +919,8 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
         # A project turn is never offered a connector tool; keep its existing
         # explicit-Google/native-calendar behavior without broad promotion.
         google_connector_turn = google_connector_intent(latest_user_text)
-    needs_native_calendar = False
-    native_plan_op = "none"
-    if util_scope is None:
-        try:
-            native_plan_op = parse_native_calendar_intent(latest_user_text, timezone_name=timezone_name)["op"]
-            needs_native_calendar = native_plan_op != "none"
-        except Exception:
-            needs_native_calendar = False
+    native_plan_op = native_calendar_op(latest_user_text, timezone_name=timezone_name, util_scope=util_scope)
+    needs_native_calendar = native_plan_op != "none"
     # #7088 후속: a granted user's calendar READ ask ("내일 일정 뭐야") is
     # served by the connected Google Calendar (google_connector_turn is
     # grant-gated above), so the native branch steps aside. CREATE asks
@@ -940,10 +935,11 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
         browser_project_id is None and google_calendar_named(latest_user_text)
     )
     recommended_connect_note: str | None = None
-    native_read_moved_to_connector = bool(google_connector_turn and native_plan_op == "read")
+    native_read_moved_to_connector = external_calendar_answers(
+        latest_user_text, native_plan_op, connector_turn=google_connector_turn,
+        project_turn=browser_project_id is not None)
     if google_calendar_explicit:
         if await calendar_read_reachable(request, uid=uid):
-            native_read_moved_to_connector = True
             _LOG.info("calendar_branch verdict=google_named_granted")
         else:
             from .pc_dispatch_wait_window import request_language
@@ -953,19 +949,14 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
                 if request_language(request) == "ko"
                 else connector_connect_text(("calendar",), language="en")
             )
-            native_read_moved_to_connector = True
             _LOG.info("calendar_branch verdict=google_named_no_grant")
     if needs_native_calendar and calendar_store is None and not native_read_moved_to_connector:
         return JSONResponse({"error": {"code": "calendar_store_unavailable", "message": "Calendar storage is unavailable"}}, status_code=503), None, None
     if calendar_store is not None and util_scope is None and not native_read_moved_to_connector:
         try:
-            client_turn_id = raw.get("calendar_turn_id")
-            if not isinstance(client_turn_id, str):
-                client_turn_id = request.headers.get("X-Padiem-Calendar-Turn-Id")
-            if not isinstance(client_turn_id, str) or not client_turn_id or len(client_turn_id) > 128:
-                client_turn_id = None
-            material = "|" + client_turn_id if client_turn_id is not None else ""
-            turn_key = "chat-" + str(uid) + "-" + str(conversation_id or "anon") + "-" + str(len(messages)) + "-" + (__import__("hashlib").sha256("|".join((str(latest_user_text), str(timezone_name or ""), material)).encode("utf-8")).hexdigest()[:16])
+            turn_key = calendar_turn_key(
+                raw, request.headers, uid=uid, conversation_id=conversation_id,
+                message_count=len(messages), user_text=latest_user_text, timezone_name=timezone_name)
             native_result = await try_native_calendar_chat(
                 request, calendar_store, uid,
                 messages, timezone_name=timezone_name,
@@ -1680,23 +1671,14 @@ async def api_chat(request: Request) -> JSONResponse:
     # remains its only truthful calendar source: the #7124 skip does not
     # apply here.
     google_connector_turn = google_connector_intent(latest_user_text)
-    needs_native_calendar = False
-    if util_scope is None:
-        try:
-            needs_native_calendar = parse_native_calendar_intent(latest_user_text, timezone_name=timezone_name)["op"] != "none"
-        except Exception:
-            needs_native_calendar = False
+    needs_native_calendar = native_calendar_op(latest_user_text, timezone_name=timezone_name, util_scope=util_scope) != "none"
     if needs_native_calendar and calendar_store is None:
         return JSONResponse({"error": {"code": "calendar_store_unavailable", "message": "Calendar storage is unavailable"}}, status_code=503)
     if calendar_store is not None and util_scope is None:
         try:
-            client_turn_id = raw.get("calendar_turn_id")
-            if not isinstance(client_turn_id, str):
-                client_turn_id = request.headers.get("X-Padiem-Calendar-Turn-Id")
-            if not isinstance(client_turn_id, str) or not client_turn_id or len(client_turn_id) > 128:
-                client_turn_id = None
-            material = "|" + client_turn_id if client_turn_id is not None else ""
-            turn_key = "chat-" + str(uid) + "-" + str(conversation_id or "anon") + "-" + str(len(messages)) + "-" + (__import__("hashlib").sha256("|".join((str(latest_user_text), str(timezone_name or ""), material)).encode("utf-8")).hexdigest()[:16])
+            turn_key = calendar_turn_key(
+                raw, request.headers, uid=uid, conversation_id=conversation_id,
+                message_count=len(messages), user_text=latest_user_text, timezone_name=timezone_name)
             native_result = await try_native_calendar_chat(request, calendar_store, uid, messages, timezone_name=timezone_name, turn_key=turn_key)
         except NativeCalendarAdapterError as exc:
             return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status_code)
