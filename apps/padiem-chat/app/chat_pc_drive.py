@@ -585,6 +585,12 @@ _PC_CONFIRM_QUESTION = re.compile(
 
 def confirmation_followup(messages: Any, user_text: Any) -> str | None:
     """The prior PC confirmation question a bare affirmative reply answers."""
+    question = answered_text(messages, user_text)
+    return question if question is not None and _PC_CONFIRM_QUESTION.search(question) else None
+
+
+def answered_text(messages: Any, user_text: Any) -> str | None:
+    """The assistant text right before a bare affirmative reply, whatever it says."""
     from .pc_command_confirmation import is_affirmative_reply
 
     if not is_affirmative_reply(user_text):
@@ -597,7 +603,7 @@ def confirmation_followup(messages: Any, user_text: Any) -> str | None:
         if item.get("role") != "assistant":
             continue
         content = item.get("content")
-        if isinstance(content, str) and content.strip() and _PC_CONFIRM_QUESTION.search(content):
+        if isinstance(content, str) and content.strip():
             return content
         return None
     return None

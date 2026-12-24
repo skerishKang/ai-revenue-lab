@@ -254,20 +254,26 @@ class D1OrchestrationStateStore:
                 "이 작업은 더 이상 이어갈 수 없습니다.",
                 status_code=409,
             )
-        await self._run(
-            "INSERT INTO orchestration_decisions "
-            "(decision_id, continuation_ref, user_id, pause_id, outcome, authority_ref, evidence_ref, decided_at, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            decision_id,
-            snapshot.continuation_ref,
-            snapshot.user_id,
-            snapshot.pause_id,
-            outcome,
-            authority_ref,
-            evidence_ref,
-            decided_at,
-            _now_iso(),
-        )
+        try:
+            await self._run(
+                "INSERT INTO orchestration_decisions "
+                "(decision_id, continuation_ref, user_id, pause_id, outcome, authority_ref, evidence_ref, decided_at, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                decision_id,
+                snapshot.continuation_ref,
+                snapshot.user_id,
+                snapshot.pause_id,
+                outcome,
+                authority_ref,
+                evidence_ref,
+                decided_at,
+                _now_iso(),
+            )
+        except Exception:
+            # 결정을 남기지 못했으면 엔진을 부르지 않으므로 다시 승인받을 수 있게 되돌린다.
+            await self.set_state(
+                user_id=snapshot.user_id, continuation_ref=snapshot.continuation_ref, state="active")
+            raise
 
     async def set_state(
         self,
@@ -825,7 +831,12 @@ class B62EngineOrchestrationBridge:
         except LocalEngineTransportError as exc:
             raise await self._reopened(_transport_error(exc), user_id, continuation_ref, pc_run) from exc
 
-        public = project_public_orchestration(raw)
+        try:
+            public = project_public_orchestration(raw)
+        except B62OrchestrationError:
+            if pc_run is not None:
+                pc_run.answer_unreadable()
+            raise
         next_pause = public.get("approval_pause")
         await self._store.set_state(
             user_id=user_id,

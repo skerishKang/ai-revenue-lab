@@ -21,7 +21,7 @@ from app import oracle_mesh_read_return_routes as mesh_routes
 from app.claw_local_task_result_projection import result_message_id
 from app.d1_sqlite import SqliteD1
 from app.orchestration_bridge import B62EngineOrchestrationBridge, D1OrchestrationStateStore
-from padiem_ai_engine_client import PadiemAiEngineClient, PadiemAiEngineClientError
+from padiem_ai_engine_client import PadiemAiEngineClientError
 
 ASK = "내 PC 바탕화면 파일 목록 보여줘"
 LISTED = "바탕화면 파일은 notes.txt 하나입니다."
@@ -78,7 +78,7 @@ class ResumeClient:
         outcome = request["decision"]["outcome"]
         self.resumed.append(outcome)
         if outcome == "denied":
-            raise PadiemAiEngineClientError("denied", code="approval_denied", status=409)
+            raise PadiemAiEngineClientError("approval_denied", "denied", status=409)
         if self.on_approved is not None:
             await self.on_approved(request["session_id"])
         self.reached.set()

@@ -57,7 +57,7 @@ RIGHT = {
     "승인을 기다리며 멈춤": ({"script": (None, PAUSE)}, {
         "ended": "paused", "steps": ["tool_started"], "saved": QUESTION}),
     "승인한 뒤": ({"script": (None, PAUSE), "decides": "approved"}, {
-        "ended": "paused", "steps": ["tool_started"], "later": "approved"}),
+        "ended": "paused", "steps": ["tool_started"], "later": "complete"}),
     "거부한 뒤": ({"script": (None, PAUSE), "decides": "denied"}, {
         "ended": "paused", "steps": ["tool_started"], "saved": QUESTION, "later": "denied"}),
     "같은 요청을 다시 보냄": ({"script": HANG, "wait": 0.02, "again": True}, {
@@ -122,7 +122,7 @@ async def _scenario(lanes, lane, plan):
     if plan.get("decides"):
         _status, reply = await lanes.decide(plan["decides"])
         assert reply["conversation_id"] == frames[-1][1]["conversation_id"]
-        later = {"later": reply["decision_status"]}
+        later = {"later": reply["decision_status"] or reply["turn_status"]}
     return status, frames, later
 
 

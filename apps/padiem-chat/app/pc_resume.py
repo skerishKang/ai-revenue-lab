@@ -11,6 +11,7 @@ import logging
 from collections.abc import Awaitable, Mapping
 from typing import Any
 
+from .request_telemetry import background_scheduler
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -29,7 +30,19 @@ async def finish_even_if_left(work: Awaitable[Any]) -> Any:
     task = asyncio.ensure_future(work)
     _RUNNING.add(task)
     task.add_done_callback(_finished)
+    keep_alive = background_scheduler()
+    if keep_alive is not None:
+        waiting = _until_done(task)
+        try:
+            keep_alive(waiting)  # 요청이 끝나도 실행 환경이 이 일을 끊지 않게 맡긴다
+        except Exception as exc:
+            waiting.close()
+            log_swallowed_failure(_LOG, event="pc_resume", stage="keep_alive", exc=exc)
     return await asyncio.shield(task)
+
+
+async def _until_done(task: asyncio.Task) -> None:
+    await asyncio.wait({task})
 
 
 def _finished(task: asyncio.Task) -> None:
@@ -74,6 +87,10 @@ class ResumedPcRun:
         self._uncertain = code in _ENGINE_MAY_STILL_WORK or not state
         self.sent = self._uncertain or bool(now - self._before)
         return not self.sent
+
+    def answer_unreadable(self) -> None:
+        """엔진은 일을 마쳤지만 답을 읽을 수 없다. 다시 시키지 않고 기록만 닫는다."""
+        self.sent = self.run_id is not None
 
     async def close(self, status: str) -> None:
         """거절, 취소, 시간 지남. 끝난 기록은 고치지 않는다."""

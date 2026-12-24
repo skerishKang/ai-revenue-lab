@@ -1991,7 +1991,7 @@ async def _resume_orchestration(request: Request) -> JSONResponse:
         if exc.code == "continuation_expired":
             await pc_run.close("timed_out")
         if pc_run.sent:
-            return _resumed_pc_response(await pc_run.after_error(), pc_run.run_id, "approved")
+            return _resumed_pc_response(await pc_run.after_error(), pc_run.run_id, None)
         return _error(exc.code, exc.user_message, exc.status_code)
     if result.decision_status == "denied":
         await pc_run.close("cancelled")

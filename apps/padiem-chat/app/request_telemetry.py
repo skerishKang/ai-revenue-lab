@@ -303,6 +303,13 @@ def install_export_scheduler(scheduler: Callable[[Awaitable[None]], None]):
 
 def reset_export_scheduler(token) -> None:
     _CURRENT_EXPORT_SCHEDULER.reset(token)
+
+
+def background_scheduler() -> Callable[[Awaitable[None]], None] | None:
+    """What keeps work alive after this request ends, or None on a host that needs no help."""
+    return _CURRENT_EXPORT_SCHEDULER.get()
+
+
 _SAFE_STAGE = re.compile(r"^[a-z][a-z0-9_.-]{0,47}$")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:-]{0,119}$")
 
@@ -646,6 +653,7 @@ __all__ = [
     "set_current_product",
     "install_export_scheduler",
     "reset_export_scheduler",
+    "background_scheduler",
     "build_stage_event",
     "emit_stage_event",
     "is_safe_request_id",

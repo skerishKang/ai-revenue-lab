@@ -19,10 +19,11 @@ async def answer_pc_session_or_attachment(
 ) -> Any | None:
     """PC 세션 차례이거나 첨부 저장 질문의 답이면 그 응답, 아니면 None.
 
-    "네"가 답한 PC 질문은 ``request.state.pc_confirmation_text``에 남긴다.
+    "네"가 답한 PC 질문은 ``request.state.pc_confirmation_text``에, 카드인지 가릴 바로 앞 답은
+    ``request.state.pc_answered_texts``에 남긴다.
     """
     from .chat_attachment_pc_confirm import pending_attachment_response
-    from .chat_pc_drive import confirmation_followup
+    from .chat_pc_drive import answered_text, confirmation_followup
     from .chat_pc_session import handle_owner_turn
 
     session_response = await handle_owner_turn(
@@ -35,6 +36,8 @@ async def answer_pc_session_or_attachment(
         confirmation_followup(messages, user_text)
         or confirmation_followup(stored_messages, user_text)
     )
+    request.state.pc_answered_texts = (
+        answered_text(messages, user_text), answered_text(stored_messages, user_text))
     return await pending_attachment_response(
         request, uid=uid, user_text=user_text, conversation_id=conversation_id,
     )
@@ -135,9 +138,9 @@ def used_card_answered(request: Any) -> bool:
     from .chat_pc_command import CONFIRM_ANSWER_PREFIX
     from .chat_pc_session import CONFIRM_PREFIX
 
-    question = getattr(request.state, "pc_confirmation_text", None)
-    used = isinstance(question, str) and (
-        question.startswith((CONFIRM_ANSWER_PREFIX, CONFIRM_PREFIX)) or ASK_SAVE_SUFFIX in question)
+    used = any(
+        text.startswith((CONFIRM_ANSWER_PREFIX, CONFIRM_PREFIX)) or ASK_SAVE_SUFFIX in text
+        for text in getattr(request.state, "pc_answered_texts", ()) if text is not None)
     if used:
         request.state.pc_confirmation_text = None
     request.state.used_pc_card = used
