@@ -643,6 +643,9 @@ Object.assign(SCENARIOS, {
       keepOther: ["회의 일시(2026-12-10 오후 2시)는 그대로 둔다 (확인 필요 없음).", "(근거 없음) 표시도 남긴다."].join(NL),
       plain: ["그냥 본문.", "두 번째 줄."].join(NL),
       partial: ["본문 한 줄.", "", "[확"].join(NL),
+      innerParen: ["장소는 강당이다 (근거: 가온동 준비 회의 (2).txt)."].join(NL),
+      bareMark: ["본문 한 줄.", "", "확인할 곳:", "1장: 가온동 준비 회의.txt — 날짜"].join(NL),
+      markInSentence: ["확인할 곳: 주차장 두 곳을 다음 회의에서 정한다."].join(NL),
       partialFull: ["본문 한 줄.", "", "[확인할 곳]", "1장: 가온동 준비 회의.txt — 날짜"].join(NL),
     };
     const out = {
@@ -662,6 +665,13 @@ Object.assign(SCENARIOS, {
       const r = m.splitBookDraft(text);
       out.split[key] = { body: r.body, notes: r.notes };
     }
+    const first = { body: "첫 초안", notes: ["첫 확인 글"] };
+    const plain = (r) => ({ body: r.body, notes: r.notes, count: r.count });
+    out.merge = {
+      countBeforeMark: plain(m.mergeBookCheck(first, ["고친 본문.", "", "고친 곳: 3", "", "[확인할 곳]", "1장: 기록.txt — 날짜"].join(NL))),
+      noNotes: plain(m.mergeBookCheck(first, ["고친 본문.", "", "고친 곳: 0"].join(NL))),
+      empty: plain(m.mergeBookCheck(first, "고친 곳: 2")),
+    };
     return out;
   },
 });

@@ -184,6 +184,21 @@ class _StaticHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def test_1_split_survives_other_shapes_of_the_answer(pure):
+    split = pure["split"]
+    assert split["innerParen"] == {"body": "장소는 강당이다.", "notes": ["근거 기록: 가온동 준비 회의 (2).txt"]}
+    assert split["bareMark"] == {"body": "본문 한 줄.", "notes": ["1장: 가온동 준비 회의.txt — 날짜"]}
+    kept = "확인할 곳: 주차장 두 곳을 다음 회의에서 정한다."
+    assert split["markInSentence"] == {"body": kept, "notes": []}
+
+
+def test_1_the_checked_answer_never_leaves_its_count_line_or_loses_the_checks(pure):
+    merge = pure["merge"]
+    assert merge["countBeforeMark"] == {"body": "고친 본문.", "notes": ["1장: 기록.txt — 날짜"], "count": 3}
+    assert merge["noNotes"] == {"body": "고친 본문.", "notes": ["첫 확인 글"], "count": 0}
+    assert merge["empty"] == {"body": "첫 초안", "notes": ["첫 확인 글"], "count": 0}
+
+
 @pytest.fixture(scope="module")
 def url():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), _StaticHandler)

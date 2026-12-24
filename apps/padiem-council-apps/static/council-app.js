@@ -1026,14 +1026,17 @@
   // (같은 이름은 한 번만). 그 밖의 괄호와 문장은 건드리지 않는다.
   const BOOK_CHECK_MARK = "[확인할 곳]";
   const BOOK_NOTE_LINE = /^\s*(?:\d+\.\s*|[·•*-]\s*)?근거 기록\s*[:：]\s*(.*)$/;
-  const BOOK_NOTE_END = /\s*\(근거:\s*([^()]*)\)([.。]?)\s*$/;
+  // 저장 이름에 붙는 " (2)" 처럼 한 겹 안쪽 괄호가 있는 기록 이름까지 읽는다.
+  const BOOK_NOTE_END = /\s*\(근거\s*[:：]\s*((?:[^()]|\([^()]*\))*)\)([.。]?)\s*$/;
+  // 대괄호를 빼고 "확인할 곳:" 만 한 줄로 써도 같은 표시로 읽는다.
+  const BOOK_MARK_LINE = /^\s*(?:\[확인할 곳\]|확인할 곳\s*[:：]?\s*$)/;
   function splitBookDraft(text) {
     const lines = cleanBookDraft(text).split("\n");
-    const mark = lines.findIndex((line) => /^\s*\[확인할 곳\]/.test(line));
+    const mark = lines.findIndex((line) => BOOK_MARK_LINE.test(line));
     const bodyLines = mark < 0 ? lines.slice() : lines.slice(0, mark);
     const checks = [];
     if (mark >= 0) {
-      const first = lines[mark].replace(/^\s*\[확인할 곳\]/, "").trim();
+      const first = lines[mark].replace(BOOK_MARK_LINE, "").trim();
       if (first) checks.push(first);
       lines.slice(mark + 1).forEach((line) => { if (line.trim()) checks.push(line.trim()); });
     } else {
@@ -1063,6 +1066,19 @@
     const missing = names.filter((name) => listed.indexOf(name) < 0);
     if (missing.length) notes.push("근거 기록: " + missing.join(", "));
     return { body: kept.join("\n").replace(/\s+$/, ""), notes: notes };
+  }
+  // #10344 1: 대조한 답을 첫 초안과 합친다. '고친 곳: N' 은 [확인할 곳] 앞에 와도 본문에
+  // 남기지 않고, 대조 답에 확인 글이 없으면 첫 초안의 것을, 본문이 비면 첫 초안을 쓴다.
+  function mergeBookCheck(first, checked) {
+    let count = 0;
+    const text = String(checked == null ? "" : checked).replace(/\r\n?/g, "\n").split("\n").filter((line) => {
+      const hit = /^[\s*]*고친\s*곳\s*[:：]\s*(\d+)\s*곳?[\s*.]*$/.exec(line);
+      if (hit) count = Number(hit[1]);
+      return !hit;
+    }).join("\n");
+    const second = splitBookDraft(text);
+    if (!second.body) return { body: first.body, notes: first.notes, count: 0 };
+    return { body: second.body, notes: second.notes.length ? second.notes : first.notes, count };
   }
   // 261220 C: the submit button and notice line tick together every second as
   // '생성 중… N초' and stop as soon as generation ends.
@@ -3617,10 +3633,8 @@
             let factMessage = "";
             try {
               const checked = await apiChat(buildBookFactCheckPrompt(contents, first.body), "meeting");
-              const countMatch = /(?:^|\n)\s*고친\s*곳\s*:\s*(\d+)\s*$/.exec(checked);
-              const count = countMatch ? Number(countMatch[1]) : 0;
-              final = splitBookDraft(countMatch ? checked.slice(0, countMatch.index) : checked);
-              factMessage = count > 0 ? "원문과 대조해 " + count + "곳을 고쳤습니다" : "원문과 대조했습니다";
+              final = mergeBookCheck(first, checked);
+              factMessage = final.count > 0 ? "원문과 대조해 " + final.count + "곳을 고쳤습니다" : "원문과 대조했습니다";
             } catch (_) {
               // Keep the first draft; only the notice tells the writer to check.
               factMessage = "원문 대조를 하지 못했습니다. 사실관계를 직접 확인해 주세요";
@@ -3768,6 +3782,7 @@
       buildBookPrompt,
       buildBookFactCheckPrompt,
       splitBookDraft,
+      mergeBookCheck,
       // The PC check runs when the tool is actually opened, never at page load.
       onOpen() { if (pcSection) pcSection.check(); },
     };
