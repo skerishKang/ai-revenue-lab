@@ -456,6 +456,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     elif pc_helper_status:
         app.state.pc_helper_status_store = PcHelperStatusStore(
             helper_door, app.state.mesh_device_drive_store, app.state.pc_device_pairing_store)
+        if helper_jobs is not None:
+            app.state.pc_helper_status_store.asked_along(helper_jobs)
     if helper_jobs is not None and cancel_poll:
         from app.oracle_mesh_poll import cancel_poll_fields
 

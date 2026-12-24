@@ -11,6 +11,10 @@ and the same rollout outcome are written by the same store, so no reader changes
   nothing here grants, approves or starts anything. A reported share is a candidate, as before.
 * Not known stays not known: the row is marked ``reported_by: helper``, and a reader that acts on a
   missing value (the updater self-heal) leaves such a row alone.
+* The helper reports when it starts and when its state changed. Somebody who needs a newer answer asks
+  as before (``request_helper_refresh``, ``request_drive_refresh``); the ask rides on the helper's next
+  take as ``status_wanted``, and a helper that is waiting at the jobs door is told at once. The key is on
+  every take answer while this door is open, so a helper never reports to a server that has none.
 * The management agent's own version is not the helper's to say. The last one known is kept.
 """
 from __future__ import annotations
@@ -30,6 +34,54 @@ class PcHelperStatusStore:
         self.door = door
         self.drives = drives
         self.pairing = pairing
+        #: What each PC's helper was already told this server wants.
+        self._told: set[tuple[str, str]] = set()
+
+    def asked_along(self, jobs) -> None:
+        """Put what this server wants to know on the answers of the jobs door."""
+        take, ask_helper, ask_drives = (
+            jobs.take_pc_helper_job, self.drives.request_helper_refresh, self.drives.request_drive_refresh)
+
+        async def take_pc_helper_job(*, node, **asked):
+            # Something this helper was not told yet is said now, not at the end of its wait. It is said
+            # early once: a helper that cannot answer it does not ask in circles.
+            news = [word for word in await self._wanted(node) if (node, word) not in self._told]
+            if news:
+                asked.pop("wait", None)
+            reply = await take(node=node, **asked)
+            if reply.get("outcome") in ("empty", "taken"):
+                wanted = reply["status_wanted"] = await self._wanted(node)
+                self._told = {key for key in self._told if key[0] != node} | {(node, word) for word in wanted}
+                if news and reply["outcome"] == "empty":
+                    reply["ask_again"] = True
+            return reply
+
+        async def tell(device_id) -> None:
+            for row in await self.door.device_keys.db.prepare(
+                    "SELECT link_id FROM pc_device_links WHERE mesh_node_id=? AND state='active'"
+            ).bind(device_id).all():
+                jobs.waiting.tell(row["link_id"])
+
+        async def request_helper_refresh(*, device_id, **how):
+            verdict = await ask_helper(device_id=device_id, **how)
+            if verdict == "asked":
+                await tell(device_id)
+            return verdict
+
+        async def request_drive_refresh(*, device_id):
+            asked = await ask_drives(device_id=device_id)
+            if asked:
+                await tell(device_id)
+            return asked
+
+        jobs.take_pc_helper_job = take_pc_helper_job
+        self.drives.request_helper_refresh = request_helper_refresh
+        self.drives.request_drive_refresh = request_drive_refresh
+
+    async def _wanted(self, device) -> list[str]:
+        return [word for word, asked in (("helper", self.drives.requested_helper_devices),
+                                         ("drives", self.drives.requested_drive_devices))
+                if device in await asked()]
 
     async def report_pc_helper_status(self, *, node, body_sha256, device_proof, helper=None, drives=None):
         """One signed report: the helper's state, its drives, or both."""

@@ -392,6 +392,8 @@ class PcHelperJobStore:
             woken = not server_stopping() and await waiting.wake_within(min(left, STOP_LOOK))
             if waiting.replaced or server_stopping():
                 return False
+            if waiting.ask_now:
+                return True
             if not woken or await self.db.prepare(
                     "SELECT 1 FROM queue_helper_jobs WHERE link_id=? AND state='assigned'"
             ).bind(link_id).first() is None:

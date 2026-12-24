@@ -40,7 +40,8 @@ HELPER_STATUS_ENV = "MESH_QUEUE_PC_HELPER_STATUS"
 PC_HELPER_STATUS_PATH = STATUS_PATH
 _SAID = frozenset({"helper", "drives"})
 
-__all__ = ["HELPER_STATUS_ENV", "PC_HELPER_STATUS_PATH", "install_pc_helper_status", "pc_helper_status"]
+__all__ = ["HELPER_STATUS_ENV", "PC_HELPER_STATUS_PATH", "install_pc_helper_status", "pc_helper_status",
+           "status_wanted"]
 
 
 def install_pc_helper_status(app: Any, env: Any = None) -> bool:
@@ -54,6 +55,17 @@ def install_pc_helper_status(app: Any, env: Any = None) -> bool:
     app.router.routes.insert(0, Route(PC_HELPER_STATUS_PATH, pc_helper_status, methods=["POST"]))
     app.state.pc_helper_status_enabled = True
     return True
+
+
+def status_wanted(state: Any, outcome: Any) -> dict[str, list[str]]:
+    """What the queue wants this helper to report, for its take answer; nothing while this door is shut.
+
+    The key alone, with an empty list, says that this server has a status door.
+    """
+    wanted = outcome.get("status_wanted") if isinstance(outcome, dict) else None
+    if getattr(state, "pc_helper_status_enabled", False) is not True or not isinstance(wanted, list):
+        return {}
+    return {"status_wanted": [word for word in sorted(_SAID) if word in wanted]}
 
 
 def _report(raw: bytes) -> dict[str, Any] | None:
