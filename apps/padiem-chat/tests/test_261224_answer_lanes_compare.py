@@ -59,37 +59,26 @@ STORE_FAILURES = {"저장소가 멈춤": 99, "저장이 한 번만 실패": 1}
 
 #: 이어서 받기는 이미 일부 답이 있는 대화에서 시작하므로, 실패해도 그 일부 답이 남는 것이 맞다.
 RIGHT_WHEN_CONTINUING = {
-    "실패": {"saved": PARTIAL},
+    "실패": {"saved": PARTIAL, "can_continue": True},
+    # 스스로 이어 가지 않는다. 회원이 다시 이어서 받을 수 있게 일부 답으로 둔다.
+    "덜 끝났다고 적은 답": {**CUT, "model_calls": 1},
     "저장소가 멈춤": {"saved": PARTIAL, "conversations": 1},
 }
 #: 이어서 받기에는 없는 상황.
 NOT_FOR_CONTINUING = {*WORDS, *REMEMBERS, "저장이 한 번만 실패"}
 
 NO_CUT_SIGNAL = "이 길에는 답이 끝까지 왔는지 알려 주는 값이 오지 않아 잘린 답을 끝난 답으로 저장한다"
-NO_SECOND_TRY = "작업 길만 저장을 한 번 더 시도한다"
+NO_SECOND_TRY = "완성 답 길은 저장을 한 번 더 시도하지 않는다"
 NO_SELF_CONTINUE = "덜 끝난 답을 스스로 이어 가는 것은 채팅 길뿐이다"
-NO_RUN_RECORD = "이어서 받아 끝낸 답은 실행 기록에 남지 않는다"
-NO_NAMED_CONVERSATION = "이어서 받기의 오류 응답은 대화 번호와 이어 받을 수 있는지를 알려 주지 않는다"
 TAKEN_AS_COMPLETE = {"saved": SAVED, "runs": 1, "marked_cut": False, "can_continue": False}
 
 #: (상황, 길): (지금 다른 칸, 까닭). 고치면 줄을 지운다. 새 차이를 여기에 더해 통과시키지 않는다.
 STILL_DIFFERENT = {
     ("길이 한도에서 잘림", "completed"): (TAKEN_AS_COMPLETE, NO_CUT_SIGNAL),
     ("끝 신호 없이 멈춤", "completed"): ({**TAKEN_AS_COMPLETE, "answered": True}, NO_CUT_SIGNAL),
-    ("저장이 한 번만 실패", "chat"): (NOTHING_SAVED, NO_SECOND_TRY),
     ("저장이 한 번만 실패", "completed"): (NOTHING_SAVED, NO_SECOND_TRY),
     ("덜 끝났다고 적은 답", "work"): ({"model_calls": 1}, NO_SELF_CONTINUE),
     ("덜 끝났다고 적은 답", "completed"): ({"model_calls": 1}, NO_SELF_CONTINUE),
-    ("덜 끝났다고 적은 답", "continue"): (
-        {"model_calls": 1, "runs": 0}, NO_SELF_CONTINUE + ". " + NO_RUN_RECORD),
-    ("끝까지 온 답", "continue"): ({"runs": 0}, NO_RUN_RECORD),
-    ("실패한 질문을 다시 보냄", "continue"): ({"runs": 0}, NO_RUN_RECORD),
-    ("상태 꼬리말이 붙은 답", "continue"): ({"runs": 0}, NO_RUN_RECORD),
-    ("저장소가 멈춤", "continue"): ({"runs": 0}, NO_RUN_RECORD),
-    ("실패", "continue"): ({"names_conversation": False}, NO_NAMED_CONVERSATION),
-    ("끝 신호 없이 멈춤", "continue"): (
-        {"names_conversation": False, "marked_cut": False, "can_continue": False},
-        NO_NAMED_CONVERSATION),
     ("저장소가 멈춤", "work"): (
         {"runs": 0}, "작업 길은 저장하지 못한 답을 실행 기록에도 남기지 않는다"),
     ("대화를 다시 열어 이어 물음", "work"): (

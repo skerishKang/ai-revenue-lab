@@ -78,7 +78,8 @@
         "user_text": "hello fake",
         "answer": "fake streamed answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_message_id": "msg_*"
         }
       },
       {
@@ -178,6 +179,7 @@
         "answer": "fake streamed answer",
         "kwargs": {
           "product_scope": "b62-chat",
+          "assistant_message_id": "msg_*",
           "assistant_sources": [
             {
               "id": "src-3of3",
@@ -286,7 +288,8 @@
         "user_text": "hello fake",
         "answer": "fake streamed answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_message_id": "msg_*"
         }
       },
       {
@@ -387,7 +390,8 @@
         "user_text": "hello fake",
         "answer": "fake streamed answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_message_id": "msg_*"
         }
       },
       {

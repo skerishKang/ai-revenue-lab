@@ -476,7 +476,7 @@ async def _connector_tool_lane(
     done_payload: dict[str, Any] = {"done": True, **turn_status_fields(answer)}
     if uid is not None and store is not None and latest_user:
         try:
-            saved_id = await TurnSaveGuard(store, uid, conversation_id, latest_user).success(stored_answer)
+            saved_id = await TurnSaveGuard(store, uid, conversation_id, latest_user).success(stored_answer, retry=True)
         except Exception as exc:
             saved_id = None
             done_payload.update(answer_not_saved(request, exc, stage="connector_answer"))
@@ -805,7 +805,7 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
             custom_done: dict[str, Any] = {"done": True}
             if uid is not None and store is not None and custom_user:
                 try:
-                    saved_id = await guard.success(custom_answer)
+                    saved_id = await guard.success(custom_answer, retry=True)
                 except HistoryForbidden:
                     yield _public_sse(
                         "error",
@@ -988,7 +988,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
                 if uid is not None and store is not None and latest_user_text:
                     done_payload = {"done": True, **native_turn_fields}
                     try:
-                        saved_id = await finish_save(store.append_exchange(uid, conversation_id, latest_user_text, answer, product_scope=PRODUCT_SCOPE_CHAT))
+                        saved_id = await TurnSaveGuard(store, uid, conversation_id, latest_user_text).success(answer, retry=True)
                     except Exception as exc:
                         saved_id = None
                         done_payload.update(answer_not_saved(request, exc, stage="calendar_stream_answer"))
@@ -1272,7 +1272,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     try:
                                         # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
                                         # 성공 답변으로 바꾼다(질문 중복 방지).
-                                        saved_id = await guard.success(answer, done_payload.get("evidence"))
+                                        saved_id = await guard.success(answer, done_payload.get("evidence"), retry=True)
                                     except HistoryForbidden:
                                         yield _public_sse(
                                             "error",

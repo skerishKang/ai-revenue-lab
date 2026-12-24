@@ -129,7 +129,8 @@ class _TraceStore:
             "conversation_id": conversation_id,
             "user_text": user_text,
             "answer": answer,
-            "kwargs": kwargs,
+            # 답 행의 이름은 매번 새로 정한다. 정해서 넘겼는지만 적는다.
+            "kwargs": {key: "msg_*" if key == "assistant_message_id" else value for key, value in kwargs.items()},
         })
         self.appended.append((user_text, answer))
         return conversation_id or ("chat_1" + "f" * 31)
