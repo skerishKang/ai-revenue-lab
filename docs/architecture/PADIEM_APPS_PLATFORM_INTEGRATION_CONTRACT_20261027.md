@@ -36,7 +36,7 @@ exist yet, §5 says so plainly instead of approximating it with a new mechanism.
 | --- | --- | --- |
 | AI execution | `POST /api/chat` on the Chat Worker → model policy → UsageGate → B14 | `apps/padiem-chat/app/chat_routes.py:841,845,1033,1086,1093,1100` |
 | Work identity on that lane | `util` field, closed set, refused before any model call | `apps/padiem-chat/app/request_contract.py:36,132-137`, `declared_util_scope` `:115` |
-| Calendar-branch separation | declared scope skips the native-calendar branch **including** its second classification | `apps/padiem-chat/app/chat_routes.py:1044-1053`, `native_calendar_intent.py:195-202` |
+| Calendar-branch separation | declared scope skips the native-calendar branch **including** its second classification | `calendar_turn` in `apps/padiem-chat/app/native_calendar_turn.py`, called with the declared scope by `chat_routes.py` and `work_lane_handover.py` |
 | Session / user | `padiem_session` + `GET /api/auth/status`, revocation-aware | `auth_routes.py:211-268`, `session_revocation_guard.py:156-215` |
 | Model routing authority | B14 (`ai-revenue-korean-ai-platform`), service-bound | `apps/padiem-chat/wrangler.toml:72-75` |
 | Storage | `GET|POST /api/projects`, `…/files`, `…/files/{id}`, `…/original` | `app_factory.py:568-575` |
