@@ -70,10 +70,11 @@ from app.held_request import STOP_LOOK
 from app.stop_notice import server_stopping
 from pc_helper_door_store import Knock
 from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
-from padiem_ai_core.pc_file_op_wire import LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
+from padiem_ai_core.pc_file_op_wire import files_level_under
+from pc_helper_job_data import job_data
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
 
-HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
+HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job", "read_pc_helper_job_data"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
 TAKE_CANDIDATES = 8  # tier-limit-keep: 4 how many waiting jobs one take looks at before it answers "none"
 ATTEMPT_DOMAIN = "padiem-helper-attempt:v1"
@@ -182,6 +183,7 @@ _CANDIDATES = f"""
 
 _JOB = """
     SELECT d.dispatch_id, d.kind, d.command_text, d.expires_at, d.tool_request_ref,
+           d.root_ref, d.path_relative, d.file_path,
            COALESCE(d.user_mode,0) AS user_mode,
            COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END) AS read_only,
            b.job_operation_json
@@ -289,9 +291,7 @@ class PcHelperJobStore:
 
     def _files_said(self, level) -> int:
         """The level of file work an ask counts for under this queue's own two switches."""
-        if level >= LEVEL_WRITE and self.file_writes:
-            return min(level, LEVEL_MOVE)
-        return min(level, LEVEL_SEARCH) if self.file_jobs else 0
+        return files_level_under(level, reads=self.file_jobs, writes=self.file_writes)
 
     async def _node_of(self, dispatch_id):
         row = await self.db.prepare(
@@ -375,6 +375,10 @@ class PcHelperJobStore:
         finally:
             if held is not None:
                 self.waiting.leave(*held)
+
+    async def read_pc_helper_job_data(self, **asked):
+        """The next bytes of a large write this helper holds (pc_helper_job_data)."""
+        return await job_data(self, per_window=TAKES_PER_WINDOW, **asked)
 
     def _epoch_now(self) -> int:
         return int(self.door._now().timestamp())

@@ -1,0 +1,57 @@
+"""#9124 files level 7 - the bytes of a large write, asked for piece by piece before anything starts.
+
+The job names the size and the SHA-256 of what is to be written and carries none of it. This module
+asks the door that gave the job for the bytes, in order, keeps them in memory only, and hands them on
+when they are exactly the ones the job names. Until then nothing on this PC has been touched: no
+folder made, no backup taken, no file beside the target. So a line that breaks in the middle leaves
+the PC as it was, and the job ends as one that did not happen.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+from typing import Any, Callable, Mapping
+
+from .helper_file_ops import FileOpRefused
+
+#: One ask for bytes: (word, (content, whole size) or None, seconds to wait or None).
+Ask = Callable[[int], tuple[str, Any, Any]]
+
+
+def piece_of(payload: Any, offset: int) -> tuple[bytes, int] | None:
+    """The bytes one answer carries for exactly the place that was asked, or None."""
+    piece = payload.get("piece") if isinstance(payload, dict) else None
+    if (not isinstance(piece, dict) or set(piece) != {"offset", "size", "content"}
+            or piece["offset"] != offset or type(piece["size"]) is not int):
+        return None
+    try:
+        content = base64.b64decode(piece["content"], validate=True)
+    except (TypeError, ValueError, binascii.Error):
+        return None
+    return (content, piece["size"]) if content else None
+
+
+def gather(op: Mapping[str, Any], *, ask: Ask, pause: Callable[[Any], bool]) -> dict[str, bytes]:
+    """All the bytes this write names. ``pause`` waits before the same ask again; True ends the job."""
+    pieces: list[bytes] = []
+    held = 0
+    while held < op["bytes"]:
+        word, piece, wait = ask(held)
+        if word in ("unreachable", "throttled"):
+            if pause(wait):
+                raise FileOpRefused("file_op_stopped")
+            continue
+        if word != "piece" or piece is None or piece[1] != op["bytes"]:
+            raise FileOpRefused("file_data_unavailable")
+        pieces.append(piece[0])
+        held += len(piece[0])
+        if pause(0):
+            raise FileOpRefused("file_op_stopped")
+    content = b"".join(pieces)
+    if len(content) != op["bytes"] or hashlib.sha256(content).hexdigest() != op["sha256"]:
+        raise FileOpRefused("file_data_mismatch")
+    return {"content": content}
+
+
+__all__ = ["gather", "piece_of"]

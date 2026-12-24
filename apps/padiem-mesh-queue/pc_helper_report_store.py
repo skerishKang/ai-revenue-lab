@@ -14,6 +14,8 @@ Rules a helper can rely on:
 - `released` is said only once Chat has recorded this job's result (or the job no
   longer exists). A job that merely timed out or was stopped is not released, because
   its result can still be recorded late;
+- a file of the member that a read brought here is off the disk as soon as its result is recorded or
+  nobody waits for it any more (pc_helper_source_files);
 - a job's reported output has a disk guard. Past it the piece is refused and the job
   is read over the console, as every job is today. Nothing is cut.
 """
@@ -37,6 +39,7 @@ from app.oracle_mesh_helper_report import (
 )
 
 from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
+from pc_helper_source_files import COLUMNS, brings_a_file, nobody_waits
 
 HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
 JOB_BYTES = 64 * 1024 * 1024  # tier-limit-keep: 4 disk guard on one job's reported output; past it the console carries the job as before
@@ -264,16 +267,16 @@ class PcHelperReportStore:
 
     async def _accept(self, dispatch_id, seq, body_sha256, kind, piece, final, attempt=None):
         job = await self.db.prepare(
-            "SELECT kind, COALESCE(user_mode,0) AS user_mode, nonce_sha256, "
+            "SELECT " + COLUMNS + ", nonce_sha256, "
             + _RECORDED % "oracle_mesh_dispatch.dispatch_id"
             + " AS recorded, " + _HELPER_ATTEMPT
             + " AS helper_attempt FROM oracle_mesh_dispatch WHERE dispatch_id=?"
         ).bind(dispatch_id).first()
-        if job is None or job["recorded"]:
+        if job is None or job["recorded"] or (brings_a_file(job) and nobody_waits(job, _iso(self._now()))):
             # Nobody reads this job again, so the helper may drop its copy too.
             await self._forget(dispatch_id)
             return {"outcome": "released"}
-        if (job["kind"] != "command" or not (job["user_mode"] or job["helper_attempt"])
+        if (job["kind"] not in ("command", "read") or not (job["user_mode"] or job["helper_attempt"])
                 or not job["nonce_sha256"]):
             return {"outcome": "unknown"}
         row = await self._row(dispatch_id)
@@ -407,12 +410,33 @@ class PcHelperReportStore:
             count = min(length, committed - offset)
             return {"frame": await self._stdout_frame(dispatch_id, offset, count, committed)}
 
+    async def settled(self, dispatch_id):
+        """A result was just recorded: a file it was read from leaves the disk now, not at the next report."""
+        async with self._turn(dispatch_id):
+            job = await self.db.prepare(
+                "SELECT " + COLUMNS + ", " + _RECORDED % "oracle_mesh_dispatch.dispatch_id"
+                + " AS recorded FROM oracle_mesh_dispatch WHERE dispatch_id=?").bind(dispatch_id).first()
+            if job is not None and job["recorded"] and brings_a_file(job):
+                await self._forget(dispatch_id)
+
+    async def _drop_unwanted_files(self):
+        """Members' files whose read is over, with or without a row that says they are here."""
+        rows = await self.db.prepare("SELECT dispatch_id FROM queue_helper_report_inbox").all()
+        held = await asyncio.to_thread(self._held)
+        for dispatch_id in sorted({row["dispatch_id"] for row in rows} | held):
+            async with self._turn(dispatch_id):
+                job = await self.db.prepare(
+                    "SELECT " + COLUMNS + " FROM oracle_mesh_dispatch WHERE dispatch_id=?").bind(dispatch_id).first()
+                if job is not None and brings_a_file(job) and nobody_waits(job, _iso(self._now())):
+                    await self._forget(dispatch_id)
+
     async def prune(self, *, force=False):
-        """Drop inboxes whose result is recorded, and ones nobody wrote to for a day."""
+        """Drop inboxes whose result is recorded, files nobody waits for, and what nobody wrote to for a day."""
         moment = time.monotonic()
         if not force and moment < self._next_prune:
             return
         self._next_prune = moment + 60
+        await self._drop_unwanted_files()
         cutoff = self._now() - timedelta(seconds=_QUIET_SECONDS)
         stale = "inbox.last_at<? OR " + _RECORDED % "inbox.dispatch_id"
         rows = await self.db.prepare(

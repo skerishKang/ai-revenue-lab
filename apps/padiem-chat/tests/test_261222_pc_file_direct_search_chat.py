@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from app import claw_pc_read_command as read_command  # noqa: E402
 from app import oracle_mesh_pc_walk as walk  # noqa: E402
 from app.claw_pc_read_command import pc_read_chunk_command  # noqa: E402
+from app.pc_file_direct import find_header  # noqa: E402
 from app.pc_helper_update_routes import is_control_command  # noqa: E402
 from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
 from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS  # noqa: E402
@@ -126,14 +127,37 @@ def test_a_folder_outside_every_approved_one_gets_no_header(on, path, limits):
 
 
 @pytest.mark.parametrize("make", [
-    lambda: _search(mode="content"), lambda: _search(limits=ADMIN_LIMITS, mode="content"),
-    lambda: _search(TWO, mode="content"), lambda: _search(SHARE), lambda: _search(SHARE, ADMIN_LIMITS),
+    lambda: _search(SHARE, mode="content"), lambda: _search(SHARE, ADMIN_LIMITS, mode="content"),
+    lambda: find_header(roots=SHARE, folder=None, term="견적"), lambda: _search(SHARE), lambda: _search(SHARE, ADMIN_LIMITS),
     lambda: _search([*ONE, *SHARE], ADMIN_LIMITS), lambda: _deep(root="//server/share"),
     lambda: _deep(ADMIN_LIMITS, root="//server/share"), lambda: _lines(root="//server/share"),
-], ids=["content", "admin-content", "content-two", "share", "admin-share", "mixed-share", "deep-share",
+], ids=["share-content", "admin-share-content", "share-find", "share", "admin-share", "mixed-share", "deep-share",
         "admin-deep-share", "lines-share"])
-def test_a_search_inside_files_and_a_share_never_carry_a_header(on, make):
+def test_a_share_never_carries_a_header(on, make):
     assert wire.HEADER_OPEN not in make()
+
+
+@pytest.mark.parametrize("roots,limits,word", [
+    (ONE, MEMBER_LIMITS, "search_content"), (TWO, MEMBER_LIMITS, "walk_content"), (ONE, ADMIN_LIMITS, "walk_content")])
+def test_a_search_inside_files_says_its_own_operation_and_size_bound(on, monkeypatch, roots, limits, word):
+    command = _search(roots, limits, mode="content")
+    operation, by_name = wire.decode_file_op(command), wire.decode_file_op(_search(roots, limits))
+    assert operation["op"] == word and wire.op_level(operation) == 6
+    assert operation["content_max_bytes"] == limits.search_max_content_file_bytes
+    assert operation["binding"] != by_name["binding"]             # a cursor of one never goes on in the other
+    monkeypatch.delenv(wire.SWITCH_ENV)
+    assert command == wire.file_op_header(operation) + _search(roots, limits, mode="content")
+
+
+def test_the_panels_search_names_the_approved_folders_first_and_then_one_place_below_them(on, monkeypatch):
+    first, below = (wire.decode_file_op(find_header(roots=TWO, folder=folder, term="견적*"))
+                    for folder in (None, ROOT_DIR + "/하위/깊은"))
+    assert first["roots"] == [{"root": ROOT_DIR, "relative": ""}, {"root": SECOND_DIR, "relative": ""}]
+    assert (first["deep"], below["deep"], below["term"]) == (False, True, "견적*")
+    assert below["roots"] == [{"root": ROOT_DIR, "relative": "하위/깊은"}]
+    assert find_header(roots=TWO, folder="F:/다른", term="견적") == ""
+    monkeypatch.delenv(wire.SWITCH_ENV)
+    assert find_header(roots=TWO, folder=None, term="견적") == ""
 
 
 # -- a search goes on where it began -------------------------------------------------------------------

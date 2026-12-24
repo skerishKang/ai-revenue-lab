@@ -30,20 +30,38 @@ _FILE_BUFFER = 1 << 20  # tier-limit-keep: 4 파일 읽기 버퍼(한 번에 메
 _FIND_FROM_START = 0x0040_0000  # Windows search flag: look from the start of the name
 
 
-def _ordinal_find() -> Callable[[str, str], bool]:
-    """Whether a text holds a fragment, case ignored the way the server's command ignores it."""
+def _ordinal_find() -> Callable[[str, str], int]:
+    """Where a text holds a fragment (-1: nowhere), case ignored the way the server's command ignores it."""
     if sys.platform != "win32":
-        return lambda text, part: part.lower() in text.lower()
+        return lambda text, part: text.lower().find(part.lower())
     import ctypes
 
     find = ctypes.windll.kernel32.FindStringOrdinal
     find.argtypes = [ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_int, ctypes.c_wchar_p, ctypes.c_int,
                      ctypes.c_int]
     find.restype = ctypes.c_int
-    return lambda text, part: find(_FIND_FROM_START, text, -1, part, -1, 1) >= 0
+    return lambda text, part: find(_FIND_FROM_START, text, -1, part, -1, 1)
 
 
-holds = _ordinal_find()
+_find_ordinal = _ordinal_find()
+
+
+def holds(text: str, part: str) -> bool:
+    return _find_ordinal(text, part) >= 0
+
+
+def place(text: str, part: str) -> int:
+    """The position of the fragment in the text (which may hold any character), or -1."""
+    index = _find_ordinal(text.replace("\0", "\x01"), part)
+    if index <= 0 or sys.platform != "win32" or text.isascii() or max(text) <= "\uffff":
+        return index
+    # Windows counts UTF-16 units; a character past the first plane is two of them.
+    units = 0
+    for at, char in enumerate(text):
+        if units >= index:
+            return at
+        units += 1 + (char > "\uffff")
+    return index
 
 
 def attributes_of(status: os.stat_result) -> int:
