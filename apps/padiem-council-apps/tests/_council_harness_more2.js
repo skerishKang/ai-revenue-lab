@@ -643,6 +643,7 @@ Object.assign(SCENARIOS, {
       keepOther: ["회의 일시(2026-12-10 오후 2시)는 그대로 둔다 (확인 필요 없음).", "(근거 없음) 표시도 남긴다."].join(NL),
       plain: ["그냥 본문.", "두 번째 줄."].join(NL),
       partial: ["본문 한 줄.", "", "[확"].join(NL),
+      oldLine: ["1장 본문.", "근거: 가온동 준비 회의.txt, 가온동 경로당 간담회.txt", "근거: 지방자치법 제28조"].join(NL),
       innerParen: ["장소는 강당이다 (근거: 가온동 준비 회의 (2).txt)."].join(NL),
       bareMark: ["본문 한 줄.", "", "확인할 곳:", "1장: 가온동 준비 회의.txt — 날짜"].join(NL),
       markInSentence: ["확인할 곳: 주차장 두 곳을 다음 회의에서 정한다."].join(NL),
@@ -655,6 +656,8 @@ Object.assign(SCENARIOS, {
       split: {},
     };
     const formOf = (fields) => toForm(fields);
+    out.speech = api.speech.buildPrompt(formOf({ event: "가온동 행사" }));
+    out.blogPhoto = api.sns.buildPrompt(formOf({ event: "가온동 행사", content: "내용" }), "blog", [{ name: "secret-name.jpg" }]);
     for (const platform of ["blog", "facebook", "instagram"]) {
       out.sns[platform] = {
         with: api.sns.buildPrompt(formOf({ event: "가온동 행사", whenwhere: "2026-12-27 오후 2시, 주민센터", content: "내용" }), platform, []),
