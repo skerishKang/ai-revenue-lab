@@ -180,6 +180,7 @@ from .claw_general_conversation import (
     _save_claw_exchange,
     _append_staged_claw_answer,
     _settle_staged_run_status,
+    claw_save_notice,
     _mark_staged_run_failed,
     _record_completed_claw_result,
     _settle_claw_run_failed,
@@ -472,6 +473,7 @@ async def _claw_general_terminal(
         history=getattr(outcome, "p01_event_history", ()),
         conversation_id=saved_conversation_id,
         sources=search_sources,
+        save_notice=claw_save_notice(request),
     ), None
 
 
@@ -684,6 +686,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         return with_history_reference_header(live_skill_response(
             adapter, run, dispatch_args, after_verified_live_completion,
             after_live_terminal_without_answer, search_sources, skill_use,
+            save_notice=lambda failed: claw_save_notice(request, failed=failed),
         ), history_use)
 
     try:

@@ -279,11 +279,7 @@
       ? window.PadiemChatLifecycle.stripTurnStatusFooter(result.answer)
       : result.answer;
     content.appendChild(paragraph);
-    if (typeof result.save_notice === "string" && result.save_notice.trim()) {
-      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: result.save_notice });
-      note.setAttribute("role", "status");
-      content.appendChild(note);
-    }
+    window.PadiemAnswerNotice?.renderSave?.(content, result);
     window.PadiemChatLifecycle?.renderTurnStateChip?.(article, result);
     if (Number.isInteger(result.project_files_used) && result.project_files_used > 0) {
       const used = document.createElement("small");
@@ -671,6 +667,9 @@
         result = { completed: false, error };
       }
       const completed = result === true || (result && result.completed === true);
+      // 다음 이어서 받기는 지금까지 받은 글 뒤에 붙는다.
+      if (typeof result?.text === "string" && result.text) initialText = result.text;
+      window.PadiemAnswerNotice?.renderSave?.(article.querySelector(".assistant-content"), result);
       if (completed && article.isConnected) {
         (cleanupNodes || []).forEach((node) => node?.remove?.());
         window.PadiemChatLifecycle?.set?.(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
@@ -691,6 +690,8 @@
     parent.appendChild(button);
     return button;
   }
+  window.PadiemAnswerNotice?.use?.(
+    { uiT: (key) => deps.uiT(key), answerParagraph, markdownAnswerBody, wirePartialContinuation });
   function renderStoredAssistant(text, stored, retry = null) {
     const article = addAssistantShell(deps.uiT("stored-conversation"), "status");
     // #9632 후속: 실패로 저장된 턴은 실패 상태와 다시 시도 버튼으로 보인다.

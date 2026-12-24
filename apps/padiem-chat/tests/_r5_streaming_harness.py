@@ -863,7 +863,7 @@ const ctx = {
 vm.createContext(ctx);
 
 // Real transport + real thought panel + the module under test.
-for (const file of ["chat-transport.js", "thought-panel.js", "chat-streaming-module.js"]) {
+for (const file of ["chat-transport.js", "thought-panel.js", "answer-notice.js", "chat-streaming-module.js"]) {
   const source = fs.readFileSync(path.join(STATIC, file), "utf8");
   vm.runInContext(source, ctx, { filename: file });
 }

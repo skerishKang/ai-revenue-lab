@@ -48,8 +48,8 @@ FAILED_CONTENTS: tuple[str, ...] = tuple(_CATEGORIES)
 #: #10034: a completed answer or failed turn could not be stored. The browser
 #: shows the localized sentence only when the note actually rides the response.
 SAVE_FAILED_NOTICE_TEXTS = {
-    "ko": "이 답은 저장하지 못했어요. 복사해 두세요.",
-    "en": "We couldn't save this answer. Please copy it.",
+    "ko": "이 답은 저장되지 않았습니다. 복사해 두세요.",
+    "en": "This answer was not saved. Please copy it.",
 }
 
 
@@ -355,6 +355,8 @@ async def save_partial_exchange(
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="chat_failed_turn", stage="save_partial_exchange", exc=exc)
+        if failure_sink is not None:
+            failure_sink["failed"] = True
         return None
     if "assistant_partial" not in insert_kwargs:
         # 종전 두 단계 저장: 먼저 넣고 상태를 찍는다.
@@ -416,7 +418,7 @@ class TurnSaveGuard:
                 self.store, self.uid, self.conversation_id, self.user_text, copy,
                 project_id=self.project_id, failure_sink=failure,
             )
-            if saved is None and failure.get("failed"):
+            if failure.get("failed") or partial_failure.get("failed"):
                 self.save_notice_fields = save_failed_notice_fields(
                     language=self.notice_language,
                 )

@@ -16,6 +16,7 @@ from starlette.requests import Request
 from .auth_routes import auth_ready, current_user_id
 from .chat_attachment_links import link_saved_turn
 from .history_text import _is_bounded_preview
+from .chat_failed_turn import save_failed_notice_fields
 from .history import (
     HistoryContextIncomplete,
     PRODUCT_SCOPE_CHAT,
@@ -168,6 +169,19 @@ async def _save_claw_exchange(
         return None
 
 
+def claw_save_notice(request: Request, *, failed: bool = False) -> dict[str, str]:
+    """이 요청의 답을 저장하지 못했을 때만 답에 붙일 안내를 돌려준다."""
+    if failed or getattr(getattr(request, "state", None), "claw_answer_unsaved", False):
+        return save_failed_notice_fields(request=request)
+    return {}
+
+
+def _history_can_save(request: Request) -> bool:
+    store = getattr(request.app.state, "history_store", None)
+    uid = current_user_id(request) if auth_ready(request) else None
+    return bool(uid) and callable(getattr(store, "append_exchange", None))
+
+
 async def _append_staged_claw_answer(
     request: Request, *, run_id: str, conversation_id: str, answer: str,
     message_id: str | None = None, sources: object = None,
@@ -206,7 +220,11 @@ async def _append_staged_claw_answer(
         if inspect.isawaitable(appended):
             appended = await appended
         return bool(appended)
-    except Exception:
+    except Exception as exc:
+        request.state.claw_answer_unsaved = True
+        log_swallowed_failure(
+            _CONVERSATION_LOG, event="claw_general_conversation",
+            stage="append_staged_claw_answer", exc=exc)
         return False
 
 
@@ -271,6 +289,8 @@ async def _record_completed_claw_result(
             user_text=user_text, answer=answer,
             assistant_message_id=answer_message_id, sources=sources,
         )
+        if saved_conversation_id is None and _history_can_save(request):
+            request.state.claw_answer_unsaved = True
     # #3933 S1: link the reserved first-turn grant to its verified outcome.
     # Best-effort provenance only: a grant-store failure must never conceal
     # an already-completed answer.

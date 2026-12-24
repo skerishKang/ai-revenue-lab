@@ -30,7 +30,7 @@ from .claw_general_contract import (
     CLAW_LIVE_REQUEST_HEADER, CLAW_LIVE_REQUEST_MARKER,
     MAX_CLAW_GENERAL_BODY_BYTES,
 )
-from .claw_general_conversation import _owner_claw_context, _record_completed_claw_result
+from .claw_general_conversation import _owner_claw_context, _record_completed_claw_result, claw_save_notice
 from .claw_general_pc_intent import (
     _requested_desktop_task,
     _requested_local_command,
@@ -134,6 +134,7 @@ async def _claw_custom_direct(
     )
     return _claw_general_sse(
         answer, None, conversation_id=saved_conversation_id or conversation_id,
+        save_notice=claw_save_notice(request),
     )
 
 
