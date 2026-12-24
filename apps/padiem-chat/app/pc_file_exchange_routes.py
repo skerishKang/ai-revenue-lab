@@ -61,7 +61,7 @@ from .auth_routes import auth_ready, current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import HistoryError, validate_conversation_id
 from .pc_device_pairing_store import is_pc_device_id
-from padiem_ai_core.pc_action_verification import REFUSAL_ANSWERS
+from padiem_ai_core.pc_action_verification import PC_READ_CHANGED_ANSWER, PC_READ_DENIED_ANSWER, REFUSAL_ANSWERS
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -1300,6 +1300,21 @@ async def pc_file_exchange_delete(request: Request) -> JSONResponse:
     return await _staged(answer, run=run, extra={"name": name})
 
 
+#: #9124 files: what the PC helper could not read with the member's own rights, in plain words.
+_READ_REFUSALS = {
+    b"PADIEM_PC_FILE_ERROR:access_denied": ("pc_file_access_denied", PC_READ_DENIED_ANSWER),
+    b"PADIEM_PC_FILE_ERROR:changed_during_read": ("pc_file_changed_during_read", PC_READ_CHANGED_ANSWER),
+}
+
+
+async def _failed_result(request: Request, uid: str, dispatch: dict[str, Any]) -> JSONResponse:
+    if dispatch.get("kind") == "read":
+        content, _refusal = await _stored_output(request, uid, dispatch)
+        if content in _READ_REFUSALS:
+            return _error(502, *_READ_REFUSALS[content])
+    return _error(502, "pc_dispatch_failed")
+
+
 async def pc_file_exchange_result(request: Request) -> JSONResponse:
     """The durable state of one picker operation, addressed only by its dispatch id.
 
@@ -1330,7 +1345,7 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
             # The owner stopped this. It is a state of the operation, not a PC that
             # failed, and the screen says so in those words.
             return _response({"ok": True, "state": "cancelled", "dispatch_id": dispatch_id})
-        return _error(502, "pc_dispatch_failed")
+        return await _failed_result(request, uid, dispatch)
     content, refusal = await _stored_output(request, uid, dispatch)
     if refusal is not None:
         return refusal

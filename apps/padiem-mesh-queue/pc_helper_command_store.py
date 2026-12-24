@@ -85,7 +85,7 @@ _CURRENT = """
 
 #: Whole finals of the attempt that holds (or last held) the claim, result not recorded yet.
 _FINALS = """
-    SELECT d.dispatch_id, d.node_ref, h.attempt, h.link_id, i.final_json,
+    SELECT d.dispatch_id, d.node_ref, d.kind, h.attempt, h.link_id, i.final_json,
            i.stdout_bytes, i.stderr_bytes
     FROM queue_helper_report_inbox AS i
     JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=i.dispatch_id
@@ -246,7 +246,9 @@ class PcHelperCommandStore:
             job = {"dispatch_id": dispatch_id,
                    "nonce": attempt_nonce(dispatch_id, row["attempt"], row["link_id"]),
                    "node_ref": row["node_ref"], "status": final["status"],
-                   "exit_code": final["exit_code"]}
+                   "exit_code": final["exit_code"],
+                   # Only a whole-file read says so: the executor then shapes the bytes as a file.
+                   **({"kind": "read"} if row["kind"] == "read" else {})}
             for stream in _STREAMS:
                 data = await self._stream(dispatch_id, stream, row[stream + "_bytes"])
                 if data is None or hashlib.sha256(data).hexdigest() != final[stream + "_sha256"]:

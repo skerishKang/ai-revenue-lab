@@ -24,9 +24,12 @@ OP_MOVE, OP_DELETE = "move", "delete"
 OP_ATTACH_CHUNK, OP_ATTACH_COMMIT = "attachment_chunk", "attachment_commit"
 MOVE_OPS = (OP_MOVE, OP_DELETE, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT)
 CHANGE_OPS = WRITE_OPS + MOVE_OPS
+#: One whole file as it is on the disk (level 5). It has no command text and so no header: the queue
+#: says it from the staged read's own row.
+OP_READ_FILE = "read_file"
 #: Level 1 is the first slice (list, read_chunk); level 2 adds the other reads, level 3 the
-#: writes, edits and new folders, level 4 the moves, deletes and chat attachments.
-FILES_LEVEL = 4
+#: writes, edits and new folders, level 4 the moves, deletes and chat attachments, level 5 a whole file.
+FILES_LEVEL = 5
 #: Copies of the server's limits (see the module text); they bound what an operation may ask.
 LIST_PAGE_ROWS_MAX = 2000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 목록 명령의 쪽 크기와 같은 값
 READ_LENGTH_MAX = 1_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 범위 크기와 같은 값
@@ -54,6 +57,7 @@ _KEYS = {
     OP_SEARCH_PAGE: frozenset({"v", "op", "root", "relative", "query", "page_size", "cursor", "cancel",
                                "binding", "page_scan_cap", "total_scan_cap", "max_results", "page_ms",
                                "session_ms"}),
+    OP_READ_FILE: frozenset({"v", "op", "root", "relative", "max_bytes"}),
     OP_WRITE: _WRITE_KEYS | {"append", "create_parents", "bytes", "sha256"},
     OP_EDIT: _WRITE_KEYS | {"replace_all", "preview_bytes", "old_bytes", "old_sha256", "new_bytes", "new_sha256"},
     OP_MKDIR: _WRITE_KEYS,
@@ -156,6 +160,8 @@ def _shape_ok(op: str, value: dict[str, Any]) -> bool:
     """The fields of one operation other than its folder and path."""
     if op == OP_LIST_DEEP:
         return _int(value["depth"], 2, COUNT_MAX) and _int(value["max_rows"], 1, DEEP_ROWS_MAX)
+    if op == OP_READ_FILE:
+        return _int(value["max_bytes"], 1, OFFSET_MAX)
     if op == OP_READ_LINES:
         return _int(value["start_line"], 1, OFFSET_MAX) and _int(value["line_count"], 1, LINE_COUNT_MAX)
     if op == OP_SEARCH_PAGE:
@@ -234,6 +240,6 @@ def checked_op(value: Any) -> dict[str, Any] | None:
     if op == OP_WALK:
         return copy.deepcopy(value) if _walk_ok(value) else None
     if not _valid_root(value["root"]) or not _valid_relative(
-            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, *CHANGE_OPS)):
+            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, OP_READ_FILE, *CHANGE_OPS)):
         return None
     return dict(value) if (_write_ok if op in CHANGE_OPS else _shape_ok)(op, value) else None

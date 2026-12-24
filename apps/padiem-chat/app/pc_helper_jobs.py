@@ -39,7 +39,9 @@ padiem_ai_core.pc_file_op_wire). Off, the header is never passed on and the answ
 ``X-Padiem-Device-Files-Level: 2`` beside it says the helper also runs the second slice's reads; a
 helper that does not send it is given the first slice's two only. ``3`` adds the changes (write, edit,
 new folder), ``4`` the moves, deletes and chat attachments, and only while MESH_QUEUE_PC_HELPER_FILE_WRITES=on in the Chat host too: such a job
-carries ``"file_op"``, the bytes it names in ``"file_data"``, and no command text.
+carries ``"file_op"``, the bytes it names in ``"file_data"``, and no command text. ``5`` adds one whole
+file and is a read, so it goes by the reads switch: a job of kind ``read`` with its ``"file_op"``. A
+helper that says it is also given a change staged before the changes switch went off.
 """
 from __future__ import annotations
 
@@ -52,7 +54,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from padiem_ai_core.pc_file_op_wire import (
-    LEVEL_FIRST, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
+    LEVEL_FILE, LEVEL_FIRST, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE, SWITCH_ENV as HELPER_FILES_ENV,
     checked_file_data, checked_file_op, is_change, op_level,
 )
 
@@ -111,13 +113,14 @@ def _files_level(request: Request) -> int:
     """The level of file work this ask may be given: the helper's own word under this host's switches."""
     if request.headers.get(FILES_OPT_IN_HEADER) != "1":
         return 0
-    levels = {str(level): level for level in (LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE)}
+    levels = {str(level): level for level in (LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE)}
     said = levels.get(request.headers.get(FILES_LEVEL_HEADER), LEVEL_FIRST)
+    reads = getattr(request.app.state, "pc_helper_files_enabled", False) is True
+    if said >= LEVEL_FILE and reads:
+        return LEVEL_FILE
     if said >= LEVEL_WRITE and getattr(request.app.state, "pc_helper_file_writes_enabled", False) is True:
-        return said
-    if getattr(request.app.state, "pc_helper_files_enabled", False) is not True:
-        return 0
-    return min(said, LEVEL_SEARCH)
+        return min(said, LEVEL_MOVE)
+    return min(said, LEVEL_SEARCH) if reads else 0
 
 
 def _job(value: Any) -> dict[str, Any] | None:

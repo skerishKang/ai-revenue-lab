@@ -58,8 +58,11 @@ OP_MOVE, OP_DELETE = "move", "delete"
 OP_ATTACH_CHUNK, OP_ATTACH_COMMIT = "attachment_chunk", "attachment_commit"
 MOVE_OPS = (OP_MOVE, OP_DELETE, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT)
 CHANGE_OPS = WRITE_OPS + MOVE_OPS
+#: One whole file as it is on the disk (level 5). It has no command text and so no header: the queue
+#: says it from the staged read's own row.
+OP_READ_FILE = "read_file"
 #: What a helper must say it runs before it is given an operation (1 is the first slice).
-LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE = 1, 2, 3, 4
+LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE = 1, 2, 3, 4, 5
 
 #: Copies of the server's own command limits, held equal by a parity test: a listing page is
 #: 1..2000 rows (oracle_mesh_pc_read), a range read is 1..1,000,000 bytes from an offset below
@@ -91,6 +94,7 @@ _KEYS = {
     OP_SEARCH_PAGE: frozenset({"v", "op", "root", "relative", "query", "page_size", "cursor", "cancel",
                                "binding", "page_scan_cap", "total_scan_cap", "max_results", "page_ms",
                                "session_ms"}),
+    OP_READ_FILE: frozenset({"v", "op", "root", "relative", "max_bytes"}),
     OP_WRITE: _WRITE_KEYS | {"append", "create_parents", "bytes", "sha256"},
     OP_EDIT: _WRITE_KEYS | {"replace_all", "preview_bytes", "old_bytes", "old_sha256", "new_bytes", "new_sha256"},
     OP_MKDIR: _WRITE_KEYS,
@@ -199,6 +203,8 @@ def _shape_ok(op: str, value: dict[str, Any]) -> bool:
     """The fields of one operation other than its folder and path."""
     if op == OP_LIST_DEEP:
         return _int(value["depth"], 2, COUNT_MAX) and _int(value["max_rows"], 1, DEEP_ROWS_MAX)
+    if op == OP_READ_FILE:
+        return _int(value["max_bytes"], 1, OFFSET_MAX)
     if op == OP_READ_LINES:
         return _int(value["start_line"], 1, OFFSET_MAX) and _int(value["line_count"], 1, LINE_COUNT_MAX)
     if op == OP_SEARCH_PAGE:
@@ -277,7 +283,7 @@ def checked_file_op(value: Any) -> dict[str, Any] | None:
     if op == OP_WALK:
         return copy.deepcopy(value) if _walk_ok(value) else None
     if not valid_root(value["root"]) or not valid_relative(
-            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, *CHANGE_OPS)):
+            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES, OP_READ_FILE, *CHANGE_OPS)):
         return None
     return dict(value) if (_write_ok if op in CHANGE_OPS else _shape_ok)(op, value) else None
 
@@ -286,6 +292,8 @@ def op_level(op: dict[str, Any]) -> int:
     """What a helper must say it runs before it is given this (checked) operation."""
     if op["op"] in CHANGE_OPS:
         return LEVEL_WRITE if op["op"] in WRITE_OPS else LEVEL_MOVE
+    if op["op"] == OP_READ_FILE:
+        return LEVEL_FILE
     return LEVEL_FIRST if op["op"] in (OP_LIST, OP_READ_CHUNK) else LEVEL_SEARCH
 
 
@@ -303,6 +311,8 @@ def op_job(op: dict[str, Any]) -> str:
     """The word the file lane's own job record uses for this (checked) operation."""
     if op["op"] in CHANGE_OPS:
         return "write" if op["op"] in (OP_ATTACH_CHUNK, OP_ATTACH_COMMIT) else op["op"]
+    if op["op"] == OP_READ_FILE:
+        return "read"
     if op["op"] in (OP_READ_CHUNK, OP_READ_LINES):
         return "read_chunk"
     searching = op["op"] == OP_SEARCH_PAGE or (op["op"] == OP_WALK and op["mode"] != "list")
@@ -353,7 +363,7 @@ def root_key(root: str) -> str:
 __all__ = [
     "FILE_OPS", "HEADER_CLOSE", "HEADER_OPEN", "LEVEL_FIRST", "LEVEL_SEARCH", "LEVEL_WRITE",
     "LIST_PAGE_ROWS_MAX", "OFFSET_MAX", "OP_EDIT", "OP_MKDIR", "OP_WRITE", "WRITE_OPS",
-    "WRITE_SWITCH_ENV", "checked_file_data", "CHANGE_OPS", "LEVEL_MOVE", "MOVE_OPS", "OP_ATTACH_CHUNK",
+    "WRITE_SWITCH_ENV", "checked_file_data", "CHANGE_OPS", "LEVEL_FILE", "LEVEL_MOVE", "OP_READ_FILE", "MOVE_OPS", "OP_ATTACH_CHUNK",
     "OP_ATTACH_COMMIT", "OP_DELETE", "OP_MOVE", "is_change", "OP_LIST", "OP_LIST_DEEP", "OP_LIST_NAMED", "OP_READ_CHUNK", "OP_READ_LINES",
     "OP_SEARCH_PAGE", "OP_WALK", "READ_LENGTH_MAX", "SWITCH_ENV", "checked_file_op", "decode_file_op",
     "file_op_header", "helper_cursor", "op_job", "op_level", "op_roots", "root_key", "valid_relative",

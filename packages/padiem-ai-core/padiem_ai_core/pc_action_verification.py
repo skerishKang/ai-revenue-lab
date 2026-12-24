@@ -20,6 +20,12 @@ UTF8_BOM = b"\xef\xbb\xbf"
 PC_ACCESS_DENIED_ANSWER = (
     "이 PC에 로그인한 사용자의 권한으로는 그 위치에 쓸 수 없습니다. "
     "쓸 수 있는 폴더를 고르거나 PC에서 폴더 권한을 확인해 주세요.")
+#: The same for a file it reads: nobody reads it again with other rights.
+PC_READ_DENIED_ANSWER = (
+    "이 PC에 로그인한 사용자의 권한으로는 이 파일을 읽을 수 없습니다. "
+    "PC에서 파일 권한을 확인해 주세요.")
+#: The file was saved while it was being read, so neither version was handed over.
+PC_READ_CHANGED_ANSWER = "읽는 동안 파일이 바뀌어서 가져오지 않았습니다. 저장이 끝난 뒤 다시 읽어 주세요."
 #: A delete the helper makes goes to the member's own Recycle Bin, or does not happen at all.
 PC_RECYCLE_UNAVAILABLE_ANSWER = (
     "휴지통에 넣을 수 없어 지우지 않았습니다. 휴지통이 없는 드라이브이거나, 휴지통에 담기에 너무 크거나, "

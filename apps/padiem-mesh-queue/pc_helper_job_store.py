@@ -61,7 +61,7 @@ from app.claw_pc_browser_command import browser_step_op
 from app.history import _changed_rows, _now_iso
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_FAIR_ORDER_SQL
 from app.mcp_device_selection import device_id6
-from padiem_ai_core.pc_file_op_wire import LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
+from padiem_ai_core.pc_file_op_wire import LEVEL_FILE, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
@@ -159,6 +159,7 @@ _CANDIDATES = f"""
 
 _JOB = """
     SELECT d.dispatch_id, d.kind, d.command_text, d.expires_at, d.tool_request_ref,
+           d.root_ref, d.path_relative, d.file_path,
            COALESCE(d.user_mode,0) AS user_mode,
            COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END) AS read_only,
            b.job_operation_json
@@ -263,7 +264,13 @@ class PcHelperJobStore:
         return await assign_file_job(self, dispatch_id=dispatch_id, roots=roots, write=write)
 
     def _files_said(self, level) -> int:
-        """The level of file work an ask counts for under this queue's own two switches."""
+        """The level of file work an ask counts for under this queue's own two switches.
+
+        Level 5 is a read, so it counts under the reads switch; a change it would also cover is
+        still only ever offered while the changes switch is on.
+        """
+        if level >= LEVEL_FILE and self.file_jobs:
+            return LEVEL_FILE
         if level >= LEVEL_WRITE and self.file_writes:
             return min(level, LEVEL_MOVE)
         return min(level, LEVEL_SEARCH) if self.file_jobs else 0
