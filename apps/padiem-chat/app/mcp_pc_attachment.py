@@ -518,7 +518,7 @@ async def execute_pc_write_attachment(
     if approval_id is None and await write_confirmation_required(request, uid):
         return {
             "status": "confirmation_required",
-            "answer": "이 첨부를 PC에 저장하려면 PADIEM 설정의 외부 AI 연결에서 승인한 뒤 같은 도구와 인자로 다시 요청해 주세요.",
+            "answer": "이 첨부를 PC에 저장하려면 설정 → 고급 설정 → 연결된 AI에서 승인한 뒤, 같은 내용으로 다시 요청해야 저장됩니다.",
         }
     loaded, failure = await _load_attachment(request, uid, arguments.get("chat_attachment_id"))
     if failure is not None:

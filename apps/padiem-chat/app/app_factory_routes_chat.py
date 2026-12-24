@@ -14,9 +14,10 @@ from .mcp_gateway_account_routes import (
     MCP_TOKENS_PATH, MCP_TOKEN_PATH, MCP_APPROVALS_PATH, MCP_APPROVAL_PATH,
     MCP_OAUTH_CLIENTS_PATH, MCP_OAUTH_CLIENT_PATH,
     mcp_tokens_get, mcp_tokens_post, mcp_token_delete,
-    mcp_approvals_get, mcp_approval_post,
+    mcp_approvals_get, mcp_approval_get, mcp_approval_post,
     mcp_oauth_clients_get, mcp_oauth_client_delete,
 )
+from .mcp_approval_entry import MCP_APPROVAL_ENTRY_PATH, mcp_approval_entry
 
 from .mcp_gateway_transport import (
     MCP_GATEWAY_PATH, mcp_gateway_alias_endpoint, mcp_gateway_endpoint,
@@ -123,7 +124,9 @@ def register_chat_routes(routes: list) -> None:
         Route(MCP_OAUTH_CLIENTS_PATH, mcp_oauth_clients_get, methods=["GET"]),
         Route(MCP_OAUTH_CLIENT_PATH, mcp_oauth_client_delete, methods=["DELETE"]),
         Route(MCP_APPROVALS_PATH, mcp_approvals_get, methods=["GET"]),
+        Route(MCP_APPROVAL_PATH, mcp_approval_get, methods=["GET"]),
         Route(MCP_APPROVAL_PATH, mcp_approval_post, methods=["POST"]),
+        Route(MCP_APPROVAL_ENTRY_PATH, mcp_approval_entry, methods=["GET"]),
         Route(MCP_GATEWAY_PATH, mcp_gateway_endpoint, methods=["POST", "GET", "DELETE", "OPTIONS"]),
         # One alias word after the path is the same MCP; anything else under it
         # is answered by that same handler with a plain 404.
