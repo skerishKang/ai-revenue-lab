@@ -2,7 +2,11 @@
   "use strict";
   // Two honest lines under an answer: it did not arrive in full, or it was not
   // saved. The server decides both; this module only shows them. Continuing uses
-  // the existing continue button of the conversation module.
+  // the existing continue button, which the conversation module hands over.
+  let tools = null;
+  function use(conversationTools) {
+    tools = conversationTools;
+  }
 
   function noteElement(text) {
     const note = document.createElement("p");
@@ -18,7 +22,8 @@
     return content.appendChild(noteElement(text));
   }
 
-  function renderIncomplete(article, data, answer, tools) {
+  function renderIncomplete(article, data, answer) {
+    if (!tools) return;
     const content = article.querySelector(".assistant-content");
     const shown = tools.answerParagraph(content);
     const body = tools.markdownAnswerBody(article, answer, shown);
@@ -27,11 +32,19 @@
       ? data.conversation_id : null;
     const note = noteElement(tools.uiT(conversationId ? "answer-incomplete-continue" : "answer-incomplete"));
     content.appendChild(note);
+    // The status card reads this mark, so a cut answer never says the work is done.
+    article.dataset.answerIncomplete = "true";
     if (!conversationId) return;
     const actions = document.createElement("div");
-    tools.wirePartialContinuation(article, body, answer, conversationId, actions, [note, actions]);
+    const finished = {
+      remove() {
+        delete article.dataset.answerIncomplete;
+        window.PadiemChatLifecycle?.renderTurnStateChip?.(article, { turn_status: "complete" });
+      },
+    };
+    tools.wirePartialContinuation(article, body, answer, conversationId, actions, [note, actions, finished]);
     content.appendChild(actions);
   }
 
-  window.PadiemAnswerNotice = Object.freeze({ renderSave, renderIncomplete });
+  window.PadiemAnswerNotice = Object.freeze({ use, renderSave, renderIncomplete });
 })();

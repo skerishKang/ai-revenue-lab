@@ -1830,9 +1830,8 @@ async def api_chat(request: Request) -> JSONResponse:
                     saved_id = await append_exchange_with_sources(store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"), product_scope=PRODUCT_SCOPE_CHAT)
                 else:
                     saved_id = await append_exchange_with_sources(
-                        store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"), project_id=effective_project_id,
-                        product_scope=PRODUCT_SCOPE_CHAT,
-                    )
+                        store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"),
+                        project_id=effective_project_id, product_scope=PRODUCT_SCOPE_CHAT)
             except HistoryForbidden:
                 return _conversation_not_found()
             except Exception as exc:

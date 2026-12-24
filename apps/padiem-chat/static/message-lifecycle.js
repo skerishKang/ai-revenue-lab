@@ -30,6 +30,7 @@
   }
 
   function completedHeadingText(article) {
+    if (article?.dataset?.answerIncomplete === "true") return text("답이 끝까지 오지 않음", "Answer not finished");
     const started = turnStartedAt.get(article);
     let waited = started ? Math.max(0, Date.now() - started) : 0;
     if (!started && article?.dataset) {
@@ -704,7 +705,7 @@
     if (!node) return;
     // PR1.1 (다): a failed or timed-out turn already says so once in the
     // answer copy and the turn chip; the card's red summary line repeated it.
-    const item = key && key !== "failed" && key !== "timed_out" ? terminalCatalog[key] : null;
+    const item = key && key !== "failed" && key !== "timed_out" && article.dataset.answerIncomplete !== "true" ? terminalCatalog[key] : null;
     if (!item) {
       node.hidden = true;
       node.removeAttribute("data-state");

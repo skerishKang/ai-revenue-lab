@@ -308,7 +308,6 @@
       get recoverStoredPcResult() { return pcRunModuleInstance.recoverStoredPcResult; },
       get renderAnswer() { return conversationModule().renderAnswer; },
       get renderCancelled() { return conversationModule().renderCancelled; },
-      get renderIncomplete() { return conversationModule().renderIncomplete; },
       get renderError() { return conversationModule().renderError; },
       get renderTyping() { return historyModule().renderTyping; },
       get requestCompletedAnswer() { return streaming.requestCompletedAnswer; },

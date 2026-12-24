@@ -132,7 +132,7 @@
       // retry affordance, never as a completed answer.
       deps.renderStreamError(article, "", outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.MESSAGE_LIFECYCLE.FAILED, null, typeof data.error_code === "string" ? data.error_code : "");
     } else {
-      if (data.answer_incomplete === true) deps.renderIncomplete(article, data, answer);
+      if (data.answer_incomplete === true) window.PadiemAnswerNotice?.renderIncomplete?.(article, data, answer);
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
     }
     window.PadiemHistorySummary?.render?.(article, contextSnapshot.historyReferenceUsed);

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import time
 
@@ -61,9 +62,9 @@ def screen(monkeypatch):
 
     def show(model, *, store_cls=D1HistoryStore, width=1440, language="ko"):
         store, db = open_store(store_cls)
-        server = uvicorn.Server(uvicorn.Config(
-            chat_app(store, model), host="127.0.0.1", port=0, log_level="warning"))
-        thread = threading.Thread(target=server.run, daemon=True)
+        listener = _listener()
+        server = uvicorn.Server(uvicorn.Config(chat_app(store, model), log_level="warning"))
+        thread = threading.Thread(target=server.run, args=([listener],), daemon=True)
         thread.start()
         deadline = time.monotonic() + 15
         while not server.started:
@@ -75,8 +76,7 @@ def screen(monkeypatch):
         context = browser.new_context(viewport={"width": width, "height": 844}, locale=language)
         context.route("**/*", _route)
         page = context.new_page()
-        port = server.servers[0].sockets[0].getsockname()[1]
-        page.goto(f"http://127.0.0.1:{port}/")
+        page.goto(f"http://127.0.0.1:{listener.getsockname()[1]}/")
         page.wait_for_selector("#messageInput")
         page.wait_for_timeout(1000)
         page.evaluate("(language) => window.__padiemLocale.apply(language)", language)
@@ -90,6 +90,18 @@ def screen(monkeypatch):
         playwright.stop()
         server.should_exit = True
         thread.join(timeout=15)
+
+
+def _listener():
+    """브라우저가 막는 낮은 포트(예: 6667)를 피해서 연다."""
+    held = []
+    while True:
+        listener = socket.create_server(("127.0.0.1", 0))
+        if listener.getsockname()[1] > 10080:
+            for item in held:
+                item.close()
+            return listener
+        held.append(listener)
 
 
 def _route(route):
@@ -113,6 +125,10 @@ def test_a_cut_answer_says_so_and_the_existing_button_finishes_it(screen, width,
     expect(article.get_by_text(notice, exact=True)).to_be_visible(timeout=15000)
     expect(article.get_by_text(PART)).to_be_visible()
     assert article.locator(".error-box").count() == 0
+    done_copy = {"ko": "작업 완료", "en": "Completed"}[language]
+    card = article.locator(".capability-kit-card, .capability-kit").first
+    expect(card).not_to_contain_text(done_copy)
+    expect(article.locator("[data-turn-status-chip]")).to_have_attribute("data-turn-status", "incomplete")
     assert saved_turns(db)[0][1] == ("assistant", PART, "partial")
 
     button.click()
@@ -125,6 +141,8 @@ def test_a_cut_answer_says_so_and_the_existing_button_finishes_it(screen, width,
     expect(article.get_by_text(PART + REST + ANSWER)).to_be_visible(timeout=15000)
     expect(button).to_have_count(0)
     expect(article.get_by_text(notice, exact=True)).to_have_count(0)
+    expect(card).to_contain_text(done_copy)
+    expect(article.locator("[data-turn-status-chip]")).to_have_attribute("data-turn-status", "complete")
     assert saved_turns(db) == [[
         ("user", QUESTION, "complete"), ("assistant", PART + REST + ANSWER, "complete")]]
     assert model.calls == 3

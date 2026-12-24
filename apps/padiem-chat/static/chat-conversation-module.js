@@ -690,10 +690,8 @@
     parent.appendChild(button);
     return button;
   }
-  function renderIncomplete(article, data, answer) {
-    window.PadiemAnswerNotice?.renderIncomplete?.(article, data, answer,
-      { uiT: deps.uiT, answerParagraph, markdownAnswerBody, wirePartialContinuation });
-  }
+  window.PadiemAnswerNotice?.use?.(
+    { uiT: (key) => deps.uiT(key), answerParagraph, markdownAnswerBody, wirePartialContinuation });
   function renderStoredAssistant(text, stored, retry = null) {
     const article = addAssistantShell(deps.uiT("stored-conversation"), "status");
     // #9632 후속: 실패로 저장된 턴은 실패 상태와 다시 시도 버튼으로 보인다.
@@ -977,7 +975,6 @@
         addUserMessage,
         renderAnswer,
         renderStreamError,
-        renderIncomplete,
         clearAttachment,
         attachmentCountLimit,
         attachmentTrayNote,
