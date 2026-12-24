@@ -17,11 +17,11 @@ import pytest
 
 QUEUE = Path(__file__).resolve().parents[1]
 for _path in (QUEUE, QUEUE.with_name("padiem-chat"), QUEUE.parents[1] / "packages" / "padiem-ai-core",
-              Path(__file__).resolve().parent):
+              Path(__file__).resolve().parent / "_support"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from _support.helper_file_rig import FOLDER, OTHER, Rig, run  # noqa: E402
+from queue_helper_file_rig import FOLDER, OTHER, Rig, run  # noqa: E402
 
 from app.oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command  # noqa: E402
 from app.pc_file_write_direct import led_write_command  # noqa: E402

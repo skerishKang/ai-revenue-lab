@@ -168,7 +168,7 @@ def test_the_split_connector_workflow_runs_each_ignored_file_in_its_other_job():
     )
     commands = workflow["commands"]
     ignored = [(wd, run, path) for wd, run in commands for path in survey_module.ignore_patterns(run)]
-    assert len(ignored) == 5
+    assert len(ignored) == 6
     for wd, run, path in ignored:
         test_file = ROOT / "apps" / "claw-connect" / path
         # The command that leaves it out does not count as its run ...
