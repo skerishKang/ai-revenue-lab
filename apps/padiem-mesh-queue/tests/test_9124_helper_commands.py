@@ -101,7 +101,7 @@ def _step(op="browser_open"):
 
 class Loop:
     def __init__(self, tmp_path, queue_db, chat_db, *, commands=True, jobs=True, report=True,
-                 cancel_poll=False, browser=False, chat_browser=None):
+                 cancel_poll=False, browser=False, chat_browser=None, writes=False):
         self.queue_db, self.chat_db = queue_db, chat_db
         self.now = datetime.now(timezone.utc).replace(microsecond=0)
         self.channel = secrets.token_hex(32)
@@ -110,7 +110,7 @@ class Loop:
             connection=queue_db, legacy_map_lane=False, channel_secret=self.channel,
             service_secret=service, pc_device_keys=True, pc_helper_door=True,
             pc_helper_jobs=jobs, helper_report=report, pc_helper_commands=commands,
-            cancel_poll=cancel_poll, pc_helper_browser=browser,
+            cancel_poll=cancel_poll, pc_helper_browser=browser, pc_helper_file_writes=writes,
             public_base_url="https://chat.invalid",
             background_jobs_directory=str(tmp_path / "background-jobs"),
             output_directory=str(tmp_path / "outputs"),
@@ -142,7 +142,8 @@ class Loop:
         install_pc_helper_door(self.chat, SWITCHES)
         chat_browser = browser if chat_browser is None else chat_browser
         install_pc_helper_jobs(self.chat, {**SWITCHES, **(
-            {"MESH_QUEUE_PC_HELPER_BROWSER": "on"} if chat_browser else {})})
+            {"MESH_QUEUE_PC_HELPER_BROWSER": "on"} if chat_browser else {}), **(
+            {"MESH_QUEUE_PC_HELPER_FILE_WRITES": "on"} if writes else {})})
         self.door = DirectDoorMiddleware(
             self.chat, port=DOOR_PORT, doors={DOOR_HOST: {CONNECT_PATH, PC_HELPER_JOBS_TAKE_PATH}})
         self.asked: list[str] = []

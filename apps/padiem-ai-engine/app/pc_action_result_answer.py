@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from padiem_ai_core.pc_action_verification import PC_ACCESS_DENIED_ANSWER
 
 _MUTATIONS = {
     "claw.pc.write_file": "write",
@@ -23,6 +24,8 @@ def _fact(operation: str, status: str, reason: str) -> str:
     action = _ACTION_NAMES[operation]
     if status == "unavailable":
         return f"{action} 결과를 확인하지 못했습니다. 실제로 완료됐는지 다시 확인할까요?"
+    if reason == "access_denied":
+        return PC_ACCESS_DENIED_ANSWER
     if operation == "delete" and reason == "backup_missing":
         return "원본 삭제는 확인했지만 백업을 찾지 못했습니다. 백업 상태를 다시 확인할까요?"
     if operation == "move" and reason == "source_remaining":

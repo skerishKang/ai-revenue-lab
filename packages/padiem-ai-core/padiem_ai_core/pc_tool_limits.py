@@ -37,6 +37,9 @@ SEARCH_SESSION_SECONDS_MEMBER = 600
 SHELL_INPUT_MAX_CHARS_MEMBER = 4_000
 SHELL_INPUT_WAIT_MS_MEMBER = 10_000
 JOBS_RECENT_MAX_RESULTS_MEMBER = 20
+#: One side of a PC edit's preview, in bytes: the value the server's edit command
+#: (oracle_mesh_pc_edit) cuts at and the verifier accepts, for every grade.
+EDIT_PREVIEW_BYTES = 2048
 
 
 @dataclass(frozen=True)

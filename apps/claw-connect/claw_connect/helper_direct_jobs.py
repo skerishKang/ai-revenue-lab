@@ -26,6 +26,10 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
   (``X-Padiem-Device-Files: 1``, and which level of them in ``X-Padiem-Device-Files-Level``) and
   accepts a job that carries ``file_op``: a listing, a name search page or a text range, done by the helper itself in this user session (``helper_file_ops``), never as a
   shell command. A read may run again after its lease ran out; it changes nothing on the PC.
+* File changes (#9124 files level 3). A job that carries ``file_op`` with the bytes in ``file_data`` is
+  a write, an edit or a new folder, made by the helper itself in this user session
+  (``helper_file_write``). Like a browser step it starts only after the strict stop read confirms it
+  is not stopped, and is never run twice.
 * Browser steps (#105). On Windows the helper says at every take that it runs browser steps
   (``X-Padiem-Device-Browser: 1``, beside the stop opt-in) and accepts a job that names one
   (``browser_op``). Such a job starts only after the strict stop read confirms it is not stopped,
@@ -52,7 +56,7 @@ from .helper_door_client import (
     CONNECTED, FIRST_WAIT, PROOF_HEADER, PUBLIC_KEY_HEADER, NONCE_HEADER, TIME_HEADER,
     DoorAnswer, HelperDoorClient, Post,
 )
-from .helper_file_wire import FILES_LEVEL
+from .helper_file_wire import FILES_LEVEL, READ_LENGTH_MAX
 from .phone_files import build_phone_request
 from .swallowed_failure_log import log_and_return
 
@@ -85,6 +89,7 @@ _JOB_FIELDS = frozenset({"dispatch_id", "attempt", "lease_until", "kind", "comma
 _JOB_CANCEL_FIELDS = frozenset({"cancel_poll_url", "cancel_token"})
 _JOB_BROWSER_FIELDS = _JOB_FIELDS | _JOB_CANCEL_FIELDS | {"browser_op"}
 _JOB_FILES_FIELDS = _JOB_FIELDS | _JOB_CANCEL_FIELDS | {"file_op"}
+_JOB_WRITE_FIELDS = _JOB_FILES_FIELDS | {"file_data"}
 _CANCEL_TOKEN = re.compile(r"[0-9a-f]{64}")  # tier-limit-keep: 3 server capability format
 
 
@@ -169,7 +174,7 @@ class JobsDoor:
             return "empty", None, None
         shapes = ((_JOB_FIELDS, _JOB_FIELDS | _JOB_CANCEL_FIELDS)
                   + ((_JOB_BROWSER_FIELDS,) if self._browser else ())
-                  + ((_JOB_FILES_FIELDS,) if self._files else ()))
+                  + ((_JOB_FILES_FIELDS, _JOB_WRITE_FIELDS) if self._files else ()))
         if type(job) is not dict or set(job) not in shapes:
             return "refused", None, None
         return "job", job, None
@@ -282,6 +287,7 @@ class JobRun:
         self.dispatch_id = job["dispatch_id"]
         #: #105: start only after the strict stop read confirmed the job is not stopped.
         self._strict_start = strict_start is True
+        self._file_change = "file_data" in job
         self.stop = threading.Event()
         self._jobs = jobs
         self._execute = execute
@@ -367,6 +373,11 @@ class JobRun:
                 state = self._start_state()
                 if state == "cancelled":
                     self._finish("cancelled", None)
+                    return
+                if state != "running" and self._file_change:
+                    self.send({"status": "started"})
+                    self.send({"status": "error", "exit_code": None, "stderr_b64": base64.b64encode(
+                        b"cancel_query_unconfirmed").decode("ascii")})
                     return
                 if state != "running":
                     from .helper_browser_step import closed_refusal
@@ -473,7 +484,9 @@ class DirectHelper:
                  job_wait: Callable[[float], bool] | None = None,
                  phone_execute: Callable | None = None,
                  browser_execute: Callable | None = None,
-                 file_execute: Callable | None = None) -> None:
+                 file_execute: Callable | None = None,
+                 write_execute: Callable | None = None,
+                 clean_backups: Callable[[], None] | None = None) -> None:
         self.door = door
         self.jobs = jobs
         self._secret = secret
@@ -488,8 +501,14 @@ class DirectHelper:
         self._browser_execute = browser_execute
         #: #9124 files: the file read runner; without it a job that carries a file operation is refused.
         self._file_execute = file_execute
-        #: Browser steps this helper has started, until their job expires: never run one twice.
-        self._browser_started: dict[str, int] = {}
+        #: #9124 files level 3: the file change runner; without it a change is refused.
+        self._write_execute = write_execute
+        #: Its cleaning of old originals, once for every day this helper sees, changes or none.
+        self._clean_backups = clean_backups
+        self._cleaned_on: Any = None
+        #: Browser steps and file changes this helper has started, until their job expires: never
+        #: run one twice.
+        self._started_once: dict[str, int] = {}
         self._runs: dict[str, JobRun] = {}
         self._lock = threading.Lock()
         self._status_lock = threading.Lock()
@@ -527,14 +546,17 @@ class DirectHelper:
         """The step a browser job names, once: None for one this helper does not run (again)."""
         from .helper_browser_step import browser_step
 
+        return self._once(job, browser_step(job) if self._browser_execute is not None else None)
+
+    def _once(self, job: dict, request: Any) -> Any:
+        """``request`` the first time this helper starts the job, None for every later time."""
         now = self.door.now()
-        self._browser_started = {key: until for key, until in self._browser_started.items() if until >= now}
-        step = browser_step(job) if self._browser_execute is not None else None
-        expires = _epoch(job.get("expires_at"))
-        if step is None or expires is None or step.dispatch_id in self._browser_started:
+        self._started_once = {key: until for key, until in self._started_once.items() if until >= now}
+        expires, dispatch_id = _epoch(job.get("expires_at")), job.get("dispatch_id")
+        if request is None or expires is None or dispatch_id in self._started_once:
             return None
-        self._browser_started[step.dispatch_id] = expires
-        return step
+        self._started_once[dispatch_id] = expires
+        return request
 
     def _start(self, job: dict, stop: threading.Event) -> None:
         dispatch_id = job.get("dispatch_id")
@@ -546,6 +568,15 @@ class DirectHelper:
             run = JobRun(job, jobs=self.jobs, execute=self._browser_execute if step else _refuse,
                          request=step, wait=self._job_wait or stop.wait, clock=self.door.now,
                          strict_start=step is not None)
+            self._launch(run)
+            return
+        if "file_data" in job:
+            from .helper_file_write import write_request
+
+            change = self._once(job, write_request(job) if self._write_execute is not None else None)
+            run = JobRun(job, jobs=self.jobs, execute=self._write_execute if change else _refuse,
+                         request=change, wait=self._job_wait or stop.wait, clock=self.door.now,
+                         strict_start=change is not None)
             self._launch(run)
             return
         if "file_op" in job:
@@ -596,11 +627,19 @@ class DirectHelper:
 
         threading.Thread(target=work, name="padiem-helper-job-report", daemon=True).start()
 
+    def _clean_once_a_day(self) -> None:
+        today = datetime.now().date()
+        if self._clean_backups is None or today == self._cleaned_on:
+            return
+        self._cleaned_on = today
+        threading.Thread(target=self._clean_backups, name="padiem-helper-backup-clean", daemon=True).start()
+
     def run(self, stop: threading.Event, *, wait: Callable[[float], bool] | None = None) -> None:
         pause_for = wait or stop.wait
         connected = False
         self._write_status()
         while not stop.is_set():
+            self._clean_once_a_day()
             if not connected:
                 knock = self.door.knock()
                 pause = self.door.next_wait(knock)
@@ -680,7 +719,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
                         execute: Callable = _serve, limit: int | None = None,
                         phone_execute: Callable | None = None,
                         browser_execute: Callable | None = None,
-                        file_execute: Callable | None = None) -> DirectHandle | None:
+                        file_execute: Callable | None = None,
+                        write_execute: Callable | None = None) -> DirectHandle | None:
     """Start the direct path when its settings file is there and the key is usable; else nothing."""
     if not secret_file:
         return None
@@ -718,17 +758,27 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
         from .helper_file_ops import serve_file_op
 
         file_execute = serve_file_op
+    clean_backups = None
+    if write_execute is None and sys.platform == "win32":
+        from .helper_backup_store import clean_all
+        from .helper_file_write import serve_file_write
+
+        write_execute, clean_backups = serve_file_write, clean_all
     make_post = post_factory or https_post
     door_post = make_post(settings.door_host)
+    # A change's bytes come with its job, so only this one answer may be longer than a door answer.
+    take_post = (post_factory(settings.door_host) if post_factory is not None
+                 else https_post(settings.door_host, answer_bytes=READ_LENGTH_MAX))
     door = HelperDoorClient(key=key, post=door_post)
-    jobs = JobsDoor(door=door, key=key, take_post=door_post, report_post=make_post(settings.report_host),
+    jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=make_post(settings.report_host),
                     cancel_host=settings.report_host, browser=browser_execute is not None,
                     files=file_execute is not None)
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,
                           execute=execute, status_path=status_path(),
                           phone_execute=phone_execute, browser_execute=browser_execute,
-                          file_execute=file_execute)
+                          file_execute=file_execute, write_execute=write_execute,
+                          clean_backups=clean_backups)
     stop = threading.Event()
     thread = threading.Thread(target=helper.run, args=(stop,), name="padiem-helper-direct", daemon=True)
     thread.start()
