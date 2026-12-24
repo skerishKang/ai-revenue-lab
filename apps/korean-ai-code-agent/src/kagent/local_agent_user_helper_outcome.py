@@ -7,8 +7,9 @@ import re
 from dataclasses import replace
 from typing import Any
 
+from padiem_ai_core.pc_result_text import combine_process_streams, helper_ending
+
 from .local_agent_mesh_user_heartbeat import strip_helper_reply_progress
-from .local_agent_shell_streams import combine_process_streams
 from .local_agent_user_helper_guards import USER_SESSION_UNAVAILABLE
 
 
@@ -44,14 +45,9 @@ def parse_user_helper_outcome(raw: bytes, *, cwd: str | None = None) -> OracleMe
         raw_stdout = _helper_stream_bytes(obj.get("stdout_b64"))
         raw_stderr = _helper_stream_bytes(obj.get("stderr_b64"))
         body = combine_process_streams(raw_stdout, raw_stderr)
-        if status == "cancelled":
-            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=body,
-                                              stream_stdout=raw_stdout, stream_stderr=raw_stderr)
         code = obj.get("exit_code")
-        if isinstance(code, bool) or not isinstance(code, int):
-            return OracleMeshExecutionOutcome(termination="no_exit_code", exit_code=None, body=body,
-                                              stream_stdout=raw_stdout, stream_stderr=raw_stderr)
-        return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body,
+        termination, code = helper_ending(status, code if type(code) is int else None)
+        return OracleMeshExecutionOutcome(termination=termination, exit_code=code, body=body,
                                           stream_stdout=raw_stdout, stream_stderr=raw_stderr)
     err = obj.get("error_code") if isinstance(obj.get("error_code"), str) else "user_helper_refused"
     detail = obj.get("detail") if isinstance(obj.get("detail"), str) else ""

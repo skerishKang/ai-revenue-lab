@@ -101,7 +101,7 @@ from pc_search_cursor_store import PcSearchCursorStore, SEARCH_CURSOR_CLEANUP_ME
 from pc_helper_report_store import PcHelperReportStore, HELPER_REPORT_METHODS
 from pc_helper_door_store import HELPER_DOOR_METHODS, PcHelperDoorStore
 from pc_helper_job_store import HELPER_JOB_METHODS, PcHelperJobStore
-from pc_helper_command_store import PcHelperCommandStore
+from pc_helper_command_store import HELPER_RESULT_METHODS, PcHelperCommandStore
 from pc_helper_status_store import HELPER_STATUS_METHODS, PcHelperStatusStore
 from helper_inbox_routes import (
     HELPER_FINALS_PATH, HELPER_INBOX_OUTPUT_PATH, HELPER_INBOX_PATH, helper_finals, helper_inbox,
@@ -207,6 +207,8 @@ def store_resolvers():
         table[name] = by_holder("pc_search_cursor_store")
     for name in HELPER_REPORT_METHODS:
         table[name] = by_holder("pc_helper_report_store")
+    for name in HELPER_RESULT_METHODS:
+        table[name] = by_holder("pc_helper_command_store")
     for name in HELPER_DOOR_METHODS:
         table[name] = by_holder("pc_helper_door_store")
     for name in HELPER_JOB_METHODS:

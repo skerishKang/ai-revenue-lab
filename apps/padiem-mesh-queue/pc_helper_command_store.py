@@ -57,11 +57,13 @@ from app.claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS, browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
 from pc_helper_file_jobs import file_read_job, file_write_job, final_kind
 from pc_helper_job_store import attempt_nonce
-from pc_helper_report_store import _RECORDED
+from pc_helper_report_store import _RECORDED, _STOP_RECORDED
 
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
 _STREAMS = ("stdout", "stderr")
+#: The Chat host's read of one finished job (service secret, internal store door only).
+HELPER_RESULT_METHODS = frozenset({"read_helper_result"})
 
 _LINK = """
     SELECT l.link_id FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
@@ -89,13 +91,15 @@ _FINALS = """
            d.tool_request_ref, COALESCE(d.user_mode,0) AS user_mode,
            COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END) AS read_only,
            h.attempt, h.link_id, i.final_json,
-           i.stdout_bytes, i.stderr_bytes
+           i.stdout_bytes, i.stderr_bytes, """ + _STOP_RECORDED % "d.dispatch_id" + """ AS stop_recorded
     FROM queue_helper_report_inbox AS i
     JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=i.dispatch_id
     JOIN queue_helper_jobs AS h ON h.dispatch_id=d.dispatch_id AND h.nonce_sha256=d.nonce_sha256
     WHERE i.final_json IS NOT NULL AND i.refused IS NULL AND NOT """ + _RECORDED % "d.dispatch_id" + """
-    ORDER BY i.last_at, d.dispatch_id
 """
+_FINALS_IN_ORDER = _FINALS + " ORDER BY i.last_at, d.dispatch_id"
+#: One of them, for a caller that names whose job it is, on which PC, and which attempt ran it.
+_ONE_FINAL = _FINALS + " AND d.dispatch_id=? AND d.user_id=? AND d.node_ref=? AND h.attempt=? AND i.attempt=h.attempt"
 
 
 def direct_command(arguments, job_operation) -> bool:
@@ -239,28 +243,70 @@ class PcHelperCommandStore:
         data = b"".join(pieces)
         return data if len(data) == size else None
 
+    def _final_job(self, row) -> dict | None:
+        """What a finished job says about itself; None for a stop that is already stored."""
+        final = json.loads(row["final_json"])
+        if row["stop_recorded"] and final["status"] == "cancelled":
+            return None
+        return {"nonce": attempt_nonce(row["dispatch_id"], row["attempt"], row["link_id"]),
+                "status": final["status"], "exit_code": final["exit_code"],
+                **{stream + "_sha256": final[stream + "_sha256"] for stream in _STREAMS},
+                # Only a file the helper fetched says so: its bytes are then shaped as that file.
+                **final_kind(row)}
+
+    async def result_of(self, dispatch_id) -> dict | None:
+        """The names ``read_helper_result`` asks for, of the helper attempt that holds the job."""
+        row = await self.db.prepare(
+            "SELECT d.user_id, d.node_ref, h.attempt FROM oracle_mesh_dispatch AS d "
+            "JOIN queue_helper_jobs AS h ON h.dispatch_id=d.dispatch_id AND h.nonce_sha256=d.nonce_sha256 "
+            "WHERE d.dispatch_id=?").bind(dispatch_id).first()
+        return None if row is None else {name: row[name] for name in ("user_id", "node_ref", "attempt")}
+
+    async def read_helper_result(self, *, dispatch_id, user_id, node_ref, attempt, stream=None, offset=0):
+        """One finished job, not stored yet, for the host that will store it; None for anything else.
+
+        Without ``stream``: how it ended, the claim's nonce, and each stream's length and digest, once both
+        files are whole. With it: the bytes from ``offset`` on, a block at a time. The owner, the PC and the
+        attempt must all be this job's own. The reader checks the digests over what it put together.
+        """
+        if (not all(isinstance(value, str) and value for value in (dispatch_id, user_id, node_ref))
+                or type(attempt) is not int or type(offset) is not int or offset < 0
+                or stream not in (None, *_STREAMS)):
+            return None
+        row = await self.db.prepare(_ONE_FINAL).bind(dispatch_id, user_id, node_ref, attempt).first()
+        job = None if row is None else self._final_job(row)
+        if job is None:
+            return None
+        if stream is None:
+            sizes = {name: row[name + "_bytes"] for name in _STREAMS}
+            if not await self.reports.holds_whole(dispatch_id, sizes, json.loads(row["final_json"])):
+                return None
+            # The executor leaves it alone for one lease; after that it may bring it, and either is one result.
+            self._offered[dispatch_id] = int(self._now().timestamp())
+            return {**job, **{name + "_bytes": size for name, size in sizes.items()}}
+        block = await self.reports.read_helper_output(dispatch_id=dispatch_id, stream=stream, offset=offset)
+        if block is None:
+            return None
+        return {"offset": offset, "size": row[stream + "_bytes"], "data": base64.b64encode(block).decode("ascii")}
+
     async def next_final(self):
         """The oldest whole final not handed out within one lease, or None."""
         epoch = int(self._now().timestamp())
         self._offered = {job: at for job, at in self._offered.items()
                          if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
-        for row in await self.db.prepare(_FINALS).all():
+        for row in await self.db.prepare(_FINALS_IN_ORDER).all():
             dispatch_id = row["dispatch_id"]
             if dispatch_id in self._offered:
                 continue
-            final = json.loads(row["final_json"])
-            job = {"dispatch_id": dispatch_id,
-                   "nonce": attempt_nonce(dispatch_id, row["attempt"], row["link_id"]),
-                   "node_ref": row["node_ref"], "status": final["status"],
-                   "exit_code": final["exit_code"],
-                   # Only a file the helper fetched says so: its bytes are then shaped as that file.
-                   **final_kind(row)}
+            job = self._final_job(row)
+            if job is None:
+                continue
+            job.update(dispatch_id=dispatch_id, node_ref=row["node_ref"])
             for stream in _STREAMS:
                 data = await self._stream(dispatch_id, stream, row[stream + "_bytes"])
-                if data is None or hashlib.sha256(data).hexdigest() != final[stream + "_sha256"]:
+                if data is None or hashlib.sha256(data).hexdigest() != job[stream + "_sha256"]:
                     break
                 job[stream + "_b64"] = base64.b64encode(data).decode("ascii")
-                job[stream + "_sha256"] = final[stream + "_sha256"]
             else:
                 self._offered[dispatch_id] = epoch
                 return job
