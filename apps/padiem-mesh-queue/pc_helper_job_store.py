@@ -69,10 +69,11 @@ from app.mcp_device_selection import device_id6
 from app.held_request import STOP_LOOK
 from app.stop_notice import server_stopping
 from pc_helper_waiting import HOLD_SECONDS, WaitingHelpers, fresh_seconds
-from padiem_ai_core.pc_file_op_wire import LEVEL_CONTENT, LEVEL_FILE, LEVEL_MOVE, LEVEL_SEARCH, LEVEL_WRITE
+from padiem_ai_core.pc_file_op_wire import files_level_under
+from pc_helper_job_data import job_data
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
 
-HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
+HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job", "read_pc_helper_job_data"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
 TAKE_CANDIDATES = 8  # tier-limit-keep: 4 how many waiting jobs one take looks at before it answers "none"
 ATTEMPT_DOMAIN = "padiem-helper-attempt:v1"
@@ -288,16 +289,8 @@ class PcHelperJobStore:
         return await assign_file_job(self, dispatch_id=dispatch_id, roots=roots, write=write)
 
     def _files_said(self, level) -> int:
-        """The level of file work an ask counts for under this queue's own two switches.
-
-        Levels 5 and 6 are reads, so they count under the reads switch; a change it would also cover is
-        still only ever offered while the changes switch is on.
-        """
-        if level >= LEVEL_FILE and self.file_jobs:
-            return min(level, LEVEL_CONTENT)
-        if level >= LEVEL_WRITE and self.file_writes:
-            return min(level, LEVEL_MOVE)
-        return min(level, LEVEL_SEARCH) if self.file_jobs else 0
+        """The level of file work an ask counts for under this queue's own two switches."""
+        return files_level_under(level, reads=self.file_jobs, writes=self.file_writes)
 
     async def _node_of(self, dispatch_id):
         row = await self.db.prepare(
@@ -376,6 +369,10 @@ class PcHelperJobStore:
         finally:
             if held is not None:
                 self.waiting.leave(*held)
+
+    async def read_pc_helper_job_data(self, **asked):
+        """The next bytes of a large write this helper holds (pc_helper_job_data)."""
+        return await job_data(self, per_window=TAKES_PER_WINDOW, **asked)
 
     def _epoch_now(self) -> int:
         return int(self.door._now().timestamp())

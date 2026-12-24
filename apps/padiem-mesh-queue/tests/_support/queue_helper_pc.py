@@ -46,6 +46,8 @@ class Pc:
         self.shown = threading.Event()
         self.changed = threading.Event()
         self.line_cut = False
+        #: A test's own hand on the asks for a large write's bytes: (the real ask, what was asked) -> the answer.
+        self.data_door = None
         self.printed: list[bytes] = []
         monkeypatch.setattr(backups, "backup_place", lambda _root: tmp_path / "backup")
         monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
@@ -95,6 +97,11 @@ class Pc:
         key, bridge = DeviceKey(node=NODE, seed=private.private_bytes_raw()), Bridge(loop, aloop)
         door = HelperDoorClient(key=key, post=bridge.door, clock=lambda: loop.now.timestamp(), spread=lambda: 0.0)
 
+        def knock(path, headers, body):
+            if self.data_door is not None and b'"offset"' in body:
+                return self.data_door(lambda: bridge.door(path, headers, body), json.loads(body))
+            return bridge.door(path, headers, body)
+
         def report(path, headers, body):
             if self.line_cut and path == helper.REPORT_PATH and (self.changed.is_set() or self.shown.is_set()):
                 raise OSError("the line is gone")
@@ -117,7 +124,7 @@ class Pc:
             serve_file_op(request, sink)
             self.shown.set()
 
-        jobs = helper.JobsDoor(door=door, key=key, take_post=bridge.door, report_post=report, files=True)
+        jobs = helper.JobsDoor(door=door, key=key, take_post=knock, report_post=report, files=True)
         stop = threading.Event()
         direct = helper.DirectHelper(door=door, jobs=jobs, secret=SECRET, limit=4, execute=helper._refuse,
                                      write_execute=change, file_execute=read,

@@ -48,7 +48,7 @@ import json
 from typing import Any
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_ATTACH_COMMIT, OP_READ_DOCUMENT, OP_READ_FILE, checked_file_op, decode_file_op, helper_file_op, is_change,
+    OP_ATTACH_COMMIT, OP_READ_DOCUMENT, OP_READ_FILE, OP_WRITE_LARGE, checked_file_op, decode_file_op, helper_file_op, is_change,
     op_job, op_level, root_key,
 )
 
@@ -155,7 +155,9 @@ def file_work_of_row(row) -> dict[str, Any]:
     if row["user_mode"] == 0 and not row["read_only"]:
         staged = staged_write(row["command_text"])
         if staged is not None:
-            return {"file_op": staged[0], "file_data": staged[1], "command_text": None}
+            # A large write goes without its bytes; the helper asks for them (pc_helper_job_data).
+            data = {} if staged[0]["op"] == OP_WRITE_LARGE else staged[1]
+            return {"file_op": staged[0], "file_data": data, "command_text": None}
     operation = file_op_of_row(row)
     if operation is None:
         return {}
@@ -198,9 +200,9 @@ async def helper_may_take(jobs, *, dispatch_id, link_id) -> bool:
 
 
 def _runs(jobs, link_id, row) -> bool:
-    """Whether this link's helper runs the row's work now: its level, and for a change the changes switch."""
+    """Whether this link's helper runs the row's work now: its level, and the switch of that kind of work."""
     operation = _operation(row)
-    if operation is not None and is_change(operation) and not jobs.file_writes:
+    if operation is not None and not (jobs.file_writes if is_change(operation) else jobs.file_jobs):
         return False
     return jobs.present(link_id, files=level_of(row))
 

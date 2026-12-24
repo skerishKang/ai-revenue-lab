@@ -59,10 +59,13 @@ WALK_OPS = (OP_WALK, OP_WALK_CONTENT)
 SEARCH_OPS = (OP_SEARCH_PAGE, OP_SEARCH_CONTENT)
 OP_WRITE, OP_EDIT, OP_MKDIR = "write", "edit", "mkdir"
 WRITE_OPS = (OP_WRITE, OP_EDIT, OP_MKDIR)
+#: Level 7: a write whose bytes do not fit the answer that hands a job over. The helper is given the
+#: operation alone and asks for the bytes piece by piece; everything else about it is ``write``.
+OP_WRITE_LARGE = "write_large"
 OP_MOVE, OP_DELETE = "move", "delete"
 OP_ATTACH_CHUNK, OP_ATTACH_COMMIT = "attachment_chunk", "attachment_commit"
 MOVE_OPS = (OP_MOVE, OP_DELETE, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT)
-CHANGE_OPS = WRITE_OPS + MOVE_OPS
+CHANGE_OPS = WRITE_OPS + MOVE_OPS + (OP_WRITE_LARGE,)
 #: One whole file as it is on the disk (level 5). It has no command text and so no header: the queue
 #: says it from the staged read's own row.
 OP_READ_FILE = "read_file"
@@ -73,7 +76,7 @@ DOCUMENT_EXTENSIONS = (".pdf", ".xlsx", ".docx", ".hwpx")
 #: How the executor names the bytes of such a file when it hands them to the result route.
 DOCUMENT_SOURCE_MEDIA = "application/x-padiem-document-source"
 #: What a helper must say it runs before it is given an operation (1 is the first slice).
-LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE, LEVEL_CONTENT = 1, 2, 3, 4, 5, 6
+LEVEL_FIRST, LEVEL_SEARCH, LEVEL_WRITE, LEVEL_MOVE, LEVEL_FILE, LEVEL_CONTENT, LEVEL_LARGE = 1, 2, 3, 4, 5, 6, 7
 
 #: Copies of the server's own command limits, held equal by a parity test: a listing page is
 #: 1..2000 rows (oracle_mesh_pc_read), a range read is 1..1,000,000 bytes from an offset below
@@ -115,6 +118,7 @@ _KEYS = {
     OP_ATTACH_CHUNK: _WRITE_KEYS | {"token", "offset", "bytes", "sha256"},
     OP_ATTACH_COMMIT: _WRITE_KEYS | {"token", "bytes", "sha256"},
 }
+_KEYS[OP_WRITE_LARGE] = _KEYS[OP_WRITE]
 _KEYS[OP_WALK_CONTENT] = _KEYS[OP_WALK] | {"content_max_bytes"}
 _KEYS[OP_SEARCH_CONTENT] = _KEYS[OP_SEARCH_PAGE] | {"content_max_bytes"}
 _KEYS[OP_FIND_NAMES] = frozenset({"v", "op", "roots", "term", "deep"})
@@ -297,7 +301,9 @@ def _write_ok(op: str, value: dict[str, Any]) -> bool:
         return (isinstance(value["token"], str) and _TOKEN.fullmatch(value["token"]) is not None
                 and _sized(value, "", OFFSET_MAX if whole else READ_LENGTH_MAX)
                 and (whole or _int(value["offset"], 0, OFFSET_MAX)))
-    if not all(_sized(value, name, READ_LENGTH_MAX) for name in (("",) if op == OP_WRITE else ("old_", "new_"))):
+    whole = op in (OP_WRITE, OP_WRITE_LARGE)
+    if not all(_sized(value, name, OFFSET_MAX if op == OP_WRITE_LARGE else READ_LENGTH_MAX)
+               for name in (("",) if whole else ("old_", "new_"))):
         return False
     if op == OP_EDIT:
         return (type(value["replace_all"]) is bool and _int(value["preview_bytes"], 1, COUNT_MAX)
@@ -308,7 +314,7 @@ def _write_ok(op: str, value: dict[str, Any]) -> bool:
 
 def checked_file_data(op: dict[str, Any], data: Any) -> dict[str, bytes] | None:
     """The bytes one (checked) change carries, only when they are exactly the ones it names."""
-    names = {OP_WRITE: {"content": ""}, OP_ATTACH_CHUNK: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
+    names = {OP_WRITE: {"content": ""}, OP_WRITE_LARGE: {"content": ""}, OP_ATTACH_CHUNK: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
     if not isinstance(data, dict) or set(data) != set(names):
         return None
     raw: dict[str, bytes] = {}
@@ -344,6 +350,8 @@ def checked_file_op(value: Any) -> dict[str, Any] | None:
 
 def op_level(op: dict[str, Any]) -> int:
     """What a helper must say it runs before it is given this (checked) operation."""
+    if op["op"] == OP_WRITE_LARGE:
+        return LEVEL_LARGE
     if op["op"] in CHANGE_OPS:
         return LEVEL_WRITE if op["op"] in WRITE_OPS else LEVEL_MOVE
     if op["op"] in (OP_READ_FILE, OP_READ_DOCUMENT):
@@ -351,6 +359,21 @@ def op_level(op: dict[str, Any]) -> int:
     if op["op"] in (OP_WALK_CONTENT, OP_SEARCH_CONTENT, OP_FIND_NAMES):
         return LEVEL_CONTENT
     return LEVEL_FIRST if op["op"] in (OP_LIST, OP_READ_CHUNK) else LEVEL_SEARCH
+
+
+def files_level_under(said: int, *, reads: bool, writes: bool) -> int:
+    """The level of file work a helper's word counts for under one host's two switches.
+
+    Levels 5 and 6 are reads and level 7 is a change, each by its own switch. A level only says what the
+    helper can do; which kind of work is handed over at all is asked of the switches again each time.
+    """
+    if writes and said >= LEVEL_LARGE:
+        return LEVEL_LARGE
+    if reads and said >= LEVEL_FILE:
+        return min(said, LEVEL_CONTENT)
+    if writes and said >= LEVEL_WRITE:
+        return min(said, LEVEL_MOVE)
+    return min(said, LEVEL_SEARCH) if reads else 0
 
 
 def helper_file_op(op: dict[str, Any], *, most_bytes: int) -> dict[str, Any]:
@@ -378,7 +401,7 @@ def op_roots(op: dict[str, Any]) -> list[str]:
 def op_job(op: dict[str, Any]) -> str:
     """The word the file lane's own job record uses for this (checked) operation."""
     if op["op"] in CHANGE_OPS:
-        return "write" if op["op"] in (OP_ATTACH_CHUNK, OP_ATTACH_COMMIT) else op["op"]
+        return "write" if op["op"] in (OP_WRITE_LARGE, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT) else op["op"]
     if op["op"] == OP_READ_FILE:
         return "read"
     if op["op"] in (OP_READ_CHUNK, OP_READ_LINES, OP_READ_DOCUMENT):
@@ -429,9 +452,9 @@ def root_key(root: str) -> str:
 
 
 __all__ = [
-    "DOCUMENT_EXTENSIONS", "DOCUMENT_SOURCE_MEDIA", "FILE_OPS", "OP_READ_DOCUMENT", "helper_file_op", "HEADER_CLOSE", "HEADER_OPEN", "LEVEL_FIRST", "LEVEL_SEARCH", "LEVEL_WRITE",
+    "DOCUMENT_EXTENSIONS", "DOCUMENT_SOURCE_MEDIA", "FILE_OPS", "OP_READ_DOCUMENT", "files_level_under", "helper_file_op", "HEADER_CLOSE", "HEADER_OPEN", "LEVEL_FIRST", "LEVEL_SEARCH", "LEVEL_WRITE",
     "LIST_PAGE_ROWS_MAX", "OFFSET_MAX", "OP_EDIT", "OP_MKDIR", "OP_WRITE", "WRITE_OPS",
-    "WRITE_SWITCH_ENV", "checked_file_data", "CHANGE_OPS", "LEVEL_CONTENT", "LEVEL_FILE", "LEVEL_MOVE", "OP_FIND_NAMES",
+    "WRITE_SWITCH_ENV", "checked_file_data", "CHANGE_OPS", "LEVEL_CONTENT", "LEVEL_FILE", "LEVEL_LARGE", "OP_WRITE_LARGE", "LEVEL_MOVE", "OP_FIND_NAMES",
     "OP_SEARCH_CONTENT", "OP_WALK_CONTENT", "OP_READ_FILE", "MOVE_OPS", "OP_ATTACH_CHUNK",
     "OP_ATTACH_COMMIT", "OP_DELETE", "OP_MOVE", "is_change", "OP_LIST", "OP_LIST_DEEP", "OP_LIST_NAMED", "OP_READ_CHUNK", "OP_READ_LINES",
     "OP_SEARCH_PAGE", "OP_WALK", "READ_LENGTH_MAX", "SWITCH_ENV", "checked_file_op", "decode_file_op",

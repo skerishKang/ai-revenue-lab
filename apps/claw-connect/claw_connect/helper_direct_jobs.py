@@ -193,6 +193,29 @@ class JobsDoor:
             return "refused", None, None
         return "job", job, None
 
+    def data(self, job: dict, offset: int) -> tuple[str, Any, int | None]:
+        """The bytes of a large write from ``offset`` on: ("piece", (content, whole size), None), or a refusal
+        word with an optional wait. The same door and signature as a take; the body names the job."""
+        from .helper_change_data import piece_of
+
+        body = json.dumps({"node": self._key.node, "dispatch_id": job["dispatch_id"], "attempt": job["attempt"],
+                           "offset": offset}, separators=(",", ":")).encode("utf-8")
+        digest = hashlib.sha256(body).hexdigest()
+        headers = self._headers(lambda sent_at, nonce: jobs_message(sent_at, nonce, digest))
+        headers[PROOF_HEADER] = headers.pop("proof")
+        try:
+            answer = self._take_post(JOBS_TAKE_PATH, headers, body)
+        except Exception:
+            return "unreachable", None, None
+        if not isinstance(answer, DoorAnswer) or answer.status >= 500:
+            return "unreachable", None, None
+        if answer.status == 429:
+            retry = answer.headers.get("retry-after", "")
+            return "throttled", None, int(retry) if retry.isdecimal() and int(retry) > 0 else None
+        payload = _json(answer.body)
+        piece = piece_of(payload, offset) if type(payload) is dict and payload.get("ok") is True else None
+        return ("piece", piece, None) if piece is not None else ("refused", None, None)
+
     def _cancel_answer(self, job: dict, *, strict: bool) -> Any:
         """The per-job stop read's JSON answer, or None for anything but an answer to read."""
         dispatch, token = job["dispatch_id"], job["cancel_token"]
@@ -592,6 +615,8 @@ class DirectHelper:
             from .helper_file_write import write_request
 
             change = self._once(job, write_request(job) if self._write_execute is not None else None)
+            if change is not None and change["data"] is None:
+                change["gather"] = lambda stopped, job=job, op=change["op"]: self._gather(job, op, stopped)
             run = JobRun(job, jobs=self.jobs, execute=self._write_execute if change else _refuse,
                          request=change, wait=self._job_wait or stop.wait, clock=self.door.now,
                          strict_start=change is not None)
@@ -622,6 +647,17 @@ class DirectHelper:
                      request=chosen_request,
                      wait=self._job_wait or stop.wait, clock=self.door.now)
         self._launch(run)
+
+    def _gather(self, job: dict, op: dict, stopped: threading.Event) -> dict[str, bytes]:
+        """The bytes of one large write, asked for until they are here, the job is stopped or its time is up."""
+        from .helper_change_data import gather
+
+        expires = _epoch(job["expires_at"]) or 0
+
+        def pause(seconds: Any) -> bool:
+            return stopped.wait(seconds if seconds is not None else SOON_TAKE) or self.door.now() > expires
+
+        return gather(op, ask=lambda offset: self.jobs.data(job, offset), pause=pause)
 
     def _launch(self, run: JobRun) -> None:
         with self._lock:

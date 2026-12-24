@@ -25,17 +25,20 @@ WALK_OPS = (OP_WALK, OP_WALK_CONTENT)
 SEARCH_OPS = (OP_SEARCH_PAGE, OP_SEARCH_CONTENT)
 OP_WRITE, OP_EDIT, OP_MKDIR = "write", "edit", "mkdir"
 WRITE_OPS = (OP_WRITE, OP_EDIT, OP_MKDIR)
+#: Level 7: a write whose bytes do not fit the answer that hands a job over. The helper is given the
+#: operation alone and asks for the bytes piece by piece; everything else about it is ``write``.
+OP_WRITE_LARGE = "write_large"
 OP_MOVE, OP_DELETE = "move", "delete"
 OP_ATTACH_CHUNK, OP_ATTACH_COMMIT = "attachment_chunk", "attachment_commit"
 MOVE_OPS = (OP_MOVE, OP_DELETE, OP_ATTACH_CHUNK, OP_ATTACH_COMMIT)
-CHANGE_OPS = WRITE_OPS + MOVE_OPS
+CHANGE_OPS = WRITE_OPS + MOVE_OPS + (OP_WRITE_LARGE,)
 #: One whole file as it is on the disk (level 5). It has no command text and so no header: the queue
 #: says it from the staged read's own row.
 OP_READ_FILE = "read_file"
 #: Level 1 is the first slice (list, read_chunk); level 2 adds the other reads, level 3 the
 #: writes, edits and new folders, level 4 the moves, deletes and chat attachments, level 5 a whole
-#: file, level 6 the searches inside files and the file panel's search by name.
-FILES_LEVEL = 6
+#: file, level 6 the searches inside files and the file panel's search by name, level 7 a large write.
+FILES_LEVEL = 7
 #: Copies of the server's limits (see the module text); they bound what an operation may ask.
 LIST_PAGE_ROWS_MAX = 2000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 목록 명령의 쪽 크기와 같은 값
 READ_LENGTH_MAX = 1_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 범위 크기와 같은 값
@@ -73,6 +76,7 @@ _KEYS = {
     OP_ATTACH_CHUNK: _WRITE_KEYS | {"token", "offset", "bytes", "sha256"},
     OP_ATTACH_COMMIT: _WRITE_KEYS | {"token", "bytes", "sha256"},
 }
+_KEYS[OP_WRITE_LARGE] = _KEYS[OP_WRITE]
 _KEYS[OP_WALK_CONTENT] = _KEYS[OP_WALK] | {"content_max_bytes"}
 _KEYS[OP_SEARCH_CONTENT] = _KEYS[OP_SEARCH_PAGE] | {"content_max_bytes"}
 _KEYS[OP_FIND_NAMES] = frozenset({"v", "op", "roots", "term", "deep"})
@@ -224,7 +228,9 @@ def _write_ok(op: str, value: dict[str, Any]) -> bool:
         return (isinstance(value["token"], str) and _TOKEN.fullmatch(value["token"]) is not None
                 and _sized(value, "", OFFSET_MAX if whole else READ_LENGTH_MAX)
                 and (whole or _int(value["offset"], 0, OFFSET_MAX)))
-    if not all(_sized(value, name, READ_LENGTH_MAX) for name in (("",) if op == OP_WRITE else ("old_", "new_"))):
+    whole = op in (OP_WRITE, OP_WRITE_LARGE)
+    if not all(_sized(value, name, OFFSET_MAX if op == OP_WRITE_LARGE else READ_LENGTH_MAX)
+               for name in (("",) if whole else ("old_", "new_"))):
         return False
     if op == OP_EDIT:
         return (type(value["replace_all"]) is bool and _int(value["preview_bytes"], 1, COUNT_MAX)
@@ -235,7 +241,7 @@ def _write_ok(op: str, value: dict[str, Any]) -> bool:
 
 def checked_file_data(op: dict[str, Any], data: Any) -> dict[str, bytes] | None:
     """The bytes one (checked) change carries, only when they are exactly the ones it names."""
-    names = {OP_WRITE: {"content": ""}, OP_ATTACH_CHUNK: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
+    names = {OP_WRITE: {"content": ""}, OP_WRITE_LARGE: {"content": ""}, OP_ATTACH_CHUNK: {"content": ""}, OP_EDIT: {"old": "old_", "new": "new_"}}.get(op["op"], {})
     if not isinstance(data, dict) or set(data) != set(names):
         return None
     raw: dict[str, bytes] = {}
