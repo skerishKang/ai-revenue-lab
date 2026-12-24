@@ -175,6 +175,25 @@ def test_an_attachment_name_windows_would_trim_is_refused_with_the_switch_on(on,
     assert staged == [] and failure["code"] == "pc_path_invalid"
 
 
+# -- what a connected app is told ----------------------------------------------------------------------------
+def test_the_delete_tool_says_recycle_bin_only_while_the_switch_is_on(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.mcp_gateway_transport import _TOOL_LIST, _visible_tools
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=None)))
+    listed = {}
+    for value in ("", "off", "on"):
+        monkeypatch.setenv(SWITCH, value)
+        listed[value] = {tool["name"]: tool for tool in _visible_tools(request)}
+    before = "기존 백업 절차를 거쳐 파일이나 폴더를 지웁니다(폴더는 휴지통으로). 사전 위임 밖이면 PADIEM에서 확인합니다."
+    assert listed[""] == listed["off"] and listed["off"]["pc_delete"]["description"] == before
+    assert next(tool for tool in _TOOL_LIST if tool["name"] == "pc_delete")["description"] == before
+    assert "휴지통으로 보냅니다" in listed["on"]["pc_delete"]["description"]
+    assert {name for name in listed["on"] if listed["on"][name] != listed["off"][name]} == {"pc_delete"}
+    assert listed["on"]["pc_delete"]["inputSchema"] == listed["off"]["pc_delete"]["inputSchema"]
+
+
 # -- the jobs door ----------------------------------------------------------------------------------------
 def _staged(text="가나다"):
     raw = text.encode("utf-8")
