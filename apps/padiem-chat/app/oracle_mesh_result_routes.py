@@ -42,7 +42,8 @@ from .oracle_mesh_result_projection import (
     _command_output_withheld_content, _command_part_budget, _command_part_messages,
     _desktop_act_content, _desktop_capture_content, _desktop_failed_content,
     _file_read_part_messages, _file_read_stored_content,
-    _oracle_mesh_read_result_outcome, _oracle_mesh_read_result_verify,
+    PC_SHARE_UNAVAILABLE_CODE, _claimed_result, _oracle_mesh_read_result_outcome,
+    _oracle_mesh_read_result_verify, _pc_share_unavailable_output, _shaped_result,
 )
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -215,6 +216,23 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     resp, bundle = await _oracle_mesh_read_result_verify(request)
     if resp is not None:
         return resp
+    return await _store_verified_result(request, bundle)
+
+
+async def store_helper_result(request: Any, history_store: Any, wire: dict, blob: bytes | None) -> JSONResponse:
+    """#9124: one finished helper job this host read from the queue itself, stored by the same steps.
+
+    The caller took it over the service door, so no channel secret is asked for; every other check, the
+    receipt and the end are the ones an executor's result goes through. ``request`` lends its ``app`` only.
+    """
+    ensure_result_log_host_visible()
+    resp, wire = _shaped_result(wire)
+    if resp is None:
+        resp, bundle = await _claimed_result(history_store, wire, blob)
+    return resp if resp is not None else await _store_verified_result(request, bundle)
+
+
+async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONResponse:
     wire = bundle["wire"]
     result_blob_raw = bundle["result_blob_raw"]
     result_log = bundle["result_log"]
@@ -260,6 +278,10 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
                                    tool_call_ref=dispatched_search_ref(dispatch), raw=raw)
         claim = dispatch["claim"]
         if dispatch["finished_at"]:
+            if dispatch["disposition"] != "history":
+                # The host may have stopped between the end and what follows it.
+                await _finish_what_follows(
+                    history_store, dispatch, outcome=outcome, summary=summary, output=command_output)
             return result_receipt(dispatch, status=status, appended=False, claim=claim)
     else:
         resp = await pin_legacy_result(history_store, wire, result_digest, result_size)
@@ -501,11 +523,57 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         history_store, dispatch, outcome=outcome, message_id=base_message_id,
         status=status, appended=appended, claim=claim, audit=audit,
     )
-    if command_scope is not None and outcome != "failed" and receipt.status_code == 200:
-        await _close_connector_run(history_store, dispatch, summary)
     if command_scope is not None and receipt.status_code == 200:
-        await settle_attachment_result(history_store, dispatch, outcome=outcome, output=command_output)
+        await _after_result(history_store, dispatch, outcome=outcome, summary=summary, output=command_output)
     return receipt
+
+
+async def _after_result(history_store, dispatch, *, outcome, summary, output) -> None:
+    """What follows the end of one command: its connector run, and the attachment save it was part of."""
+    if outcome != "failed":
+        await _close_connector_run(history_store, dispatch, summary)
+    await settle_attachment_result(history_store, dispatch, outcome=outcome, output=output)
+
+
+async def _finish_what_follows(history_store, dispatch, *, outcome, summary, output) -> None:
+    """The same for a result that was stored before, only while its run still waits for it.
+
+    Both steps keep what they already did, so doing them again beside the host that is just doing them
+    changes nothing.
+    """
+    try:
+        run = await history_store.get_claw_run(dispatch["user_id"], dispatch["run_id"])
+    except Exception as exc:
+        log_swallowed_failure(_RESULT_LOG, event="oracle_mesh_result_routes", stage="follow_up_run", exc=exc)
+        return
+    if (isinstance(run, dict) and is_multi_command_action(run.get("action"))
+            and run.get("status") in ("pending", "running")):
+        await _after_result(history_store, dispatch, outcome=outcome, summary=summary, output=output)
+
+
+async def follow_stored_result(history_store: Any, *, user_id: str, dispatch_id: str, tool_call_ref: Any) -> None:
+    """A helper heard that its result is stored: do what follows it, when nobody did."""
+    dispatch = await history_store.get_oracle_mesh_dispatch_for_owner(user_id=user_id, dispatch_id=dispatch_id)
+    if (not isinstance(dispatch, dict) or dispatch.get("kind") != "command"
+            or dispatch.get("state") not in ("done", "failed") or dispatch.get("termination") == "cancelled"):
+        return
+    run = await history_store.get_claw_run(user_id, dispatch["run_id"])
+    if (not isinstance(run, dict) or not is_multi_command_action(run.get("action"))
+            or run.get("status") not in ("pending", "running")):
+        return
+    conversation_id = validate_conversation_id(run.get("conversation_id"))
+    stored = await history_store.read_oracle_mesh_original(
+        user_id=user_id, dispatch_id=dispatch_id, conversation_id=conversation_id,
+        message_id=result_message_id(conversation_id=conversation_id, command_id=dispatch["command_id"],
+                                     revision_ref=dispatch["revision_ref"])) if conversation_id else None
+    if stored is None:
+        return
+    output = stored[0].decode("utf-8")
+    code = dispatch["exit_code"]
+    summary = PC_SHARE_UNAVAILABLE_CODE if _pc_share_unavailable_output(output) else (
+        str(dispatch["termination"]) if code is None else f"{dispatch['termination']}/{code}")
+    await _after_result(history_store, {**dispatch, "tool_call_ref": tool_call_ref},
+                        outcome=dispatch["state"], summary=summary, output=output)
 
 
 async def _page_request_of(history, dispatch):

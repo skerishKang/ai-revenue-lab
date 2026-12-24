@@ -64,6 +64,8 @@ _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
 _STREAMS = ("stdout", "stderr")
 #: The Chat host's read of one finished job (service secret, internal store door only).
 HELPER_RESULT_METHODS = frozenset({"read_helper_result"})
+#: The sorts of result that host knows how to store. Any other stays with the executor.
+HOST_KINDS = frozenset({"command", "read", "document"})
 
 _LINK = """
     SELECT l.link_id FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
@@ -159,6 +161,9 @@ class PcHelperCommandStore:
         self.reports = reports
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._offered: dict[str, int] = {}
+        #: When the Chat host first read a result. The executor waits one lease from then, and no longer
+        #: however often the host comes back: a result the host cannot store must reach the executor.
+        self._host_read: dict[str, int] = {}
 
     async def offer(self, row, arguments, job_operation, *, background=False) -> bool:
         """Hand one freshly staged command to its PC's helper when it qualifies; else leave it."""
@@ -255,19 +260,24 @@ class PcHelperCommandStore:
                 **final_kind(row)}
 
     async def result_of(self, dispatch_id) -> dict | None:
-        """The names ``read_helper_result`` asks for, of the helper attempt that holds the job."""
+        """The names ``read_helper_result`` asks for, of the helper attempt that holds the job.
+
+        ``tool_call_ref`` is for a host that hears the result is stored already: with it the host can see
+        whether what follows a stored result is still to be done.
+        """
         row = await self.db.prepare(
-            "SELECT d.user_id, d.node_ref, h.attempt FROM oracle_mesh_dispatch AS d "
+            "SELECT d.user_id, d.node_ref, d.tool_call_ref, h.attempt FROM oracle_mesh_dispatch AS d "
             "JOIN queue_helper_jobs AS h ON h.dispatch_id=d.dispatch_id AND h.nonce_sha256=d.nonce_sha256 "
             "WHERE d.dispatch_id=?").bind(dispatch_id).first()
-        return None if row is None else {name: row[name] for name in ("user_id", "node_ref", "attempt")}
+        return None if row is None else dict(row)
 
     async def read_helper_result(self, *, dispatch_id, user_id, node_ref, attempt, stream=None, offset=0):
         """One finished job, not stored yet, for the host that will store it; None for anything else.
 
         Without ``stream``: how it ended, the claim's nonce, and each stream's length and digest, once both
         files are whole. With it: the bytes from ``offset`` on, a block at a time. The owner, the PC and the
-        attempt must all be this job's own. The reader checks the digests over what it put together.
+        attempt must all be this job's own, and its sort one of ``HOST_KINDS``. The reader checks the digests
+        over what it put together, and may name itself when it finishes the job (``stored_by``).
         """
         if (not all(isinstance(value, str) and value for value in (dispatch_id, user_id, node_ref))
                 or type(attempt) is not int or type(offset) is not int or offset < 0
@@ -275,15 +285,15 @@ class PcHelperCommandStore:
             return None
         row = await self.db.prepare(_ONE_FINAL).bind(dispatch_id, user_id, node_ref, attempt).first()
         job = None if row is None else self._final_job(row)
-        if job is None:
+        if job is None or (job := {"kind": row["kind"], **job})["kind"] not in HOST_KINDS:
             return None
         if stream is None:
             sizes = {name: row[name + "_bytes"] for name in _STREAMS}
             if not await self.reports.holds_whole(dispatch_id, sizes, json.loads(row["final_json"])):
                 return None
             # The executor leaves it alone for one lease; after that it may bring it, and either is one result.
-            self._offered[dispatch_id] = int(self._now().timestamp())
-            return {**job, **{name + "_bytes": size for name, size in sizes.items()}}
+            self._host_read.setdefault(dispatch_id, int(self._now().timestamp()))
+            return {**job, **{name + "_bytes": size for name, size in sizes.items()}, "names_storer": True}
         block = await self.reports.read_helper_output(dispatch_id=dispatch_id, stream=stream, offset=offset)
         if block is None:
             return None
@@ -294,9 +304,13 @@ class PcHelperCommandStore:
         epoch = int(self._now().timestamp())
         self._offered = {job: at for job, at in self._offered.items()
                          if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
-        for row in await self.db.prepare(_FINALS_IN_ORDER).all():
+        rows = await self.db.prepare(_FINALS_IN_ORDER).all()
+        waiting = {row["dispatch_id"] for row in rows}
+        self._host_read = {job: at for job, at in self._host_read.items() if job in waiting}
+        for row in rows:
             dispatch_id = row["dispatch_id"]
-            if dispatch_id in self._offered:
+            if (dispatch_id in self._offered
+                    or self._host_read.get(dispatch_id, 0) > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS):
                 continue
             job = self._final_job(row)
             if job is None:
