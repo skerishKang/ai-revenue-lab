@@ -26,6 +26,8 @@ _PREFIX = re.compile(r"^\s*PC\s*세션", re.I)
 _START = re.compile(r"PC\s+세션\s+시작(?:\s+(powershell|cmd|bash))?\s+`([^`]*)`\s*", re.I)
 _INPUT = re.compile(r"PC\s+세션\s+(dsp_[0-9a-f]{32})\s+입력\s+`([^`]*)`\s*", re.I)
 _CONTROL = re.compile(r"PC\s+세션\s+(dsp_[0-9a-f]{32})\s+(읽기|상태|중지)\s*", re.I)
+#: 확인 카드의 첫머리. 이미 답한 카드인지 가릴 때도 이 값과 견준다.
+CONFIRM_PREFIX = "PC 세션 확인: "
 _CARD_MARKER = "\n<!--pc-session-confirm:"
 _METHODS = {"start": "pc_shell_start", "input": "pc_shell_input",
             "read": "pc_shell_read", "status": "pc_shell_read", "stop": "pc_shell_stop"}
@@ -341,7 +343,7 @@ async def _stage(request, *, owner, operation, conversation_id, device, user_tex
         status="waiting_approval", conversation_id=cid, workspace_id=workspace,
         result_summary="pc_session_confirm:" + hashlib.sha256(staged.strip().encode()).hexdigest())
     notice = " 비밀 입력은 5분 뒤 지워지므로 그 전에 확인해 주세요." if operation.get("secret") else ""
-    return JSONResponse({"answer": "PC 세션 확인: `" + display + "`을 전달하려면 '네'라고 답해 주세요." + notice,
+    return JSONResponse({"answer": CONFIRM_PREFIX + "`" + display + "`을 전달하려면 '네'라고 답해 주세요." + notice,
         "conversation_id": cid, "decision_status": "pc_session_confirm",
         "pc_session": {"job_id": operation.get("job_id"), "status": "waiting_approval",
                        "confirmation_required": True},

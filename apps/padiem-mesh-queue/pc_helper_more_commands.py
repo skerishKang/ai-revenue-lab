@@ -19,15 +19,17 @@ from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 from app.claw_general_pc_intent import natural_pc_query_is_read_only
 from app.history import _changed_rows
 from app.oracle_mesh_shell_input import helper_shell_input_material, shell_input_ref, staged_for
+from pc_helper_sessions import SESSION_ROW, is_session_row, session_level, session_work
 
 LEVEL_PLAIN, LEVEL_MORE = 1, 2
 
-#: Waiting commands of these two kinds. The marker's own prefix tells a large input from a request.
+#: Waiting commands of these kinds and session operations. A row's own first letters tell them from a request.
 _WAITING = """
-    SELECT h.dispatch_id, h.link_id, d.node_ref FROM queue_helper_jobs AS h
+    SELECT h.dispatch_id, h.link_id, d.node_ref, d.read_only, d.command_text FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=h.dispatch_id
     WHERE h.state='assigned' AND d.kind='command' AND COALESCE(d.user_mode,0)=1
-      AND (COALESCE(d.read_only,0)=1 OR substr(d.command_text, 1, 15)='pc-shell-input:')
+      AND (COALESCE(d.read_only,0)=1 OR substr(d.command_text, 1, 15)='pc-shell-input:'
+           OR substr(d.command_text, 1, length(?))=?)
 """
 
 
@@ -46,12 +48,16 @@ def is_read_only_request(material) -> bool:
 
 def command_level(row) -> int:
     """The level of commands a helper must say for this user command."""
+    if is_session_row(row.get("command_text")):
+        return session_level(row["command_text"])
     more = row.get("read_only") in (True, 1) or shell_input_ref(row.get("command_text")) is not None
     return LEVEL_MORE if more else LEVEL_PLAIN
 
 
 def command_work_of_row(row) -> dict:
-    """What a taken user command's job carries instead of a large input's reference."""
+    """What a taken user command's job carries instead of a large input's reference, or of a session's row."""
+    if is_session_row(row["command_text"]):
+        return session_work(row["command_text"])
     marker = shell_input_ref(row["command_text"])
     if marker is None:
         return {}
@@ -59,8 +65,8 @@ def command_work_of_row(row) -> dict:
 
 
 async def sweep_waiting_commands(jobs) -> None:
-    for row in await jobs.db.prepare(_WAITING).all():
-        if jobs.present(row["link_id"], commands=LEVEL_MORE):
+    for row in await jobs.db.prepare(_WAITING).bind(SESSION_ROW, SESSION_ROW).all():
+        if jobs.present(row["link_id"], commands=command_level(row)):
             continue
         written = await jobs.db.prepare(
             "UPDATE queue_helper_jobs SET state='ended' WHERE dispatch_id=? AND link_id=? AND state='assigned'"

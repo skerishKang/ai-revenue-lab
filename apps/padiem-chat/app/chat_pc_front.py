@@ -19,10 +19,11 @@ async def answer_pc_session_or_attachment(
 ) -> Any | None:
     """PC 세션 차례이거나 첨부 저장 질문의 답이면 그 응답, 아니면 None.
 
-    "네"가 답한 PC 질문은 ``request.state.pc_confirmation_text``에 남긴다.
+    "네"가 답한 PC 질문은 ``request.state.pc_confirmation_text``에, 카드인지 가릴 바로 앞 답은
+    ``request.state.pc_answered_texts``에 남긴다.
     """
     from .chat_attachment_pc_confirm import pending_attachment_response
-    from .chat_pc_drive import confirmation_followup
+    from .chat_pc_drive import answered_text, confirmation_followup
     from .chat_pc_session import handle_owner_turn
 
     session_response = await handle_owner_turn(
@@ -35,6 +36,8 @@ async def answer_pc_session_or_attachment(
         confirmation_followup(messages, user_text)
         or confirmation_followup(stored_messages, user_text)
     )
+    request.state.pc_answered_texts = (
+        answered_text(messages, user_text), answered_text(stored_messages, user_text))
     return await pending_attachment_response(
         request, uid=uid, user_text=user_text, conversation_id=conversation_id,
     )
@@ -119,19 +122,29 @@ async def chat_pc_front(
             response = await answer_pc_command(
                 request, uid=uid, raw=raw, user_text=user_text,
                 conversation_id=conversation_id, store=store, pc_context=pc_context)
-    if response is None and _is_a_card(request.state.pc_confirmation_text):
-        # 이미 답했거나 시간이 지난 카드의 "네"다. 도구를 꼭 부르라는 뜻으로 넘기면 명령은 한 번만
-        # 나가도 모델이 다른 PC 일을 시작한다.
-        request.state.pc_confirmation_text = None
+    if response is None:
+        used_card_answered(request)
     return None if response is None else _as_chat_stream(response, timing)
 
 
-def _is_a_card(question: Any) -> bool:
-    """스스로 한 번만 답을 받는 카드(명령, 세션, 첨부 저장)의 질문인가."""
-    from .chat_pc_command import CONFIRM_ANSWER_PREFIX
+def used_card_answered(request: Any) -> bool:
+    """앞문이 맡지 않은 "네"가 카드(명령, 세션, 첨부 저장)의 답이면 True.
 
-    return isinstance(question, str) and (
-        question.startswith((CONFIRM_ANSWER_PREFIX, "PC 세션 확인: ")) or "첨부를 저장할까요?" in question)
+    그 카드는 이미 답했거나 시간이 지났다. PC 일을 하라는 뜻으로 모델에게 넘기면 명령은 한 번만
+    나가도 모델이 다른 PC 일을 시작하므로, 이 차례에는 PC 도구를 건네지 않는다. 보통 PC 질문의
+    "네"는 그대로 일을 시킨다.
+    """
+    from .chat_attachment_pc_confirm import ASK_SAVE_SUFFIX
+    from .chat_pc_command import CONFIRM_ANSWER_PREFIX
+    from .chat_pc_session import CONFIRM_PREFIX
+
+    used = any(
+        text.startswith((CONFIRM_ANSWER_PREFIX, CONFIRM_PREFIX)) or ASK_SAVE_SUFFIX in text
+        for text in getattr(request.state, "pc_answered_texts", ()) if text is not None)
+    if used:
+        request.state.pc_confirmation_text = None
+    request.state.used_pc_card = used
+    return used
 
 
 def _as_chat_stream(response: JSONResponse, timing: Any) -> Any:
@@ -160,8 +173,8 @@ def pressed_pc_tools(request: Any, tools: tuple, user_text: str, *, other_tools:
     from .chat_pc_drive import PC_WRITE_TOOL_DEFINITION, pc_task_intent, pc_write_intent
     from .pc_command_confirmation import is_affirmative_reply
 
-    if not tools:
-        return tools, "auto"
+    if not tools or getattr(request.state, "used_pc_card", False):
+        return (), "auto"
     asked = getattr(request.state, "pc_confirmation_text", None) if is_affirmative_reply(user_text) else None
     if asked is not None and pc_write_intent(asked) and PC_WRITE_TOOL_DEFINITION not in tools:
         tools += (PC_WRITE_TOOL_DEFINITION,)
@@ -171,5 +184,5 @@ def pressed_pc_tools(request: Any, tools: tuple, user_text: str, *, other_tools:
 
 __all__ = [
     "answer_pc_command", "answer_pc_session_or_attachment", "chat_pc_front", "pressed_pc_tools",
-    "reserved_session_denial",
+    "reserved_session_denial", "used_card_answered",
 ]

@@ -585,6 +585,12 @@ _PC_CONFIRM_QUESTION = re.compile(
 
 def confirmation_followup(messages: Any, user_text: Any) -> str | None:
     """The prior PC confirmation question a bare affirmative reply answers."""
+    question = answered_text(messages, user_text)
+    return question if question is not None and _PC_CONFIRM_QUESTION.search(question) else None
+
+
+def answered_text(messages: Any, user_text: Any) -> str | None:
+    """The assistant text right before a bare affirmative reply, whatever it says."""
     from .pc_command_confirmation import is_affirmative_reply
 
     if not is_affirmative_reply(user_text):
@@ -597,7 +603,7 @@ def confirmation_followup(messages: Any, user_text: Any) -> str | None:
         if item.get("role") != "assistant":
             continue
         content = item.get("content")
-        if isinstance(content, str) and content.strip() and _PC_CONFIRM_QUESTION.search(content):
+        if isinstance(content, str) and content.strip():
             return content
         return None
     return None
@@ -791,7 +797,18 @@ async def _resolve_chat_owner(request: Request, uid: str) -> tuple[Any, str, str
             product_id="b62", product_user_id=uid,
         )
     except Exception as exc:
-        _pc_owner_journal("resolve_b62", getattr(exc, "code", "") or type(exc).__name__)
+        code = getattr(exc, "code", "")
+        _pc_owner_journal("resolve_b62", code or type(exc).__name__)
+        if code == "canonical_auth_session_not_found":
+            # The authority answered: this person has no live login. An outage,
+            # a missing account link or any other code is not that, and stays
+            # the collapsed refusal below.
+            raise ChatPCDriveError(
+                "chat_pc_login_expired",
+                "파디엠 로그인이 만료됐어요. chat.padiem.net에서 로그아웃 후 다시 로그인하면 "
+                "이어서 쓸 수 있어요. 커넥터는 다시 연결하지 않아도 돼요.",
+                401,
+            ) from exc
         raise ChatPCDriveError(
             "chat_pc_identity_unavailable",
             "사용자 확인 정보를 사용할 수 없습니다.",
@@ -840,7 +857,9 @@ async def _resolve_chat_owner(request: Request, uid: str) -> tuple[Any, str, str
         # refresh need; every other bridge failure stays fail-closed as before.
         expired = (
             isinstance(b54_result, B54IdentityBridgeError)
-            and b54_result.code == "b54_control_plane_session_inactive"
+            and (b54_result.code == "b54_control_plane_session_inactive"
+                 # The authority's own "no live session", wrapped by the bridge.
+                 or getattr(b54_result.__cause__, "code", "") == "canonical_auth_session_not_found")
         )
         _pc_owner_journal(
             "resolve_b54",
@@ -2000,6 +2019,20 @@ async def _execute_chat_pc_files_lane(
         if state == "failed":
             await record_for_request(request, PC_NO_RESPONSE)
         return notice_text, staged_conversation_id
+    return await settle_pc_lane_result(
+        request, store=store, uid=uid, lane_run_id=lane_run_id, agent_plan=agent_plan,
+        outcome=outcome, staged_conversation_id=staged_conversation_id)
+
+
+async def settle_pc_lane_result(
+    request: Request, *, store: HistoryStore, uid: str, lane_run_id: str,
+    agent_plan: Mapping[str, Any], outcome: Any, staged_conversation_id: str | None,
+    sources: object = None,
+) -> ChatPCLaneOutcome:
+    """Judge one Engine answer of a staged PC run and store it beside its question.
+
+    A first answer and an answer resumed after an approval end here alike.
+    """
     orchestration_payload = getattr(outcome, "orchestration", None)
     if (
         isinstance(orchestration_payload, Mapping)
@@ -2069,7 +2102,7 @@ async def _execute_chat_pc_files_lane(
     try:
         await _append_lane_answer(
             request, store, uid=uid, run_id=lane_run_id, content=composed,
-            raise_errors=True,
+            raise_errors=True, sources=sources,
         )
     except Exception as exc:
         raise ChatPCDriveError(

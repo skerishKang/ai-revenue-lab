@@ -9,6 +9,9 @@ job's output may wait for a late reader:
   on the PC, so a late answer is worth nothing and the member simply reads again;
 * a helper that goes on reporting such a job is told it is released and drops its own copy as well.
 
+A picture of the member's screen is held no longer than such a file, for the same reasons. What an input
+(a click, a text, a combo) answered is not: that is the only trace of something that may have happened.
+
 An ordinary command keeps the rule it had: its output is the only trace of something that already ran.
 """
 from __future__ import annotations
@@ -23,7 +26,7 @@ def brings_a_file(row) -> bool:
     """Whether this job's reported output is a file of the member, not the answer read from it."""
     if row["user_mode"]:
         return False
-    if row["kind"] == "read":
+    if row["kind"] == "read" or (row["kind"] == "desktop" and row["command_text"] == "desktop:capture"):
         return True
     operation = decode_file_op(row["command_text"])
     return operation is not None and operation["op"] == OP_READ_DOCUMENT
