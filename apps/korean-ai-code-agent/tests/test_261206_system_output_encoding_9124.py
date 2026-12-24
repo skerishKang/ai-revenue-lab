@@ -18,14 +18,14 @@ import hashlib
 import unittest
 from types import SimpleNamespace
 
-from padiem_ai_core.pc_shell_selection import PC_SHELL_STREAMS_PREFIX
-
-from kagent.local_agent_result_payload import result_payload
-from kagent.local_agent_shell_streams import (
-    MAX_CLIXML_BYTES,
+from padiem_ai_core.output_store import PC_OUTPUT_PART_BYTES
+from padiem_ai_core.pc_result_text import (
     read_system_shell_streams,
     render_powershell_stderr,
 )
+from padiem_ai_core.pc_shell_selection import PC_SHELL_STREAMS_PREFIX
+
+from kagent.local_agent_result_payload import result_payload
 
 POWERSHELL_DISPATCH = (
     "$env:PADIEM_MCP_COMMAND_B64=AAAA;$env:PADIEM_MCP_SHELL='powershell';"
@@ -148,11 +148,11 @@ class ClixmlStderrTests(unittest.TestCase):
         document = (
             CLIXML_HEAD
             + '<S S="Error">'
-            + "x" * MAX_CLIXML_BYTES
+            + "x" * PC_OUTPUT_PART_BYTES
             + "</S>"
             + CLIXML_TAIL
         ).encode("utf-8")
-        self.assertGreater(len(document), MAX_CLIXML_BYTES)
+        self.assertGreater(len(document), PC_OUTPUT_PART_BYTES)
         self.assertEqual(render_powershell_stderr(document), document)
 
     def test_a_dtd_or_entity_declaration_is_never_expanded(self):

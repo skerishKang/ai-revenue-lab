@@ -98,6 +98,11 @@ class PcDeviceKeyStore:
     def __init__(self, db, *, now=None):
         self.db = db
         self._now = now or (lambda: datetime.now(timezone.utc))
+        #: When each link's helper last asked for work or reported on it, by this server's clock.
+        self.last_working: dict[str, int] = {}
+
+    def note_working(self, link_id: str, epoch: int) -> None:
+        self.last_working[link_id] = max(epoch, self.last_working.get(link_id, 0))
 
     async def observe_pairing(self, *, agent_name, mesh_node_id, now):
         """Remember the trusted Mesh observation, with the existing owner and node pair."""
@@ -400,6 +405,7 @@ class PcDeviceKeyStore:
         if not written["results"]:
             await self._record_failure("report", source, epoch)
             return {"outcome": "unknown"}
+        self.note_working(written["results"][0]["link_id"], epoch)
         return {"outcome": "verified"}
 
     async def authorize_connect(self, *, node, body_sha256, device_proof):
@@ -410,9 +416,12 @@ class PcDeviceKeyStore:
 
     async def authorize_take(self, *, node, body_sha256, device_proof):
         """The jobs door (#9124 step five): the connect door's check under its own domain."""
-        return await self._authorize_door(
+        verdict = await self._authorize_door(
             JOBS_SIGNATURE_DOMAIN, jobs_message,
             node=node, body_sha256=body_sha256, device_proof=device_proof)
+        if verdict["outcome"] == "verified":
+            self.note_working(verdict["link_id"], int(self._now().timestamp()))
+        return verdict
 
     async def _authorize_door(self, domain, message, *, node, body_sha256, device_proof,
                               promote_phone: bool = False) -> dict:
