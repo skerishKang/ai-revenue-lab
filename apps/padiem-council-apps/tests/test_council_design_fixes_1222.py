@@ -32,8 +32,8 @@ OLD_BOOK_RAW = (
     "*강조* 문장과 3*4 계산, 3 * 4 곱셈, * 홀로 별표와 *짝없는 별표\n"
     "- 목록 항목"
 )
-OLD_BOOK_CLEANED = (
-    "1. 근거 기록: 기록.txt 예전 활동집\n\n"
+# #10344 1: 본문은 기록 줄 없이, 제목 줄 앞의 빈 줄 없이 시작한다. "근거 기록:" 줄은 확인할 곳으로 간다.
+OLD_BOOK_BODY = (
     "강조 문장과 3*4 계산, 3 * 4 곱셈, * 홀로 별표와 *짝없는 별표\n"
     "· 목록 항목"
 )
@@ -87,7 +87,7 @@ def test_book_single_asterisk_cleaned_in_result_save_hwpx_docx_txt_and_old_reope
 
     # 옛 저장본 열기: 화면 표시만 정리하고 저장 파일 자체는 건드리지 않는다.
     reopened = obs["reopened"]
-    assert reopened["output"] == old_clean, reopened["output"]
+    assert reopened["output"] == OLD_BOOK_BODY, reopened["output"]
     assert reopened["resultHidden"] is False, reopened
     assert reopened["storedText"] == OLD_BOOK_RAW, reopened["storedText"]
     assert reopened["fileMutations"] == [], reopened["fileMutations"]
@@ -96,13 +96,12 @@ def test_book_single_asterisk_cleaned_in_result_save_hwpx_docx_txt_and_old_reope
     rd = obs["reopenDownloads"]
     assert rd["storedAfter"] == OLD_BOOK_RAW, rd["storedAfter"]
     assert rd["txt"]["names"][0].endswith(".txt"), rd["txt"]
-    assert rd["txt"]["textBlob"] == old_clean, rd["txt"]["textBlob"]
+    assert rd["txt"]["textBlob"] == OLD_BOOK_BODY, rd["txt"]["textBlob"]
     old_phrases = [
-        "근거 기록: 기록.txt 예전 활동집",
         "강조 문장과 3*4 계산, 3 * 4 곱셈, * 홀로 별표와 *짝없는 별표",
         "· 목록 항목",
     ]
-    _assert_cleaned_export(rd, old_phrases, ["*근거 기록", "*강조*", "**", "###"])
+    _assert_cleaned_export(rd, old_phrases, ["*근거 기록", "근거 기록:", "*강조*", "**", "###"])
 
     # 옛 원고를 다시 저장: 정리된 글이 새 파일로 저장되고 옛 파일은 그대로.
     saved = obs["reopenedSaved"]
@@ -110,7 +109,7 @@ def test_book_single_asterisk_cleaned_in_result_save_hwpx_docx_txt_and_old_reope
     old_names = {"활동집 - 2026년 10월 예전 원고.txt"}
     new_books = [b for b in saved["books"] if b["name"] not in old_names]
     assert len(new_books) == 1, saved["books"]
-    assert new_books[0]["text"] == old_clean, new_books
+    assert new_books[0]["text"] == OLD_BOOK_BODY, new_books
 
     # 새로 생성: 초안 정리본이 대조 요청으로 가고, 대조본도 정리되어 결과·저장에 남는다.
     generated = obs["generated"]
@@ -124,7 +123,7 @@ def test_book_single_asterisk_cleaned_in_result_save_hwpx_docx_txt_and_old_reope
     assert generated_saved["saved"][0]["doc_kind"] == "book", generated_saved
     assert generated_saved["saved"][0]["text"] == cleaned_checked, generated_saved
     assert OLD_BOOK_RAW in {b["text"] for b in generated_saved["allBooks"]}
-    assert old_clean in {b["text"] for b in generated_saved["allBooks"]}
+    assert OLD_BOOK_BODY in {b["text"] for b in generated_saved["allBooks"]}
 
     # 내려받기 .txt/.hwpx/.docx 모두 정리된 글.
     gd = obs["genDownloads"]
@@ -137,7 +136,8 @@ def test_book_single_asterisk_cleaned_in_result_save_hwpx_docx_txt_and_old_reope
         "· 고친 둘째",
         "*짝없는 별표",
     ]
-    _assert_cleaned_export(gd, gen_phrases, ["*고친", "*근거 기록", "*강조*", "**", "###"])
+    # 제목 줄("고친 근거 기록 …")은 본문이므로 낱말 자체는 허용하고, "근거 기록:" 줄 형식만 막는다(#10344 1).
+    _assert_cleaned_export(gd, gen_phrases, ["*고친", "*근거 기록", "근거 기록:", "*강조*", "**", "###"])
     assert obs["alerts"] == [] and obs["pageErrors"] == [], obs
 
 
@@ -331,7 +331,7 @@ def test_activity_book_body_uses_keep_all_and_breaks_long_tokens_at_390_and_1280
                     paper = m["#councilBookResult"]
                     assert m["vw"] == width, (width, m)
                     assert m["scrollWidth"] <= width, (width, m)
-                    assert page.locator("#councilBookOutput").input_value() == OLD_BOOK_CLEANED, width
+                    assert page.locator("#councilBookOutput").input_value() == OLD_BOOK_BODY, width
                     assert ta["wordBreak"] == "keep-all", (width, ta)
                     assert ta["overflowWrap"] == "anywhere", (width, ta)
                     assert ta["left"] >= -0.5 and ta["right"] <= width + 0.5, (width, ta)
@@ -472,7 +472,7 @@ def test_wide_editors_use_two_columns_keep_result_line_length_and_tab_order(url)
                     page.wait_for_timeout(120)
                     br = _rects(page, ["#councilBookOutput", "#councilBookResult"])
                     ta, paper = br["#councilBookOutput"], br["#councilBookResult"]
-                    assert page.locator("#councilBookOutput").input_value() == OLD_BOOK_CLEANED, width
+                    assert page.locator("#councilBookOutput").input_value() == OLD_BOOK_BODY, width
                     assert 720 <= ta["width"] <= 800, (width, ta)
                     assert paper["width"] <= 801 and paper["left"] >= 0 and paper["right"] <= width + 0.5, (width, paper)
                     assert br["scrollWidth"] <= width, (width, br["scrollWidth"])
