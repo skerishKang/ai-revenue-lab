@@ -176,6 +176,14 @@ async def helper_may_take(jobs, *, dispatch_id, link_id) -> bool:
     row = await jobs.db.prepare(_COMMAND).bind(dispatch_id).first()
     if row is None or _operation(row) is None:
         return True
+    return _runs(jobs, link_id, row)
+
+
+def _runs(jobs, link_id, row) -> bool:
+    """Whether this link's helper runs the row's work now: its level, and for a change the changes switch."""
+    operation = _operation(row)
+    if operation is not None and is_change(operation) and not jobs.file_writes:
+        return False
     return jobs.present(link_id, files=level_of(row))
 
 
@@ -197,7 +205,7 @@ async def assign_file_job(jobs, *, dispatch_id, roots, write=False) -> dict[str,
 async def sweep_waiting_files(jobs) -> None:
     """File work still waiting goes back to the executor, untouched, once its helper stops saying it runs it."""
     for row in await jobs.db.prepare(_WAITING_FILE).all():
-        if jobs.present(row["link_id"], files=level_of(row)):
+        if _runs(jobs, row["link_id"], row):
             continue
         written = await jobs.db.prepare(
             "UPDATE queue_helper_jobs SET state='ended' "

@@ -100,6 +100,25 @@ def test_the_fifth_level_does_not_open_the_changes_while_their_switch_is_off(tmp
     run(go())
 
 
+def test_a_waiting_change_goes_back_once_its_own_switch_is_off(tmp_path, monkeypatch):
+    from app.oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
+    from app.pc_file_write_direct import led_write_command
+
+    monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
+    command = led_write_command(
+        _pc_write_command, op="delete", root=FOLDER, target=FOLDER + "/글.md", relative="글.md",
+        backup_dir=_pc_backup_dir(FOLDER, "2026-12-24"))
+
+    async def go():
+        rig = ready(tmp_path, writes=True)
+        dispatch_id = await rig.stage(command, read_only=False)
+        assert rig.helper_row(dispatch_id) == ("assigned", 0)
+        rig.jobs.file_writes = False
+        assert (await rig.take(level=5))["outcome"] == "empty"
+        assert rig.helper_row(dispatch_id) == ("ended", 0) and await rig.executor_can_claim(dispatch_id)
+    run(go())
+
+
 def test_a_command_whose_header_claims_a_whole_file_is_no_read_of_that_kind(tmp_path):
     async def go():
         rig = ready(tmp_path)
