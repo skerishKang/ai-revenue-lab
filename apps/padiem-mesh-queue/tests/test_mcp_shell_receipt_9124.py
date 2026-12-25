@@ -28,6 +28,7 @@ import schema
 from service import create_app
 
 from app import mcp_gateway_execution as execution
+from app import mcp_gateway_shell as shell_gateway
 from app import member_grade_access, pc_work_context
 from app import oracle_mesh_read_return_routes as mesh
 from app.claw_local_task_result_projection import result_message_id
@@ -132,6 +133,12 @@ class _IdentityShadowStore:
         if self.record.product_user_id == product_user_id:
             return self.record
         return None
+
+
+@pytest.fixture(autouse=True)
+def _short_shell_read_wait(monkeypatch):
+    """Keep the running-read page request, without the 20s reply window in the test."""
+    monkeypatch.setattr(shell_gateway, "PC_SHELL_READ_LONG_POLL_SECONDS", 0.2)
 
 
 @pytest.fixture
