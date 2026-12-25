@@ -45,12 +45,21 @@ $script:Exe = Join-Path $folder 'padiem-user-helper.exe'
 $script:ParserExe = Join-Path $folder 'padiem-document-parser.exe'
 $script:BundleManifest = Join-Path $folder 'pc-helper-manifest.json'
 $script:Status = Join-Path $folder 'helper-status.json'
+# The whole list is written, not edited: a folder made with mode 0o700 (Python 3.12 and later, so pytest's own) names
+# OWNER RIGHTS, and on some Windows its children keep that as an entry of their own. Cutting inheritance leaves such
+# an entry, and the script rightly refuses it as somebody else's.
 function Lock($path) {
-    $rights = if (Test-Path -LiteralPath $path -PathType Container) { ':(OI)(CI)F' } else { ':F' }
-    & icacls.exe $path /inheritance:r /grant:r ('*' + $me.Value + $rights) | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'fixture_acl' }
+    $folderPath = Test-Path -LiteralPath $path -PathType Container
+    $list = if ($folderPath) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
+    $list.SetSecurityDescriptorSddlForm('D:P(A;' + $(if ($folderPath) { 'OICI' }) + ';FA;;;' + $me.Value + ')', 'Access')
+    if ($folderPath) { [IO.Directory]::SetAccessControl($path, $list) } else { [IO.File]::SetAccessControl($path, $list) }
 }
 function Set-UpdateAcl($path,$sddl) { Lock $path }
+# Every test starts from the worst case: entries of their own for the owner and for other accounts.
+foreach ($path in @(Get-ChildItem -LiteralPath $folder -File | ForEach-Object { $_.FullName }) + @($folder, $script:Root)) {
+    & icacls.exe $path /grant '*S-1-3-4:F' '*S-1-5-32-545:M' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'fixture_acl' }
+}
 foreach ($item in @(Get-ChildItem -LiteralPath $folder -File)) { Lock $item.FullName }
 Lock $folder
 Lock $script:Root

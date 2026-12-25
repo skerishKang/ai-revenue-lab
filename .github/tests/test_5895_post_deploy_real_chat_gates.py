@@ -89,11 +89,12 @@ def test_dropping_the_proof_fails_the_same_checker() -> None:
     assert not check_proof_is_outside_the_rollback_guard(names)
 
 
-def test_engine_gate_answers_one_real_chat_on_the_orchestration_lane() -> None:
+def test_engine_gate_answers_one_real_chat_on_the_lane_that_stays() -> None:
     steps = _steps(ENGINE_GATE, "deploy-production-engine")
     step = _step(steps, STEP_NAME)
     assert step.get("if") is None
-    assert "post_deploy_real_chat_smoke.py --lane engine" in step["run"]
+    assert "post_deploy_real_chat_smoke.py --lane stream" in step["run"]
+    assert "--lane engine" not in step["run"]
     assert _names(steps).index("Post-deploy smoke") < _names(steps).index(STEP_NAME)
 
 

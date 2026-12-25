@@ -174,7 +174,7 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
     devices: list[dict[str, Any]] = []
     for item in targets:
-        online = False
+        online = away = False
         load = "no_store"
         row = None
         if callable(loader):
@@ -192,7 +192,9 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
             # 함수 수입: 워커 임포트 그래프에 이 경로의 PC 계층을 끌어들이지
             # 않기 위해, 실행 시점에만 온라인 판정기를 읽는다.
             from .mesh_presence_rule import mesh_presence_connected
+            from .pc_helper_away import row_says_helper_away
             online = mesh_presence_connected(row, device_id=item["device_id"], now=now)
+            away = row_says_helper_away(row, device_id=item["device_id"], now=now)
         from .mesh_presence_diagnostics import log_display_judgement
 
         log_display_judgement(device_id=item["device_id"], load=load, row=row, now=now, display=online)
@@ -201,6 +203,7 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
             "name": item["label"],
             "id6": item["id6"],
             "online": online,
+            **({"helper_away": True} if away else {}),
         })
     return devices
 
@@ -246,18 +249,21 @@ async def resolve_default_device(request: Any, *, owner_id: str, principal: Any)
         raise McpDeviceRefusal("device_not_in_token_scope",
                                "이 연결(토큰)이 허용한 PC 범위 밖입니다.")
     devices = await owner_devices(request, owner_id=owner_id)
-    online = any(item["device_id"] == target["device_id"] and item["online"] for item in devices)
-    return {"device_id": target["device_id"], "replaced": True, "online": online,
-            "label": target["label"], "id6": target["id6"]}
+    found = next((item for item in devices if item["device_id"] == target["device_id"]), {})
+    return {"device_id": target["device_id"], "replaced": True, "online": found.get("online") is True,
+            "label": target["label"], "id6": target["id6"],
+            **({"helper_away": True} if found.get("helper_away") else {})}
 
 
 def offline_default_refusal(default: dict[str, Any]) -> McpDeviceRefusal:
     """The refusal for a default PC that was replaced and is switched off."""
-    name = default.get("label") or default.get("id6")
+    from .pc_helper_away import HELPER_AWAY_TEXT
+
+    named = f"기본 PC({default.get('label') or default.get('id6')}, id6 {default.get('id6')})"
+    lead = f"{named}: {HELPER_AWAY_TEXT}" if default.get("helper_away") else f"{named}가 꺼져 있습니다."
     return McpDeviceRefusal(
         "device_offline",
-        f"기본 PC({name}, id6 {default.get('id6')})가 꺼져 있습니다. 다른 PC를 쓰려면 "
-        "device 인자에 그 PC의 이름이나 id6를 넣어 주세요.")
+        f"{lead} 다른 PC를 쓰려면 device 인자에 그 PC의 이름이나 id6를 넣어 주세요.")
 
 async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> list[dict[str, Any]]:
     """``pc_devices`` 답변: 표시 이름·끝 6자·온라인 여부·기본 PC 여부."""
@@ -272,13 +278,16 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
         default_device = token_device
     from .chat_pc_drive import _resolve_chat_owner, pc_execution_readiness
     from .chat_pc_errors import ChatPCDriveError
+    from .connector_token_account import resolve_connector_owner
+    from .pc_helper_away import HELPER_AWAY_TEXT
     from .pc_work_context import resolve_pc_work_context
 
     session = None
     workspace = None
     login_refusal = None
     try:
-        session, _subject, workspace = await _resolve_chat_owner(request, owner_id)
+        session, _subject, workspace = await resolve_connector_owner(
+            request, owner_id, _resolve_chat_owner)
     except ChatPCDriveError as exc:
         # 401 is only the ended login; its message says what to do. Any other
         # refusal stays ``owner_unverified``: signing in again would not help.
@@ -318,6 +327,7 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
             "in_scope": in_scope,
             "ready": reason == "ready",
             "reason": reason,
-            **({"guidance": login_refusal.user_message} if login_refusal else {}),
+            **({"guidance": login_refusal.user_message} if login_refusal
+               else {"guidance": HELPER_AWAY_TEXT} if item.get("helper_away") else {}),
         })
     return results

@@ -20,14 +20,20 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 import logging
 import secrets
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
 
+from .chat_pc_errors import ChatPCDriveError
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 _SEAL = object()
+#: The owner refusals that say the member's login could not be used. The authority
+#: judges the account again before the token's proof is accepted for any of them.
+_LOGIN_REFUSALS = frozenset({
+    "chat_pc_login_expired", "chat_pc_b54_session_expired", "chat_pc_identity_unavailable",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,3 +121,34 @@ async def connector_token_account(state: Any, *, owner_id: str) -> ConnectorToke
         return None
     _account.set(account)
     return account
+
+
+def granted_account(
+    *, owner_id: str | None = None, session_id: str | None = None,
+) -> ConnectorTokenAccount | None:
+    """The account this request already proved, by its owner or its exact handle."""
+    account = _account.get()
+    if account is None:
+        return None
+    if session_id is not None:
+        return account if session_id == account.session_id else None
+    return account if owner_id is not None and owner_id == account.owner_id else None
+
+
+async def resolve_connector_owner(
+    request: Any, owner_id: str, resolver: Callable[..., Awaitable[tuple[Any, str, str]]],
+) -> tuple[Any, str, str]:
+    """The PC tools' owner: the live login first, then the token's own account.
+
+    A live login answers exactly as before. Only when it cannot be used does the
+    verified token stand in, and a token that proves nothing keeps the refusal.
+    """
+    try:
+        return await resolver(request, owner_id)
+    except ChatPCDriveError as exc:
+        if exc.code not in _LOGIN_REFUSALS:
+            raise
+        account = await connector_token_account(request.app.state, owner_id=owner_id)
+        if account is None:
+            raise
+        return account, account.subject.subject_id, account.tenant_id

@@ -39,6 +39,7 @@
       connectHint: "컴퓨터가 연결되어 있지 않습니다. 클릭하면 컴퓨터 연결 안내를 엽니다.",
       connectedHint: "컴퓨터가 연결되어 있습니다. 클릭하면 연결된 컴퓨터 정보를 확인합니다.",
       offlineHint: "PC 연결 기록은 있지만 지금 오프라인입니다. PC를 켜거나 에이전트를 확인한 뒤 클릭하면 상태를 다시 확인합니다.",
+      offlineCheck: "클릭하면 상태를 다시 확인합니다.",
       pausedHint: "이 PC 연결은 일시 중지되었습니다. 클릭하면 연결 상태를 다시 확인합니다.",
       connectingHint: "컴퓨터 연결 상태를 확인하는 중입니다. 클릭하면 컴퓨터 연결 안내를 엽니다.",
       checkHint: "컴퓨터 연결 상태를 확인하지 못했습니다. 클릭하면 연결 상태를 다시 확인합니다.",
@@ -57,6 +58,7 @@
       connectHint: "No computer is connected. Click to open the computer connection guide.",
       connectedHint: "A computer is connected. Click to review the connected computer.",
       offlineHint: "The PC has a pairing record but is offline right now. Click to check the state again after powering it on.",
+      offlineCheck: "Click to check the state again.",
       pausedHint: "This PC connection is paused. Click to review the connection state.",
       connectingHint: "Checking the computer connection status. Click to open the computer connection guide.",
       checkHint: "The computer connection status could not be confirmed. Click to check it again.",
@@ -200,7 +202,10 @@
     function hintFor(next) {
       const t = locale();
       if (next === "ready" || next === "connected") return t.connectedHint;
-      if (next === "offline") return t.offlineHint;
+      if (next === "offline") {
+        const reason = window.PadiemPcConnectionDisplay?.sharedOfflineReason?.(pairingSnapshot()?.links);
+        return reason ? reason + " " + t.offlineCheck : t.offlineHint;
+      }
       if (next === "paused") return t.pausedHint;
       if (next === "checking" || next === "connecting") return t.connectingHint;
       if (next === "unavailable" || next === "check_failed") return executableReady ? t.executableHint : t.checkHint;

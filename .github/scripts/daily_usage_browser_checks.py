@@ -123,6 +123,13 @@ CONSOLE_TEXT_ALLOWLIST: tuple[tuple[str, str], ...] = (
      "ServiceWorker 미지원·비보안 컨텍스트 안내. 제품 흐름 아님"),
 )
 
+# 작업 길의 시작 주소는 "채팅 길로 가라"는 뜻으로 409 를 준다. 화면은 같은 질문을 채팅
+# 길로 보내지만 브라우저는 이 409 를 콘솔 오류로 적는다. 이 주소의 409 하나만 넘긴다.
+# 하위 주소(resume, cancel, status)와 다른 상태 숫자는 지금처럼 오류다. 채팅 길이 답하지
+# 못하면 답 판정에서 실패하므로 이 줄이 고장을 가리지 않는다.
+LANE_HANDOVER_URL = re.compile(r"^https://chat\.padiem\.net/api/orchestration(?:\?|$)")
+LANE_HANDOVER_TEXT = re.compile(r"\bstatus of 409\b")
+
 
 # ------------------------------------------------------------------ 콘솔 오류
 def console_allow_reason(url: str, text: str = "") -> str | None:
@@ -131,6 +138,8 @@ def console_allow_reason(url: str, text: str = "") -> str | None:
     for pattern, reason in CONSOLE_ALLOWLIST:
         if candidate and re.search(pattern, candidate):
             return reason
+    if LANE_HANDOVER_URL.search(candidate) and LANE_HANDOVER_TEXT.search(text or ""):
+        return "작업 길이 채팅 길로 넘긴다는 409. 답은 채팅 길에서 판정"
     joined = f"{candidate} {text or ''}"
     for needle, reason in CONSOLE_TEXT_ALLOWLIST:
         if needle in joined:

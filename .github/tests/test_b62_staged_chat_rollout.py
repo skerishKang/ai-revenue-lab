@@ -102,7 +102,7 @@ def test_the_gate_step_runs_the_staged_rollout_with_one_constant_pair() -> None:
     assert 'STAGED_TRAFFIC_PERCENT: "10"' in text
     assert 'STAGED_SETTLE_SECONDS: "20"' in text
     assert "post_deploy_real_chat_smoke.py --lane chat" in text
-    assert "post_deploy_signed_in_smoke.py" in text
+    assert '--smoke "python3 ../../.github/scripts/post_deploy_signed_in_smoke.py --chat-route stream"' in text
     assert "- name: Deploy production code preserving the full binding set" in text
 
 

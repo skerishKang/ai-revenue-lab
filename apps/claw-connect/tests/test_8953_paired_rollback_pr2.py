@@ -13,6 +13,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT/"apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 POWERSHELL = shutil.which("powershell.exe")
 PS = r"""
 param([string]$Source,[string]$TestRoot,[string]$Case)
@@ -94,7 +97,7 @@ def test_real_paired_rollback_in_owned_sandbox(tmp_path, case):
     assert POWERSHELL
     source = tmp_path/"updater.ps1"
     driver = tmp_path/"driver.ps1"
-    source.write_text(UPDATER["helper_update_script"](),encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()),encoding="utf-8")
     driver.write_text(PS,encoding="utf-8")
     response = subprocess.run(
         [POWERSHELL,"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",

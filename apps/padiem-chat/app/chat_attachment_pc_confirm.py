@@ -34,6 +34,7 @@ from .pc_command_confirmation import (
     is_affirmative_reply,
     select_pending_command_row,
 )
+from .pc_helper_away import HELPER_AWAY_TEXT, offline_words
 from .pc_work_context import resolve_pc_work_context
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -46,6 +47,10 @@ NOT_KEPT_PREFIX = (
 )
 ATTACHMENT_SAVE_PC_OFFLINE = (
     "물어볼 때 고른 PC가 지금 연결돼 있지 않아 저장하지 않았어요. "
+    "다른 PC에는 저장하지 않았어요. 그 PC를 연결하고 파일을 다시 첨부해 요청해 주세요."
+)
+ATTACHMENT_SAVE_PC_AWAY = (
+    f"물어볼 때 고른 PC에 저장하지 않았어요. {HELPER_AWAY_TEXT} "
     "다른 PC에는 저장하지 않았어요. 그 PC를 연결하고 파일을 다시 첨부해 요청해 주세요."
 )
 ATTACHMENT_SAVE_PC_REFUSED = (
@@ -262,8 +267,11 @@ async def _run_confirmed(
         request, session, owner_ref=uid, device_id=device_id, context=context,
     )
     if not ready:
-        return _failed(ATTACHMENT_SAVE_PC_OFFLINE if reason == "device_offline"
-                       else ATTACHMENT_SAVE_PC_REFUSED, conversation_id)
+        words = ATTACHMENT_SAVE_PC_REFUSED
+        if reason == "device_offline":
+            words = await offline_words(request.app.state, device_id, ATTACHMENT_SAVE_PC_OFFLINE,
+                                        away=ATTACHMENT_SAVE_PC_AWAY)
+        return _failed(words, conversation_id)
     roots, target = await save._resolve_roots(
         request, session=session, uid=uid, device_id=device_id,
     )

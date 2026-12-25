@@ -31,6 +31,7 @@ from typing import Any, Mapping
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
 from .mesh_presence_rule import freshness_reference, judged_by_helper, presence_online
+from .pc_helper_away import REASON_HELPER_AWAY
 from .pc_command_ready import (
     NOT_READY as COMMAND_NOT_READY,
     READY as COMMAND_READY,
@@ -69,6 +70,8 @@ class PcConnectionState:
     command_ready_reason: str | None = None
     last_user_session_failure_at: str | None = None
     helper_state: str | None = None
+    #: Words only: why an offline PC is offline, when its own helper is what fell silent.
+    offline_reason: str | None = None
 
 
 def _verdict(
@@ -78,6 +81,7 @@ def _verdict(
     last_seen_at: str | None = None,
     ready: Mapping[str, Any] | None = None,
     helper_state: str | None = None,
+    offline_reason: str | None = None,
 ) -> PcConnectionState:
     view = ready if isinstance(ready, Mapping) else unknown_command_ready()
     return PcConnectionState(
@@ -88,6 +92,7 @@ def _verdict(
         command_ready_reason=view.get("command_ready_reason"),
         last_user_session_failure_at=view.get("last_user_session_failure_at"),
         helper_state=helper_state,
+        offline_reason=offline_reason,
     )
 
 
@@ -221,7 +226,8 @@ async def _evaluate_link(
     if failure is not None:
         return _verdict(STATE_CHECK_FAILED, last_seen_at=last_seen)
     if not online:
-        return _verdict(STATE_OFFLINE, last_seen_at=last_seen)
+        return _verdict(STATE_OFFLINE, last_seen_at=last_seen,
+                        offline_reason=REASON_HELPER_AWAY if by_helper else None)
     readiness = getattr(state_obj, "mesh_device_drive_store", None)
     if by_helper:
         ready_view, helper_ok = helper_working_ready(), True
