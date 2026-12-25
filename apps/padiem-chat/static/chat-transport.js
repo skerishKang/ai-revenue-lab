@@ -533,7 +533,7 @@
       body: JSON.stringify(wire),
       signal,
     });
-    const contentType = (response.headers?.get?.("content-type") || "").toLowerCase();
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
     if (!response.ok || !contentType.startsWith("text/event-stream")) {
       const data = await response.json().catch(() => null);
       const error = errorFor(data, "AI 연결이 잠시 불안정합니다. 다시 시도해 주세요.", response.status);

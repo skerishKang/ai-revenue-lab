@@ -40,20 +40,25 @@ def test_skill_pre_read_request_order_and_counts():
     assert result.returncode == 0, result.stderr or result.stdout
     seen = json.loads(result.stdout)
     stream = "POST /api/chat/stream"
+    pref = "GET /api/claw/skills?view=preferences"
+    query = "GET /api/claw/skills" + QUERY
     assert seen["boot"] == {"calls": 0, "enabled": True}
-    assert seen["no_skills"] == [stream]
-    assert seen["setting_off"] == [stream]
-    assert seen["has_skills"] == ["GET /api/claw/skills" + QUERY, stream]
-    assert seen["pre_read_failed"] == [
-        "GET /api/claw/skills?view=preferences",
-        "GET /api/claw/skills" + QUERY, stream,
-    ]
-    assert seen["account_changed"] == ["GET /api/claw/skills" + QUERY, stream]
-    assert seen["just_created"] == [
-        "GET /api/claw/skills?view=preferences",
-        "GET /api/claw/skills" + QUERY, stream,
-    ]
-    assert seen["ttl_expired"] == seen["just_created"]
+    assert seen["no_skills_boot"] == [stream]
+    assert seen["no_skills_10min"] == [stream]
+    assert seen["setting_off_boot"] == [stream]
+    assert seen["setting_off_10min"] == [stream]
+    assert seen["has_skills_boot"] == [query, stream]
+    assert seen["has_skills_10min"] == [query, stream]
+    assert seen["pre_read_failed"] == [pref, query, stream]
+    assert seen["pre_read_failed_10min"] == [query, stream]
+    assert seen["account_changed"] == [query, stream]
+    assert seen["just_created"] == [pref, query, stream]
+    assert seen["visibility_once_and_no_wait"] == {
+        "started": [pref], "during": [query, stream], "after": [stream],
+    }
+    assert seen["visibility_failure"] == [query, stream]
+    assert seen["late_pref_discarded"] == [query, stream]
+    assert seen["late_query_discarded"] == [query, stream]
 
 
 def _auth_status(world, uid=OWNER):

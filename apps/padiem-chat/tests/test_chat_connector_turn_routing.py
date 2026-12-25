@@ -446,7 +446,7 @@ global.window={
 };
 global.fetch=async(url,init)=>{
   calls.push(url);
-  return {ok:false,status:503,json:async()=>({error:{code:'orchestration_unavailable',message:'x'}})};
+  return {ok:false,status:503,headers:{get:()=>'application/json'},json:async()=>({error:{code:'orchestration_unavailable',message:'x'}})};
 };
 """ + TRANSPORT_SOURCE + """
 (async()=>{
