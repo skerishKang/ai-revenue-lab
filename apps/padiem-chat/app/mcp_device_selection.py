@@ -101,7 +101,7 @@ async def _owner_targets(request: Any, owner_id: str) -> list[dict[str, Any]]:
 def _label_matches(label: Any, wanted: str) -> bool:
     """True when the request names this label, whole or by one of its names.
 
-    A label carries the machine name and the owner's alias (#10485). Both choose
+    A label carries the machine name and the owner's alias (#10484). Both choose
     the PC, and case and spacing are the speaker's: `name_tokens` is the one
     rule for that. The whole label keeps matching exactly as it did.
     """

@@ -116,7 +116,7 @@ def test_the_owner_names_a_linked_pc_and_another_account_cannot() -> None:
     named, blank, stolen, own = RUN(perform())
     assert named.status_code == 200, named.text
     assert named.json()["link"]["label"] == "K_lipvoice"
-    # #10485: an empty field clears only the alias. A one-part name cannot say
+    # #10484: an empty field clears only the alias. A one-part name cannot say
     # which of the two it is, so it is kept exactly as it was.
     assert blank.status_code == 200, blank.text
     assert blank.json()["link"]["label"] == "K_lipvoice"

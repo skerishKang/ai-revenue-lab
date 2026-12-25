@@ -1699,7 +1699,7 @@ class D1PcPairingStore:
             "SELECT label FROM pc_device_links WHERE link_id=?", link_id,
         )
         existing = current.get("label") if isinstance(current, dict) else None
-        # #10485: an empty name field clears the alias and keeps the machine
+        # #10484: an empty name field clears the alias and keeps the machine
         # name the PC claimed itself with. A name that has only one part cannot
         # say whether it is the machine's or the owner's, so it stays as it is.
         if isinstance(label, str) and not label.strip():

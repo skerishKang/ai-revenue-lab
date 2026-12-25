@@ -1,4 +1,4 @@
-"""#10485: a linked PC answers to its alias and to its own name, and the alias clears.
+"""#10484: a linked PC answers to its alias and to its own name, and the alias clears.
 
 `pc_device_links.label` holds two names of one machine joined by " · ": the name
 the PC claimed itself with and the owner's alias (#5573). The `device` argument

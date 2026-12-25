@@ -241,7 +241,7 @@ const OFFLINE_LINK = {
   roots: [],
 };
 
-// #10485: a label carries the machine name and the owner's alias.
+// #10484: a label carries the machine name and the owner's alias.
 const ALIAS_LINK = {
   link_id: "pclink_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
   mesh_node_id: "node/meshdomain/mesh-pc-13",

@@ -386,7 +386,7 @@
     };
   }
 
-  // #10485: a link's label is the machine name the PC claimed itself with and
+  // #10484: a link's label is the machine name the PC claimed itself with and
   // the owner's alias joined by " · ". The rename field edits only the alias;
   // an empty field clears it and the machine name stays.
   const NAME_SEPARATOR = " · ";
