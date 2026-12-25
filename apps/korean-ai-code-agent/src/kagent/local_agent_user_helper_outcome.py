@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import base64
-import re
 from dataclasses import replace
 from typing import Any
 
 from padiem_ai_core.pc_result_text import combine_process_streams, helper_ending
+from padiem_ai_core.pc_session_result import read_session_answer, scoped_status as scoped_status_outcome  # noqa: F401
+from padiem_ai_core.pc_session_result import session_refused as refused_session
 
 from .local_agent_mesh_user_heartbeat import strip_helper_reply_progress
 from .local_agent_user_helper_guards import USER_SESSION_UNAVAILABLE
@@ -99,121 +100,17 @@ def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "Orac
     return replace(outcome, body=body + hint)
 
 
-def session_refused(code: str) -> OracleMeshExecutionOutcome:
+def _as_execution(told):
     from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
     return OracleMeshExecutionOutcome(
-        termination="not_executed", exit_code=1,
-        body=json.dumps({"ok": False, "error_code": code}, separators=(",", ":")).encode("utf-8"),
-    )
+        termination=told.termination, exit_code=told.exit_code, body=told.body,
+        stream_stdout=told.stream_stdout, stream_stderr=told.stream_stderr)
+
+
+def session_refused(code: str) -> OracleMeshExecutionOutcome:
+    return _as_execution(refused_session(code))
 
 
 def parse_session_helper_outcome(raw: bytes, material: dict, scope: str | None, request_id: str):
-    """Session transport errors cannot persist a request or echoed script.
-
-    Ordinary command parsing keeps its permissive legacy behavior. Sessions
-    require a v1 reply before any text enters recovery storage or submission.
-    """
-    from .local_agent_oracle_mesh_executor import OracleMeshExecutionOutcome
-    from .local_agent_session_request import session_transport_failure
-    refused = session_refused(session_transport_failure(material))
-    raw = strip_helper_reply_progress(raw)
-    if raw.strip().startswith(b"user_session_unavailable:"):
-        return session_refused("user_session_unavailable")
-    try:
-        frame = json.loads(raw)
-        if not isinstance(frame, dict):
-            return refused
-        if frame.get("request_id") != request_id:
-            return refused
-        if frame.get("status") == "cancelled":
-            return parse_user_helper_outcome(b'{"status":"cancelled"}')
-        if frame.get("status") != "ok":
-            code = frame.get("error_code")
-            return session_refused(code) if code in {
-                "user_session_unavailable", "user_helper_refused", "user_helper_timeout"
-            } else refused
-        body = base64.b64decode(frame["stdout_b64"], validate=True)
-        first, _, output = body.partition(b"\n")
-        header = json.loads(first)
-        operation = json.loads(base64.b64decode(material["command"], validate=True))
-        if (not isinstance(header, dict) or type(header.get("v")) is not int or header["v"] != 1
-                or type(header.get("ok")) is not bool or header.get("op") != operation["op"]):
-            return refused
-        if type(frame.get("exit_code")) is not int or frame["exit_code"] != (0 if header["ok"] else 1):
-            return refused
-        outcome = OracleMeshExecutionOutcome(termination="exited", exit_code=frame["exit_code"], body=body)
-        if scope is not None:
-            return scoped_status_outcome(outcome, scope)
-        expected = operation.get("session") if operation["op"] != "start" else request_id[4:]
-        sid = header.get("session")
-        if (sid is not None and (not isinstance(sid, str) or not re.fullmatch(r"[0-9a-f]{32}", sid))
-                or sid != expected and (header["ok"] or sid is not None)):
-            return refused
-        codes = {None, "pc_session_not_found", "pc_session_ended", "pc_session_expired",
-                 "pc_session_limit", "pc_session_start_failed", "pc_session_bad_request",
-                 "pc_session_input_timeout", "pc_session_key_unsupported"}
-        if (header.get("code") not in codes or header.get("prompt_kind") not in (None, "secret")
-                or header.get("waiting_hint") not in (None, "input")
-                or header.get("input_state") not in (None, "unknown", "waiting_likely")):
-            return refused
-        if (any(key in header and type(header[key]) is not bool for key in ("alive", "ends_with_newline"))
-                or header.get("ended") not in (None, "exited", "stopped", "expired")
-                or header.get("exit_code") is not None and type(header["exit_code"]) is not int
-                or "backend" in header and header["backend"] not in ("pipe", "conpty")
-                or any(key in header and (type(header[key]) is not int or not 0 <= header[key] < 2**63)
-                       for key in ("offset", "next_offset", "end_offset", "dropped_bytes", "idle_ms"))):
-            return refused
-        projected = {key: header[key] for key in (
-            "v", "ok", "code", "op", "session", "alive", "ended", "exit_code", "offset",
-            "next_offset", "end_offset", "dropped_bytes", "idle_ms", "ends_with_newline", "backend",
-            "prompt_kind", "waiting_hint", "input_state") if key in header}
-        return replace(outcome, body=json.dumps(projected, separators=(",", ":")).encode()
-                       + b"\n" + output)
-    except (ValueError, TypeError, KeyError, AttributeError):
-        return refused
-
-
-def scoped_status_outcome(outcome, scope: str | None):
-    """Remove other sessions before a result can enter recovery files or the DB.
-
-    Status v1 enumerates the whole helper. The authenticated server supplies an
-    outer scope for the one job its caller owns; that scope never reaches the
-    helper. Unknown fields and output lines are not part of a status projection.
-    """
-    if scope is None:
-        return outcome
-    try:
-        header = json.loads(outcome.body.split(b"\n", 1)[0])
-    except (ValueError, TypeError, AttributeError):
-        return session_refused("pc_session_bad_request")
-    if not isinstance(header, dict):
-        return session_refused("pc_session_bad_request")
-    if "v" not in header:
-        code = header.get("error_code")
-        if code in ("user_session_unavailable", "user_helper_refused", "user_helper_timeout"):
-            return replace(outcome, body=json.dumps({"ok": False, "error_code": code}).encode())
-        return session_refused("pc_session_bad_request")
-    if (type(header.get("v")) is not int or header["v"] != 1 or header.get("op") != "status"
-            or header.get("ok") is not True or header.get("code") is not None):
-        return session_refused("pc_session_bad_request")
-    if (type(header.get("limit")) is not int or header["limit"] != 4
-            or not isinstance(header.get("features"), list) or not isinstance(header.get("sessions"), list)):
-        return session_refused("pc_session_bad_request")
-    rows = []
-    for row in header["sessions"]:
-        if not isinstance(row, dict) or row.get("session") != scope:
-            continue
-        if (type(row.get("alive")) is not bool or row.get("ended") not in (None, "exited", "stopped", "expired")
-                or (row.get("exit_code") is not None and type(row["exit_code"]) is not int)
-                or row.get("backend") not in ("pipe", "conpty")
-                or row.get("input_state") not in (None, "unknown", "waiting_likely")
-                or any(type(row.get(key)) is not int or row[key] < 0 for key in ("end_offset", "idle_ms"))):
-            return session_refused("pc_session_bad_request")
-        rows.append({key: row.get(key) for key in
-                     ("session", "alive", "ended", "exit_code", "backend", "end_offset", "idle_ms", "input_state")
-                     if key in row})
-    projected = {"v": 1, "ok": True, "code": None, "op": "status", "limit": 4,
-                 "features": [value for value in header["features"]
-                              if isinstance(value, str) and value in {"pipe", "conpty", "secret_mask"}],
-                 "sessions": rows}
-    return replace(outcome, body=json.dumps(projected, separators=(",", ":")).encode() + b"\n")
+    """A session's reply over the pipe, by the one check there is (``padiem_ai_core.pc_session_result``)."""
+    return _as_execution(read_session_answer(strip_helper_reply_progress(raw), material, scope, request_id))

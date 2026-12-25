@@ -56,9 +56,9 @@ class Pipe:
 
 
 class SessionPc(Pc):
-    def __init__(self, make_loop, tmp_path, monkeypatch, *, manager=None):
+    def __init__(self, make_loop, tmp_path, monkeypatch, *, manager=None, results=False):
         self.store = manager or new_store()
-        super().__init__(make_loop, tmp_path, monkeypatch, sessions=self.store)
+        super().__init__(make_loop, tmp_path, monkeypatch, sessions=self.store, results=results)
         self.execute, self.pipe = helper._refuse, Pipe(self.store)
         self.loop.queue.state.settings.mcp_pc_session_enabled = True
         self.receipts = str(tmp_path / "receipts")
