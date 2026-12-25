@@ -103,6 +103,42 @@ function Restore-PairedPrevious($journal) {
         Remove-Item -LiteralPath $script:Journal -Force
     }
 }
+function Restore-InstallRecord($task,$failure) {
+    # The install record is broken but the installed files may not be: a wrong record once stopped a PC's updates
+    # for days while nothing was wrong with its helper. The record is written again only from what is proven here:
+    # every file still passes the same lock check, the helper and the parser are exactly the ones the installed
+    # release manifest names, and the logon task the installer registered names the device. Anything else, a refused
+    # lock or a transaction that is still open keeps the refusal the run already had.
+    $broken=@('invalid_install_record','install_record_empty','install_record_encoding','install_record_truncated','install_record_unreadable')
+    if((Get-UpdateFailureCode $failure) -notin $broken -or (Test-Path -LiteralPath $script:Journal)){ throw $failure }
+    try {
+        $folder=Split-Path $script:Exe
+        Assert-Locked $folder
+        foreach($path in @($script:Exe,$script:ParserExe,$script:BundleManifest,$script:Status)) {
+            Assert-PairNotLink $path
+            Assert-Locked $path
+        }
+        $secret=Join-Path $folder 'helper.secret'
+        if([string]$task.Actions[0].Arguments -cnotmatch '^--device-id "([A-Za-z0-9_.$:@+\-]{1,256})" --secret-file "([^"]+)"$'){ throw 'helper_task_unrecognized' }
+        $device=$Matches[1]
+        if($Matches[2] -ine $secret){ throw 'helper_task_unrecognized' }
+        $payload=Get-Content -LiteralPath $script:BundleManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        if(-not (Get-VersionParts $payload.version)){ throw 'paired_manifest_invalid' }
+        $record=[PSCustomObject]@{status='installed';task=$script:HelperTask;device_id=$device;version=[string]$payload.version;
+            sha256=(Get-UpdateDigest $script:Exe);parser_sha256=(Get-UpdateDigest $script:ParserExe);
+            release_manifest_sha256=(Get-UpdateDigest $script:BundleManifest)}
+        [void](Test-ManifestCandidate $record $script:BundleManifest)
+        $oldAcl=Get-UpdateAcl $script:Status
+        Write-AtomicJson $script:Status $record
+        if(-not(Test-UpdateAcl $script:Status $oldAcl)){ throw 'status_acl_changed' }
+        $restored=Read-UpdateStatus
+    } catch {
+        Write-UpdateLog 'record' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
+        throw $failure
+    }
+    Write-UpdateLog 'record' 'install_record_restored' 'none'
+    return $restored
+}
 function Install-PairedCandidate($candidate,$target,$digest,$acl) {
     Assert-PairNotLink $target
     Assert-PairNotLink (Split-Path $target -Parent)

@@ -792,7 +792,8 @@ function Invoke-HelperUpdate {
     $task = Get-HelperTask
     $journaled = Test-Path -LiteralPath $script:Journal
     $script:Step = 'status'
-    $status = Read-UpdateStatus -Recover
+    # A record that is broken while the installed files are whole is written again from them; anything else still stops here.
+    try { $status = Read-UpdateStatus -Recover } catch { $status = Restore-InstallRecord $task $_ }
     # A recorded hash that is not the installed file is repaired from the official release, not refused. -Force repairs without it.
     $drifted = (-not $journaled) -and ((Get-UpdateDigest $script:Exe) -ne $status.sha256)
     $repair = (-not $journaled) -and ($drifted -or $Force)
@@ -1084,7 +1085,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "e62124f57b4c33b86178638caa13e9866155333685648fca1e480d8dd278f9a1"
+UPDATER_SHA256 = "05c7acea7033ae49064db46b43a5096450e81c2752a44d2e6fcbad2a945a6730"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
