@@ -77,6 +77,7 @@
       accountMenu: "계정 메뉴",
       signingOut: "로그아웃하는 중입니다.",
       signOutRefused: "로그아웃을 확인하지 못했습니다. 서버에는 아직 로그인 상태로 남아 있을 수 있습니다.",
+      signOutConnectedAi: "연결한 AI는 계속 쓸 수 있어요. 끊으려면 연결 관리에서 끊어 주세요.",
     },
     en: {
       title: "Padiem Home",
@@ -107,6 +108,7 @@
       accountMenu: "Account menu",
       signingOut: "Signing out.",
       signOutRefused: "Could not confirm sign-out. You may still be signed in on the server.",
+      signOutConnectedAi: "Your connected AI keeps working. To stop it, disconnect it in connection settings.",
     },
   });
 
@@ -372,6 +374,22 @@
     }
   }
 
+  // Asked while still signed in; no answer in time means no notice.
+  async function connectedAiKeepsWorking() {
+    try {
+      const response = await fetch("/api/account/mcp/tokens", {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(3000), // tier-limit-keep: 4 물리 보호 - 안내를 기다리느라 로그아웃이 늦어지지 않게
+      });
+      const body = response.ok ? await response.json() : null;
+      return Boolean(body && body.works_after_logout === true);
+    } catch {
+      return false;
+    }
+  }
+
   async function signOut() {
     if (signingOut) return;
     signingOut = true;
@@ -382,6 +400,7 @@
     refs.status.textContent = locale().signingOut;
     refs.signOut.disabled = true;
     let unconfirmed = false;
+    const connectedAi = await connectedAiKeepsWorking();
     try {
       const response = await fetch(LOGOUT_ENDPOINT, {
         method: "POST",
@@ -402,6 +421,8 @@
     await load();
     if (unconfirmed && view && view.kind === "services") {
       refs.status.textContent = locale().signOutRefused;
+    } else if (connectedAi && !unconfirmed && view && view.kind !== "services") {
+      refs.status.textContent = locale().signOutConnectedAi;
     }
   }
 

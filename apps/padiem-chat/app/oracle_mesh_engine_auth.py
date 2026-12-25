@@ -127,6 +127,25 @@ def _engine_pc_scope_claim(request: Request, raw: bytes, *, product: str):
         return None, _error(422, "pc_scope_claim_invalid")
     return claim, None
 async def _engine_pc_files_owner(
+    request: Request, *, product: str, subject_id: str, run_id: str | None = None,
+) -> tuple[str | None, Any, JSONResponse | None]:
+    """The callback's owner: the member's live login, else the run's own connector.
+
+    A connector outlives the web login. When the login cannot be used, a Chat run
+    that a still-connected connector started is proved from Chat's own rows; every
+    other callback keeps the login's refusal.
+    """
+    uid, session, refusal = await _engine_login_owner(
+        request, product=product, subject_id=subject_id)
+    if refusal is None or refusal.status_code != 401 or product != "chat" or not run_id:
+        return uid, session, refusal
+    from .connector_run_account import connector_run_account
+
+    account = await connector_run_account(request, subject_id=subject_id, run_id=run_id)
+    return (uid, session, refusal) if account is None else (account.owner_id, account, None)
+
+
+async def _engine_login_owner(
     request: Request, *, product: str, subject_id: str,
 ) -> tuple[str | None, Any, JSONResponse | None]:
     """Resolve the product's current canonical owner session from the proof.

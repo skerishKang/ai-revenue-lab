@@ -927,6 +927,10 @@ ALLOWED_APP_ENDPOINTS = BASE_APP_ENDPOINTS | frozenset({
     "/api/projects?trashed=1",
     # #9911: 기존 메모 목록 엔드포인트의 휴지통 조회 변형(쿼리만 다름).
     "/api/claw/memory?trashed=1",
+    # The signed-in member's existing connector list (GET, owner-scoped, since
+    # #6554), now also read once before sign-out to say whether a connected AI
+    # keeps working. No new server route, no write.
+    "/api/account/mcp/tokens",
 })
 
 

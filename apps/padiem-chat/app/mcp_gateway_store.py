@@ -261,6 +261,19 @@ class D1McpGatewayStore:
             "AND (expires_at>? OR (kind!='oauth' AND expires_at IS NULL AND created_at>?))",
             token_id, stamp, cutoff)
 
+    async def live_tokens(self, *, user_id: str, now=None) -> list[dict]:
+        """Every connection this owner still has: not disconnected, not run out.
+
+        An OAuth grant counts while it can still be refreshed; its hour-long
+        access half may lapse in the middle of a running PC job.
+        """
+        moment = now or datetime.now(timezone.utc)
+        return await self._all(
+            "SELECT id,device_id FROM padiem_mcp_tokens WHERE user_id=? AND revoked_at IS NULL "
+            "AND (COALESCE(refresh_expires_at,expires_at)>? "
+            "OR (kind!='oauth' AND expires_at IS NULL AND created_at>?))",
+            _owner(user_id), _stamp(moment), self._pat_cutoff(moment))
+
     async def revoke_token(self, *, user_id: str, token_id: str, now=None) -> bool:
         owner = _owner(user_id)
         if not isinstance(token_id, str) or not _TOKEN.fullmatch(token_id):
