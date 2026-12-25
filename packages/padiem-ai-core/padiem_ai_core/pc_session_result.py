@@ -145,7 +145,7 @@ def scoped_status(outcome: Any, scope: str | None) -> Any:
         rows.append({key: row.get(key) for key in
                      ("session", "alive", "ended", "exit_code", "backend", "end_offset", "idle_ms", "input_state")
                      if key in row})
-    projected = {"v": 1, "ok": True, "code": None, "op": "status", "limit": 4,
+    projected = {"v": 1, "ok": True, "code": None, "op": "status", "limit": 4,  # tier-limit-keep: 3 받는 쪽 한계 - 상태 답 형식 v1에 정해진 값
                  "features": [value for value in header["features"]
                               if isinstance(value, str) and value in {"pipe", "conpty", "secret_mask"}],
                  "sessions": rows}
