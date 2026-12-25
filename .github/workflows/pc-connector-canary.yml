@@ -151,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          python .github/scripts/pc_connector_canary.py | tee "${RUNNER_TEMP}/pc-connector-canary.log" || status=$?
+          python .github/scripts/pc_connector_canary.py --chat-route stream | tee "${RUNNER_TEMP}/pc-connector-canary.log" || status=$?
           line="$(grep -E '^CANARY=' "${RUNNER_TEMP}/pc-connector-canary.log" | tail -1 || true)"
           if [ -z "${line}" ]; then
             line='CANARY=FAIL items=0 elapsed_seconds=0 code=canary_reported_nothing pc_state=unknown last_status=unknown'

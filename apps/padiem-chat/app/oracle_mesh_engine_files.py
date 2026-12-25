@@ -1003,7 +1003,7 @@ async def _engine_pc_files_call_verify(
     ):
         return _error(422, "oracle_mesh_device_invalid"), {}
     uid, session, owner_error = await _engine_pc_files_owner(
-        request, product=product, subject_id=payload["subject_id"],
+        request, product=product, subject_id=payload["subject_id"], run_id=payload["run_id"],
     )
     if owner_error is not None:
         return owner_error, {}
