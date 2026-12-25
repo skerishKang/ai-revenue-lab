@@ -24,15 +24,19 @@ def row_says_helper_away(row: Any, *, device_id: str, now: datetime) -> bool:
             and not mesh_presence_connected(row, device_id=device_id, now=now))
 
 
+async def helper_is_away(state: Any, device_id: str) -> bool:
+    """The same question for a PC whose row the caller does not hold."""
+    from .pc_presence_instant import _load
+
+    row = await _load(state, device_id)
+    return row_says_helper_away(row, device_id=device_id, now=datetime.now(timezone.utc))
+
+
 async def offline_words(
     state: Any, device_id: str, otherwise: str, *, away: str = HELPER_AWAY_TEXT,
 ) -> str:
     """The words for a PC that was just refused as offline: ``otherwise`` unless its helper is away."""
-    from .pc_presence_instant import _load
-
-    row = await _load(state, device_id)
-    silent = row_says_helper_away(row, device_id=device_id, now=datetime.now(timezone.utc))
-    return away if silent else otherwise
+    return away if await helper_is_away(state, device_id) else otherwise
 
 
-__all__ = ["HELPER_AWAY_TEXT", "REASON_HELPER_AWAY", "offline_words", "row_says_helper_away"]
+__all__ = ["HELPER_AWAY_TEXT", "REASON_HELPER_AWAY", "helper_is_away", "offline_words", "row_says_helper_away"]

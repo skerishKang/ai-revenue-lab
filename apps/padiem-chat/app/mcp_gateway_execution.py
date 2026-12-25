@@ -779,6 +779,16 @@ async def _pc_write_attachment_lane(
     )
 
 
+async def _pc_not_ready(request, device_id, reason):
+    """The refusal of a PC that is not ready; the words say more when its helper is silent."""
+    from .chat_pc_errors import ChatPCDriveError
+
+    words = "이 토큰의 PC에 접근할 수 없습니다."
+    if reason == "device_offline":
+        words = await offline_words(request.app.state, device_id, words)
+    return ChatPCDriveError("chat_pc_target_unavailable", words, 403, cause=reason)
+
+
 async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, approval=None):
     """Called only after PAT verification; an approval is an atomic-store result.
 
@@ -877,10 +887,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
             context=context, grant_check=_check_mesh_grant,
         )
         if not ready:
-            words = "이 토큰의 PC에 접근할 수 없습니다."
-            if reason == "device_offline":
-                words = await offline_words(request.app.state, device_id, words)
-            raise ChatPCDriveError("chat_pc_target_unavailable", words, 403, cause=reason)
+            raise await _pc_not_ready(request, device_id, reason)
         run_id, conversation_id = await _stage_mcp_shell_run(
             store, uid=uid, workspace_id=workspace_id, token_id=token_id,
             tool_name=tool_name, retry_key=arguments.get("retry_key"), new_run_id=_new_lane_run_id,
@@ -919,10 +926,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         context=context, grant_check=_check_mesh_grant,
     )
     if not ready:
-        words = "이 토큰의 PC에 접근할 수 없습니다."
-        if reason == "device_offline":
-            words = await offline_words(request.app.state, device_id, words)
-        raise ChatPCDriveError("chat_pc_target_unavailable", words, 403, cause=reason)
+        raise await _pc_not_ready(request, device_id, reason)
     if tool_name == "pc_write_attachment": return await _pc_write_attachment_lane(request, uid, device_id, token_id, session, subject_id, workspace_id, arguments, approval_id, _new_lane_run_id, _append_lane_notice)
     if not isinstance(bridge, B62EngineOrchestrationBridge) or not bridge.ready:
         raise ChatPCDriveError("chat_pc_files_unavailable", "PC 파일 도구를 현재 사용할 수 없습니다.")

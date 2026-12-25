@@ -68,6 +68,19 @@ async def test_a_refusal_keeps_its_own_words_for_every_other_pc():
     assert await offline_words(request_for(None, now).app.state, NODE, "old") == "old"
 
 
+async def test_an_outside_call_is_refused_the_same_way_with_better_words():
+    from app.mcp_gateway_execution import _pc_not_ready
+
+    now = datetime.now(timezone.utc)
+    denied = "이 토큰의 PC에 접근할 수 없습니다."
+    for kind, reason, words in (("silent", "device_offline", HELPER_AWAY_TEXT),
+                                ("old_path", "device_offline", denied),
+                                ("silent", "mesh_grant_denied", denied)):
+        refusal = await _pc_not_ready(request_for(rows(now)[kind], now), NODE, reason)
+        assert (refusal.code, refusal.status_code, refusal.user_message) == (
+            "chat_pc_target_unavailable", 403, words)
+
+
 async def test_a_running_job_says_it_and_keeps_its_code():
     now = datetime.now(timezone.utc)
     dispatch = {"claimed": True, "claimed_until": (now + timedelta(seconds=30)).isoformat()}

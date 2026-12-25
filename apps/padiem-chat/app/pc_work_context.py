@@ -35,8 +35,7 @@ from .connector_account_subject import (
     account_key_mode_enabled, pc_scope_tenant_only_enabled, shadow_context_enabled,
 )
 from .control_plane_identity import IdentityBridgeError
-from .mesh_presence_rule import judged_by_helper
-from .pc_helper_away import HELPER_AWAY_TEXT
+from .pc_helper_away import HELPER_AWAY_TEXT, helper_is_away
 from .pc_scope_cache import KIND_CONNECTOR_SCOPE, cached_connector_scope
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -945,7 +944,6 @@ async def _resolve_pc_work_context_now(
 
     selection_offline = False
     selection_auto_switched = False
-    presence_row = None
     if selected_device_id is not None:
         selected_row = next(
             (device for device in devices if device.device_id == selected_device_id),
@@ -1110,7 +1108,6 @@ async def _resolve_pc_work_context_now(
         selected_device_id=selected_device_id,
         selection_offline=selection_offline,
         selection_auto_switched=selection_auto_switched,
-        offline_helper_away=selection_offline and judged_by_helper(presence_row),
     )
 
 
@@ -1148,6 +1145,9 @@ async def resolve_pc_work_context(
         selected_device_id=selected_device_id,
         execution_device_id=execution_device_id,
     )
+    if context.selection_offline and await helper_is_away(
+            getattr(getattr(request, "app", None), "state", None), context.selected_device_id):
+        context = replace(context, offline_helper_away=True)
     if cache_key is not None:
         cache = getattr(request, "_padiem_pc_work_context_reads", None)
         if cache is None:

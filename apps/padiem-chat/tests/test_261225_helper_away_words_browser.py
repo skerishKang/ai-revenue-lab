@@ -5,10 +5,14 @@ The state word stays 현재 연결 끊김. The sentence is added only for a link
 """
 from __future__ import annotations
 
+import json
+import re
+
 import pytest
 
-from test_261221_pc_status_single_source_browser import _open, browser, site  # noqa: F401
-from test_261221_pc_status_single_source_browser import pytestmark  # noqa: F401
+pytest.importorskip("playwright.sync_api")
+
+from _support.glass_browser_9407 import calendar_browser, calendar_site  # noqa: E402, F401
 
 KO = "PC가 꺼져 있거나, 로그인하지 않았거나, 연결 프로그램이 멈춰 있어요."
 EN = "The PC may be off, not signed in, or the connector may have stopped."
@@ -23,6 +27,22 @@ def _link(name, letter, **extra):
 AWAY = _link("작업실 PC", "a", offline_reason="helper_away")
 OLD = _link("옛 길 PC", "b")
 READY = _link("켜진 PC", "c", online=True, connection_state="ready")
+
+
+def _answers(value):
+    body = json.dumps(value, ensure_ascii=False)
+    return lambda route: route.fulfill(status=200, content_type="application/json", body=body)
+
+
+def _open(page, site, pairings):
+    page.set_viewport_size({"width": 390, "height": 844})
+    signed_in = {"ok": True, "ready": True, "authenticated": True, "history_ready": True,
+                 "user": {"email": "member@example.invalid", "name": "Member"}}
+    for path, answer in ((r".*/api/.*$", {}), (r".*/api/auth/status$", signed_in),
+                         (r".*/api/pc/pairings$", pairings)):
+        page.route(re.compile(path), _answers(answer))
+    page.goto(site, wait_until="domcontentloaded")
+    page.wait_for_function("() => window.PadiemAuthGate?.authenticated?.() === true", timeout=15000)
 
 
 def _screens(page, links, lang="ko"):
@@ -40,13 +60,13 @@ def _screens(page, links, lang="ko"):
       const flow = window.PadiemPcConnectFlow;
       const links = flow.current().links;
       flow.togglePopover(document.getElementById('composerPcStatus'));
-      const popover = [...document.querySelectorAll('.pc-connect-popover .pc-pairing-link')];
+      const popover = [...document.querySelectorAll('.pc-connect-popover .pc-pairing-list > li')];
       return {
         card: links.map((link) => window.PadiemPcPairingRowDetail.text(link)),
         drawn: [...document.querySelectorAll('#pcPairingSection .pc-pairing-detail')].map((n) => n.textContent),
         badge: [...document.querySelectorAll('#pcPairingSection .pc-pairing-state')].map((n) => n.textContent),
         popover: popover.map((n) => n.textContent),
-        whole: [...document.querySelectorAll('.pc-connect-popover-reason, #pcPairingSection .pc-pairing-detail')]
+        whole: [...document.querySelectorAll('.pc-pairing-detail')]
           .every((n) => n.scrollWidth <= n.clientWidth + 1),
         hint: document.getElementById('composerPcStatus').getAttribute('aria-label'),
         shared: window.PadiemPcConnectionDisplay.sharedOfflineReason(links),
@@ -56,14 +76,14 @@ def _screens(page, links, lang="ko"):
     }""", lang)
 
 
-def test_only_the_pc_with_a_silent_helper_gets_the_sentence(browser, site):  # noqa: F811
-    page = browser.new_page()
+def test_only_the_pc_with_a_silent_helper_gets_the_sentence(calendar_browser, calendar_site):
+    page = calendar_browser.new_page()
     try:
-        _open(page, site, {"ok": True, "links": [AWAY, OLD, READY], "codes": []})
+        _open(page, calendar_site, {"ok": True, "links": [AWAY, OLD, READY], "codes": []})
         seen = _screens(page, [AWAY, OLD, READY])
-        for surface in ("card", "drawn", "popover"):
+        for surface in ("card", "drawn"):
             assert [KO in text for text in seen[surface]] == [True, False, False], (surface, seen[surface])
-        assert "작업실 PC" in seen["popover"][0]
+        assert "작업실 PC" in seen["popover"][0] and seen["popover"][1] == KO and len(seen["popover"]) == 4
         assert seen["badge"][0].startswith("현재 연결 끊김") and seen["badge"][1].startswith("현재 연결 끊김")
         assert seen["whole"] is True, "the sentence must not be cut on a 390 px screen"
         assert seen["manager"] == [KO, "", ""]
@@ -73,19 +93,19 @@ def test_only_the_pc_with_a_silent_helper_gets_the_sentence(browser, site):  # n
 
 
 @pytest.mark.parametrize("links,expected", [([AWAY], True), ([OLD], False), ([AWAY, OLD], False)])
-def test_the_composer_hint_speaks_only_when_every_offline_pc_agrees(browser, site, links, expected):  # noqa: F811
-    page = browser.new_page()
+def test_the_composer_hint_speaks_only_when_every_offline_pc_agrees(calendar_browser, calendar_site, links, expected):
+    page = calendar_browser.new_page()
     try:
-        _open(page, site, {"ok": True, "links": links, "codes": []})
+        _open(page, calendar_site, {"ok": True, "links": links, "codes": []})
         assert (KO in _screens(page, links)["hint"]) is expected
     finally:
         page.close()
 
 
-def test_the_english_screen_says_the_same(browser, site):  # noqa: F811
-    page = browser.new_page()
+def test_the_english_screen_says_the_same(calendar_browser, calendar_site):
+    page = calendar_browser.new_page()
     try:
-        _open(page, site, {"ok": True, "links": [AWAY], "codes": []})
+        _open(page, calendar_site, {"ok": True, "links": [AWAY], "codes": []})
         seen = _screens(page, [AWAY], lang="en")
         assert EN in seen["card"][0] and seen["shared"] == EN and seen["manager"] == [EN]
     finally:
