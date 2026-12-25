@@ -399,6 +399,7 @@
           chip.style.color = window.PadiemPcConnectionDisplay.of(device.connectionState).color;
         }
         detail.append(chip);
+        if (device.offlineReason) detail.append(element("small", "", device.offlineReason));
         if (device.compatibility === "update_available" || device.compatibility === "update_required") {
           // Server-judged connector-version compatibility. Presentation only:
           // it never changes the state chip, usability or the pick button, so
