@@ -1,7 +1,7 @@
 """#9124 - how long the queue keeps the answer of a session operation or a screen step that nobody stored.
 
 What was done on the PC (a session opened, typed into or stopped; a click, a text, keys) stays until it is
-stored: its answer is the only trace. What only asked (a session's read or status, a look at the screen)
+stored, but no longer than the PC outputs beside it are kept: its answer is the only trace. What only asked (a session's read or status, a look at the screen)
 leaves after a day. Both leave with their conversation, their job or their account. The rigs are the ones of
 test_261225_chat_session_result and test_261225_chat_desktop_result. One test goes through all the operations
 of a rig on one PC, because putting the server together is what takes the time.
@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "claw-connect"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
 from app.mcp_gateway_session import build_session_material  # noqa: E402
+from padiem_ai_core.output_store import DEFAULT_RETENTION_SECONDS, RETENTION_SECONDS_ENV  # noqa: E402
 import pc_helper_sessions as sessions  # noqa: E402
 from test_9124_helper_commands import OWNER, _run, make_loop  # noqa: E402,F401
 from test_261224_chat_direct_result import _executor, _receipts, _switch  # noqa: E402
@@ -99,7 +100,7 @@ def test_what_was_done_stays_until_it_is_stored_and_is_then_stored_once(left):
         await left.begin()
         loop, told = left.loop, len(left.loop.messages())
         jobs = [await left.leave(op, closed=True) for op in DID[left.rig]]
-        for days in (1, 2, 30):
+        for days in (1, 2, 3):                                   # six days in all
             await left.after(days=days)
             assert all(left.kept(job) for job in jobs), days
             assert await _executor(loop) is None                 # after a day the executor does not bring them any more
@@ -110,6 +111,30 @@ def test_what_was_done_stays_until_it_is_stored_and_is_then_stored_once(left):
             assert _receipts(loop, job) == [(job, "result", 1)] and not left.kept(job), op
         assert len(loop.messages()) == told + len(jobs)
         assert await look(loop) is None and len(loop.messages()) == told + len(jobs)
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_what_nobody_ever_stores_leaves_when_the_pc_outputs_would_and_is_named(left, monkeypatch, caplog):
+    async def run():
+        await left.begin()
+        loop = left.loop
+        monkeypatch.delenv(RETENTION_SECONDS_ENV, raising=False)
+        jobs = [await left.leave(op, closed=True) for op in DID[left.rig]]
+        await left.after(seconds=DEFAULT_RETENTION_SECONDS - 60)
+        assert all(left.kept(job) for job in jobs) and "never_stored" not in caplog.text
+        await left.after(seconds=120)
+        assert not any(left.kept(job) for job in jobs)
+        assert caplog.text.count("pc_helper_report=dropped reason=never_stored") == len(jobs)
+        assert not any(job in record.getMessage() for job in jobs for record in caplog.records if "never_stored" in record.getMessage())
+        # It is the setting of the PC outputs, whatever that says.
+        monkeypatch.setenv(RETENTION_SECONDS_ENV, str(2 * DEFAULT_RETENTION_SECONDS))
+        job = await left.leave(DID[left.rig][-1], closed=True)
+        await left.after(seconds=DEFAULT_RETENTION_SECONDS + 60)
+        assert left.kept(job)
+        await left.after(seconds=DEFAULT_RETENTION_SECONDS)
+        assert not left.kept(job)
         await loop.client.aclose()
 
     _run(run())

@@ -249,12 +249,15 @@ def test_a_sessions_answer_is_given_to_the_host_with_the_operation_it_answers(no
     run(go())
 
 
-def test_a_sessions_answer_is_offered_to_the_host_and_leaves_after_a_day(nobody_stores):
+@pytest.mark.parametrize("op, days", [("read", 1), ("start", 7)])
+def test_a_sessions_answer_is_offered_to_the_host_and_leaves_in_its_time(nobody_stores, op, days):
+    """What only asked leaves after a day; a session that was opened is kept as long as PC outputs are."""
     pc = nobody_stores
 
     async def go():
         async with pc.helper():
-            job = await pc.put("start", terminal=False, wait_ms=0)
+            opened = (await pc.ask("start", way="pipe", terminal=False, wait_ms=5000))["session"]
+            job = await pc.put(op, **({"session": opened} if op == "read" else {"terminal": False, "wait_ms": 0}))
 
             def kept():
                 return pc.loop.queue_db.execute(
@@ -267,7 +270,10 @@ def test_a_sessions_answer_is_offered_to_the_host_and_leaves_after_a_day(nobody_
             assert [(row["dispatch_id"], row["stored"]) for row in (await commands.waiting_helper_results())["results"]] == [(job, False)]
             await reports.prune(force=True)
             assert kept()
-            reports._now = lambda: later + timedelta(days=2)
+            reports._now = lambda: later + timedelta(days=days, hours=-1)
+            await reports.prune(force=True)
+            assert kept()
+            reports._now = lambda: later + timedelta(days=days, hours=1)
             await reports.prune(force=True)
             assert not kept()
     run(go())

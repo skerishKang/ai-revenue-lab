@@ -41,6 +41,7 @@ from app.oracle_mesh_helper_report import (
     BODY_BYTES, FINAL_STATUSES, OUTPUT_KINDS, PIECE_BYTES, REPORT_KINDS, read_report,
 )
 
+from padiem_ai_core.output_store import configured_retention_seconds
 from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
 from pc_helper_sessions import only_asks_sql
 from pc_helper_source_files import COLUMNS, brings_a_file, nobody_waits
@@ -517,8 +518,9 @@ class PcHelperReportStore:
     async def prune(self, *, force=False):
         """Drop inboxes whose result is recorded, files nobody waits for, and what nobody wrote to for a day.
 
-        A whole result nobody could store yet is not dropped by its age: it is the only trace of what ran
-        once its PC is off. It goes with its job. What only asked keeps the day it had.
+        A whole result nobody could store yet is the only trace of what ran once its PC is off. It stays as
+        long as the PC outputs beside it do (``configured_retention_seconds``), and goes earlier with its job.
+        What only asked keeps the day it had.
         """
         moment = time.monotonic()
         if not force and moment < self._next_prune:
@@ -526,11 +528,13 @@ class PcHelperReportStore:
         self._next_prune = moment + 60
         await self._drop_unwanted_files()
         cutoff = self._now() - timedelta(seconds=_QUIET_SECONDS)
-        stale = ("inbox.last_at<? AND NOT (" + _UNSTORED + ") OR inbox.last_kind<>'" + STORED + "' AND "
-                 + _RECORDED % "inbox.dispatch_id")
+        given_up = self._now() - timedelta(seconds=configured_retention_seconds())
+        stale = ("inbox.last_at<CASE WHEN " + _UNSTORED + " THEN ? ELSE ? END OR inbox.last_kind<>'" + STORED
+                 + "' AND " + _RECORDED % "inbox.dispatch_id")
+        ages = _iso(given_up), _iso(cutoff)
         rows = await self.db.prepare(
             "SELECT inbox.dispatch_id FROM queue_helper_report_inbox AS inbox WHERE " + stale
-        ).bind(_iso(cutoff)).all()
+        ).bind(*ages).all()
         # A file whose row never landed is known only by its age.
         orphans = await asyncio.to_thread(self._held, cutoff.timestamp())
         for dispatch_id in sorted({row["dispatch_id"] for row in rows} | orphans):
@@ -539,8 +543,11 @@ class PcHelperReportStore:
                 kept = await self.db.prepare(
                     "SELECT 1 AS kept FROM queue_helper_report_inbox AS inbox "
                     "WHERE inbox.dispatch_id=? AND NOT (" + stale + ")"
-                ).bind(dispatch_id, _iso(cutoff)).first()
+                ).bind(dispatch_id, *ages).first()
                 if kept is None:
+                    if await self.db.prepare("SELECT 1 FROM queue_helper_report_inbox AS inbox WHERE "
+                                             "inbox.dispatch_id=? AND " + _UNSTORED).bind(dispatch_id).first():
+                        logging.getLogger(__name__).warning("pc_helper_report=dropped reason=never_stored")
                     await self._forget(dispatch_id)
 
     async def forget(self, dispatch_ids):
