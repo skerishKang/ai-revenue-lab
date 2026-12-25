@@ -1363,6 +1363,11 @@ precompile_bytecode() {
   return 0
 }
 
+# The paths above that commit $1 carries: what a service is installed from, forward or back.
+release_source_paths() {
+  "$git_bin" -C "$ops_checkout" ls-tree --name-only "$1" -- "${SOURCE_PATHS[@]}" 2>/dev/null
+}
+
 stage_source() {
   # Mirror the target tree onto Linux storage. git archive reads objects, not
   # the working tree, so a 0600 checkout cannot poison the result.
@@ -1383,7 +1388,7 @@ stage_source() {
   local present=()
   while IFS= read -r name; do
     [[ -n $name ]] && present+=("$name")
-  done < <("$git_bin" -C "$ops_checkout" ls-tree --name-only "$resolved" -- "${SOURCE_PATHS[@]}" 2>/dev/null)
+  done < <(release_source_paths "$resolved")
   (( ${#present[@]} > 0 )) || fail STAGE_SOURCE_EMPTY
   if ! "$git_bin" -C "$ops_checkout" archive --format=tar "$resolved" "${present[@]}" \
       | tar -x -C "$temp"; then
@@ -1466,13 +1471,41 @@ verify_staged_source() {
 }
 
 # Rollback sources must be traversable by the service but not writable by it.
+# The worktree carries the paths a service is installed from (SOURCE_PATHS, the list the
+# mirror uses), not the whole repository: 2026-12-25 that was 1059 MB in 18976 files for the
+# 161 MB in 6455 files a rollback reads, written beside the running queue on the same disk,
+# and the queue answered nothing meanwhile. A path an older release still installs from must
+# therefore stay in SOURCE_PATHS until no release that needs it can be rolled back to.
+write_previous_checkout() {
+  local sha=$1 dir="$previous_dir/$1" name gitdir
+  local -a present=()
+  while IFS= read -r name; do
+    [[ -n $name ]] && present+=("$name")
+  done < <(release_source_paths "$sha")
+  (( ${#present[@]} > 0 )) || return 1
+  "$git_bin" -C "$ops_checkout" worktree add --no-checkout --detach --quiet "$dir" "$sha" || return 1
+  # The git directory is named outright: with -C "$dir" git would first judge who owns the
+  # new folder and its git directory, and no step here has needed that answer before.
+  gitdir=$(sed -n 's/^gitdir: //p' "$dir/.git") || return 1
+  [[ -n $gitdir ]] || return 1
+  "$git_bin" --git-dir="$gitdir" --work-tree="$dir" checkout --quiet "$sha" -- "${present[@]}"
+}
+
 prepare_previous_checkout() {
-  local sha=$1
+  local sha=$1 began=$SECONDS partial="$previous_dir/.partial-$1"
   [[ ! -L $previous_dir && ! -L $previous_dir/$sha ]] || fail PREVIOUS_CHECKOUT_INVALID
   install -d -m 0755 -- "$previous_dir" || fail PREVIOUS_DIR_UNWRITABLE
+  # The mark stays when a run ends while it writes the copy: half a copy is no way back,
+  # so the next run writes it again instead of trusting the folder.
+  if [[ -f $partial && -d $previous_dir/$sha ]]; then
+    rm -rf -- "${previous_dir:?}/$sha" || fail PREVIOUS_CHECKOUT_FAILED
+    "$git_bin" -C "$ops_checkout" worktree prune || fail PREVIOUS_CHECKOUT_FAILED
+  fi
   if [[ ! -d $previous_dir/$sha ]]; then
-    (umask 022; "$git_bin" -C "$ops_checkout" worktree add --detach --quiet \
-      "$previous_dir/$sha" "$sha") || fail PREVIOUS_CHECKOUT_FAILED
+    : > "$partial" || fail PREVIOUS_CHECKOUT_FAILED
+    (umask 022; write_previous_checkout "$sha") || fail PREVIOUS_CHECKOUT_FAILED
+    rm -f -- "$partial" || fail PREVIOUS_CHECKOUT_FAILED
+    say "PREVIOUS_COPY=WRITTEN SECONDS=$((SECONDS - began))"
   fi
   if [[ ${EUID} -eq 0 ]]; then
     chown root:root "$previous_dir" || fail PREVIOUS_CHECKOUT_FAILED
