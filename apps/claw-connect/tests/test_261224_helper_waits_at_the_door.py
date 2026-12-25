@@ -90,7 +90,7 @@ def test_an_older_server_is_asked_every_half_of_the_first_wait_as_before():
 
 @pytest.mark.parametrize("lost", [TimeoutError("slept"), ConnectionResetError("network changed")])
 def test_a_wait_lost_on_the_way_is_followed_by_a_new_one_at_once(lost):
-    assert Rig(lost, AGAIN).run() == ["knock", "ask", "knock", "ask"]
+    assert Rig(lost, AGAIN).run() == ["knock", "ask", "ask"]
 
 
 def test_a_full_minutes_budget_is_waited_out_at_the_same_door():
