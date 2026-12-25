@@ -326,6 +326,7 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-mesh-queue/tests/test_261224_helper_large_write_e2e.py", "pc_file_op_wire"),
     ("apps/padiem-mesh-queue/tests/test_261224_helper_large_edit_e2e.py", "pc_file_op_wire"),
     ("apps/padiem-mesh-queue/tests/test_261224_helper_status_e2e.py", "pc_helper_ready"),
+    ("apps/padiem-chat/tests/test_261225_admin_pc_update_failure.py", "pc_helper_ready"),
     ("apps/padiem-chat/tests/test_261224_pc_large_write_door.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_document_parser.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_file_write.py", "pc_file_op_wire"),

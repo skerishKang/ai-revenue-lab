@@ -121,6 +121,14 @@ def test_a_refused_share_does_not_cost_the_rest(pc):
     assert first.pop("share_candidates") == ["Z:=\\\\nas\\team"] and first == second
 
 
+def test_a_server_that_does_not_know_a_new_word_still_gets_the_rest(pc):
+    _record(pc, {**RECORD, "update_result": "run_failed", "update_failed_step": "replace", "update_failed_error": "replace_failed"})
+    pc.server.answers = [400]
+    pc([])
+    first, second = (said["helper"] for said in pc.server.said)
+    assert first.pop("update_failed_error") == "replace_failed" and first == second
+
+
 def test_the_install_record_is_said_in_the_servers_words_and_nothing_private_goes(pc):
     state = _state(pc)
     assert state["helper_sha256"] == SHA and state["helper_build"] == SHA[:12]
@@ -138,6 +146,8 @@ def test_the_install_record_is_said_in_the_servers_words_and_nothing_private_goe
     ({"device_id": "홍길동의 PC"}, "helper_install_ref_sha256"), ({"parser_sha256": None}, "parser_sha256"),
     ({"update_result": "run_failed", "update_failed_step": "C:/Users/홍길동"}, "update_failed_step"),
     ({"update_result": "current", "update_failed_step": "replace"}, "update_failed_step"),
+    ({"update_result": "run_failed", "update_failed_error": "C:/Users/홍길동"}, "update_failed_error"),
+    ({"update_result": "current", "update_failed_error": "replace_failed"}, "update_failed_error"),
 ])
 def test_a_value_it_does_not_know_is_left_out(pc, change, left_out):
     _record(pc, {**RECORD, **change})
@@ -153,6 +163,8 @@ def test_an_unreadable_record_is_not_known_and_never_not_there(pc, record):
         pc.places.record.write_text(record, encoding="utf-8")
     state = _state(pc)
     assert state["helper_build"] is None
+    # A file that was read says it is broken; a file that is not there says nothing.
+    assert state.get("install_record_broken") is (None if record is None else True)
     assert not {"helper_status_present", "helper_sha256", "helper_version", "update_result"} & set(state)
     # It still says so once when it starts, so the server knows this helper reports for itself ...
     pc([])
