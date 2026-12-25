@@ -154,13 +154,17 @@ def test_the_task_definition_carries_the_install_root_and_raw_id(tmp_path):
 
 def test_a_task_registration_failure_is_reported_not_raised(tmp_path):
     root = _state(tmp_path)
+    calls: list[list[str]] = []
     result = _provision(
         tmp_path, root,
-        run=_runner([], fail=lambda argv: "Register-ScheduledTask" in argv[-1]),
+        run=_runner(calls, fail=lambda argv: "Register-ScheduledTask" in argv[-1]),
     )
     assert result["status"] == "not_installed"
     assert result["reason"] == "task_registration_failed"
     assert (root / "helper-status.json").is_file()
+    # The stop before it switched the task off, so that the helper would not come back in the middle. No new
+    # task was made, so the earlier one is switched on again.
+    assert _scripts(calls)[-1] == registration.enable_script()
 
 
 def test_missing_claw_connect_skips_without_creating_a_secret(tmp_path):
@@ -357,7 +361,8 @@ def test_the_provisioning_source_names_no_bare_executable_and_no_account_by_name
 
 def test_the_stop_script_ends_only_this_task_and_waits_for_it():
     script = registration.stop_script()
-    assert script.count("-TaskPath '\\Padiem\\' -TaskName 'PadiemUserSessionHelper'") == 3
+    # Read twice, switched off, ended, and switched on again when it did not end.
+    assert script.count("-TaskPath '\\Padiem\\' -TaskName 'PadiemUserSessionHelper'") == 5
     assert "Stop-ScheduledTask" in script
     assert "$task.State -ne 'Running'" in script
     assert "exit 3" in script

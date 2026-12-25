@@ -15,8 +15,10 @@
 
   It then provisions the optional user-session helper: the deployment's
   versioned helper EXE is downloaded, its SHA-256 checked, and it is placed in
-  %ProgramData%\Padiem with a 32-byte secret, a per-user ONLOGON/Limited task
-  and a local helper-status.json. That folder is locked first (#7564): only
+  %ProgramData%\Padiem with a 32-byte secret, a per-user Limited task and a local
+  helper-status.json. The task starts the helper at logon and asks again every
+  minute, so a helper that has ended is back within a minute; one that is running
+  is left alone. That folder is locked first (#7564): only
   SYSTEM and administrators can write there, the console user can read and
   run, a folder another account made first is refused with its reason, and the
   secret is new on every install. A helper that cannot be provisioned never
@@ -153,7 +155,7 @@ function Install-PadiemAgentService {
 }
 
 function Register-PadiemHelperUpdater {
-$ErrorActionPreference='Stop';try{$r=[Net.HttpWebRequest]::Create('https://downloads.padiem.net/pc-helper-updater/4e744f373f73aad53442ad43d69b7538cb8f7af7c5b46802a0e4dc10d4e1f803/update.ps1');$r.AllowAutoRedirect=$false;$r.Timeout=30000;$r.ReadWriteTimeout=30000;$p=$r.GetResponse();try{if([int]$p.StatusCode -ne 200 -or $p.ResponseUri.AbsoluteUri -cne 'https://downloads.padiem.net/pc-helper-updater/4e744f373f73aad53442ad43d69b7538cb8f7af7c5b46802a0e4dc10d4e1f803/update.ps1'){throw 'x'};$m=New-Object IO.MemoryStream;$s=$p.GetResponseStream();$b=New-Object byte[] 65536;while(($n=$s.Read($b,0,65536)) -gt 0){$m.Write($b,0,$n);if($m.Length -gt 262144){throw 'x'}};$bytes=$m.ToArray()}finally{$p.Dispose()}}catch{throw 'updater_download_failed'};$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-','').ToLowerInvariant();if($h -cne '4e744f373f73aad53442ad43d69b7538cb8f7af7c5b46802a0e4dc10d4e1f803'){throw 'updater_sha_mismatch'};$source=[Text.UTF8Encoding]::new($false).GetString($bytes);& ([scriptblock]::Create($source)) -Register -SourceText $source
+$ErrorActionPreference='Stop';try{$r=[Net.HttpWebRequest]::Create('https://downloads.padiem.net/pc-helper-updater/207807e1a808311dc670ac8669e7542d2eb1636fb2cc705500bee33767e4866d/update.ps1');$r.AllowAutoRedirect=$false;$r.Timeout=30000;$r.ReadWriteTimeout=30000;$p=$r.GetResponse();try{if([int]$p.StatusCode -ne 200 -or $p.ResponseUri.AbsoluteUri -cne 'https://downloads.padiem.net/pc-helper-updater/207807e1a808311dc670ac8669e7542d2eb1636fb2cc705500bee33767e4866d/update.ps1'){throw 'x'};$m=New-Object IO.MemoryStream;$s=$p.GetResponseStream();$b=New-Object byte[] 65536;while(($n=$s.Read($b,0,65536)) -gt 0){$m.Write($b,0,$n);if($m.Length -gt 262144){throw 'x'}};$bytes=$m.ToArray()}finally{$p.Dispose()}}catch{throw 'updater_download_failed'};$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-','').ToLowerInvariant();if($h -cne '207807e1a808311dc670ac8669e7542d2eb1636fb2cc705500bee33767e4866d'){throw 'updater_sha_mismatch'};$source=[Text.UTF8Encoding]::new($false).GetString($bytes);& ([scriptblock]::Create($source)) -Register -SourceText $source
 }
 # #8895: no watcher registration during new installations.
 # ---- the user-session helper the one-click install also provisions ----
@@ -703,13 +705,22 @@ function New-PadiemHelperSecret {
   }
 }
 
+function Set-PadiemUserHelperTaskEnabled {
+  param([bool] $Enabled)
+  # A PC without the task has nothing to switch.
+  $task = @{ TaskName = $PadiemUserHelperTaskName; TaskPath = $PadiemUserHelperTaskFolder; ErrorAction = "SilentlyContinue" }
+  try { if ($Enabled) { Enable-ScheduledTask @task | Out-Null } else { Disable-ScheduledTask @task | Out-Null } } catch { }
+}
+
 function Stop-PadiemUserHelper {
   param([string] $HelperExe)
   # A helper that is still running keeps the old secret in memory and its
   # program file open, so a re-install ends it first: the task instance, then
   # any process still running this exact file. True when none is left and the
   # task record no longer says "running" - a start that Windows still counts
-  # as a second instance would be ignored.
+  # as a second instance would be ignored. The task is switched off first: it
+  # would bring the helper back within a minute, in the middle of the install.
+  Set-PadiemUserHelperTaskEnabled -Enabled $false
   try {
     Stop-ScheduledTask -TaskName $PadiemUserHelperTaskName -TaskPath $PadiemUserHelperTaskFolder -ErrorAction SilentlyContinue
   } catch { }
@@ -731,6 +742,7 @@ function Stop-PadiemUserHelper {
     foreach ($process in $running) { try { $process.Kill() } catch { } }
     Start-Sleep -Milliseconds 250
   }
+  Set-PadiemUserHelperTaskEnabled -Enabled $true
   return $false
 }
 
@@ -840,9 +852,15 @@ function Register-PadiemUserHelperTask {
   # already-elevated process does not ask Windows for another approval.
   $arguments = '--device-id "' + $DeviceId + '" --secret-file "' + $SecretPath + '"'
   $action = New-ScheduledTaskAction -Execute $HelperExe -Argument $arguments -WorkingDirectory $PadiemUserHelperStateDir
-  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $ConsoleUser
+  # Windows does not start a program again because it ended with an error; its restart
+  # setting is only for one that could not be started. So the task also asks every
+  # minute: a helper that runs is left alone (IgnoreNew), one that is gone comes back.
+  $trigger = @(
+    (New-ScheduledTaskTrigger -AtLogOn -User $ConsoleUser),
+    (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval ([TimeSpan]::FromMinutes(1)))
+  )
   $principal = New-ScheduledTaskPrincipal -UserId $ConsoleUser -LogonType Interactive -RunLevel Limited
-  $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+  $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
   Register-ScheduledTask -TaskName $PadiemUserHelperTaskName -TaskPath $PadiemUserHelperTaskFolder -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "PADIEM user-session helper (#7108). One request per process." -Force | Out-Null
   Start-ScheduledTask -TaskName $PadiemUserHelperTaskName -TaskPath $PadiemUserHelperTaskFolder
   return $true
@@ -982,6 +1000,9 @@ function Install-PadiemUserHelper {
     }
     $verified = $true
     if (-not (Register-PadiemUserHelperTask -HelperExe $PadiemUserHelperExe -SecretPath $PadiemUserHelperSecret -DeviceId $DeviceId -ConsoleUser $consoleUser)) {
+      # The folder is good; only the new task could not be made. The earlier task was
+      # switched off when the helper was ended, and is switched on again here.
+      Set-PadiemUserHelperTaskEnabled -Enabled $true
       $status.reason = "task_registration_failed"
       Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
       return $false

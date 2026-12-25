@@ -7,8 +7,8 @@ ISSUE=#5573
 CODE_SIGNING=NONE (대표 결정: 무서명으로 진행)
 AGENT_INSTALL_OPTION=-install (measured on the tagged Windows agent, 2026-10-28)
 AGENT_FOLDER=%ProgramFiles%\PADIEM
-CONNECT_EXE_SHA256=6037b000019b516c28bb3139c8acc59322c24f5e38d722a011955aaa8420f7f0
-CONNECT_EXE_BYTES=64000
+CONNECT_EXE_SHA256=adffc70de0d96f3d21d35d3120d6e8ca7a1be40b7f10e3a65edff385b48713a8
+CONNECT_EXE_BYTES=65024
 BUILD=scripts/pc_pairing/build-connect-exe.ps1
 ```
 
@@ -58,7 +58,7 @@ exe                   →  관리자 권한 요청 (거절하면 아무것도 �
                      →  돌고 있는 도우미 종료 → 폴더 안의 낯선 항목을 관리자 전용 폴더로 옮김
                      →  padiem-user-helper.exe 배치 + helper.secret(32바이트, 설치마다 매번 새로)
                      →  폴더·프로그램·비밀의 권한을 디스크에서 다시 읽어 확인
-                     →  콘솔 로그인 사용자로 \Padiem\PadiemUserSessionHelper (ONLOGON, Limited) 등록·시작
+                     →  콘솔 로그인 사용자로 \Padiem\PadiemUserSessionHelper (ONLOGON + 1분마다 다시 시도, Limited) 등록·시작
                      →  helper-status.json 기록. 실패해도 위 연결은 성공으로 남는다
                      →  다시 실행했을 때 PC의 도우미가 기록보다 더 새 버전이고 도우미·문서 해석기·목록 파일이 모두 멀쩡하면
                         교체를 건너뛰고 "이미 더 새 버전이 있어 그대로 두었습니다"를 남긴다(연결·예약 작업은 그대로 한다).
@@ -120,7 +120,10 @@ exe                   →  관리자 권한 요청 (거절하면 아무것도 �
   - 설치 뒤 확인: `apps/claw-connect/tools/check-user-helper.ps1`이 `INSTALL_DIR_LOCKED`와
     `SECRET_LOCKED`를 출력한다(읽기 전용, 비밀 내용은 읽지 않는다).
 - 작업은 `\Padiem\PadiemUserSessionHelper`, `ONLOGON`, `Interactive`, `Limited`이며
-  등록 직후 시작한다. 사용자는 `Win32_ComputerSystem.UserName`에서 읽는다 — 설치가
+  등록 직후 시작한다. 도우미가 끝나면 1분 안에 다시 켜지도록 같은 작업이 1분마다 시작을 다시
+  시도한다(`IgnoreNew`: 돌고 있으면 아무 일도 하지 않는다. 실행 시간 제한은 없다). Windows의
+  "실패하면 다시 시작" 설정은 오류로 끝난 프로그램을 다시 켜지 않아서 쓰지 않는다. 재설치는
+  도우미를 끝내기 전에 작업을 꺼 두고, 새 작업을 등록하면서 다시 켠다. 사용자는 `Win32_ComputerSystem.UserName`에서 읽는다 — 설치가
   돌고 있는 관리자 승격 토큰이 아니라 실제로 그 PC에 로그인한 계정이다.
 - `--device-id`에는 이 설치가 이미 가진 pairing tag(`pd-…`)를 넣는다. PR-3 executor는
   작업 인자에서 같은 값을 읽어 `padiem-user-helper-dev_<sha256 앞 32hex>` 파이프를
@@ -156,7 +159,7 @@ Worker로 돌고, 코드와 함께 가는 바이트만이 반드시 서비스된
 
 ```text
 CONNECT_EXE_REPRODUCIBLE=1   # 두 번의 빌드가 같은 바이트
-CONNECT_EXE_SEED=e05e682488251d56040fe181023941192cf2c326bba1ad79108cf1c5cf544734
+CONNECT_EXE_SEED=b547e4e864c0c60bd751e709736db7cfab83487f68558fca57867ee6fd295fff
 ```
 
 `SEED`는 `PadiemPcConnect.cs`·`app.manifest`·`win32_reproducible.py` 세 파일의 해시에서
@@ -203,7 +206,10 @@ PC 쪽은 Windows 설정의 앱 목록에서 끝낸다. 설치는 `HKLM\Software
 ```text
 1) Windows 설정 > 앱 > 설치된 앱에서 "Padiem PC 연결" [제거]  (UAC 승인)
 2) 또는 Padiem Connector 트레이 메뉴의 "Padiem PC 연결 제거 (관리자 승인)"
-3) 제거 프로그램: MeshAgent.exe -fulluninstall (서비스 중지·등록 해제)
+3) 제거 프로그램: 사용자 세션 도우미와 도우미 업데이터부터 없앤다
+   → 업데이터 예약 작업 삭제 → 도우미 종료 → 도우미 예약 작업 삭제
+     (도우미 작업은 도우미가 끝나면 1분 안에 다시 켠다. 작업이 남으면 도우미가 되살아난다)
+   → MeshAgent.exe -fulluninstall (서비스 중지·등록 해제)
    → %ProgramFiles%\PADIEM 폴더 삭제 (프로세스 종료 후 cmd.exe가 수행)
    → HKLM ...\Uninstall\PADIEM-PC-Connect 등록 삭제
 4) 서버 쪽 연결 해제는 웹 '내 PC 연결'의 [연결 끊기]로 한다.
@@ -213,12 +219,17 @@ PC 쪽은 Windows 설정의 앱 목록에서 끝낸다. 설치는 `HKLM\Software
 예전에 명령으로만 설치한 PC(앱 목록 미등록)는 관리자 권한 PowerShell에서:
 
 ```powershell
+Unregister-ScheduledTask -TaskPath '\Padiem\' -TaskName 'PadiemUserHelperUpdater' -Confirm:$false
+Stop-ScheduledTask -TaskPath '\Padiem\' -TaskName 'PadiemUserSessionHelper'
+Unregister-ScheduledTask -TaskPath '\Padiem\' -TaskName 'PadiemUserSessionHelper' -Confirm:$false
 & "$env:ProgramFiles\PADIEM\MeshAgent.exe" -fulluninstall
 Remove-Item -LiteralPath "$env:ProgramFiles\PADIEM" -Recurse -Force
 Get-CimInstance Win32_Service -Filter "Name='Mesh Agent'" | Select-Object -ExpandProperty PathName
 ```
 
-- 남는 것: 설치에 쓴 임시 파일은 실행 직후 삭제되므로 남지 않는다. 지운 뒤 남는 폴더도 없다.
+- 남는 것: 설치에 쓴 임시 파일은 실행 직후 삭제되므로 남지 않는다. `%ProgramData%\Padiem`과
+  `%ProgramData%\PadiemHelperUpdater`의 파일(도우미 프로그램, 비밀값, 기록)은 남는다. 예약 작업을
+  지웠으므로 실행되지 않고 다시 켜지지도 않는다. 다시 설치하면 이 파일들은 새로 만들어진다.
 - `.padiem-backup\<날짜>` 폴더는 PC 작업(쓰기/이동/삭제)이 만든 백업이지 이 설치물이 만든
   것이 아니다 — 설치 제거와 함께 지우지 않는다.
 - 다시 붙이고 싶으면 같은 파일을 한 번 더 더블클릭하면 된다(갱신 설치).
