@@ -136,6 +136,8 @@ class QueueHistoryStore(D1HistoryStore):
     helper_reports = None
     #: #9124 step five: set only while the helper jobs switch is on.
     helper_jobs = None
+    #: MESH_QUEUE_EXECUTOR_WAKE: told when the line moves, so a waiting poll looks again at once.
+    executor_line = None
     #: #9124 step six: set only while the helper commands switch is on.
     helper_commands = None
 
@@ -173,6 +175,8 @@ class QueueHistoryStore(D1HistoryStore):
 
     async def _wake_helpers(self, dispatch_id=None):
         """The line moved: the helpers waiting for this dispatch's PC (or for any) look again now."""
+        if self.executor_line is not None:
+            self.executor_line.moved()
         if self.helper_jobs is None:
             return
         try:
@@ -326,6 +330,8 @@ class QueueHistoryStore(D1HistoryStore):
             connection.execute("ROLLBACK TO SAVEPOINT queue_background_dispatch_create")
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
             raise
+        if self.executor_line is not None:
+            self.executor_line.moved()
         if background:
             return {**row, "background": True, "owner_ref": arguments["user_id"]}
         return row
