@@ -6,6 +6,9 @@ import pytest
 import test_5881_queue_store_proxy as q
 from _support import pc_http_boundary as h
 from app.pc_correlation import run_hash, dispatch_id
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 RUN = "chat_pcq_" + "a" * 32
 DISPATCH = "dsp_" + "b" * 32

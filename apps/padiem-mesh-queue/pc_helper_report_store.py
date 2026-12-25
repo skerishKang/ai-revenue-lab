@@ -81,7 +81,7 @@ _DIRECT_JOB = (
 )
 #: A final nobody has stored yet, of the helper attempt that holds (or last held) the job, when the job
 #: did something: a read changed nothing on the PC and is simply asked for again (pc_helper_source_files).
-#: Nor a session's answer or a screen step's: only the executor stores those, and never after a day.
+#: Nor a session's answer or a screen step's: those leave after a day, stored or not.
 _UNSTORED = (
     "inbox.final_json IS NOT NULL AND inbox.refused IS NULL "
     "AND EXISTS (SELECT 1 FROM queue_helper_jobs AS h JOIN oracle_mesh_dispatch AS d "
@@ -496,17 +496,18 @@ class PcHelperReportStore:
             count = min(length, committed - offset)
             return {"frame": await self._stdout_frame(dispatch_id, offset, count, committed)}
 
-    async def unsettled_final(self, dispatch_id):
-        """When the final of a helper's job came in, while its result is not recorded yet; else None."""
+    async def unsettled_times(self, dispatch_id):
+        """When a helper's job was given, taken, first reported and finally reported, and how far its
+        reports counted, while its result is not recorded yet; else None (pc_helper_roundtrip)."""
         row = await self.db.prepare(
-            "SELECT i.last_at FROM queue_helper_report_inbox AS i "
+            "SELECT h.assigned_at, h.taken_at, i.first_at, i.last_at, i.next_seq "
+            "FROM queue_helper_report_inbox AS i "
             "JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=i.dispatch_id "
             "JOIN queue_helper_jobs AS h ON h.dispatch_id=d.dispatch_id AND h.nonce_sha256=d.nonce_sha256 "
             "WHERE i.dispatch_id=? AND i.final_json IS NOT NULL AND i.refused IS NULL "
             "AND NOT " + _RECORDED % "d.dispatch_id" + " AND NOT " + _STOP_RECORDED % "d.dispatch_id"
         ).bind(dispatch_id).first()
-        return None if row is None else datetime.fromisoformat(row["last_at"].replace("Z", "+00:00"))
-
+        return None if row is None else dict(row)
     async def mark_stored(self, dispatch_id):
         """The Chat host is about to end this job: its row stays until that host says it did what follows."""
         await self.db.prepare(

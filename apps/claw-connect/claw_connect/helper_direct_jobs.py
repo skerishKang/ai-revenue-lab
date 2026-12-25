@@ -11,7 +11,7 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
   The wire names are copies of the server's; a parity test holds them equal.
 * Gated by the connect door. The helper first knocks (#9520, ``helper_door_client``) with that
   client's quiet pacing; only a connected helper asks for jobs. A refused take goes back to
-  knocking.
+  knocking; one that was not answered is asked again soon (``HelperDoorClient.lost``).
 * Several jobs at once. A job never holds the console, so the helper runs as many as this PC
   has processors, never more than its own connection workers (``MAX_CONNECTION_THREADS``), and
   writes how many it runs to a small status file a measurement on one managed PC can read.
@@ -805,7 +805,7 @@ class DirectHelper:
 
     def run(self, stop: threading.Event, *, wait: Callable[[float], bool] | None = None) -> None:
         pause_for = wait or stop.wait
-        connected = False
+        connected = holds = False
         self._write_status()
         while not stop.is_set():
             self._clean_once_a_day()
@@ -823,13 +823,24 @@ class DirectHelper:
             outcome, job, retry = self.jobs.take()
             if self.tell_status is not None and outcome in ("job", "empty", "again"):
                 self.tell_status(getattr(self.jobs, "status_wanted", None))
+            holds = holds or outcome == "again"
+            if outcome in ("job", "again") or (outcome == "empty" and not holds):
+                self.door.heard()
             if outcome == "job":
                 self._start(job, stop)
                 continue
             if outcome in ("empty", "again"):
                 if self._status_stale:
                     self._write_status()
-                if outcome == "empty" and pause_for(self._pause()):
+                # A server that holds an ask lets it go without a word only when it is about to stop.
+                if outcome == "empty" and pause_for(
+                        self.door.let_go(self._pause()) if holds else self._pause()):
+                    break
+                continue
+            if outcome == "unreachable":
+                pause, connected = self.door.lost()
+                _LOG.info("helper_direct state=waiting reason=take_unreachable next=%ds", int(pause))
+                if pause and pause_for(pause):
                     break
                 continue
             _LOG.info("helper_direct state=waiting reason=take_%s", outcome)
@@ -917,6 +928,7 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     from .device_key_storage import load_device_key
     from .helper_device_key import DeviceKeyRefused
     from .helper_door_client import https_post
+    from .helper_kept_post import kept_https_post
 
     try:
         key = (load_key or load_device_key)(None)
@@ -950,10 +962,12 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     make_post = post_factory or https_post
     door_post = make_post(settings.door_host)
     # A change's bytes come with its job, so only this one answer may be longer than a door answer.
+    # The asks and the reports of a job follow one another closely: their connections are kept.
     take_post = (post_factory(settings.door_host) if post_factory is not None
-                 else https_post(settings.door_host, answer_bytes=READ_LENGTH_MAX, waits=HELD_TAKE))
+                 else kept_https_post(settings.door_host, answer_bytes=READ_LENGTH_MAX, waits=HELD_TAKE))
+    report_post = (post_factory or partial(kept_https_post, name="report"))(settings.report_host)
     door = HelperDoorClient(key=key, post=door_post)
-    jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=make_post(settings.report_host),
+    jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=report_post,
                     cancel_host=settings.report_host, browser=browser_execute is not None,
                     files=file_execute is not None, desktop=desktop_execute is not None,
                     commands=sys.platform == "win32", sessions=sessions is not None)
