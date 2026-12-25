@@ -139,7 +139,7 @@ def test_the_pauses_grow_and_a_stop_is_heard_in_one(monkeypatch):
     service.serve_pipe(device_id="fixture", secret=b"fixture", listener=Dead(), sessions=Sessions(),
                        should_stop=lambda: now[0] > 200)
     gaps = [round(b - a, 1) for a, b in zip(Dead.looks, Dead.looks[1:])]
-    assert gaps[:5] == [0.5, 1, 2, 4, 5] and set(gaps[4:]) == {service.HEARTBEAT_SECONDS}
+    assert gaps[:4] == [0.5, 1, 1.5, 2] and gaps == sorted(gaps) and set(gaps[9:]) == {service.HEARTBEAT_SECONDS}
     assert max(slept) <= 0.5            # a stop or an update waits no longer than this
 
 

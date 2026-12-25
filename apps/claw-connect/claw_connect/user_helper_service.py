@@ -1036,8 +1036,8 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
                     stats.last_error = type(failed).__name__
                 if not pause_for:
                     _LOG.warning("helper_pipe state=down")
-                # One look's length first, then twice as long each time, never longer than a heartbeat.
-                pause_for = min(pause_for * 2 or ACCEPT_POLL_SECONDS, HEARTBEAT_SECONDS)
+                # One look longer each time it fails again, never longer than a heartbeat.
+                pause_for = min(pause_for + ACCEPT_POLL_SECONDS, HEARTBEAT_SECONDS)
                 resume_at = time.monotonic() + pause_for
                 continue
             if pause_for:
