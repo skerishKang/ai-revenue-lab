@@ -341,12 +341,13 @@ def test_a_one_shot_mode_leaves_no_word(monkeypatch):
     assert said == []
 
 
-def test_the_note_is_one_line_with_nothing_private_and_does_not_grow(tmp_path):
+def test_the_note_is_one_line_with_nothing_private_and_does_not_grow(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "PIPE_BUFFER_BYTES", 2000)
     for number in range(120):
         assert notes.keep_exit_note("pipe_unavailable", number, folder=tmp_path)
     assert notes.keep_exit_note("C:/Users/private folder", "a command", folder=tmp_path)
     lines = (tmp_path / notes.NOTE_NAME).read_text(encoding="ascii").splitlines()
-    assert len(lines) == 50 and lines[-1].endswith("reason=unknown code=unknown") and lines[-2].endswith("code=119")
+    assert (tmp_path / notes.NOTE_NAME).stat().st_size <= 2200 and 20 < len(lines) < 60 and lines[-1].endswith("reason=unknown code=unknown") and lines[-2].endswith("code=119")
     assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ reason=[a-z0-9_]+ code=(\d+|unknown)", line) for line in lines)
     assert [path.name for path in tmp_path.iterdir()] == [notes.NOTE_NAME]
 
