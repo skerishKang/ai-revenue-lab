@@ -20,6 +20,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
+
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
 
 VERSION, NEXT = "0.3.0-rc15", "0.3.0-rc16"
@@ -114,11 +118,9 @@ class Installed:
     def run(self) -> str:
         (self.root / "plan.json").write_text(json.dumps(
             {"offer": self.offer, "arguments": self.arguments, "loose": self.loose}), encoding="utf-8")
-        # The one place the script reads by itself is replaced too, so nothing here can reach the installed helper.
-        script = UPDATER["helper_update_script"]()
-        place = "[Environment]::GetFolderPath('CommonApplicationData')"
-        assert script.count(place) == 1
-        (self.root / "source.ps1").write_text(script.replace(place, "$PSScriptRoot"), encoding="utf-8")
+        # The one place, the tasks and the signals the script knows by itself are stood in for as well, so nothing
+        # here can reach the installed helper.
+        (self.root / "source.ps1").write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
         (self.root / "driver.ps1").write_text(_DRIVER, encoding="utf-8")
         self.done = subprocess.run(
             [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
