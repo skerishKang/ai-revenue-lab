@@ -71,6 +71,7 @@ from .helper_job_cleanup import schedule_helper_job_cleanup
 from .user_command_admission import production_admission
 from .user_command_attachment import CommandAttachments
 from .helper_child_process import ChildJobError, launch_helper_child
+from .swallowed_failure_log import log_swallowed_failure
 from .user_session_manager import SessionManager
 from .user_helper_peer import (
     PEER_IDENTITY_UNAVAILABLE,
@@ -500,11 +501,18 @@ class WindowsPipeListener:
                     return None
                 time.sleep(_ACCEPT_POLL_INTERVAL_SECONDS)
                 continue
+            if error == _ERROR_NO_DATA:
+                # A client connected and left again before this look (a busy PC makes that gap long). This
+                # instance answers the same for ever, so it is replaced; nothing is wrong with the pipe.
+                self._replace_instance()
+                return None
+            self.close()
             raise UserHelperError(USER_HELPER_REFUSED, f"the pipe accept failed (winerr={error})")
         # From here on the connection behaves as it always did: reads and writes block.
         wait_mode = ctypes.c_ulong(_PIPE_WAIT)
         if not self._kernel.SetNamedPipeHandleState(self._handle, ctypes.byref(wait_mode), None, None):
             error = ctypes.get_last_error()
+            self.close()
             raise UserHelperError(USER_HELPER_REFUSED, f"the pipe could not be made blocking (winerr={error})")
         connection = WindowsPipeConnection(self._handle, release=self._release_instance)
         # The instance now belongs to the connection; prepare next if possible.
@@ -516,7 +524,16 @@ class WindowsPipeListener:
             self._handle = None
         return connection
 
+    def _replace_instance(self) -> None:
+        """A new waiting instance first, then the old one goes: the name is held all the way."""
+        used, self._handle = self._handle, None
+        try:
+            self._handle = self._create_instance()
+        finally:
+            self._release_instance(used)
+
     def close(self) -> None:
+        """Give up the waiting instance. A later accept opens a new one, first again if none is left."""
         handle, self._handle = self._handle, None
         if handle and not _is_invalid_handle(handle):
             self._release_instance(handle)
@@ -531,7 +548,10 @@ class ServeStats:
 
     served: int = 0
     refused: int = 0
+    #: The last time the pipe could not take a client; the helper stayed up and opened it again.
     last_error: str = ""
+    #: Why the loop ended: "stopped", "update" or "finished". A pipe that fails is not a reason.
+    ended: str = ""
 
 
 class _FrameWriter:
@@ -918,6 +938,7 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
                sessions: SessionManager | None = None,
                peer_verifier: Callable[[Connection], str | None] | None = None,
                update_requested: Callable[[], bool] | None = None,
+               still_working: Callable[[], bool] | None = None,
                announce_ready: Callable[[], None] | None = None) -> ServeStats:
     """Accept and serve requests until stopped.
 
@@ -932,6 +953,10 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     owns the session manager for this run: when the loop ends, every session it kept
     is ended with it. The returned counts cover every connection the loop accepted —
     it waits for the ones still being served.
+
+    A pipe that fails never ends the loop: what runs, here and on the direct path, goes on, and the
+    pipe is opened again after a pause that grows while it keeps failing. ``still_working`` says whether
+    the direct path is running a job, which an update waits for like one of the pipe's.
     """
     if not isinstance(secret, (bytes, bytearray)) or not secret:
         raise UserHelperError(USER_HELPER_REFUSED, "the helper has no deployment secret")
@@ -949,6 +974,8 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
     counter_lock = threading.Lock()
     in_flight = [0]
     workers: list[threading.Thread] = []
+    pause_for = 0.0
+    resume_at = 0.0
 
     def serve(connection: Connection, threaded: bool) -> None:
         try:
@@ -967,27 +994,55 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
         if threaded:
             slots.release()
 
+    def told(ask: Callable[[], Any], stage: str) -> Any:
+        """Ask one of the loop's own questions; a question that fails says nothing and ends nothing."""
+        try:
+            return ask()
+        except Exception as failed:  # noqa: BLE001 - see above
+            log_swallowed_failure(_LOG, event="user_helper_service", stage=stage, exc=failed)
+            return None
+
     try:
         while True:
             if should_stop is not None and should_stop():
+                stats.ended = "stopped"
                 break
             with counter_lock:
                 # No accept after the idle decision; existing workers and live
                 # interactive sessions must be allowed to finish first.
-                if (update_requested is not None and update_requested()
+                if (update_requested is not None and told(update_requested, "update_requested")
                         and in_flight[0] == 0 and not attachments.awaiting_delivery()
+                        and not (still_working is not None and still_working())
                         and session_manager.close_when_idle()):
+                    stats.ended = "update"
                     break
                 begun = stats.served + stats.refused + in_flight[0]
             if max_requests is not None and begun >= max_requests:
+                stats.ended = "finished"
                 break
+            pause = resume_at - time.monotonic()
+            if pause > 0:
+                # The pipe is closed for a moment; a stop and an update are still heard.
+                time.sleep(min(pause, ACCEPT_POLL_SECONDS))
+                continue
             if announce_ready is not None:
-                announce_ready()
+                told(announce_ready, "announce_ready")
             try:
                 connection = active.accept(ACCEPT_POLL_SECONDS)
-            except UserHelperError as refused:
-                stats.last_error = f"{refused.code}: {refused.detail}" if refused.detail else refused.code
-                break
+            except Exception as failed:  # noqa: BLE001 - whatever the pipe does, the helper stays
+                if isinstance(failed, UserHelperError):
+                    stats.last_error = f"{failed.code}: {failed.detail}" if failed.detail else failed.code
+                else:
+                    stats.last_error = type(failed).__name__
+                if not pause_for:
+                    _LOG.warning("helper_pipe state=down")
+                # One look longer each time it fails again, never longer than a heartbeat.
+                pause_for = min(pause_for + ACCEPT_POLL_SECONDS, HEARTBEAT_SECONDS)
+                resume_at = time.monotonic() + pause_for
+                continue
+            if pause_for:
+                _LOG.info("helper_pipe state=up")
+                pause_for = 0.0
             if connection is None:
                 continue
             with counter_lock:
@@ -996,8 +1051,15 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
                 worker = threading.Thread(target=serve, args=(connection, True), daemon=True,
                                           name="padiem-helper-connection")
                 workers = [item for item in workers if item.is_alive()]
-                workers.append(worker)
-                worker.start()
+                try:
+                    worker.start()
+                except RuntimeError as failed:
+                    # No thread to be had right now: this one is answered here, like the ones past the last slot.
+                    log_swallowed_failure(_LOG, event="user_helper_service", stage="worker_start", exc=failed)
+                    slots.release()
+                    serve(connection, False)
+                else:
+                    workers.append(worker)
             else:
                 serve(connection, False)
     finally:
@@ -1011,6 +1073,12 @@ def serve_pipe(*, device_id: str, secret: bytes, listener: Listener | None = Non
         if own_listener:
             active.close()
     return stats
+
+
+def refuse_a_second_helper(device_id: str) -> None:
+    """Refuse when the pipe name is held already, before anything of this helper takes work."""
+    if sys.platform == "win32":
+        WindowsPipeListener(device_id).close()
 
 
 def load_secret(path: str | None = None) -> bytes:
@@ -1033,11 +1101,29 @@ def load_secret(path: str | None = None) -> bytes:
     return secret
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, note: Callable[[str, Any], Any] | None = None) -> int:
+    """Run the helper. ``note`` is told one word for why it ended and its exit code, whatever happened."""
+    reason, code = ["unknown"], None
+    try:
+        code = _run(argv, reason)
+        return code
+    except SystemExit as ended:
+        reason[0], code = "arguments", ended.code
+        raise
+    except BaseException as failed:
+        reason[0], code = "error_" + type(failed).__name__.lower(), 1
+        raise
+    finally:
+        if note is not None and reason[0]:
+            note(reason[0], code)
+
+
+def _run(argv: list[str] | None, reason: list[str]) -> int:
     """``python -m claw_connect.user_helper_service --device-id <id>``
 
     Exit codes are the only thing printed: the helper writes no command text and
     no secret to its own console, because that console is the user's session.
+    ``reason`` leaves with one word for why it ended, or empty for a one-shot mode.
     """
     import argparse  # noqa: PLC0415 - keeps the module import cheap for tests
 
@@ -1054,12 +1140,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.direct_handoff_key or args.direct_handoff_apply is not None:
         from .helper_direct_handoff import run_cli
 
+        reason[0] = ""
         return run_cli(args)
     if not args.device_id:
         parser.error("--device-id is required")
+    from .user_helper_update_signal import announce_ready, update_requested
+
+    if update_requested():
+        # Windows started this helper while the updater holds the program: leave at once, start nothing.
+        reason[0] = "update"
+        return 0
     direct = sessions = None
+    told_to_end = False
     try:
+        reason[0] = "secret_unusable"
         secret = load_secret(args.secret_file)
+        reason[0] = "pipe_name_taken"
+        refuse_a_second_helper(args.device_id)
+        reason[0] = "start_refused"
         # One store for both ways in: a session the pipe opened is the direct path's as well.
         sessions = SessionManager()
         # The protected install handoff and normal direct settings share one startup slot.
@@ -1067,7 +1165,6 @@ def main(argv: list[str] | None = None) -> int:
 
         direct = watch_helper_path(device_id=args.device_id, secret_file=args.secret_file, secret=secret,
                                    sessions=sessions)
-        from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
         from .user_helper_share_candidates import share_candidate_refresh
 
@@ -1084,25 +1181,31 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:
                 pass
 
+        reason[0] = "pipe_unavailable"
         stats = serve_pipe(device_id=args.device_id, secret=secret,
                            max_requests=args.max_requests, update_requested=update_requested,
+                           still_working=getattr(direct, "working", None),
                            announce_ready=ready_and_notice, sessions=sessions)
+        reason[0] = getattr(stats, "ended", "") or "finished"
+        told_to_end = True
     except UserHelperError as refused:
+        told_to_end = True
         detail = f" {refused.detail}" if refused.detail else ""
         print(f"refused:{refused.code}{detail}", file=sys.stderr)
         return 2
     finally:
-        if direct is not None:
+        if direct is not None and told_to_end:
+            # A helper that breaks tells nobody that its jobs were stopped: nobody asked for that. They end
+            # with this process, and the server says "not known" once their lease is over.
             direct.stop()
         # After both ways are over, so neither opens or uses a session while they end.
         if sessions is not None:
             sessions.shutdown()
-    if stats.last_error:
-        print(f"refused:{stats.last_error}", file=sys.stderr)
-        return 2
     print(f"served={stats.served} refused={stats.refused}")
     return 0
 
 
 if __name__ == "__main__":  # pragma: no cover - entry point
-    raise SystemExit(main())
+    from claw_connect.helper_exit_note import keep_exit_note
+
+    raise SystemExit(main(note=keep_exit_note))
