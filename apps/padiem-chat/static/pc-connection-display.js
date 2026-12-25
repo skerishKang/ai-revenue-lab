@@ -116,12 +116,20 @@
     return "none";
   }
 
+  // #10484: a link's label is the machine name the PC claimed itself with and
+  // the owner's alias joined by " · ". The rename field edits only the alias.
+  const NAME_SEPARATOR = " · ";
+  function aliasOf(label) {
+    const at = typeof label === "string" ? label.indexOf(NAME_SEPARATOR) : -1;
+    return at === -1 ? "" : label.slice(at + NAME_SEPARATOR.length).trim();
+  }
   window.PadiemPcConnectionDisplay = Object.freeze({
     STATES,
     of,
     label: (state) => of(state).label,
     color: (state) => of(state).color,
     aggregate,
+    aliasOf,
     offlineReason,
     sharedOfflineReason,
   });

@@ -15,6 +15,8 @@ const script = fs.readFileSync(SOURCE, "utf8");
 // so a temporary copy of the card still has the same dependency behind it.
 const dependency = fs.readFileSync(
   path.join(__dirname, "..", "static", "pc-install-deadline.js"), "utf8");
+const connectionDisplay = fs.readFileSync(
+  path.join(__dirname, "..", "static", "pc-connection-display.js"), "utf8");
 const shareApproval = fs.readFileSync(
   path.join(__dirname, "..", "static", "pc-pairing-share-approval.js"), "utf8");
 
@@ -173,6 +175,7 @@ function makeDom(responses, options = {}) {
   vm.createContext(sandbox);
   vm.runInContext(dependency, sandbox);
   vm.runInContext(shareApproval, sandbox);
+  vm.runInContext(connectionDisplay, sandbox);
   vm.runInContext(script, sandbox);
   // The directory detail module draws the row's smaller information line;
   // like the page, the harness loads it after the card itself.
@@ -546,8 +549,8 @@ async function main() {
   const shown = listed.card.ids().find((n) => n.attrs.id === "pcPairingSection");
   check("the PCs are listed with their states; a replaced record stays hidden",
     shown.allText().includes("집 PC") && shown.allText().includes("연결됨")
-    && shown.allText().includes("회사 노트북") && shown.allText().includes("멈춤")
-    && shown.allText().includes("사무실 PC") && shown.allText().includes("오프라인")
+    && shown.allText().includes("회사 노트북") && shown.allText().includes("일시 중지")
+    && shown.allText().includes("사무실 PC") && shown.allText().includes("현재 연결 끊김")
     && shown.allText().includes("마지막 접속")
     && !shown.allText().includes("교체된 PC"),
     shown.allText());
