@@ -20,7 +20,8 @@ helper's attempt holds. This module is the hand-over and nothing else:
 * A document the helper fetched for a part of it (``kind`` "document") is handed to the result route as
   the bytes it is, in the same frame a screenshot uses; the server's parser reads the part there. What
   could not be fetched is the one JSON line the command would have printed.
-* A screen step (``kind`` "desktop") answers with the frame local_agent_helper_desktop_result opens.
+* A screen step (``kind`` "desktop") answers with one frame, opened by the rules the Chat host
+  opens it by (``padiem_ai_core.pc_desktop_result``).
 * An answer of an interactive session (``kind`` "session") passes the same check as one over the pipe, the
   one the Chat host applies too (``padiem_ai_core.pc_session_result``): the job names the operation and,
   for a status, the one session its owner may see. What does not pass is stored as a refusal, never as it came.
@@ -35,6 +36,7 @@ import hashlib
 import re
 import time
 
+from padiem_ai_core.pc_desktop_result import helper_desktop_outcome
 from padiem_ai_core.pc_file_result import helper_outcome
 from padiem_ai_core.pc_result_text import helper_ending
 from padiem_ai_core.pc_session_result import helper_session_outcome
@@ -84,10 +86,8 @@ def completed_helper_job(executor):
     if stdout is None or stderr is None:
         return None
     if kind == "desktop":
-        from .local_agent_helper_desktop_result import desktop_result
-
-        return desktop_result(job, stdout)
-    if kind == "session":
+        told = helper_desktop_outcome(job, stdout)
+    elif kind == "session":
         told = helper_session_outcome(job, job["dispatch_id"], stdout, stderr)
     else:
         told = helper_outcome(kind or "command", job["status"], job["exit_code"], stdout, stderr)
@@ -97,12 +97,13 @@ def completed_helper_job(executor):
     dispatch = OracleMeshDispatch(
         dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
         file_path="file" if a_file else "command", command_id="", run_id="", kind=told.kind,
-        **({} if a_file else {"user_mode": True}),
+        **({"user_mode": True} if kind in (None, "session") else {}),
     )
     if told.shape is not None and told.shape.phase is not None:
         executor._trace_read(dispatch, told.shape.phase, time.monotonic(), **told.shape.facts)
     outcome = OracleMeshExecutionOutcome(
         termination=told.termination, exit_code=told.exit_code, body=told.body,
         stream_stdout=told.stream_stdout, stream_stderr=told.stream_stderr, content_is_image=told.content_is_image,
+        note=told.note,
     )
     return dispatch, outcome

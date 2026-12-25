@@ -22,9 +22,10 @@ SECRET_TEXT = "비밀 글 😀 7391"
 UNKNOWN, UNDONE = ("failed", "no_reply"), ("failed", "not_executed")
 
 
-@pytest.fixture()
-def pc(make_loop, tmp_path, monkeypatch):  # noqa: F811
-    return DesktopPc(make_loop, tmp_path, monkeypatch)
+@pytest.fixture(params=[False, True], ids=["executor", "chat"])
+def pc(request, make_loop, tmp_path, monkeypatch):  # noqa: F811
+    """Whoever stores what the helper answered: the executor, or the Chat host with its switch on."""
+    return DesktopPc(make_loop, tmp_path, monkeypatch, results=request.param)
 
 
 def _presses(pc):
@@ -265,8 +266,10 @@ def test_stop_after_the_take_and_before_the_press(pc, an_input):
             await pc.until(began.is_set, "the step begins")
             await _stop(pc)
             go_on.set()
-            await pc.until(lambda: pc.final_there(job), "the helper's answer")
-            await asyncio.to_thread(pc.loop.executor(asyncio.get_running_loop()).run_once)
+            await pc.until(lambda: pc.final_there(job) or pc.state(job)[0] != "pending", "the helper's answer")
+            if not pc.loop.by_chat:
+                await asyncio.to_thread(pc.loop.executor(asyncio.get_running_loop()).run_once)
+            await pc.until(lambda: pc.state(job)[0] != "pending", "the step ended")
             assert pc.state(job)[0] == "failed"
         pc.before_step = lambda: None
         await _never_again(pc, job, 0, pc.state(job))
@@ -341,16 +344,21 @@ def test_a_click_needs_a_look_of_the_same_run_that_is_still_known(pc):
     _run(go())
 
 
-def test_a_look_is_not_given_to_the_host_and_is_known_to_its_click_once_the_executor_has_it(pc):
+@pytest.mark.parametrize("reader", ["host", "executor"])
+def test_a_look_is_known_to_its_click_once_somebody_has_it_to_store(make_loop, tmp_path, monkeypatch, reader):  # noqa: F811
     async def go():
+        pc = DesktopPc(make_loop, tmp_path, monkeypatch)      # nobody stores by itself here
         async with pc.helper():
             look = await pc.stage("desktop:capture")
             await pc.until(lambda: pc.final_there(look), "the helper's answer")
             commands = pc.loop.commands
-            names = await commands.result_of(look)
-            names.pop("tool_call_ref")
-            assert await commands.read_helper_result(dispatch_id=look, **names) is None
-            assert (await commands.next_final())["kind"] == "desktop"
+            assert pc.jobs.screens.of(look) is None
+            if reader == "host":
+                names = await commands.result_of(look)
+                names.pop("tool_call_ref")
+                assert (await commands.read_helper_result(dispatch_id=look, **names))["kind"] == "desktop"
+            else:
+                assert (await commands.next_final())["kind"] == "desktop"
             assert pc.jobs.screens.of(look) == pc.win.layouts[-1].token
     _run(go())
 

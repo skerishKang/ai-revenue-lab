@@ -124,9 +124,12 @@ class DesktopPc:
             (job,)).fetchone() is not None
 
     async def landed(self, job, ends):
-        await self.until(lambda: self.final_there(job), "the helper's answer")
-        report = await asyncio.to_thread(self.loop.executor(asyncio.get_running_loop()).run_once)
-        assert report["ok"] is True, report
+        if self.loop.by_chat:
+            await self.until(lambda: self.state(job)[0] != "pending", "the host stored it")
+        else:
+            await self.until(lambda: self.final_there(job), "the helper's answer")
+            report = await asyncio.to_thread(self.loop.executor(asyncio.get_running_loop()).run_once)
+            assert report["ok"] is True, report
         assert self.state(job) == ends
 
     async def look(self, **more):
