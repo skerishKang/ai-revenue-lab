@@ -830,6 +830,8 @@
         ? link.connection_state
         : String(link.state === "active" && link.online !== true ? "offline" : (link.state || ""));
       row.append(name, badge);
+      const reason = connectionDisplay()?.offlineReason?.(link);
+      if (reason) row.append(element("small", "pc-connect-popover-reason", reason));
       v.list.append(row);
     }
   }

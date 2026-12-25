@@ -525,6 +525,7 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
         link["command_ready_reason"] = state.command_ready_reason
         link["last_user_session_failure_at"] = state.last_user_session_failure_at
         link["helper_state"] = state.helper_state
+        link["offline_reason"] = state.offline_reason
         if not isinstance(node, str) or not node:
             continue
         # Only what the executor's drive inventory already reported (#9301):
