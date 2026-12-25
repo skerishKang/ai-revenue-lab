@@ -42,7 +42,7 @@ from app.oracle_mesh_helper_report import (
 )
 
 from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
-from pc_helper_sessions import SESSION_ROW
+from pc_helper_sessions import only_asks_sql
 from pc_helper_source_files import COLUMNS, brings_a_file, nobody_waits
 
 HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
@@ -76,15 +76,17 @@ _DIRECT_JOB = (
     "EXISTS (SELECT 1 FROM queue_helper_jobs AS helper WHERE helper.dispatch_id=d.dispatch_id "
     "AND (helper.state='assigned' OR helper.nonce_sha256=d.nonce_sha256))"
 )
+#: A screen step that only looks: its answer is a picture of the member's screen.
+LOOK = "desktop:capture"
 #: A final nobody has stored yet, of the helper attempt that holds (or last held) the job, when the job
-#: did something: a read changed nothing on the PC and is simply asked for again (pc_helper_source_files).
-#: Nor a session's answer or a screen step's: those leave after a day, stored or not.
+#: did something. What only asked is simply asked again and leaves after a day: a file or a read-only
+#: command (pc_helper_source_files), a session's read or status, and a look at the screen.
 _UNSTORED = (
     "inbox.final_json IS NOT NULL AND inbox.refused IS NULL "
     "AND EXISTS (SELECT 1 FROM queue_helper_jobs AS h JOIN oracle_mesh_dispatch AS d "
     "ON d.dispatch_id=h.dispatch_id AND d.nonce_sha256=h.nonce_sha256 WHERE h.dispatch_id=inbox.dispatch_id "
-    "AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=0 AND d.kind<>'desktop' "
-    "AND substr(COALESCE(d.command_text,''),1," + str(len(SESSION_ROW)) + ")<>'" + SESSION_ROW + "') "
+    "AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=0 "
+    "AND NOT (d.kind='desktop' AND COALESCE(d.command_text,'')='" + LOOK + "') AND NOT " + only_asks_sql("d") + ") "
     "AND NOT " + _RECORDED % "inbox.dispatch_id" + " AND NOT ("
     "json_extract(inbox.final_json,'$.status')='cancelled' AND " + _STOP_RECORDED % "inbox.dispatch_id" + ")"
 )
@@ -515,7 +517,7 @@ class PcHelperReportStore:
         """Drop inboxes whose result is recorded, files nobody waits for, and what nobody wrote to for a day.
 
         A whole result nobody could store yet is not dropped by its age: it is the only trace of what ran
-        once its PC is off. It goes with its job. A read keeps the day it had.
+        once its PC is off. It goes with its job. What only asked keeps the day it had.
         """
         moment = time.monotonic()
         if not force and moment < self._next_prune:
