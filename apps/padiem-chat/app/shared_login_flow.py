@@ -35,6 +35,10 @@ REFRESH_COOKIE = 'padiem_shared_refresh'
 MARKER_COOKIE = '__Host-padiem-shared-marker'
 LOGIN_RETURN_COOKIE = '__Host-padiem-login-return'
 LOGIN_RETURN_MAX_CHARS = 3000
+#: 의원3종은 Chat과 같은 로그인 길을 쓴다. 이 자리로 돌아갈 때만 로그인 화면이 의원3종의
+#: 말로 나오게 정해 둔 값을 넘긴다. 로그인 서버는 자기 목록에 있는 값만 받는다.
+COUNCIL_RETURN_PREFIX = '/apps/council/'
+COUNCIL_LOGIN_VARIANT = 'council'
 REFRESH_PATH = '/auth/shared'
 ACCESS_SECONDS = 15 * 60
 REFRESH_SECONDS = 30 * 24 * 60 * 60
@@ -598,6 +602,8 @@ class SharedLoginFlow(ComparisonFlow):
         # Chat 에서 직접 고른 언어만 넘긴다. 고르지 않았거나 허용 값 밖이면 예전 주소 그대로다.
         if requested_lang in LOGIN_LANGS:
             params['lang'] = requested_lang
+        if requested_return is not None and requested_return.startswith(COUNCIL_RETURN_PREFIX):
+            params['variant'] = COUNCIL_LOGIN_VARIANT
         query = urlencode(params)
         response = RedirectResponse(AUTH + '/login?' + query, status_code=302,
                                     headers={'cache-control': 'no-store', 'referrer-policy': 'no-referrer'})

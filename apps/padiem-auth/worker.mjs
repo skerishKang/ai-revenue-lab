@@ -348,9 +348,9 @@ const signupFormPage = (action, message, language = defaultLanguage, loginHref =
 // re-rendered same-skin screen, or null when the confirmation is present.
 // The posted brand/carry fields only pick the re-rendered skin and its back
 // links; the carry values were already on the signup screen.
-function signupAgeGateResponse({ form, language, action, render }) {
+function signupAgeGateResponse({ form, language, action, render, variant = '', returnHref = '' }) {
   const l = asLanguage(language);
-  const postedBrand = resolveBrand(one(form, 'brand'));
+  const postedBrand = resolveBrand(one(form, 'brand'), variant);
   const postedTheme = resolveTheme(postedBrand, one(form, 'lt_theme'));
   let postedCarry = '';
   try {
@@ -370,11 +370,18 @@ function signupAgeGateResponse({ form, language, action, render }) {
   if (one(form, 'age_confirm') !== 'yes') {
     const s = postedBrand ? (postedBrand.strings[displayLang(l.locale)] || postedBrand.strings.ko) : ageText(l.locale);
     return render(postedBrand
-      ? brandSignupPage({ brand: postedBrand, theme: postedTheme, lang: l.locale, formAction: action, loginHref, message: s.needCheck, carry: postedCarry })
+      ? brandSignupPage({ brand: postedBrand, theme: postedTheme, lang: l.locale, formAction: action, loginHref, message: s.needCheck, carry: postedCarry, returnHref })
       : signupFormPage(action, s.needCheck, l, loginHref, postedCarry));
   }
   return null;
 };
+// The first screen of the service this sign-in belongs to, for the brands that
+// show a way back. Only a redirect that is registered for this client yields an
+// address, and only its origin is used; no request value names a destination.
+function serviceHomeHref(brand, client, redirectUri) {
+  if (brand?.returnLink !== true || !client?.redirect_uris?.includes(redirectUri)) return '';
+  return `${new URL(redirectUri).origin}/`;
+}
 const messagePage = (message, language = defaultLanguage) => {
   const l = asLanguage(language), t = plainText(l);
   return page(t.noticeTitle, `<h1>${esc(t.noticeHeading)}</h1><p class="message" role="status">${esc(message)}</p>`, l);
@@ -588,10 +595,10 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   // facts travel encrypted, so the page source never holds the full address and
   // the form cannot name another account. It expires with the mail it offers.
   const RESEND_HANDLE_AAD = encoder.encode('padiem-auth:signup-confirmation-resend:v1');
-  async function confirmationResendHandle({ fingerprint, epoch, email, userId, lang, langCarry, client, theme, continueHref, redirectUri, current }) {
+  async function confirmationResendHandle({ fingerprint, epoch, email, userId, lang, langCarry, client, variant, theme, continueHref, redirectUri, current }) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: RESEND_HANDLE_AAD }, refreshKey,
-      encoder.encode(JSON.stringify({ v: 1, fingerprint, epoch, email, userId, lang, langCarry: langCarry === true, client, theme, continueHref, redirectUri, exp: current + EMAIL_CONFIRMATION_TTL_SECONDS })));
+      encoder.encode(JSON.stringify({ v: 1, fingerprint, epoch, email, userId, lang, langCarry: langCarry === true, client, ...(variant ? { variant } : {}), theme, continueHref, redirectUri, exp: current + EMAIL_CONFIRMATION_TTL_SECONDS })));
     return `${b64(iv)}.${b64(new Uint8Array(cipher))}`;
   }
   async function readConfirmationResend(value, current) {
@@ -686,7 +693,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   // show the PR 1 gate. The browser gets only an opaque, cookie-bound handle.
   async function parkAndShowAgeGate({ request, current, pending, stateKey, browser, payload, action, language }) {
     const l = storedLanguage(language || requestLanguage(request, new URL(request.url)), pending.lt_lang);
-    const brand = resolveBrand(pending.client);
+    const brand = resolveBrand(pending.client, pending.lt_variant);
     const theme = resolveTheme(brand, pending.lt_theme || brand?.defaultTheme);
     const handle = random();
     const record = {
@@ -694,6 +701,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       client: pending.client, redirect: pending.redirect,
       serviceState: pending.service_state, serviceChallenge: pending.service_challenge,
       ltTheme: pending.lt_theme || null, ltLang: l.carry ? l.locale : null,
+      ...(brand?.variant ? { ltVariant: brand.variant } : {}),
     };
     await diagnosed('age_confirm_store_failed', async () => stateFor('google-age-confirmation').createAgeConfirmation({
       handleDigest: await digest(handle), browserDigest: await digest(browser),
@@ -762,7 +770,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     if (data.provider !== expectProvider) return refuse('provider_mismatch');
     // The skin comes from the verified client stored with the pending login;
     // the form's cosmetic fields are never trusted for the rendered notice.
-    const brand = resolveBrand(data.client);
+    const brand = resolveBrand(data.client, data.ltVariant);
     const theme = resolveTheme(brand, data.ltTheme || one(form, 'lt_theme'));
     const recordLanguage = storedLanguage(language || requestLanguage(request, new URL(request.url)), data.ltLang);
     const action = carryLang(ageConfirmAction(data), recordLanguage);
@@ -879,7 +887,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     const leave = { 'set-cookie': cookieHeader('', 0), 'referrer-policy': 'no-referrer' };
     if (register) {
       const resend = confirmationReserved ? await confirmationResendHandle({
-        fingerprint, epoch: credentialEpoch, email, userId, lang: locale, langCarry: flowLanguage.carry, client: pending.client,
+        fingerprint, epoch: credentialEpoch, email, userId, lang: locale, langCarry: flowLanguage.carry, client: pending.client, variant: brand?.variant,
         theme, continueHref: target.href, redirectUri: emailConfirmationRedirectFor(clients[pending.client]), current,
       }) : '';
       return htmlPage(200, signupCompletePage({ brand, theme, lang: locale, language: flowLanguage, email, continueHref: target.href, mailNotice: confirmationReserved, resend }), leave);
@@ -1003,7 +1011,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         } catch { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); }
       }
       const contextLanguage = storedLanguage(language, context.langCarry === true ? context.lang : null);
-      const brand = resolveBrand(context.client);
+      const brand = resolveBrand(context.client, context.variant);
       const theme = resolveTheme(brand, context.theme);
       const text = signupCompleteText(contextLanguage.locale);
       return htmlPage(200, signupCompletePage({
@@ -1277,14 +1285,15 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
           !opaque.test(serviceState) || !opaque.test(challenge) || one(url.searchParams, 'code_challenge_method') !== 'S256') return json(400, { error: 'invalid_request' });
       // The skin, if any, is fixed by the registered client_id. lt_theme only
       // picks a registered brand's light/dark variant; it never selects a brand
-      // and an unknown value stays on the brand's default (night).
-      const brand = resolveBrand(id);
+      // and an unknown value stays on the brand's default (night). variant only
+      // renames a listed service inside that client's own brand.
+      const brand = resolveBrand(id, one(url.searchParams, 'variant'));
       const theme = resolveTheme(brand, one(url.searchParams, 'lt_theme'));
       const loginLanguage = language;
       const lang = loginLanguage.locale;
       const fields = profileClaimAllowlist(client);
       const object = random(), stateSecret = random(), browser = random(), nonce = random(), verifier = random();
-      await stateFor(object).createLogin({ stateDigest: await digest(stateSecret), browserDigest: await digest(browser), client: id, redirect: returnTo, serviceState, serviceChallenge: challenge, googleNonce: nonce, googleVerifier: verifier, expires: current + 600, ltTheme: one(url.searchParams, 'lt_theme'), ltLang: loginLanguage.carry ? loginLanguage.locale : null });
+      await stateFor(object).createLogin({ stateDigest: await digest(stateSecret), browserDigest: await digest(browser), client: id, redirect: returnTo, serviceState, serviceChallenge: challenge, googleNonce: nonce, googleVerifier: verifier, expires: current + 600, ltTheme: one(url.searchParams, 'lt_theme'), ltLang: loginLanguage.carry ? loginLanguage.locale : null, ltVariant: brand?.variant || null });
       const cookieSet = cookieHeader(browser, 600);
       // The email choice/signup screens create exactly the same login state and
       // browser cookie as the Google redirect does; the email form POST later
@@ -1293,18 +1302,20 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       if (passwordChoiceEnabled(client)) {
         const carry = new URLSearchParams({ client_id: id, redirect_uri: returnTo, state: serviceState, code_challenge: challenge, code_challenge_method: 'S256' });
         if (brand) carry.set('lt_theme', theme);
+        if (brand?.variant) carry.set('variant', brand.variant);
+        const returnHref = serviceHomeHref(brand, client, returnTo);
         if (loginLanguage.carry) carry.set('lang', loginLanguage.locale);
         if (url.pathname === '/login' && one(url.searchParams, 'provider') !== 'google') {
           const formAction = carryLang(`/login/password?state=${encodeURIComponent(`${object}.${stateSecret}`)}`, loginLanguage);
           const body = brand
-            ? brandLoginPage({ brand, theme, lang, googleHref: `/login/google?${carry}`, formAction, signupHref: `/signup?${carry}` })
+            ? brandLoginPage({ brand, theme, lang, googleHref: `/login/google?${carry}`, formAction, signupHref: `/signup?${carry}`, returnHref })
             : loginChoicePage(`/login/google?${carry}`, formAction, `/signup?${carry}`, loginLanguage);
           return passwordPage(200, body, loginLanguage, { 'set-cookie': cookieSet });
         }
         if (url.pathname === '/signup') {
           const formAction = carryLang(`/signup/password?state=${encodeURIComponent(`${object}.${stateSecret}`)}`, loginLanguage);
           const body = brand
-            ? brandSignupPage({ brand, theme, lang, formAction, loginHref: `/login?${carry}`, carry: carry.toString() })
+            ? brandSignupPage({ brand, theme, lang, formAction, loginHref: `/login?${carry}`, carry: carry.toString(), returnHref })
             : signupFormPage(formAction, '', loginLanguage, `/login?${carry}`, carry.toString());
           return passwordPage(200, body, loginLanguage, { 'set-cookie': cookieSet });
         }
@@ -1365,7 +1376,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       // redirect/PKCE values, so a form error re-renders the same skin without a
       // new lookup and without trusting anything from the submitted form except
       // the cosmetic lt_theme value.
-      const brand = resolveBrand(attempt.login?.client);
+      const brand = resolveBrand(attempt.login?.client, attempt.login?.lt_variant);
       const theme = resolveTheme(brand, one(form, 'lt_theme'));
       const carry = new URLSearchParams({
         client_id: attempt.login.client, redirect_uri: attempt.login.redirect,
@@ -1373,17 +1384,19 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         code_challenge_method: 'S256',
       });
       if (brand) carry.set('lt_theme', theme);
+      if (brand?.variant) carry.set('variant', brand.variant);
+      const returnHref = serviceHomeHref(brand, clients[attempt.login.client], attempt.login.redirect);
       if (flowLanguage.carry && !carry.get('lang')) carry.set('lang', flowLanguage.locale);
       const errorPage = (message) => passwordPage(200, register
         ? (brand
-          ? brandSignupPage({ brand, theme, lang: flowLanguage.locale, formAction: action, loginHref: carryLang(`/login?${carry}`, flowLanguage), message, carry: carry.toString() })
+          ? brandSignupPage({ brand, theme, lang: flowLanguage.locale, formAction: action, loginHref: carryLang(`/login?${carry}`, flowLanguage), message, carry: carry.toString(), returnHref })
           : signupFormPage(action, message, flowLanguage, carryLang(`/login?${carry}`, flowLanguage), carry.toString()))
         : (brand
-          ? brandLoginPage({ brand, theme, lang: flowLanguage.locale, formAction: action, signupHref: carryLang(`/signup?${carry}`, flowLanguage), message, showGoogle: false })
+          ? brandLoginPage({ brand, theme, lang: flowLanguage.locale, formAction: action, signupHref: carryLang(`/signup?${carry}`, flowLanguage), message, showGoogle: false, returnHref })
           : loginFormPage(action, message, flowLanguage, carryLang(`/signup?${carry}`, flowLanguage))), flowLanguage);
       // #7818: the 14-or-older confirmation gates every email signup.
       if (register) {
-        const refused = signupAgeGateResponse({ form, language: flowLanguage, action, render: (body) => passwordPage(200, body, flowLanguage) });
+        const refused = signupAgeGateResponse({ form, language: flowLanguage, action, variant: brand?.variant, returnHref, render: (body) => passwordPage(200, body, flowLanguage) });
         if (refused) return refused;
       }
       const registry = stateFor('google-account-registry');

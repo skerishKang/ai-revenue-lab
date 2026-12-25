@@ -1,0 +1,54 @@
+{
+ "b62/ko": {
+  "login": "86c36090a102aead6ac5d2a020084213",
+  "login-wrong-password": "d28e51a77e71dcec32022145e4b1eafd",
+  "signup": "9766f632f16c907e9a4a9a94ec6e6cec",
+  "signup-need-check": "d029ced0aae15df1f0b3f6e3a8856aa5",
+  "signup-under-14": "9336f27cce8197c6c3fae0f77e95ef64",
+  "age": "317010f2f1c65045ea1ff42c49e92342",
+  "age-need-check": "2601691988a835075e707c8923b2e0d5",
+  "age-under-14": "e072d07f6081c3dd7e8ab9080073063c",
+  "signup-complete": "200dadf712f7835019234318618736d5",
+  "signup-complete-mail": "2b5ea2f83f03824f672b04d5f7ede122",
+  "signup-complete-resent": "a4f41bbb9fd85e7bd00e02be2caed568"
+ },
+ "b62/en": {
+  "login": "2177f61b785ce5aef7f3a1df2b1c9226",
+  "login-wrong-password": "daa9a091976c8d1d1c4f3f9004f3a71a",
+  "signup": "8eb8b045f7a0b7db977e5d50c7ed3a0d",
+  "signup-need-check": "d51fc444b3a96784f66a80482435d995",
+  "signup-under-14": "7a6d8e08743f0d6e0962f3a8e1189d20",
+  "age": "b28ac050969216f09dccb3dd58b54aff",
+  "age-need-check": "4f1846055b4db37ecfbe6ca31b85919a",
+  "age-under-14": "468de56571e521e7185e8dbf4a2650eb",
+  "signup-complete": "9cdd9445c5c5ac2f56d692941b9929f6",
+  "signup-complete-mail": "430e15012dcc246ee6d746ca6c85c36b",
+  "signup-complete-resent": "d0926d2c3493efa9cf8a3b120288835a"
+ },
+ "lovetree-4-0/ko": {
+  "login": "82eab23450af7ac34a6adf5779cb892a",
+  "login-wrong-password": "a6b933c8022c9eacbf7691b4f61ac522",
+  "signup": "bf40d1e256d705aa9bccdcc2f67ffbc1",
+  "signup-need-check": "18cb85a887178f4c9177f4330bd829cf",
+  "signup-under-14": "6263d8949e4e5e7f5bbe1fb03ec8f3d2",
+  "age": "951b8b6be9476f9c15ae1a85e72171ea",
+  "age-need-check": "642c7c33879e42bfb2f6dbc6d8d8f6db",
+  "age-under-14": "289b2e0080656d344207f5866144760f",
+  "signup-complete": "b3bf0e7ba572a3813fdef71d47a9a8ea",
+  "signup-complete-mail": "e1ca96ffcd813a1eae553bf72a63d36f",
+  "signup-complete-resent": "43da3635071ff28712987c58cfcb4cf1"
+ },
+ "lovetree-4-0/en": {
+  "login": "243559e38f36a88b12b8d3d5d0d5f395",
+  "login-wrong-password": "a7a96167b3be484eb08b63b69067711d",
+  "signup": "b79f033c07c47b8e141505a5e5cc629e",
+  "signup-need-check": "73f1b59776521fd8282c2f75b04f3143",
+  "signup-under-14": "0efabfb86389fa20746f27dbdde16299",
+  "age": "e22e024ddc683e580d6fbc4a1abd4b81",
+  "age-need-check": "e7f6a6d970f097fd9510c93e67b9dc4d",
+  "age-under-14": "f4c2eca9ec3b9814c7aa04057b6e7948",
+  "signup-complete": "7cb4fe5b3ea75b9f12d0a2e2ee447fb0",
+  "signup-complete-mail": "be9b1ba2df87a165d21ab22dc7a8b7e5",
+  "signup-complete-resent": "47a65bc8951ef1715a333e97fe68828b"
+ }
+}
