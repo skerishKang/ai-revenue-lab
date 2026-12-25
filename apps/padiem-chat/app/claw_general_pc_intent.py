@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from .oracle_mesh_pc_paths import _DRIVE_REFERENCE
+
 
 _COMMAND_PC_MARKERS = (
     "내pc", "내컴퓨터", "로컬pc", "로컬컴퓨터", "com1", "mypc", "mycomputer",
@@ -70,6 +72,36 @@ _NATURAL_PC_QUERY_VERBS = (
     "있", "뭐", "무엇", "확인", "조회", "목록", "리스트", "검색", "찾",
     "보여", "알려", "인벤토리", "어떻",
 )
+_DB_WORD = re.compile(r"(?<![a-z0-9])db(?![a-z0-9])")
+_DRIVE_CONTENTS = re.compile(
+    r"(파일|폴더|디렉터리|문서|엑셀|xlsx|docx|pdf|csv|바탕화면|다운로드"
+    r"|찾|검색|열어|읽어|내용"
+    r"|\b(?:files?|folders?|directories?|documents?|find|search|open|read|contents?)\b)",
+    re.IGNORECASE,
+)
+_DRIVE_CAPACITY = re.compile(
+    r"(용량|남았|남은|여유|공간|사용\s*(?:량|가능|중)|free|space|capacity|size|used)",
+    re.IGNORECASE,
+)
+_EN_DRIVE_LETTER = re.compile(r"\bdrive\s+[a-z](?![a-z0-9])", re.IGNORECASE)
+
+
+def _names_specific_drive(user_text: str) -> bool:
+    """True when the turn points at one drive letter or path, not drives in general."""
+    text = user_text.replace("\\", "/")
+    if _EN_DRIVE_LETTER.search(text):
+        return True
+    for match in _DRIVE_REFERENCE.finditer(text):
+        start, end = match.span()
+        before = text[start - 1] if start else ""
+        after = text[end] if end < len(text) else ""
+        if (before.isascii() and before.isalnum()) or (after.isascii() and after.isalnum()):
+            continue
+        token = match.group(0)
+        if token.lower() == match.group(1).lower():
+            continue
+        return True
+    return False
 
 
 # Cmdlet-only: no native exit is observed, so the lane records the honest
@@ -98,9 +130,13 @@ def natural_pc_query_is_read_only(command: object) -> bool:
 def _natural_pc_query_command(user_text: str) -> str | None:
     lowered = user_text.lower()
     compact = "".join(lowered.split())
-    if any(marker in compact for marker in ("데이터베이스", "db")):
+    if "데이터베이스" in lowered or _DB_WORD.search(lowered):
         return _DATABASE_SEARCH_QUERY
     if any(marker in compact for marker in ("드라이브", "디스크", "drive", "disk")):
+        if _DRIVE_CONTENTS.search(lowered):
+            return None
+        if _names_specific_drive(user_text) and not _DRIVE_CAPACITY.search(lowered):
+            return None
         return _DRIVE_LIST_QUERY
     if "hostname" in lowered or "호스트" in lowered:
         return _HOSTNAME_QUERY
@@ -123,7 +159,7 @@ def _requested_natural_pc_query(user_text: str) -> tuple[bool, str | None]:
         return False, None
     if not any(noun in lowered for noun in _NATURAL_PC_QUERY_NOUNS):
         return False, None
-    if not any(verb in lowered for verb in _NATURAL_PC_QUERY_VERBS):
+    if not any(verb in lowered for verb in _NATURAL_PC_QUERY_VERBS) and not _DRIVE_CAPACITY.search(lowered):
         return False, None
     # A backtick command is the explicit lane; do not double-handle it.
     if "`" in user_text:
