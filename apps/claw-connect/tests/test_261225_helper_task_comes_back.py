@@ -41,10 +41,15 @@ PROGRAM_SOURCE = REPO / "scripts" / "pc_pairing" / "connect-exe" / "PadiemPcConn
 WRAPPER = REPO / "scripts" / "pc_pairing" / "install-padiem-pc.ps1"
 BLOCK_START = "# ---- the user-session helper the one-click install also provisions ----\n"
 BLOCK_END = "\nfunction Format-PadiemCode {"
-UPDATER = runpy.run_path(str(REPO / "apps/padiem-chat/app/pc_helper_update.py"))["helper_update_script"]()
+_UPDATER = runpy.run_path(str(REPO / "apps/padiem-chat/app/pc_helper_update.py"))
+UPDATER = _UPDATER["helper_update_script"]()
+#: The same statements as they are written, indented: a function with blocks inside can be taken out of it whole.
+UPDATER_SOURCE = _UPDATER["_compose_paired_updater"]()
 #: The one period this is about, and how long a real wait for it may take before the test gives up.
 PERIOD_SECONDS = 60
 WAIT_SECONDS = PERIOD_SECONDS + 30
+#: How far behind the clock of the task whose minute comes first is, and how long after a minute it is still looked for.
+EARLIER, MARGIN_SECONDS = 45, 10
 
 
 def _one(script: str, name: str) -> str:
@@ -131,12 +136,8 @@ def _compiled(work: Path, sources: dict[str, str], *options: str) -> Path:
     return work / "built.exe"
 
 
-@pytest.fixture(scope="module")
-def stand_in(tmp_path_factory):
-    """Gives each test a copy of the stand-in under a name nothing else on the PC has."""
-    if sys.platform != "win32" or not COMPILER.is_file():
-        pytest.skip("the .NET Framework compiler the build uses is not on this machine")
-    folder = tmp_path_factory.mktemp("stand-in")
+def _stand_ins(folder: Path):
+    """Makes copies of the stand-in, each under a name nothing else on the PC has."""
     built = _compiled(folder / "build", {"StandIn.cs": STAND_IN}, "/target:winexe")
 
     def copy() -> Path:
@@ -146,13 +147,25 @@ def stand_in(tmp_path_factory):
     return copy
 
 
-def _behind_the_gate(tmp_path: Path, body: str, *mine: str, seconds: int = SECONDS) -> list[str]:
+@pytest.fixture(scope="module")
+def stand_in(tmp_path_factory):
+    if sys.platform != "win32" or not COMPILER.is_file():
+        pytest.skip("the .NET Framework compiler the build uses is not on this machine")
+    return _stand_ins(tmp_path_factory.mktemp("stand-in"))
+
+
+def _scenario(tmp_path: Path, body: str, *mine: str) -> list[str]:
+    """The command that runs a scenario behind the gate, with the updater's own functions for the helper's task."""
     script = tmp_path / ("scenario-" + uuid.uuid4().hex + ".ps1")
     script.write_text(gate.gate_for(*mine) + "$ErrorActionPreference = 'Stop'\n" + _one(UPDATER, "Get-HelperTask") + "\n"
                       + _one(UPDATER, "Disable-OriginalHelper") + "\n" + _one(UPDATER, "Enable-OriginalHelper") + "\n" + SAY + body,
                       encoding="utf-8-sig")
-    done = subprocess.run([shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                           str(script)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds)
+    return [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+
+
+def _behind_the_gate(tmp_path: Path, body: str, *mine: str) -> list[str]:
+    done = subprocess.run(_scenario(tmp_path, body, *mine), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=SECONDS)
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout.strip().splitlines()
 
@@ -218,54 +231,6 @@ try {{
     assert json.loads(said[-1]) == WANTED
 
 
-# ---- it comes back, and not while the updater has it switched off ------------------------------------------------------
-
-@windows_only
-def test_a_helper_that_ended_is_started_again_within_a_minute_and_not_while_the_updater_has_the_task_off(tmp_path, stand_in):
-    """One real task, about three minutes: it ends with an error and is started again; the updater switches the task
-    off, as it does before it changes the files, and nothing starts; it switches it on, and the helper is back."""
-    name, exe = temporary(), stand_in()
-    said = _behind_the_gate(tmp_path, f"""
-# Counted on a clock of this script's own: the times the scheduler writes down are not always the PC's.
-$watch = [Diagnostics.Stopwatch]::StartNew()
-function Start-Seen {{
-  $info = Get-ScheduledTaskInfo -TaskName '{name}' -TaskPath '\\'
-  if ($info.LastRunTime.Year -gt 2000) {{ return $info.LastRunTime }}
-}}
-function Wait-Start($Known, [int] $Seconds) {{
-  $until = $watch.Elapsed.TotalSeconds + $Seconds
-  do {{ $at = Start-Seen; if ($at -and $at -ne $Known) {{ return $at }}; Start-Sleep -Milliseconds 250 }} while ($watch.Elapsed.TotalSeconds -lt $until)
-  return $null
-}}
-try {{
-{_registers_as_the_block_does("file", name, exe)}
-  $first = Wait-Start $null 30
-  $firstAt = $watch.Elapsed.TotalSeconds
-  if (-not $first) {{
-    Write-Output ('never_started state=' + (Get-ScheduledTask -TaskName '{name}' -TaskPath '\\').State + ' result=' + (Get-ScheduledTaskInfo -TaskName '{name}' -TaskPath '\\').LastTaskResult)
-    return
-  }}
-  $second = Wait-Start $first {WAIT_SECONDS}
-  if (-not $second) {{ Write-Output 'came_back=never'; return }}
-  Write-Output ('came_back=' + [int] ($watch.Elapsed.TotalSeconds - $firstAt))
-  Write-Output ('ended_with=' + (Get-ScheduledTaskInfo -TaskName '{name}' -TaskPath '\\').LastTaskResult)
-  $script:HelperTask = '{name}'; $script:TaskFolder = '\\'
-  Disable-OriginalHelper
-  Write-Output ('while_off=' + [bool] (Wait-Start $second {PERIOD_SECONDS + 10}))
-  Enable-OriginalHelper
-  Write-Output ('after_on=' + [bool] (Wait-Start $second {WAIT_SECONDS}))
-}} finally {{ Remove-Own '{name}' }}
-""", name, seconds=4 * WAIT_SECONDS + SECONDS)
-    if said[-1].startswith("never_started"):
-        pytest.skip("this machine did not start a task in the signed-in user's own session: " + said[-1])
-    facts = dict(line.split("=", 1) for line in said if "=" in line)
-    print("measured on this run:", facts)
-    assert facts["came_back"] != "never", said
-    assert 1 <= int(facts["came_back"]) <= PERIOD_SECONDS + 15, said
-    assert facts["ended_with"] != "0", said
-    assert facts["while_off"] == "False" and facts["after_on"] == "True", said
-
-
 # ---- an install ends the helper with the task switched off ------------------------------------------------------------
 
 @windows_only
@@ -304,26 +269,6 @@ def test_the_connectors_stop_switches_the_task_off_first_and_on_again_when_nothi
     assert "Enable-ScheduledTask" in registration.enable_script() and registration.TASK_NAME in registration.enable_script()
 
 
-def _own_task(name: str, exe: Path, arguments: str) -> str:
-    """A task of the test's own that asks every minute, as the helper's does, for a program that goes on running."""
-    return f"""
-$action = New-ScheduledTaskAction -Execute '{exe}' -Argument '{arguments}'
-$again = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval ([TimeSpan]::FromMinutes(1))
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
-Register-ScheduledTask -TaskName '{name}' -TaskPath '\\' -Action $action -Trigger $again -Settings $settings -Force | Out-Null
-"""
-
-
-RUNNING = r"""
-function Running([string] $Exe) {
-  @(Get-CimInstance Win32_Process -Filter ("Name='" + [IO.Path]::GetFileName($Exe) + "'") | Where-Object { $_.ExecutablePath -eq $Exe }).Count
-}
-function Wait-Running([string] $Exe) {
-  $until = (Get-Date).AddSeconds(30)
-  do { if ((Running $Exe) -gt 0) { return $true }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $until)
-  return $false
-}
-"""
 
 
 @windows_only
@@ -382,3 +327,165 @@ def test_the_restart_setting_that_does_not_work_is_not_used():
                      launch=registration.build_launch(python_executable="python.exe", device_id="pd-test261225",
                                                       secret_file="helper.secret", working_directory="."), user="PC\\user"))):
         assert "RestartCount" not in text and "RestartOnFailure" not in text and "RestartInterval" not in text
+
+
+# ---- it comes back, not while the updater has it switched off, and never a second one ----------------------------------
+
+def _own_task(name: str, exe: Path, arguments: str) -> str:
+    """A task of the test's own that asks every minute, as the helper's does, for a program that goes on running."""
+    return f"""
+$action = New-ScheduledTaskAction -Execute '{exe}' -Argument '{arguments}'
+$again = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval ([TimeSpan]::FromMinutes(1))
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName '{name}' -TaskPath '\\' -Action $action -Trigger $again -Settings $settings -Force | Out-Null
+"""
+
+
+RUNNING = r"""
+function Running([string] $Exe) {
+  @(Get-CimInstance Win32_Process -Filter ("Name='" + [IO.Path]::GetFileName($Exe) + "'") | Where-Object { $_.ExecutablePath -eq $Exe }).Count
+}
+function Wait-Running([string] $Exe) {
+  $until = (Get-Date).AddSeconds(30)
+  do { if ((Running $Exe) -gt 0) { return $true }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $until)
+  return $false
+}
+"""
+
+
+def _updater_starts(exe: Path) -> str:
+    """How the updater starts a helper that had stopped, as it stands in the updater, looking for the stand-in's file."""
+    functions = [_one(UPDATER_SOURCE, name) for name in ("Get-HelperProcesses", "Start-OriginalHelper", "Start-StoppedHelper")]
+    return "\n".join(functions).replace("padiem-user-helper.exe", exe.name) + r"""
+function Write-UpdateLog($step, $code) { Write-Output ('log=' + $step + ':' + $code) | Out-Host }
+function Get-UpdateFailureCode($failure) { 'unexpected' }
+function Test-HelperUserLoggedOn($sid) { $true }
+function Get-TaskSid($task) { 'sid' }
+function Read-UpdateStatus { }
+$script:Journal = Join-Path $PSScriptRoot 'no-transaction.json'
+"""
+
+
+class TheMinute:
+    """The one real minute, begun when the test session begins (conftest.py) and read by the test below.
+
+    Nearly all of it is waiting, so it goes by while the other tests run instead of after them. A session that ends
+    before the test asks for it tells the scenario to stop, and waits until it has removed its tasks.
+    """
+
+    def __init__(self, folder: Path):
+        copy = _stand_ins(folder)
+        self.stop = folder / "stop"
+        body, names = _minute_scenario(self.stop, copy(), copy())
+        self.running = subprocess.Popen(_scenario(folder, body, *names), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        text=True, encoding="utf-8", errors="replace")
+
+    def said(self) -> list[str]:
+        out, _ = self.running.communicate(timeout=4 * WAIT_SECONDS + SECONDS)
+        assert self.running.returncode == 0, out
+        return out.strip().splitlines()
+
+    def close(self) -> None:
+        if self.running.poll() is None:
+            self.stop.touch()
+            self.running.communicate(timeout=SECONDS)
+
+
+def _minute_scenario(stop: Path, ends: Path, stays: Path) -> tuple[str, tuple[str, str, str]]:
+    """Three real tasks. The first is as the install file makes it: its helper ends with an error and is started again.
+    The second is made the same way, by a clock that is {EARLIER} seconds behind, so its minute comes early in the wait:
+    the updater has it switched off then, as before it changes the files, and nothing starts; switched on again, its
+    next minute brings the helper back. The third is started by the updater, which starts a helper that had stopped,
+    and goes on running: neither the updater looking again, nor a start that was already on its way when the helper
+    came, nor the minute makes a second one beside it.
+    """
+    back, off, one = temporary(), temporary(), temporary()
+    return (RUNNING + _updater_starts(stays) + f"""
+# Counted on a clock of this script's own: the times the scheduler writes down are not always the PC's.
+$watch = [Diagnostics.Stopwatch]::StartNew()
+function Now {{ if (Test-Path -LiteralPath '{stop}') {{ throw 'the tests ended first' }}; $watch.Elapsed.TotalSeconds }}
+$script:Behind = 0
+function Get-Date {{ (Microsoft.PowerShell.Utility\\Get-Date).AddSeconds(-$script:Behind) }}
+function Start-Seen([string] $Name) {{
+  $info = Get-ScheduledTaskInfo -TaskName $Name -TaskPath '\\'
+  if ($info.LastRunTime.Year -gt 2000) {{ return $info.LastRunTime }}
+}}
+function Wait-Start([string] $Name, $Known, [double] $Until) {{
+  do {{ $at = Start-Seen $Name; if ($at -and $at -ne $Known) {{ return $at }}; Start-Sleep -Milliseconds 250 }} while ((Now) -lt $Until)
+  return $null
+}}
+function As-Updater([string] $Name, [string] $Exe) {{
+  $script:HelperTask = $Name; $script:TaskFolder = '\\'; $script:Exe = $Exe; $script:HelperStarted = $false
+}}
+try {{
+  $script:Behind = {EARLIER}; $offMinute = (Now) - {EARLIER}
+{_registers_as_the_block_does("file", off, ends)}
+  $script:Behind = 0
+  if (-not (Wait-Start '{off}' $null ((Now) + 30))) {{
+    Write-Output ('never_started state=' + (Get-ScheduledTask -TaskName '{off}' -TaskPath '\\').State + ' result=' + (Get-ScheduledTaskInfo -TaskName '{off}' -TaskPath '\\').LastTaskResult)
+    return
+  }}
+  As-Updater '{off}' '{ends}'
+  Disable-OriginalHelper
+  $offSeen = Start-Seen '{off}'
+  while ($offMinute -lt (Now)) {{ $offMinute += {PERIOD_SECONDS} }}
+
+{_registers_as_the_block_does("file", back, ends)}
+  $first = Wait-Start '{back}' $null ((Now) + 30)
+  $firstAt = Now
+
+{_own_task(one, stays, "stay")}
+  $oneMinute = (Now) + {PERIOD_SECONDS}
+  As-Updater '{one}' '{stays}'
+  Start-StoppedHelper
+  Write-Output ('updater_started=' + (Wait-Running '{stays}'))
+  $script:HelperStarted = $false
+  Start-StoppedHelper
+  Start-ScheduledTask -TaskName '{one}' -TaskPath '\\'
+  Write-Output ('beside_it=' + ((Running '{stays}') - 1))
+
+  # The one wait. The minute of the task that is off comes first; then the first task's, and the third's.
+  Write-Output ('while_off=' + [bool] (Wait-Start '{off}' $offSeen ($offMinute + {MARGIN_SECONDS})))
+  As-Updater '{off}' '{ends}'
+  Enable-OriginalHelper
+  $second = Wait-Start '{back}' $first ($firstAt + {WAIT_SECONDS})
+  Write-Output ('came_back=' + $(if ($second) {{ [int] ((Now) - $firstAt) }} else {{ 'never' }}))
+  Write-Output ('ended_with=' + (Get-ScheduledTaskInfo -TaskName '{back}' -TaskPath '\\').LastTaskResult)
+  Write-Output ('after_on=' + [bool] (Wait-Start '{off}' $offSeen ($offMinute + {WAIT_SECONDS})))
+  Write-Output ('its_own_minute=' + [int] ((Now) - $offMinute))
+  while ((Now) -lt $oneMinute + {MARGIN_SECONDS}) {{ Start-Sleep -Milliseconds 250 }}
+  Write-Output ('beside_it_after_the_minute=' + ((Running '{stays}') - 1))
+}} finally {{
+  Remove-Own '{back}'; Remove-Own '{off}'; Remove-Own '{one}'
+  Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension('{stays}')) -ErrorAction SilentlyContinue | Stop-Process -Force
+}}
+"""), (back, off, one)
+
+
+@windows_only
+def test_what_one_minute_brings_back_and_what_it_leaves_alone(started_early):
+    """The only test that waits for a real minute, and everything about that minute is seen in the one wait."""
+    if started_early is None:
+        pytest.skip("the .NET Framework compiler the build uses is not on this machine")
+    said = started_early.said()
+    if said[-1].startswith("never_started"):
+        pytest.skip("this machine did not start a task in the signed-in user's own session: " + said[-1])
+    facts = dict(line.split("=", 1) for line in said if "=" in line)
+    print("measured on this run:", facts)
+    assert facts["came_back"] != "never", said
+    assert 1 <= int(facts["came_back"]) <= PERIOD_SECONDS + 15, said
+    assert facts["ended_with"] != "0", said
+    assert facts["while_off"] == "False" and facts["after_on"] == "True", said
+    # It came back at the minute after the one that passed while it was off, so there was one to pass.
+    assert abs(int(facts["its_own_minute"]) - PERIOD_SECONDS) < MARGIN_SECONDS, said
+    # The updater started it once and saw it running the next time; nobody ever started a second one.
+    assert [line for line in said if line.startswith("log=")] == ["log=restart:started"], said
+    assert facts["updater_started"] == "True", said
+    assert facts["beside_it"] == facts["beside_it_after_the_minute"] == "0", said
+
+
+def _begin_the_minute(folder: Path) -> TheMinute | None:
+    return TheMinute(folder) if sys.platform == "win32" and COMPILER.is_file() else None
+
+
+test_what_one_minute_brings_back_and_what_it_leaves_alone.starts_early = _begin_the_minute

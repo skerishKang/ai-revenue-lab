@@ -7,6 +7,8 @@ The updater is not changed here (its body is being changed elsewhere). Two thing
   update is asked for leaves at once). The updater switches the task off before it changes any file, so the minute
   never comes in the middle of that. It can come in the short stretch before, while the updater asks the server
   once more: then that run says "deferred", nothing is changed, and the next run does the update.
+* the updater also starts a helper that had stopped, and switches the task on again after a replacement that was cut
+  off: with the minute coming at any point of that, one helper is started and never a second one.
 * what the updater needs so that a PC installed before this gets the same task (FOR_INSTALLED_PCS): tried here on
   a real task of a temporary name, made the way the earlier installer made it.
 """
@@ -88,8 +90,16 @@ function Get-AuthenticodeSignature { param($LiteralPath) [PSCustomObject]@{Statu
 $script:on = $true; $script:helpers = 1; $script:asked = $false
 $script:seen = [Collections.Generic.List[string]]::new()
 function Disable-ScheduledTask { $script:on = $false; $script:seen.Add('off') }
-function Enable-ScheduledTask { $script:on = $true; $script:seen.Add('on') }
-function Start-ScheduledTask { $script:helpers = 1; $script:seen.Add('start') }
+function Enable-ScheduledTask {
+    $script:on = $true; $script:seen.Add('on')
+    if ($Case -like '*_as_soon_as_it_is_on') { The-Minute-Comes $false }
+}
+function Start-ScheduledTask {
+    # The minute can come between the updater's last look and its start.
+    if ($Case -like '*_between_look_and_start') { The-Minute-Comes $false }
+    # IgnoreNew: a start asked for while the task's program runs starts nothing (seen on a real task in the other file).
+    if ($script:helpers) { $script:seen.Add('start:ignored') } else { $script:helpers = 1; $script:seen.Add('start') }
+}
 function Stop-ScheduledTask { $script:helpers = 0; $script:seen.Add('stop') }
 function Stop-Process { param($Id,[switch]$Force) $script:helpers = 0 }
 function Get-HelperTask { [PSCustomObject]@{ State = $(if ($script:helpers) { 'Running' } else { 'Ready' }) } }
@@ -123,7 +133,25 @@ function Move-Item {
     if ($Case -eq 'during_the_change' -and $Destination -eq $script:Exe) { The-Minute-Comes $false }
     Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
 }
+function Test-HelperUserLoggedOn($sid) { $true }
+if ($Case -like 'stopped_*' -or $Case -like 'cut_off_*') { $script:helpers = 0 }
+if ($Case -like 'stopped_*') { $script:targetSha = $oldSha }
+if ($Case -like 'cut_off_*') {
+    # A run that was cut off in the middle of a paired replacement: the task is off and the new helper is in place.
+    $script:on = $false
+    $script:ParserExe = Join-Path $TestRoot 'padiem-document-parser.exe'
+    $script:BundleManifest = Join-Path $TestRoot 'pc-helper-manifest.json'
+    $script:ParserBackup = Join-Path $TestRoot 'previous-parser.exe'
+    $script:ManifestBackup = Join-Path $TestRoot 'previous-manifest.json'
+    [IO.File]::Copy($script:Exe, $script:Backup)
+    [IO.File]::Copy((Join-Path $TestRoot 'target.bin'), $script:Exe, $true)
+    $old = Get-Content -LiteralPath $script:Status -Raw | ConvertFrom-Json
+    $new = @{status='installed'; sha256=$script:targetSha; version='0.3.0-rc5'; device_id='fixture'; parser_sha256=('b' * 64); release_manifest_sha256=('c' * 64)}
+    [IO.File]::WriteAllText($script:Journal, (@{paired=$true; old=$old; next=$new; acl='acl'} | ConvertTo-Json -Compress -Depth 8))
+}
+if ($Case -like '*_before_the_run') { The-Minute-Comes $false }
 try { Invoke-UpdateRun; 'RESULT=ok' } catch { 'RESULT=error:' + $_.Exception.Message }
+if ($Case -like '*_after_the_run') { The-Minute-Comes $false }
 'SEEN=' + ($script:seen -join ',')
 'ON=' + $script:on
 'HELPERS=' + $script:helpers
@@ -177,6 +205,26 @@ def test_a_helper_still_leaving_when_the_updater_looks_puts_that_run_off_and_cha
     assert seen.index("minute:started_and_left") < seen.index("off") < seen.index("on")
     # The task is on again, so the helper comes back at the next minute. The updater does the update on its next run.
     assert out["ON"] == "True" and "stop" not in seen
+
+
+@windows_only
+@pytest.mark.parametrize("before", ["stopped", "cut_off"])
+@pytest.mark.parametrize("minute", ["before_the_run", "as_soon_as_it_is_on", "between_look_and_start", "after_the_run"])
+def test_the_updater_and_the_minute_together_start_one_helper_not_two(tmp_path, before, minute):
+    """The updater starts a helper that had stopped, and switches the task on again after a replacement that was cut
+    off. Whichever comes first, it or the minute, one helper is started and the other start finds it running."""
+    out = _update(tmp_path, before + "_" + minute)
+    seen = out["SEEN"].split(",")
+    assert out["ON"] == "True" and out["HELPERS"] == "1" and out["JOURNAL_LEFT"] == "False", seen
+    assert out["EXE_SHA"] == hashlib.sha256(OLD).hexdigest()
+    assert seen.count("start") + seen.count("minute:started") == 1, seen
+    by_the_minute = {"stopped": ["before_the_run", "between_look_and_start"],
+                     "cut_off": ["as_soon_as_it_is_on", "between_look_and_start"]}[before]
+    assert ("minute:started" in seen) is (minute in by_the_minute), seen
+    # The updater's own start met the minute's helper only in the last instant; otherwise it did not even ask.
+    assert ("start:ignored" in seen) is (minute == "between_look_and_start"), seen
+    assert "stop" not in seen and "off" not in seen
+    assert out["status"]["update_result"] == ("current" if before == "stopped" else "rollback")
 
 
 def test_the_helper_leaves_at_once_when_an_update_is_asked_for():
