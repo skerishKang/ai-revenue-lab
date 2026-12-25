@@ -9,14 +9,18 @@ is played by this test with its #9480 key. Nothing here reaches a server, a PC o
 from __future__ import annotations
 
 import asyncio
+import atexit
 import base64
 from contextlib import ExitStack, closing
 from datetime import datetime, timedelta, timezone
+import functools
 import hashlib
 import json
 from pathlib import Path
 import secrets
+import shutil
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
 import httpx
@@ -305,11 +309,15 @@ class Loop:
             "SELECT content FROM messages WHERE conversation_id=? ORDER BY sequence_number", (CONV,))]
 
 
-@pytest.fixture
-def make_loop(tmp_path):
-    with ExitStack() as resources:
-        queue_db = resources.enter_context(closing(open_queue(str(tmp_path / "queue.sqlite3"))[0]))
-        chat_db = resources.enter_context(closing(connect(str(tmp_path / "chat.sqlite3"))))
+@functools.lru_cache(maxsize=1)
+def _seed_databases():
+    """Build the schema and the two test users once for every make_loop test."""
+    root = Path(tempfile.mkdtemp(prefix="mesh-loop-seed-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    with closing(open_queue(str(root / "queue.sqlite3"))[0]):
+        pass
+    chat_db = connect(str(root / "chat.sqlite3"))
+    try:
         for migration in sorted((QUEUE.parent / "padiem-chat" / "migrations").glob("*.sql")):
             chat_db.executescript(migration.read_text(encoding="utf-8"))
         for owner in (OWNER, OTHER):
@@ -318,6 +326,19 @@ def make_loop(tmp_path):
                 "VALUES (?, 'google', ?, 'test@example.invalid', ?, ?)", (owner, owner, STAMP, STAMP))
         chat_db.execute("INSERT INTO conversations (id,user_id,title,created_at,updated_at) "
                         "VALUES (?, ?, 'Test', ?, ?)", (CONV, OWNER, STAMP, STAMP))
+    finally:
+        chat_db.close()
+    return root
+
+
+@pytest.fixture
+def make_loop(tmp_path):
+    seed = _seed_databases()
+    shutil.copyfile(seed / "queue.sqlite3", tmp_path / "queue.sqlite3")
+    shutil.copyfile(seed / "chat.sqlite3", tmp_path / "chat.sqlite3")
+    with ExitStack() as resources:
+        queue_db = resources.enter_context(closing(open_queue(str(tmp_path / "queue.sqlite3"))[0]))
+        chat_db = resources.enter_context(closing(connect(str(tmp_path / "chat.sqlite3"))))
         yield lambda **flags: Loop(tmp_path, queue_db, chat_db, **flags)
 
 
