@@ -862,7 +862,11 @@ def google_connector_broad_intent(user_text: Any) -> str | None:
     text = user_text.strip()
     if not text or _GOOGLE_CONNECTOR_INTENT.search(text) or _GENERAL_HOWTO.search(text):
         return None
-    if _drive_broad_read_intent(text):
+    from .drive_general_grounding import names_a_pc_drive
+
+    # A drive of the member's own PC ("D드라이브", "내 PC의 드라이브") is PC work: Google has no
+    # answer for it, so the turn does not wait for the Google connection to be checked.
+    if _drive_broad_read_intent(text) and not names_a_pc_drive(text):
         return "drive"
     if _calendar_broad_read_intent(text):
         return "calendar"
