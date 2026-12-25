@@ -167,7 +167,10 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         $j=[PSCustomObject]@{next=$status}
         $current=Test-PairedInstalled $j
     }
-    if($current) { Set-UpToDate $status $m; return }
+    if($current) {
+        $status.PSObject.Properties.Remove('update_available_version')
+        Set-Result $status 'current'; return
+    }
     if(-not $repair -and $status.version -and (Compare-Version $m.version $status.version) -lt 0){
         Set-Result $status 'deferred'; return
     }

@@ -841,15 +841,18 @@ function Invoke-HelperUpdate {
                         if((Get-HelperTask).State -ne 'Running'){Start-OriginalHelper}
                         Complete-PendingUpdate $j $drain $ready
                     }
-                } else {Restore-Previous $j}
+                } else {
+                    # The run that was cut off had switched the helper's task off. The files are the old ones again, so it is
+                    # switched on again; without this the helper stayed away until the next release.
+                    Restore-Previous $j
+                    Enable-OriginalHelper
+                }
                 return
             }
             $actual = Get-UpdateDigest $script:Exe
             if ($actual -eq $j.old.sha256 -and -not (Test-Path -LiteralPath $script:Backup)) {
                 # The old bytes survived or a rollback finished before its receipt.
                 if ($status.sha256 -ne $j.old.sha256) { Set-Result $j.old 'rollback' }
-                elseif ($status.update_result -eq 'rollback') { Set-Result $status 'rollback' }
-                else { Set-Result $status 'deferred' }
                 Remove-Item -LiteralPath $script:Journal -Force
                 Enable-OriginalHelper
                 if ((Get-CimInstance Win32_ComputerSystem).UserName) { Start-OriginalHelper }
