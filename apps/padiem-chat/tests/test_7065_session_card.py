@@ -35,7 +35,7 @@ def test_session_assets_load_after_auth_before_streaming():
     assert "chat-pc-session" not in sheets.sheet("app.js")
 
 
-@pytest.mark.parametrize("mode", ["completed", "orchestration_json", "orchestration_stream_json", "claw_sse"])
+@pytest.mark.parametrize("mode", ["completed", "stream_sse", "claw_sse"])
 def test_actual_completion_transport_to_session_card(monkeypatch, mode):
     import _r5_streaming_harness as streaming
 
@@ -46,16 +46,15 @@ def test_actual_completion_transport_to_session_card(monkeypatch, mode):
   ctx.window.PadiemChatPcSessionModule = card.api;
   live.conversationState = card.ctx.PadiemChatConversationState;
   ctx.Response = Response;
-  ctx.window.PADIEM_CHAT_ORCHESTRATION_STREAM = __MODE__ === 'orchestration_stream_json';
   const received = [];
   const data = {...envelope({output:'fixture-output', next_offset:14}), answer:'session receipt'};
   ctx.fetch = async (url, options) => {
     received.push(url);
-    if (url === '/api/orchestration/status') return new Response(JSON.stringify({orchestration_ready:__MODE__ !== 'claw_sse',authenticated:true}), {headers:{'Content-Type':'application/json'}});
-    if (__MODE__ === 'claw_sse') {
-      return new Response('event: delta\ndata: '+JSON.stringify({delta:data.answer})+'\n\nevent: done\ndata: '+JSON.stringify({...data,done:true})+'\n\n', {headers:{'Content-Type':'text/event-stream'}});
+    if (__MODE__ === 'completed') {
+      return new Response(JSON.stringify(data), {headers:{'Content-Type':'application/json'}});
     }
-    return new Response(JSON.stringify(data), {headers:{'Content-Type':'application/json'}});
+    // 작업 길 선요청이 사라져 스트리밍 두 모양 모두 /api/chat/stream 직행이다.
+    return new Response('event: delta\ndata: '+JSON.stringify({delta:data.answer})+'\n\nevent: done\ndata: '+JSON.stringify({...data,done:true})+'\n\n', {headers:{'Content-Type':'text/event-stream'}});
   };
   const article = makeArticle();
   const payload = {messages:[{role:'user',content:'PC session fixture'}],tier:'plus',skill:'auto'};
@@ -74,7 +73,7 @@ def test_actual_completion_transport_to_session_card(monkeypatch, mode):
     assert result["visible"] is True
     assert result["output"] is True
     assert result["sessionRequests"] == 0
-    assert result["received"][-1] == {
-        "completed": "/api/chat", "orchestration_json": "/api/orchestration",
-        "orchestration_stream_json": "/api/orchestration", "claw_sse": "/api/chat/stream",
-    }[mode]
+    assert result["received"] == [{
+        "completed": "/api/chat", "stream_sse": "/api/chat/stream",
+        "claw_sse": "/api/chat/stream",
+    }[mode]]

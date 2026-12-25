@@ -57,9 +57,7 @@ global.window = globalThis;
 let calls = [];
 global.fetch = async (url) => {
   calls.push(url);
-  if (url === "/api/orchestration/status")
-    return {ok:true,json:async()=>({orchestration_ready:true,authenticated:true})};
-  if (url === "/api/orchestration")
+  if (url === "/api/chat/stream")
     return {ok:false,status:422,headers:{get:()=> "application/json"},
             json:async()=>({error:{code:"stale_chat_client"}})};
   throw new Error("unexpected fetch: "+url);
@@ -71,7 +69,7 @@ global.fetch = async (url) => {
     if (error.code !== "stale_chat_client" || !error.terminalRecord ||
         !error.message.includes('\uc0c8\ub85c\uace0\uce68')) throw error;
   }
-  if (calls.length !== 2) throw Error("unexpected recovery");
+  if (calls.length !== 1 || calls[0] !== "/api/chat/stream") throw Error("unexpected recovery");
   process.stdout.write("PASS");
 })().catch(e=>{console.error(e);process.exit(1)});
 """

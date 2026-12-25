@@ -100,7 +100,8 @@ console.log(JSON.stringify({generalMessage:true}));
 """)
 
 
-def test_the_fallback_refusal_still_hands_the_turn_to_the_main_stream():
+def test_the_chat_stream_is_called_directly_without_the_closed_lane():
+    # 닫힌 작업 길에 먼저 묻지 않고 보내기는 /api/chat/stream 한 번으로 나간다.
     result = run_node("""
 const assert=require('node:assert/strict');
 const calls=[];
@@ -109,10 +110,6 @@ global.window={
 };
 global.fetch=async(url,init)=>{
   calls.push(url);
-  if(url==='/api/orchestration/status')
-    return {ok:true,status:200,json:async()=>({orchestration_ready:true,authenticated:true})};
-  if(url==='/api/orchestration')
-    return {ok:false,status:409,json:async()=>({error:{code:'orchestration_not_applicable',message:'답변을 불러오지 못했습니다. 다시 시도해 주세요.'}})};
   if(url==='/api/chat/stream')
     return {ok:true,status:200,headers:{get:()=>'text/event-stream'}};
   throw new Error('unexpected '+url);
@@ -121,8 +118,8 @@ global.fetch=async(url,init)=>{
 (async()=>{
   const transport=window.PadiemChatTransport;
   await transport.requestStreaming({messages:[{role:'user',content:'이번 주 구글 캘린더 일정 알려줘'}]});
-  assert.deepEqual(calls,['/api/orchestration/status','/api/orchestration','/api/chat/stream']);
-  console.log(JSON.stringify({fallback:'/api/chat/stream'}));
+  assert.deepEqual(calls,['/api/chat/stream']);
+  console.log(JSON.stringify({direct:'/api/chat/stream'}));
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)
-    assert result == {"fallback": "/api/chat/stream"}
+    assert result == {"direct": "/api/chat/stream"}

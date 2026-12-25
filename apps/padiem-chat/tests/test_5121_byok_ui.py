@@ -413,8 +413,6 @@ def _run_transport_cases() -> dict:
             "name": name, "byokViaB14": True,
             "payload": {**base, "custom": {"provider": CUSTOM_PROVIDER, "model": CUSTOM_MODEL}},
             "responses": {
-                "/api/orchestration/status": {"json": {"orchestration_ready": ready, "authenticated": True}},
-                "/api/orchestration": {"sse": True},
                 "/api/chat/stream": answer,
             },
         } for name, ready, answer in (
@@ -435,7 +433,6 @@ def _run_transport_cases() -> dict:
             "name": "control",
             "payload": {**base, "tier": "free"},
             "responses": {
-                "/api/orchestration/status": {"json": {"orchestration_ready": False, "authenticated": True}},
                 "/api/chat/stream": {"sse": True},
             },
         },
@@ -475,7 +472,7 @@ def _run_transport_cases() -> dict:
     return json.loads(completed.stdout)
 
 
-def test_custom_request_skips_orchestration_and_control_still_probes_it() -> None:
+def test_custom_request_and_control_both_go_directly_to_chat_stream() -> None:
     result = _run_transport_cases()
 
     custom = result["custom"]
@@ -488,11 +485,8 @@ def test_custom_request_skips_orchestration_and_control_still_probes_it() -> Non
 
     control = result["control"]
     assert control["ok"] is True
-    assert [call["url"] for call in control["calls"]] == [
-        "/api/orchestration/status",
-        "/api/chat/stream",
-    ]
-    control_body = json.loads(control["calls"][1]["body"])
+    assert [call["url"] for call in control["calls"]] == ["/api/chat/stream"]
+    control_body = json.loads(control["calls"][0]["body"])
     assert control_body["tier"] == "free"
     assert "custom" not in control_body
 

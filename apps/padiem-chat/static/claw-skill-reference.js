@@ -3,12 +3,16 @@
   "use strict";
   const SKILL_ID = /^skl_[0-9a-f]{32}$/;
   const SETTINGS_API = "/api/claw/skills";
+  // 미리 읽은 값이 오래되면 다음 질문에서 현재 방식(설정 확인 뒤 찾기)으로 다시 읽는다.
+  const PRE_READ_TTL_MS = 60 * 1000;
   const root = document.getElementById("accountSkillAutoReferenceSection");
   const toggle = document.getElementById("accountSkillAutoReferenceToggle");
   const note = document.getElementById("accountSkillAutoReferenceNote");
   let selectedOwner = "";
   let loaded = false;
   let allowReference = false;
+  let hasSavedSkills = null;
+  let loadedAt = 0;
   let loading = null;
   let updating = false;
 
@@ -18,19 +22,42 @@
     return current?.authenticated === true && typeof current.ownerKey === "string"
       ? current.ownerKey : "";
   }
+  // 로그인·화면 열기 때 이미 읽은 인증 답 안의 스킬 참고 상태를 쓴다. 요청을 더 보내지 않는다.
+  function applyAuthSummary() {
+    const id = owner();
+    if (!id || selectedOwner !== id) return false;
+    const data = window.PadiemAuthStatusRead?.last?.()?.data;
+    const summary = data?.authenticated === true ? data.account_skill_reference : null;
+    if (!summary || typeof summary.auto_reference_enabled !== "boolean"
+        || typeof summary.has_saved_skills !== "boolean") return false;
+    const email = data.user && typeof data.user.email === "string"
+      ? data.user.email.trim().slice(0, 160) : "";
+    if (email && email !== id) return false;
+    allowReference = summary.auto_reference_enabled;
+    hasSavedSkills = summary.has_saved_skills;
+    loaded = true;
+    loadedAt = Date.now();
+    return true;
+  }
   function syncOwner() {
     const id = owner();
     if (id !== selectedOwner) {
       selectedOwner = id;
       loaded = false;
       allowReference = false;
+      hasSavedSkills = null;
+      loadedAt = 0;
       loading = null;
       updating = false;
+      if (id) applyAuthSummary();
     }
     return id;
   }
   function enabled() {
     return Boolean(syncOwner() && loaded && allowReference);
+  }
+  function preReadFresh() {
+    return loaded && loadedAt > 0 && Date.now() - loadedAt < PRE_READ_TTL_MS;
   }
   function paintSettings() {
     const signedIn = Boolean(syncOwner());
@@ -43,10 +70,11 @@
       signedIn && !loaded ? "skill-auto-unavailable" : "skill-auto-local-setting",
     );
   }
-  async function refreshSetting() {
+  async function refreshSetting(options) {
+    const force = Boolean(options && options.force);
     const id = syncOwner();
     if (!id) { paintSettings(); return false; }
-    if (loaded) return enabled();
+    if (!force && loaded) return enabled();
     if (loading) return loading;
     const pending = (async () => {
       try {
@@ -59,7 +87,9 @@
             || typeof data.auto_reference_enabled !== "boolean") return false;
         if (syncOwner() !== id) return false;
         allowReference = data.auto_reference_enabled;
+        hasSavedSkills = typeof data.has_saved_skills === "boolean" ? data.has_saved_skills : null;
         loaded = true;
+        loadedAt = Date.now();
         return enabled();
       } catch (_) {
         return false; // Unknown preference never grants automatic use.
@@ -92,6 +122,9 @@
         return false;
       }
       allowReference = value;
+      if (typeof data.has_saved_skills === "boolean") hasSavedSkills = data.has_saved_skills;
+      loaded = true;
+      loadedAt = Date.now();
       window.dispatchEvent(new CustomEvent("padiem:skill-auto-change"));
       return true;
     } catch (_) {
@@ -159,8 +192,13 @@
   }
 
   async function prepareTurn(article, messages, context, signal) {
-    if (context?.accountSkillOff || signal?.aborted
-        || !(await refreshSetting())) return skip();
+    if (context?.accountSkillOff || signal?.aborted) return skip();
+    if (!syncOwner()) return skip();
+    if (!preReadFresh()) {
+      // 미리 읽기가 없거나 오래됐거나 실패했으면 지금처럼 설정을 먼저 확인한다.
+      if (!(await refreshSetting({ force: loaded })) || signal?.aborted) return skip();
+    }
+    if (!allowReference || hasSavedSkills === false) return skip();
     const currentOwner = owner();
     const latest = [...(Array.isArray(messages) ? messages : [])].reverse()
       .find(item => item?.role === "user" && typeof item.content === "string");
@@ -177,7 +215,18 @@
     } catch (_) {
       return skip();
     }
-    if (signal?.aborted || owner() !== currentOwner || !enabled()) return skip();
+    if (signal?.aborted || owner() !== currentOwner) return skip();
+    if (typeof result.auto_reference_enabled === "boolean"
+        || typeof result.has_saved_skills === "boolean") {
+      allowReference = typeof result.auto_reference_enabled === "boolean"
+        ? result.auto_reference_enabled : allowReference;
+      hasSavedSkills = typeof result.has_saved_skills === "boolean"
+        ? result.has_saved_skills : hasSavedSkills;
+      loaded = true;
+      loadedAt = Date.now();
+      paintSettings();
+    }
+    if (!enabled()) return skip();
     if (result.mode === "auto" && SKILL_ID.test(result.selected?.skill_id || "")) {
       return { mode: "select", skill_id: result.selected.skill_id,
                name: result.selected.name, version: result.selected.version };
@@ -205,6 +254,30 @@
     host.insertBefore(row, host.firstChild);
   }
 
+  function syncFromAuth() {
+    syncOwner();
+    if (selectedOwner) applyAuthSummary();
+    paintSettings();
+  }
+  function refreshAfterSkillChange() {
+    if (!syncOwner()) { paintSettings(); return; }
+    loaded = false;
+    allowReference = false;
+    hasSavedSkills = null;
+    loadedAt = 0;
+    paintSettings();
+    void refreshSetting({ force: true });
+  }
+  function onAccountChanged() {
+    // 계정이 바뀌면 미리 읽은 값을 버리고 새 계정의 인증 답에서 다시 읽는다.
+    syncOwner();
+    loaded = false;
+    allowReference = false;
+    hasSavedSkills = null;
+    loadedAt = 0;
+    syncFromAuth();
+    if (selectedOwner && !loaded) void refreshSetting({ force: true });
+  }
   function updateLocale() {
     document.querySelectorAll("[data-skill-locale]").forEach(node => {
       node.textContent = t(node.dataset.skillLocale);
@@ -213,12 +286,15 @@
   }
   toggle?.addEventListener("click", () => { void setEnabled(!enabled()); });
   document.getElementById("settingsButton")?.addEventListener("click", () => {
-    void refreshSetting(); // No extra first-screen account request.
+    void refreshSetting({ force: true }); // 설정 화면을 열 때 최신 값을 읽는다.
   });
-  window.addEventListener("padiem:auth-state", paintSettings);
-  window.addEventListener("padiem:account-changed", paintSettings);
+  window.addEventListener("padiem:auth-state", syncFromAuth);
+  window.addEventListener("padiem:account-changed", onAccountChanged);
+  window.addEventListener("padiem:skill-saved", refreshAfterSkillChange);
+  window.addEventListener("padiem:account-skill-changed", refreshAfterSkillChange);
   window.addEventListener("padiem:localechange", updateLocale);
   updateLocale();
+  syncFromAuth();
   window.PadiemSkillReference = Object.freeze({
     enabled, setEnabled, refreshSetting, prepareTurn, renderUsed,
   });

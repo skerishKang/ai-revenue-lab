@@ -29,7 +29,6 @@ SIGNED_IN = {
     "history_ready": True, "project_files_ready": True,
     "shared_login_enabled": True, "shared_session_present": True,
 }
-HANDED = {"error": {"code": "orchestration_not_applicable", "message": "이 요청은 기존 채팅 경로에서 처리합니다."}}
 
 
 #: 엔진이 보내는 멈춤 그대로. 화면은 요구 종류와 사건 순서까지 맞아야 승인 단추를 보인다.
@@ -111,18 +110,15 @@ class Screen:
             body = SIGNED_IN
         elif name == "orchestration/status":
             body = {"orchestration_ready": True, "authenticated": True}
-        elif name in ("orchestration", "chat/stream", "orchestration/resume"):
+        elif name in ("chat/stream", "orchestration/resume"):
             self.asked.append(name)
             if name == "chat/stream":
                 return route.fulfill(status=200, content_type="text/event-stream", body=(
                     "event: orchestration_pause\ndata: " + json.dumps(self.pause) + "\n\n"))
-            if name == "orchestration":
-                status, body = 409, HANDED
-            elif self.hold:
+            if self.hold:
                 self.held = route
                 return None
-            else:
-                body = self.resumed
+            body = self.resumed
         elif name == f"claw/runs/{RUN}/pending-result":
             self.asked.append("look")
             body = {"ok": True, "result": next(self.looks, self.finished)}
@@ -138,7 +134,8 @@ def port():
     server.server_close()
 
 
-SENT = ["orchestration", "chat/stream", "orchestration/resume"]
+# 보내기가 채팅 스트림 직행으로 바뀌어 시작 주소는 더 이상 묻지 않는다.
+SENT = ["chat/stream", "orchestration/resume"]
 
 
 @pytest.mark.parametrize("ended", ["completed", "failed"])

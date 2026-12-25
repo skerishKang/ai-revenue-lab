@@ -274,6 +274,10 @@
           setError("trash-restore-failed");
           return;
         }
+        if (item.type === "account_skill" && win && typeof win.dispatchEvent === "function"
+            && typeof win.CustomEvent === "function") {
+          win.dispatchEvent(new win.CustomEvent("padiem:account-skill-changed"));
+        }
         items = items.filter((row) => itemKey(row) !== key);
         setStatus("trash-restored");
       } catch (_) {

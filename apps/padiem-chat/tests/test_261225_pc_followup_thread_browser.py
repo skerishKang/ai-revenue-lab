@@ -40,7 +40,8 @@ ANSWERS = {question: answer for question, answer, _first_line in (STEW, NOODLE, 
 #: 붙잡아 둔 답이 먼저 내보내는 글.
 FIRST_WORDS = "잠깐만요. "
 #: 답을 만들어 달라고 두드리는 두 주소.
-ANSWER_DOORS = ("/api/orchestration", "/api/chat/stream")
+# 보내기가 채팅 스트림 직행으로 바뀌어 답을 만드는 주소는 하나만 남았다.
+ANSWER_DOORS = ("/api/chat/stream",)
 
 #: 화면의 대화를 위에서부터 (누구, 첫 줄, 보이는가)로 읽는다.
 THREAD = """() => [...document.querySelectorAll('#messageList > article')].map((node) => [
@@ -198,8 +199,8 @@ def test_every_question_and_answer_stays_on_screen_after_a_pc_turn(live):
 
             screen.close_and_open_again(shows=8)
             assert screen.thread() == first + second + third + fourth
-            # 질문마다 시작 주소가 넘기고(409) 채팅 길이 답했다(200).
-            assert screen.posted == [("orchestration", 409), ("chat/stream", 200)] * 4
+            # 질문마다 닫힌 작업 길에 묻지 않고 채팅 스트림이 바로 답했다(200).
+            assert screen.posted == [("chat/stream", 200)] * 4
             assert screen.errors == []
         finally:
             screen.browser.close()

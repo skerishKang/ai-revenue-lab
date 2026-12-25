@@ -5,22 +5,9 @@
   const orchestrationRequests = new WeakMap();
   const calendarTurnIdsByRequest = new WeakMap();
 
-  // #6732: 탭(세션) 안에서 상태 확인 결과를 재사용한다. 성공만 캐시하고,
-  // 실패·401·가용성 신호를 받으면 즉시 버려 다음 턴에 다시 묻는다.
-  const ORCHESTRATION_STATUS_TTL_MS = 5 * 60 * 1000;
-  let orchestrationReadyAt = 0;
-  // Console/debug override. Streaming is on by default; setting this global to
-  // false restores the pre-NDJSON orchestration request path for this tab.
-  function orchestrationStreamingEnabled() {
-    return window.PADIEM_CHAT_ORCHESTRATION_STREAM !== false;
-  }
   function requestLanguage() {
     const lang = globalThis.__padiemLocale?.getCurrent?.();
     return lang === "en" ? "en" : "ko";
-  }
-  function invalidateOrchestrationReady() { orchestrationReadyAt = 0; }
-  function orchestrationReadyCached() {
-    return orchestrationReadyAt > 0 && Date.now() - orchestrationReadyAt < ORCHESTRATION_STATUS_TTL_MS;
   }
 
   function errorFor(data, fallback, status) {
@@ -446,28 +433,6 @@
     return data;
   }
 
-  async function orchestrationReady(signal) {
-    if (orchestrationReadyCached()) return true;
-    try {
-      const response = await fetch("/api/orchestration/status", {
-        method: "GET",
-        headers: { "Accept": "application/json" },
-        cache: "no-store",
-        signal,
-      });
-      if (!response.ok) { invalidateOrchestrationReady(); return false; }
-      const data = await response.json().catch(() => null);
-      const ready = Boolean(data && data.orchestration_ready === true && data.authenticated === true);
-      // 준비되지 않았거나 로그인이 아니면 캐시하지 않는다: 레인이 바뀌면 바로 따라간다.
-      if (ready) orchestrationReadyAt = Date.now(); else invalidateOrchestrationReady();
-      return ready;
-    } catch (error) {
-      if (error && error.name === "AbortError") throw error;
-      invalidateOrchestrationReady();
-      return false;
-    }
-  }
-
   async function postOrchestration(path, payload, signal, requestPayload) {
     const response = await fetch(path, {
       method: "POST",
@@ -475,8 +440,6 @@
       body: JSON.stringify(payload),
       signal,
     });
-    // 401·503은 로그인이나 가용성이 바뀌었다는 신호다. 캐시를 버리고 다음 턴에 다시 묻는다.
-    if (response.status === 401 || response.status === 503) invalidateOrchestrationReady();
     if (response.ok && isStreamResponse(response)) {
       orchestrationRequests.set(response, requestPayload === undefined ? payload : requestPayload);
       return response;
@@ -538,87 +501,6 @@
     return data;
   }
 
-  function syntheticSseResponse(data) {
-    const delta = `event: delta\ndata: ${JSON.stringify({ delta: data.answer })}\n\n`;
-    const donePayload = { done: true };
-    if (typeof data.conversation_id === "string") donePayload.conversation_id = data.conversation_id;
-    if (["pc_session", "pc_session_confirm"].includes(data.decision_status) && data.pc_session) {
-      donePayload.pc_session = data.pc_session;
-      donePayload.decision_status = data.decision_status;
-    }
-    // #4469: a grounded answer carries its tool marker and its public
-    // evidence. They reach the browser here so the answer can show the
-    // sources it was actually grounded with, exactly like the Chat stream
-    // route already does.
-    if (typeof data.answer_status === "string") donePayload.answer_status = data.answer_status;
-    if (typeof data.notice === "string") donePayload.notice = data.notice;
-    if (data.metadata && typeof data.metadata === "object") donePayload.metadata = data.metadata;
-    // #5573: the completed PC lane response carries the pinned scope notice as
-    // its own field. It rides the completion frame so the live answer shows
-    // the same notice a reload would show; the answer text is untouched.
-    if (typeof data.scope_notice === "string" && data.scope_notice) donePayload.scope_notice = data.scope_notice;
-    if (typeof data.save_notice === "string" && data.save_notice) donePayload.save_notice = data.save_notice;
-    if (data.answer_incomplete === true) Object.assign(donePayload, { answer_incomplete: true, continuable: data.continuable === true, turn_status: "incomplete" });
-    if (Array.isArray(data.evidence) && data.evidence.length) donePayload.evidence = data.evidence;
-    if (data.tool && typeof data.tool === "object") donePayload.tool = data.tool;
-    if (data.pc_pending === true || data.decision_status === "pc_command_pending") {
-      donePayload.pc_pending = true;
-      const pendingId = typeof data.run_id === "string" ? data.run_id : data.pc_run_id;
-      if (typeof pendingId === "string" && pendingId) donePayload.run_id = pendingId;
-      // Several files saved in one turn: every run still on its way, and what already ended.
-      for (const key of ["pc_pending_runs", "pc_settled_answer", "pc_settled_failed"]) {
-        if (data[key] !== undefined) donePayload[key] = data[key];
-      }
-    }
-    if (Array.isArray(data.memory_proposals)) donePayload.memory_proposals = data.memory_proposals;
-    const done = `event: done\ndata: ${JSON.stringify(donePayload)}\n\n`;
-    return new Response(delta + done, {
-      status: 200,
-      headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" },
-    });
-  }
-
-  // A signed-out session can never be ready for orchestration (the status
-  // answer requires authenticated === true). When the page has already read
-  // the session as a guest, asking the endpoint again would serialize one
-  // extra round trip before every answer request of a guest, including the
-  // request that ends in an immediate refusal. Skip the probe then.
-  function sessionDefinitelyNotOrchestratable() {
-    try {
-      const state = window.PadiemProductCapabilities?.get?.();
-      const auth = state && state.auth;
-      return Boolean(auth && auth.loaded === true && auth.ready === true
-        && auth.authenticated !== true);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  async function tryOrchestration(payload, signal, requestPayload = payload) {
-    if (sessionDefinitelyNotOrchestratable()) return null;
-    if (!await orchestrationReady(signal)) return null;
-    let data;
-    try {
-      data = await postOrchestration("/api/orchestration", payload, signal, requestPayload);
-    } catch (error) {
-      if (error && error.code === "orchestration_not_applicable") return null;
-      throw error;
-    }
-    if (isStreamResponse(data)) {
-      return data;
-    }
-    if (data.orchestration && data.orchestration.approval_pause) {
-      notifyOrchestrationPause(data.orchestration, requestPayload);
-      const paused = new Error("approval paused");
-      paused.name = "AbortError";
-      throw paused;
-    }
-    if (typeof data.answer !== "string" || !data.answer) {
-      throw new Error("AI 작업 결과를 확인하지 못했어요.");
-    }
-    return syntheticSseResponse(data);
-  }
-
   // #9591 2단계: 끊긴 마지막 턴의 이어 쓰기 스트림. 서버가 저장된 일부 답의
   // 끝을 이어 쓰기 자료로 보내므로 본문은 대화 지정뿐이다.
   async function requestContinuation(payload, signal) {
@@ -637,29 +519,21 @@
   }
 
   async function requestStreaming(payload, signal) {
-    // #9655 stage 2: declare card capability before both lanes split, so the
-    // orchestration attempt and the direct-stream fallback carry it alike.
+    // #9655 stage 2: declare card capability on the direct stream request.
     // The declared copy is the wire payload only: the pause handler keeps
     // the caller's original object, passed along as the requestPayload.
     const requestPayload = payload;
     payload = withCardCapability(payload);
     const wire = withDeviceSelection(payload);
-    // 회원이 자기 키로 묻는 차례는 늘 채팅 길이 답한다. 작업 길은 이 차례를 받지 않으므로
-    // 그 준비 상태를 묻지도, 기다리지도 않는다.
-    const orchestrated = payload && payload.custom
-      ? null
-      : orchestrationStreamingEnabled()
-        ? await requestOrchestrationStream(payload, signal, requestPayload)
-        : await tryOrchestration(payload, signal, requestPayload);
-    if (orchestrated) return orchestrated;
-
+    // 시작 주소(/api/orchestration)는 늘 409로 채팅 길에 넘긴다. 먼저 물어보지
+    // 않고 같은 요청을 /api/chat/stream에 바로 보낸다.
     const response = await fetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "Accept-Language": requestLanguage() },
       body: JSON.stringify(wire),
       signal,
     });
-    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    const contentType = (response.headers?.get?.("content-type") || "").toLowerCase();
     if (!response.ok || !contentType.startsWith("text/event-stream")) {
       const data = await response.json().catch(() => null);
       const error = errorFor(data, "AI 연결이 잠시 불안정합니다. 다시 시도해 주세요.", response.status);
@@ -672,93 +546,6 @@
     }
     orchestrationRequests.set(response, requestPayload);
     return response;
-  }
-
-  // #6742: server NDJSON line reader kept as a small testable transport helper.
-  async function readOrchestrationNdjson(response, onFrame) {
-    if (!response || !response.body || typeof response.body.getReader !== "function") {
-      throw new Error("AI 답을 읽지 못했어요.");
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let stopped = false;
-    let completed = false;
-    try {
-      while (!stopped) {
-        const { done, value } = await reader.read();
-        if (done) { completed = true; break; }
-        buffer += decoder.decode(value, { stream: true });
-        let index;
-        while ((index = buffer.indexOf("\n")) >= 0) {
-          const raw = buffer.slice(0, index).trim();
-          buffer = buffer.slice(index + 1);
-          if (!raw) continue;
-          let frame;
-          try { frame = JSON.parse(raw); } catch { throw new Error("스트림 형식을 확인할 수 없습니다."); }
-          if (await onFrame(frame) === true) { stopped = true; break; }
-        }
-      }
-      const tail = buffer.trim();
-      if (!stopped && tail) {
-        let frame;
-        try { frame = JSON.parse(tail); } catch { throw new Error("스트림 형식을 확인할 수 없습니다."); }
-        await onFrame(frame);
-      }
-    } finally {
-      if (!completed) {
-        try { await reader.cancel?.(); } catch { /* reader is already closed */ }
-      }
-      try { reader.releaseLock(); } catch { /* 이미 닫힌 리더 */ }
-    }
-  }
-
-  async function requestOrchestrationStream(payload, signal, requestPayload = payload) {
-    // #6799: the streaming lane owes the guest the same skip tryOrchestration
-    // already has - a signed-out session can never be orchestration-ready, so
-    // the probe would be one paid round trip before the refusal.
-    if (sessionDefinitelyNotOrchestratable()) return null;
-    if (!orchestrationStreamingEnabled()) return tryOrchestration(payload, signal, requestPayload);
-    if (!await orchestrationReady(signal)) return null;
-    const response = await fetch("/api/orchestration", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "Accept-Language": requestLanguage() },
-      body: JSON.stringify(payload || {}),
-      signal,
-    });
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 503) invalidateOrchestrationReady();
-      const data = await response.json().catch(() => null);
-      // The connector-tool fallback answers with this code: the turn belongs
-      // to the main chat stream, which declares the connector READ tools.
-      if (data?.error?.code === "orchestration_not_applicable") return null;
-      throw errorFor(data, streamErrorMessage(data), response.status);
-    }
-    // 플래그가 꺼져 있으면 서버는 지금과 같은 JSON을 준다: 호출자는 기존 경로를 쓴다.
-    const contentType = (response.headers.get("content-type") || "").toLowerCase();
-    if (response.ok && (contentType.includes("application/x-ndjson") || contentType.includes("application/ndjson"))) {
-      orchestrationRequests.set(response, requestPayload);
-      return response;
-    }
-    if (response.ok && contentType.startsWith("text/event-stream")) {
-      orchestrationRequests.set(response, requestPayload);
-      return response;
-    }
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data || data.ok === false || data.error) {
-      if (data?.error?.code === "orchestration_not_applicable") return null;
-      throw errorFor(data, streamErrorMessage(data), response.status);
-    }
-    if (data.orchestration && data.orchestration.approval_pause) {
-      notifyOrchestrationPause(data.orchestration, requestPayload);
-      const paused = new Error("approval paused");
-      paused.name = "AbortError";
-      throw paused;
-    }
-    if (typeof data.answer !== "string" || !data.answer) {
-      throw new Error("AI 작업 결과를 확인하지 못했어요.");
-    }
-    return syntheticSseResponse(data);
   }
 
   window.PadiemChatTransport = Object.freeze({
@@ -774,11 +561,6 @@
     requestCompleted,
     requestStreaming,
     requestContinuation,
-    orchestrationReady,
-    orchestrationStreamingEnabled,
-    invalidateOrchestrationReady,
-    requestOrchestrationStream,
-    readOrchestrationNdjson,
     resumeOrchestration,
     cancelOrchestration,
     requestPcSession,
