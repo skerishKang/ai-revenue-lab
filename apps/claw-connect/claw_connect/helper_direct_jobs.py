@@ -306,7 +306,8 @@ class JobsDoor:
 
     def report(self, dispatch_id: str, seq: int, body: bytes) -> tuple[str, int | None, int | None]:
         """One signed report: (outcome, next_seq, retry_after)."""
-        return self._report(dispatch_id, seq, body)[:3]
+        outcome, next_seq, retry, _ = self._report(dispatch_id, seq, body)
+        return outcome, next_seq, retry
 
     def report_together(self, dispatch_id: str, seq: int, body: bytes) -> tuple[str, int | None, int | None, bool]:
         """Several reports in one request, the first at ``seq``: as ``report``, and whether the job was stopped
