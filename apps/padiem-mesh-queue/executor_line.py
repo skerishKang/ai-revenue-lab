@@ -29,12 +29,18 @@ class ExecutorLine:
         waited_on, self._moved = self._moved, asyncio.Event()
         waited_on.set()
 
-    async def moved_since(self, mark, seconds) -> bool:
-        """Whether the line moved after ``mark`` was taken; waits up to ``seconds`` for that."""
-        if mark != self.mark:
-            return True
+    async def moved_since(self, mark, pause) -> bool:
+        """Whether the line moved after ``mark`` was taken; waits for that until ``pause`` is over.
+
+        ``pause`` is the caller's own wait (an awaitable): the poll gives the pause it always made
+        between two looks, so its length stays where it was decided.
+        """
+        pause = asyncio.ensure_future(pause)
+        moved = asyncio.ensure_future(self._moved.wait())
         try:
-            await asyncio.wait_for(self._moved.wait(), seconds)
-        except asyncio.TimeoutError:
-            return False
-        return True
+            if mark == self.mark:
+                await asyncio.wait({moved, pause}, return_when=asyncio.FIRST_COMPLETED)
+            return mark != self.mark
+        finally:
+            pause.cancel()
+            moved.cancel()

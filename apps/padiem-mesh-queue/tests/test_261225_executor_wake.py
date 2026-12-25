@@ -173,13 +173,13 @@ def test_the_line_wakes_everyone_who_waits_and_a_mark_taken_earlier_needs_no_wai
     async def run():
         line = ExecutorLine()
         mark = line.mark
-        assert await line.moved_since(mark, 0.05) is False
-        waiting = [asyncio.create_task(line.moved_since(mark, LOOK_AGAIN)) for _ in range(3)]
+        assert await line.moved_since(mark, asyncio.sleep(0.05)) is False
+        waiting = [asyncio.create_task(line.moved_since(mark, asyncio.sleep(LOOK_AGAIN))) for _ in range(3)]
         await asyncio.sleep(0)
         line.moved()
         assert await asyncio.wait_for(asyncio.gather(*waiting), 1) == [True, True, True]
         started = time.monotonic()
-        assert await line.moved_since(mark, LOOK_AGAIN) is True and time.monotonic() - started < 0.5
+        assert await line.moved_since(mark, asyncio.sleep(LOOK_AGAIN)) is True and time.monotonic() - started < 0.5
 
     asyncio.run(run())
 

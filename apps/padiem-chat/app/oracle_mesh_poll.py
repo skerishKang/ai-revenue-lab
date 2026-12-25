@@ -198,6 +198,10 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
     # MESH_QUEUE_EXECUTOR_WAKE: a store that says when its line moves (the queue's executor_line)
     # is waited on instead of the clock. Any other store, and the switch off, is the wait it was.
     line = getattr(history_store, "executor_line", None) if wait_seconds else None
+
+    async def by_the_clock():
+        await asyncio.sleep(min(2, max(0.01, deadline - time.monotonic())))
+
     while True:
         # Taken before the look, so a dispatch staged right after it is not missed.
         mark = getattr(line, "mark", None)
@@ -208,12 +212,11 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
         if pending is not None or time.monotonic() >= deadline:
             break
         if line is None:
-            await asyncio.sleep(min(2, max(0.01, deadline - time.monotonic())))
+            await by_the_clock()
             continue
-        # The same pause, ended early when the line moves.
-        moved = line.moved_since(mark, min(2, max(0.01, deadline - time.monotonic())))
         try:
-            await answer_while_connected(request, moved)
+            # The same pause, ended early when the line moves.
+            await answer_while_connected(request, line.moved_since(mark, by_the_clock()))
         except (CallerGone, ServerStopping):
             # Nobody hears this, or this server is going away: nothing is claimed for them.
             return _response({"ok": True, "dispatch": None})
