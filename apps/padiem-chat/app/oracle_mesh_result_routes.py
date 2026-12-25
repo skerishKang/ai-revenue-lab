@@ -248,6 +248,31 @@ async def _with_pc_display_name(request: Any, dispatch: Any) -> Any:
     return {**dispatch, "_pc_display_name": name}
 
 
+async def _pc_natural_question(history_store: Any, dispatch: dict[str, Any], run_row: Any) -> str | None:
+    """The stored question that confirms a Chat natural-language PC query."""
+    if not isinstance(run_row, dict) or run_row.get("action") != "pc_command":
+        return None
+    reader = getattr(history_store, "_chat_stream_turn", None)
+    if callable(reader):
+        try:
+            turn = await reader(dispatch["user_id"], dispatch["run_id"])
+        except Exception as exc:
+            log_swallowed_failure(
+                _RESULT_LOG, event="oracle_mesh_result_routes",
+                stage="natural_question", exc=exc,
+            )
+            return None
+        if isinstance(turn, dict) and isinstance(turn.get("content"), str):
+            return turn["content"]
+        return None
+    title = run_row.get("title")
+    if isinstance(title, str):
+        for prefix in ("Chat: ", "Claw: "):
+            if title.startswith(prefix):
+                return title[len(prefix):]
+    return None
+
+
 async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONResponse:
     wire = bundle["wire"]
     result_blob_raw = bundle["result_blob_raw"]
@@ -396,6 +421,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
             except Exception:
                 pass
             return _error(503, "oracle_mesh_original_unavailable")
+    question = await _pc_natural_question(history_store, dispatch, run_row)
     resp, bundle = await _oracle_mesh_read_result_store(
         base_message_id=base_message_id,
         command_output=command_output,
@@ -405,7 +431,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
         desktop_blob=desktop_blob,
         desktop_note=desktop_note,
         desktop_op=desktop_op,
-        dispatch=_pc_natural_query_dispatch(dispatch, run_row),
+        dispatch=_pc_natural_query_dispatch(dispatch, run_row, question),
         history_store=history_store,
         read_output=read_output,
         result_digest=result_digest,

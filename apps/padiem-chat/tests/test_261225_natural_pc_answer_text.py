@@ -32,6 +32,7 @@ FAKE_PC = "가짜 작업실 PC"
 FAKE_PC_2 = "가짜 서재 PC"
 C_USED = 104953622528
 C_FREE = 22032584704
+C_TOTAL = C_USED + C_FREE
 D_USED = 659706976665
 D_FREE = 1319413953331
 DRIVE_OUTPUT = json.dumps([
@@ -65,7 +66,7 @@ def _wire(output: str, termination: str = "no_exit_code",
 
 def _plain(command: str, output: str, *, termination: str = "no_exit_code",
            exit_code: int | None = None, name: str | None = FAKE_PC) -> str:
-    dispatch = {"command_text": command}
+    dispatch = {"command_text": command, "_pc_natural_answer_allowed": True}
     if name is not None:
         dispatch["_pc_display_name"] = name
     return projection._command_result_content(
@@ -96,13 +97,39 @@ def test_one_drive_object_is_written_as_readable_lines():
 
 @pytest.mark.parametrize("drive", [
     {"Name": "C", "Root": "C:\\", "Used": None, "Free": None},
-    {"Name": "C", "Root": "C:\\", "Used": 0, "Free": C_FREE},
-    {"Name": "C", "Root": "C:\\", "Used": C_USED, "Free": 0},
     {"Name": "C", "Root": "C:\\"},
+    {"Name": "C", "Root": "C:\\", "Used": "12", "Free": C_FREE},
+    {"Name": "C", "Root": "C:\\", "Used": -1, "Free": C_FREE},
+    {"Name": "C", "Root": "C:\\", "Used": True, "Free": C_FREE},
+    {"Name": "C", "Root": "C:\\", "Used": 0, "Free": 0},
 ])
 def test_a_drive_without_a_size_says_so(drive):
     assert _plain(_DRIVE_LIST_QUERY, json.dumps(drive)) == (
         f"{FAKE_PC}의 드라이브\n- C: 크기를 알 수 없음"
+    )
+
+
+def test_a_full_drive_shows_zero_free():
+    output = json.dumps({"Name": "C", "Root": "C:\\", "Used": C_TOTAL, "Free": 0})
+    assert _plain(_DRIVE_LIST_QUERY, output) == (
+        f"{FAKE_PC}의 드라이브\n- C: 전체 118GB 중 0GB 남음"
+    )
+
+
+def test_an_empty_drive_shows_its_free_size():
+    output = json.dumps({"Name": "C", "Root": "C:\\", "Used": 0, "Free": C_TOTAL})
+    assert _plain(_DRIVE_LIST_QUERY, output) == (
+        f"{FAKE_PC}의 드라이브\n- C: 전체 118GB 중 118GB 남음"
+    )
+
+
+def test_sizes_below_one_gb_are_written_in_mb():
+    mib = 1024 ** 2
+    output = json.dumps({
+        "Name": "C", "Root": "C:\\", "Used": 512 * mib, "Free": 256 * mib,
+    })
+    assert _plain(_DRIVE_LIST_QUERY, output) == (
+        f"{FAKE_PC}의 드라이브\n- C: 전체 768MB 중 256MB 남음"
     )
 
 
@@ -143,21 +170,20 @@ def test_timeout_cancel_and_error_keep_original_shape(termination, exit_code, li
     assert "의 드라이브" not in content
 
 
-def test_hostname_uses_the_display_name_of_the_pc():
+def test_hostname_uses_the_command_output():
     content = _plain(_HOSTNAME_QUERY, "FAKE-HOST.example\r\n",
                      termination="exited", exit_code=0)
-    assert content == f"이 PC의 이름은 {FAKE_PC}입니다."
-    assert "FAKE-HOST" not in content
+    assert content == "이 PC의 이름은 FAKE-HOST.example입니다."
+    assert FAKE_PC not in content
 
 
-def test_hostname_without_a_pc_name_shows_no_name():
+def test_hostname_without_a_pc_name_uses_the_same_output():
     content = _plain(_HOSTNAME_QUERY, "FAKE-HOST.example\r\n",
                      termination="exited", exit_code=0, name=None)
-    assert content == "이 PC의 이름은 확인되지 않았습니다."
-    assert "FAKE-HOST" not in content
+    assert content == "이 PC의 이름은 FAKE-HOST.example입니다."
 
 
-@pytest.mark.parametrize("output", ["", "\r\n", "first\r\nsecond\r\n"])
+@pytest.mark.parametrize("output", ["", "   \r\n", "\r\n", "first\r\nsecond\r\n", "first\r\n\r\n"])
 def test_unexpected_hostname_output_keeps_original_shape(output):
     content = _plain(_HOSTNAME_QUERY, output, termination="exited", exit_code=0)
     _assert_raw(content, _HOSTNAME_QUERY, output)
@@ -166,7 +192,10 @@ def test_unexpected_hostname_output_keeps_original_shape(output):
 def test_database_files_are_one_per_line():
     output = "C:\\Data\\orders.db\r\nC:\\Data\\archive.sqlite\r\n"
     content = _plain(_DATABASE_SEARCH_QUERY, output, termination="exited", exit_code=0)
-    assert content == "C:\\Data\\orders.db\nC:\\Data\\archive.sqlite"
+    assert content == (
+        "C드라이브에서 찾은 데이터베이스 파일\n"
+        "C:\\Data\\orders.db\nC:\\Data\\archive.sqlite"
+    )
 
 
 def test_database_with_no_files_says_it_found_none():
@@ -178,9 +207,12 @@ def test_database_with_no_files_says_it_found_none():
 def test_fifty_database_files_add_the_more_notice():
     paths = [f"C:\\Data\\db\\file-{index:02d}.db" for index in range(50)]
     content = _plain(_DATABASE_SEARCH_QUERY, "\r\n".join(paths) + "\r\n")
-    assert content == "\n".join(paths) + "\n더 있을 수 있습니다"
+    assert content == (
+        "C드라이브에서 찾은 데이터베이스 파일\n"
+        + "\n".join(paths) + "\n더 있을 수 있습니다"
+    )
     fewer = _plain(_DATABASE_SEARCH_QUERY, "\r\n".join(paths[:49]) + "\r\n")
-    assert fewer == "\n".join(paths[:49])
+    assert fewer == "C드라이브에서 찾은 데이터베이스 파일\n" + "\n".join(paths[:49])
 
 
 @pytest.mark.parametrize("output", [
@@ -355,9 +387,13 @@ def _helper(monkeypatch, command, output, *, name=FAKE_PC):
 def test_channel_helper_and_direct_projection_give_the_same_text(monkeypatch):
     dispatch = {**_dispatch(_DRIVE_LIST_QUERY), "_pc_display_name": FAKE_PC}
     wire = _wire(DRIVE_OUTPUT)
-    direct = projection._command_result_content(dispatch, wire, DRIVE_OUTPUT)
+    allowed = projection._pc_natural_query_dispatch(
+        dispatch, {"action": "pc_command"}, "내 PC 드라이브 목록 보여줘",
+    )
+    assert allowed["_pc_natural_answer_allowed"] is True
+    direct = projection._command_result_content(allowed, wire, DRIVE_OUTPUT)
     resp, outcome = asyncio.run(projection._oracle_mesh_read_result_outcome(
-        dispatch, None, wire,
+        allowed, None, wire,
     ))
     assert resp is None and outcome["content"] == EXPECTED_DRIVE_TWO
     assert direct == EXPECTED_DRIVE_TWO
@@ -400,6 +436,51 @@ def test_an_explicit_backtick_command_keeps_raw_answer_in_the_route(monkeypatch)
     content = history.appended[0]["content"]
     _assert_raw(content, _HOSTNAME_QUERY, "FAKE-HOST\r\n")
     assert "이 PC의 이름은" not in content
+
+
+def test_a_bare_dispatch_without_a_chat_confirmation_keeps_raw_answer():
+    dispatch = {"command_text": _HOSTNAME_QUERY, "_pc_display_name": FAKE_PC}
+    content = projection._command_result_content(
+        dispatch, {"termination": "exited", "exit_code": 0}, "FAKE-HOST.example\r\n",
+    )
+    _assert_raw(content, _HOSTNAME_QUERY, "FAKE-HOST.example\r\n")
+
+
+def test_a_connector_run_keeps_raw_answer_even_for_a_json_fixed_command(monkeypatch):
+    _patch_channel(monkeypatch)
+    material = json.dumps({
+        "shell": "powershell", "command": _HOSTNAME_QUERY, "cwd": None,
+        "timeout_seconds": 0, "distro": None,
+    }, separators=(",", ":"))
+    history = FakeHistory(_dispatch(material))
+    history.run_row.update(action="pc_files_query", title="외부 AI PC 작업: pc_shell")
+    request = _request(history, _wire("FAKE-HOST.example\r\n", "exited", 0))
+    response = asyncio.run(routes.oracle_mesh_read_result(request))
+    assert response.status_code == 200
+    content = history.appended[0]["content"]
+    _assert_raw(content, material, "FAKE-HOST.example\r\n")
+    assert "이 PC의 이름은" not in content
+
+
+def test_a_chat_run_with_an_unrelated_question_keeps_raw_answer(monkeypatch):
+    _patch_channel(monkeypatch)
+    history = FakeHistory(_dispatch(_HOSTNAME_QUERY))
+    history.run_row["title"] = "Chat: 안녕하세요"
+    request = _request(history, _wire("FAKE-HOST.example\r\n", "exited", 0))
+    response = asyncio.run(routes.oracle_mesh_read_result(request))
+    assert response.status_code == 200
+    content = history.appended[0]["content"]
+    _assert_raw(content, _HOSTNAME_QUERY, "FAKE-HOST.example\r\n")
+
+
+def test_a_chat_natural_hostname_question_uses_the_output(monkeypatch):
+    _patch_channel(monkeypatch)
+    history = FakeHistory(_dispatch(_HOSTNAME_QUERY))
+    history.run_row["title"] = "Chat: 내 PC hostname 알려줘"
+    request = _request(history, _wire("FAKE-HOST.example\r\n", "exited", 0))
+    response = asyncio.run(routes.oracle_mesh_read_result(request))
+    assert response.status_code == 200
+    assert history.appended[0]["content"] == "이 PC의 이름은 FAKE-HOST.example입니다."
 
 
 def test_route_timeout_keeps_raw_answer(monkeypatch):
