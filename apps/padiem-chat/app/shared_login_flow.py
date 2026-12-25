@@ -373,9 +373,9 @@ async def attach_chat_default_session(
     The verified access claims are re-read here (JWKS is cached), the canonical
     subject is bound to one B62 session, its shadow pointer is written, and the
     signed Chat session cookie is set on the response. The canonical session is
-    the one the logout paths revoke (#5225/#7334). Any failure leaves the
-    response untouched: the shared login still succeeds with its own cookies
-    (the pre-existing cookie-only compatibility mode).
+    the one the logout paths revoke (#5225/#7334). A failure never raises and
+    returns None; the caller decides what that means (an authority-backed
+    login ends retryable, a refresh keeps its renewed cookies).
     """
 
     try:
@@ -795,6 +795,11 @@ class SharedLoginFlow(ComparisonFlow):
                 response = _retry_later_response(
                     request, headers, stage, code, language=language,
                     include_language=include_language)
+            if stage == 'issue_session':
+                # The member asked for a new login and got none: the old Chat cookie
+                # must not be what refuses the next attempt.
+                from .login_session_cookies import clear_chat_session_cookie
+                clear_chat_session_cookie(response, request)
         response.delete_cookie(STATE_COOKIE, path='/', secure=True, httponly=True, samesite='lax')
         return response
 
@@ -903,8 +908,8 @@ class SharedLoginFlow(ComparisonFlow):
             # #7381: the renewed common login re-attaches the Chat default
             # session when the browser no longer holds a working one, so a
             # 30-day common login keeps devices·connectors healthy past the
-            # 7-day Chat session. Best-effort exactly like the callback's
-            # attachment: any failure leaves the refreshed cookies untouched.
+            # 7-day Chat session. Best-effort here, unlike the login callback:
+            # any failure leaves the refreshed cookies untouched.
             if chat_session_reattach_needed(request):
                 verifier = getattr(getattr(self, 'auth', None), 'verifier', None)
                 if callable(getattr(verifier, 'verify', None)):
@@ -1117,12 +1122,8 @@ async def create_worker_shared_login_flow(env, authority, canonical_session_life
                 store=store, legacy_user=current_user_id, notify=deliver_after_signup)
 
         async def issue(request, user, access, refresh):
-            response = RedirectResponse(login_return_target(request), status_code=302)
-            await attach_chat_default_session(
-                response, request, user_id=user, access=access, verifier=verifier,
-            )
-            issue_shared_cookies(response, access, refresh)
-            return clear_login_return_cookie(response)
+            from .login_session_cookies import issue_login_session
+            return await issue_login_session(request, user, access, refresh, verifier=verifier)
 
         flow = SharedLoginFlow(state_key=_un64(state), client_id=client_id, public_base_url=public_base_url,
             extra_origins=parse_extra_origins(binding_value(env, 'PADIEM_CHAT_PUBLIC_BASE_URLS')), client_jwk=json.loads(private),

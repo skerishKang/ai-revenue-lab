@@ -167,6 +167,8 @@ def test_product_scope_mismatch_and_revision_rollback_are_denied():
     with client:
         r=client.get(ACCESS_PATH)
     assert r.status_code==401
+    # The refusal removes the cookie it proved ended; the next check signs in again.
+    client.cookies.set(SESSION_COOKIE,sid_session_token(_settings(),UID_A),domain="chat.example.test",path="/")
     authority.current=_session()
     shadow.records[UID_A]=IdentityShadowRecord(
         product_user_id=UID_A, canonical_subject_id=SID_A,
