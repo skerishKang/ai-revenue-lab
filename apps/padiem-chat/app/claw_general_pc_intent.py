@@ -79,6 +79,11 @@ _DRIVE_LIST_QUERY = (
     "Select-Object Name,Root,Used,Free | ConvertTo-Json"
 )
 _HOSTNAME_QUERY = "hostname.exe"
+_DATABASE_SEARCH_QUERY = (
+    "Get-ChildItem -Path C:\\ -Recurse -Include *.db,*.sqlite,*.sqlite3,"
+    "*.mdf,*.ldb -ErrorAction SilentlyContinue | Select-Object -First 50 "
+    "| ForEach-Object { $_.FullName }"
+)
 #: #52: the natural queries that only read and answer at once. A dispatch whose text is
 #: exactly one of these carries the server's read_only mark. The database search also
 #: only reads but walks a whole drive, so it stays off the short read-only lane.
@@ -94,11 +99,7 @@ def _natural_pc_query_command(user_text: str) -> str | None:
     lowered = user_text.lower()
     compact = "".join(lowered.split())
     if any(marker in compact for marker in ("데이터베이스", "db")):
-        return (
-            "Get-ChildItem -Path C:\\ -Recurse -Include *.db,*.sqlite,*.sqlite3,"
-            "*.mdf,*.ldb -ErrorAction SilentlyContinue | Select-Object -First 50 "
-            "| ForEach-Object { $_.FullName }"
-        )
+        return _DATABASE_SEARCH_QUERY
     if any(marker in compact for marker in ("드라이브", "디스크", "drive", "disk")):
         return _DRIVE_LIST_QUERY
     if "hostname" in lowered or "호스트" in lowered:

@@ -4,11 +4,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from .claw_general_pc_intent import (
+    _DATABASE_SEARCH_QUERY, _DRIVE_LIST_QUERY, _HOSTNAME_QUERY,
+)
 from .oracle_mesh_contract import (
     _COMMAND_ECHO_MARK, _COMMAND_ECHO_PREFIX, _COMMAND_SHELL_LABEL,
     _DESKTOP_ORIGINAL_MARKER_PREFIX, _DESKTOP_SCREENSHOT_MAGIC,
@@ -364,6 +368,186 @@ def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]
     return lines
 
 
+_PC_NATURAL_COMMANDS = frozenset({
+    _DRIVE_LIST_QUERY, _HOSTNAME_QUERY, _DATABASE_SEARCH_QUERY,
+})
+_GIB = 1024 ** 3
+_TIB = 1024 ** 4
+
+
+def _pc_display_name_of(dispatch: dict[str, Any]) -> str | None:
+    """The #10481 display name of the PC that ran the dispatch, when present."""
+    value = dispatch.get("_pc_display_name")
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split())
+    return cleaned or None
+
+
+def _fixed_pc_command_of(dispatch: dict[str, Any]) -> str | None:
+    """One of the three fixed natural-query commands, or None for every other turn."""
+    if (dispatch.get("tool_call_ref") or dispatch.get("background") is True
+            or dispatch.get("job_operation") is not None):
+        return None
+    raw = dispatch.get("command_text")
+    if not isinstance(raw, str):
+        return None
+    if raw in _PC_NATURAL_COMMANDS:
+        return raw
+    if raw.startswith("{"):
+        try:
+            material = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        if isinstance(material, dict):
+            command = material.get("command")
+            if isinstance(command, str) and command in _PC_NATURAL_COMMANDS:
+                return command
+    return None
+
+
+def _pc_natural_success(wire: dict[str, Any]) -> bool:
+    """Only a whole, successful console answer becomes a friendly sentence."""
+    termination = wire.get("termination")
+    exit_code = wire.get("exit_code")
+    if termination == "no_exit_code":
+        return exit_code is None
+    return termination == "exited" and type(exit_code) is int and exit_code == 0
+
+
+def _format_drive_size(value: int | float) -> str:
+    if value >= _TIB:
+        return f"{value / _TIB:.1f}TB"
+    return f"{value / _GIB:.0f}GB"
+
+
+def _drive_answer_lines(output: str) -> list[str] | None:
+    text = output.lstrip("\ufeff").strip()
+    if not text:
+        return None
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    drives = [parsed] if isinstance(parsed, dict) else parsed
+    if not isinstance(drives, list) or not drives:
+        return None
+    lines: list[str] = []
+    for drive in drives:
+        if not isinstance(drive, dict):
+            return None
+        name = drive.get("Name")
+        if not isinstance(name, str):
+            return None
+        name = name.strip()
+        if not name or any(ord(ch) < 32 or ch == "\x7f" for ch in name):
+            return None
+        label = name if name.endswith(":") else name + ":"
+        used = drive.get("Used")
+        free = drive.get("Free")
+        valid = (
+            isinstance(used, (int, float)) and not isinstance(used, bool)
+            and isinstance(free, (int, float)) and not isinstance(free, bool)
+            and math.isfinite(used) and math.isfinite(free)
+            and used > 0 and free > 0
+        )
+        if not valid:
+            lines.append(f"- {label} 크기를 알 수 없음")
+        else:
+            total = _format_drive_size(used + free)
+            remaining = _format_drive_size(free)
+            lines.append(f"- {label} 전체 {total} 중 {remaining} 남음")
+    return lines
+
+
+def _hostname_answer(dispatch: dict[str, Any], output: str) -> str | None:
+    text = output.strip()
+    if not text or len(text.splitlines()) != 1:
+        return None
+    if any(ord(ch) < 32 or ch == "\x7f" for ch in text):
+        return None
+    name = _pc_display_name_of(dispatch)
+    if name is not None:
+        return f"이 PC의 이름은 {name}입니다."
+    return "이 PC의 이름은 확인되지 않았습니다."
+
+
+def _database_search_limit() -> int:
+    """The line count the fixed database-search command itself stops at."""
+    after_flag = _DATABASE_SEARCH_QUERY.split(" -First ", 1)[1]
+    return int(after_flag.split(" ", 1)[0])
+
+
+def _database_answer(output: str) -> str | None:
+    files = [line.strip() for line in output.lstrip("\ufeff").splitlines() if line.strip()]
+    if not files:
+        return "C드라이브에서 데이터베이스 파일을 찾지 못했습니다."
+    limit = _database_search_limit()
+    if len(files) > limit:
+        return None
+    for path in files:
+        drive, colon, tail = path.partition(":")
+        if (colon != ":" or len(drive) != 1 or not drive.isascii()
+                or not drive.isalpha() or not tail.startswith(("\\", "/"))):
+            return None
+        if any(ord(ch) < 32 or ch == "\x7f" for ch in path):
+            return None
+    answer = "\n".join(files)
+    if len(files) == limit:
+        answer += "\n더 있을 수 있습니다"
+    return answer
+
+
+def _pc_natural_query_dispatch(
+    dispatch: dict[str, Any], run_row: Any,
+) -> dict[str, Any]:
+    """Carry whether this stored run may show a fixed query in plain words.
+
+    An explicit backtick command keeps its raw answer even when its text equals
+    a fixed natural command. The saved request title is the run's own record of
+    that backtick, and a run of another action never uses this answer shape.
+    """
+    allowed = True
+    if isinstance(run_row, dict):
+        title = run_row.get("title")
+        if isinstance(title, str) and "`" in title:
+            allowed = False
+        action = run_row.get("action")
+        if action is not None and action != "pc_command":
+            allowed = False
+    return {**dispatch, "_pc_natural_answer_allowed": allowed}
+
+
+def _command_natural_content(
+    dispatch: dict[str, Any], wire: dict[str, Any], output: str,
+) -> str | None:
+    """Plain words for the three fixed natural queries, or None to keep raw."""
+    if dispatch.get("_pc_natural_answer_allowed") is False:
+        return None
+    command = _fixed_pc_command_of(dispatch)
+    if command is None or not isinstance(output, str) or not _pc_natural_success(wire):
+        return None
+    if command == _DRIVE_LIST_QUERY:
+        lines = _drive_answer_lines(output)
+        if lines is None:
+            return None
+        name = _pc_display_name_of(dispatch)
+        heading = f"{name}의 드라이브" if name is not None else "드라이브"
+        return "\n".join([heading, *lines])
+    if command == _HOSTNAME_QUERY:
+        return _hostname_answer(dispatch, output)
+    if command == _DATABASE_SEARCH_QUERY:
+        return _database_answer(output)
+    return None
+
+
+def _command_natural_messages(content: str) -> list[str]:
+    """One plain answer, split only when a very long list needs more rows."""
+    if len(content) <= _MAX_COMMAND_MESSAGE_CHARS:
+        return [content]
+    return _command_output_parts(content, _MAX_COMMAND_MESSAGE_CHARS)
+
+
 def _command_result_content(
     dispatch: dict[str, Any], wire: dict[str, Any], output: str,
 ) -> str:
@@ -371,8 +555,12 @@ def _command_result_content(
 
     The output is delimited by explicit markers so its own leading/trailing
     whitespace and newlines survive the shared history projection unchanged:
-    the markers, not the output, are the message edges.
+    the markers, not the output, are the message edges. The three fixed
+    natural-language queries instead keep a plain answer for a whole success.
     """
+    natural = _command_natural_content(dispatch, wire, output)
+    if natural is not None:
+        return natural
     lines = _command_header(dispatch, wire)
     diagnosis = _diagnose_missing_tool(output)
     if diagnosis is not None:

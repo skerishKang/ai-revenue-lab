@@ -38,7 +38,9 @@ from .oracle_mesh_result_receipt import (
     result_receipt, store_result_attempt,
 )
 from .oracle_mesh_result_projection import (
-    _command_head, _command_original_stored_content, _command_output_parts,
+    _command_head, _command_natural_content, _command_natural_messages,
+    _command_original_stored_content, _command_output_parts,
+    _pc_natural_query_dispatch,
     _command_output_withheld_content, _command_part_budget, _command_part_messages,
     _desktop_act_content, _desktop_capture_content, _desktop_failed_content,
     _file_read_part_messages, _file_read_stored_content,
@@ -403,7 +405,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
         desktop_blob=desktop_blob,
         desktop_note=desktop_note,
         desktop_op=desktop_op,
-        dispatch=dispatch,
+        dispatch=_pc_natural_query_dispatch(dispatch, run_row),
         history_store=history_store,
         read_output=read_output,
         result_digest=result_digest,
@@ -797,7 +799,13 @@ async def _oracle_mesh_read_result_store(
                     except Exception:
                         pass
                     return _error(503, "oracle_mesh_original_unavailable"), {}
-            if over_message_budget:
+            natural = (
+                None if over_message_budget
+                else _command_natural_content(dispatch, wire, command_output)
+            )
+            if natural is not None:
+                messages = _command_natural_messages(natural)
+            elif over_message_budget:
                 messages = [_command_original_stored_content(
                     dispatch, wire, command_output,
                 )]

@@ -33,7 +33,7 @@ WORKSPACE = "connector-ws-1"
 TENANT_WS = "tenant-ws-1"
 DEVICE = "device-oracle-1"
 RUN = "run-command-1"
-COMMAND = "hostname.exe"
+COMMAND = "cmd /c echo fixture-line"
 STDOUT = "Padiem-Command-Center\r\n"
 
 
