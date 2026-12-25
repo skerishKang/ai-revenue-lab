@@ -363,6 +363,21 @@ def test_a_granted_drive_lists_the_drive_and_another_drives_path_is_refused(monk
     assert state.history_store.rows == {}
 
 
+def test_a_d_drive_reference_reaches_the_d_drive_listing(monkeypatch):
+    from app.chat_pc_command import chat_pc_command_for_turn
+    from app.chat_pc_drive import pc_task_intent
+
+    text = "내 PC의 D드라이브 목록 보여줘"
+    assert pc_task_intent(text) is True
+    assert chat_pc_command_for_turn(text) is None
+    state = _state(monkeypatch, pairing_store=None, roots=("D:/",))
+    status, body = lane._dispatch(state, lane._base_payload(path="D드라이브"))
+    assert status == 200, body
+    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
+    assert row["kind"] == "command"
+    assert any("D:/" in value for value in _carried(row["command_text"]))
+
+
 def test_absolute_unicode_path_within_granted_drive_reaches_dispatch(monkeypatch):
     state = _state(monkeypatch, pairing_store=None, roots=("D:/",))
     status, body = lane._dispatch(
