@@ -114,6 +114,7 @@ const deps = ctx.r5StrictDeps({
   get uiT() { return (k, vars) => k + ":" + JSON.stringify(vars || {}); },
   get idleNote() { return () => "idle"; },
   get openSavedConversation() { return async () => {}; },
+  get inFlight() { return false; },
 }, "deps");
 mod = ctx.window.PadiemChatPcRunModule.create(deps);
 
@@ -193,6 +194,7 @@ function makeHarness(waitOutcome) {
     get uiT() { return (k) => k; },
     get idleNote() { return () => "idle"; },
     get openSavedConversation() { return async (id) => { reopened.push(id); }; },
+    get inFlight() { return false; },
     get renderStreamError() { return (...a) => streamErrors.push(a); },
   }, "deps");
   mod = ctx.window.PadiemChatPcRunModule.create(deps);

@@ -3,6 +3,9 @@
 시작 주소가 모든 질문을 채팅 길로 넘긴 뒤로, PC 일이 있는 대화를 이어 묻기부터 다시 열기까지
 밟는 화면 시험이 없었다. 실제 서버 코드(시작 주소의 넘김, 채팅 길, PC 일 기록, 대화 저장과 읽기)와
 실제 브라우저로 밟는다. 모델과 엔진, PC로 나가는 마지막 한 걸음만 대역이다.
+
+둘째 시험은 고친 것이다. PC 일이 아직 도는 대화를 다시 열어 다른 것을 묻는 사이에 PC 결과가
+오면, 그 결과가 화면에 나오지 않았다(저장은 되어 다시 열면 보였다).
 """
 from __future__ import annotations
 
@@ -34,6 +37,8 @@ NOODLE = ("그럼 거기에 라면 사리를 넣으려면 언제 넣어?", "거�
 RICE = ("밥은 몇 인분이 어울려?", "밥은 **한 사람에 한 공기**가 알맞습니다.\n\n줄여도 됩니다.",
         "밥은 한 사람에 한 공기가 알맞습니다.")
 ANSWERS = {question: answer for question, answer, _first_line in (STEW, NOODLE, RICE)}
+#: 붙잡아 둔 답이 먼저 내보내는 글.
+FIRST_WORDS = "잠깐만요. "
 #: 답을 만들어 달라고 두드리는 두 주소.
 ANSWER_DOORS = ("/api/orchestration", "/api/chat/stream")
 
@@ -46,10 +51,15 @@ THREAD = """() => [...document.querySelectorAll('#messageList > article')].map((
 
 
 class Model:
-    """PC 일을 시키는 질문에만 PC 도구를 부르고, 나머지는 글로 답한다."""
+    """PC 일을 시키는 질문에만 PC 도구를 부르고, 나머지는 글로 답한다.
+
+    ``hold``에 적은 질문은 첫 글만 내보내고, 시험이 풀어 줄 때까지 답을 붙잡아 둔다.
+    """
 
     def __init__(self):
         self.loop = None
+        self.hold = None
+        self.held = None
 
     async def stream_text_auto(self, messages, *, tools=(), **_options):
         self.loop = asyncio.get_running_loop()
@@ -57,8 +67,16 @@ class Model:
         if tools and asked == ASK:
             yield tool_call()
             return
+        if asked == self.hold:
+            yield event(delta_content=FIRST_WORDS)
+            self.held = asyncio.Event()
+            await self.held.wait()
         yield event(delta_content=ANSWERS[asked])
         yield event(done=True)
+
+    def release(self):
+        if self.held is not None:
+            self.loop.call_soon_threadsafe(self.held.set)
 
 
 @pytest.fixture
@@ -117,30 +135,35 @@ class Screen:
         expect(self.page.locator("#accountName")).to_have_text(SIGNED_IN["user"]["name"], timeout=15000)
         self.page.evaluate("async () => { await window.PadiemTierSelection?.ready?.(); }")
 
-    def ask(self, text, *, turns):
-        """묻고, 그 차례의 답이 끝날 때까지 기다린다."""
+    def send(self, text):
+        """묻는다. 답의 첫 글이 나오면 돌아온다."""
+        asked = self.articles.count()
         self.page.locator("#messageInput").fill(text)
         self.page.locator("#sendButton").click()
-        expect(self.articles).to_have_count(turns * 2, timeout=15000)
-        if text != ASK:
-            expect(self.last_answer).to_have_attribute("data-lifecycle", "completed", timeout=15000)
-
-    def pc_result_arrives(self):
-        """PC가 늦게 답한다. 화면은 그 결과를 스스로 물어 와 보인다."""
+        expect(self.articles).to_have_count(asked + 2, timeout=15000)
         expect(self.last_answer).to_have_attribute("data-answer-started", "true", timeout=15000)
-        expect(self.last_answer).to_have_attribute("data-lifecycle", "streaming")  # 아직 일하는 중
+
+    def ask(self, text):
+        """묻고, 그 답이 끝날 때까지 기다린다."""
+        self.send(text)
+        self.answer_ends()
+
+    def answer_ends(self):
+        expect(self.last_answer).to_have_attribute("data-lifecycle", "completed", timeout=15000)
+
+    def pc_answers(self):
+        """PC가 늦게 답해, 확인된 결과가 저장된다."""
         lanes = self.live.lanes
         run_id = lanes.db.execute("SELECT run_id FROM claw_run_history").fetchone()["run_id"]
         asyncio.run_coroutine_threadsafe(
             lanes.finish_late(run_id, content=RESULT), lanes.model.loop).result(10)
-        expect(self.last_answer).to_have_attribute("data-lifecycle", "completed", timeout=15000)
 
-    def close_and_open_again(self, *, turns):
-        """새로 연 화면에서 최근 대화의 그 대화를 누른다."""
+    def close_and_open_again(self, *, shows):
+        """새로 연 화면에서 최근 대화의 그 대화를 누른다. ``shows``는 보일 말풍선의 수다."""
         self.page.reload()
         self.signed_in()
         self.page.locator("#historyList .history-item").first.click(timeout=15000)
-        expect(self.articles).to_have_count(turns * 2, timeout=15000)
+        expect(self.articles).to_have_count(shows, timeout=15000)
 
     def thread(self):
         return [(who, text) for who, text, seen in self.page.evaluate(THREAD) if seen]
@@ -154,24 +177,26 @@ def test_every_question_and_answer_stays_on_screen_after_a_pc_turn(live):
     with sync_playwright() as playwright:
         screen = Screen(playwright, live)
         try:
-            screen.ask(ASK, turns=1)
-            screen.pc_result_arrives()
+            screen.send(ASK)
+            expect(screen.last_answer).to_have_attribute("data-lifecycle", "streaming")  # 아직 일하는 중
+            screen.pc_answers()
+            screen.answer_ends()  # 화면이 그 결과를 스스로 물어 와 보인다
             assert screen.thread() == first
 
-            screen.ask(STEW[0], turns=2)
+            screen.ask(STEW[0])
             assert screen.thread() == first + second
-            screen.ask(NOODLE[0], turns=3)  # 같은 대화에서 이어 묻기
+            screen.ask(NOODLE[0])  # 같은 대화에서 이어 묻기
             assert screen.thread() == first + second + third
 
-            screen.close_and_open_again(turns=3)
+            screen.close_and_open_again(shows=6)
             assert screen.thread() == first + second + third
 
-            screen.ask(RICE[0], turns=4)  # 다시 연 대화에서 또 묻기
+            screen.ask(RICE[0])  # 다시 연 대화에서 또 묻기
             assert screen.thread() == first + second + third + fourth
             screen.page.wait_for_timeout(2500)  # 뒤늦은 읽기가 대화를 다시 그려 빼지 않는다
             assert screen.thread() == first + second + third + fourth
 
-            screen.close_and_open_again(turns=4)
+            screen.close_and_open_again(shows=8)
             assert screen.thread() == first + second + third + fourth
             # 질문마다 시작 주소가 넘기고(409) 채팅 길이 답했다(200).
             assert screen.posted == [("orchestration", 409), ("chat/stream", 200)] * 4
@@ -184,3 +209,33 @@ def test_every_question_and_answer_stays_on_screen_after_a_pc_turn(live):
         ("user", NOODLE[0]), ("assistant", NOODLE[1]),
         ("user", RICE[0]), ("assistant", RICE[1]),
     ]
+
+
+def test_a_pc_result_that_lands_during_another_answer_shows_under_its_question(live):
+    """PC 일이 도는 대화를 다시 열어 다른 것을 묻는 사이에 PC 결과가 온다."""
+    model = live.lanes.model
+    model.hold = NOODLE[0]
+    asked, result, again = ("나", ASK), ("답", "명령 실행 결과"), ("나", NOODLE[0])
+    with sync_playwright() as playwright:
+        screen = Screen(playwright, live)
+        try:
+            screen.send(ASK)
+            screen.close_and_open_again(shows=1)  # 아직 답이 없는 질문만 있다
+            assert screen.thread() == [asked]
+
+            screen.send(NOODLE[0])
+            screen.pc_answers()
+            expect(screen.articles).to_have_count(4, timeout=20000)
+            # 다른 답이 아직 나오는 중에도 PC 결과가 제 질문 아래에 나온다.
+            assert screen.thread() == [asked, result, again, ("답", FIRST_WORDS.strip())]
+
+            model.release()
+            screen.answer_ends()
+            whole = [asked, result, again, ("답", FIRST_WORDS + NOODLE[2])]
+            assert screen.thread() == whole
+            screen.close_and_open_again(shows=4)
+            assert screen.thread() == whole
+            assert screen.errors == []
+        finally:
+            model.release()
+            screen.browser.close()
