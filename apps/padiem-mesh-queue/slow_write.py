@@ -26,7 +26,7 @@ from app.sqlite_write_phases import file_stamp, wal_database_path
 
 __all__ = ["SLOW_WRITE_SECONDS", "TimedConnection"]
 
-SLOW_WRITE_SECONDS = 1
+SLOW_WRITE_SECONDS = 1  # tier-limit-keep: 4 느린 쓰기를 기록하는 기준(쓰기를 막거나 자르지 않음)
 
 _LOG = logging.getLogger("padiem_mesh_queue.slow_write")
 _WRITES = frozenset({"INSERT", "UPDATE", "DELETE", "REPLACE"})
@@ -53,7 +53,7 @@ class TimedConnection(sqlite3.Connection):
     _database: str | None = None
 
     def execute(self, sql, *values):
-        word = sql.lstrip()[:9].split(None, 1)[0].upper().rstrip(";") if sql.strip() else ""
+        word = sql.lstrip()[:9].split(None, 1)[0].upper().rstrip(";") if sql.strip() else ""  # tier-limit-keep: 4 SQL 첫 낱말만 읽음(실행하는 문장은 자르지 않음)
         if word not in _WORDS:
             return super().execute(sql, *values)
         running = self._transaction
