@@ -58,6 +58,7 @@ async def cut_and_start_again(loop, dispatch_id, reported, step, *, queue_too, o
     _switch(loop, True)
     if queue_too:
         loop.commands._offered.clear(), loop.commands._host_read.clear(), loop.commands._handed.clear()
+        loop.commands.jobs.screens._seen.clear()
     later(loop, 0)
     pause = await look(loop)
     if step != "helper_result_followed":

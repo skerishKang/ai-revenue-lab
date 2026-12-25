@@ -9,6 +9,7 @@ answered by resending the bytes it already holds.
 """
 from __future__ import annotations
 from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
+from padiem_ai_core.pc_desktop_result import PICTURE_MEDIA, blob_payload
 from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
 from padiem_ai_core.pc_file_result import (
     PC_FILE_BINARY_NOT_SUPPORTED_MARKER, PC_FILE_ERROR_PREFIX, PC_IMAGE_ENVELOPE_PREFIX, read_shape,
@@ -2188,10 +2189,6 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         against the same bytes the server pinned first.
         """
         note = outcome.note if isinstance(outcome.note, str) else ""
-        try:
-            note_raw = note.encode("utf-8")
-        except (UnicodeEncodeError, ValueError):
-            note_raw = b""
         if (
             any(ord(ch) < 32 and ch not in "\n\r\t" for ch in note)
             or "\x7f" in note
@@ -2200,22 +2197,10 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._persist_pending()
             return self._quarantine_pending(reason="desktop_note_invalid")
         body = bytes(outcome.body) if isinstance(outcome.body, (bytes, bytearray)) else b""
-        payload = {
-            "dispatch_id": dispatch.dispatch_id,
-            "nonce": dispatch.nonce,
-            "node_ref": dispatch.node_ref,
-            "termination": outcome.termination,
-            "exit_code": outcome.exit_code,
-            "content_utf8": note,
-            "content_sha256": hashlib.sha256(body).hexdigest() if body else hashlib.sha256(note_raw).hexdigest(),
-            "content_bytes": len(body) if body else len(note_raw),
-        }
+        # #9124: a document the PC helper fetched rides in the same frame, under its own name.
+        payload = blob_payload(dispatch, outcome, note=note, media=(
+            DOCUMENT_SOURCE_MEDIA if dispatch.kind == "document" else PICTURE_MEDIA))
         if body:
-            payload["content_blob_sha256"] = hashlib.sha256(body).hexdigest()
-            payload["content_blob_bytes"] = len(body)
-            # #9124: a document the PC helper fetched rides in the same frame, under its own name.
-            payload["content_blob_media_type"] = (
-                DOCUMENT_SOURCE_MEDIA if dispatch.kind == "document" else "image/jpeg")
             # #4379: the screenshot is the body, not a base64 field. Removing
             # the 4/3 inflation also removes the metadata-only envelope refusal
             # for a JPEG that fits the same byte budget.
