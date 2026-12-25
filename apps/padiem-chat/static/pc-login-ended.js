@@ -152,8 +152,11 @@
 
   function paint() {
     const which = needed();
+    // PC 목록이 다시 답하면 다녀올 로그인이 없다: 남은 표시가 나중에 이 화면을 열지 않는다.
+    if (returning && window.PadiemPcConnectFlow?.current?.().read === "ok") setReturn(false);
     document.getElementById("connectorComputerCard")?.classList.toggle("pc-login-needed", Boolean(which));
-    const status = document.querySelector("#clawDeviceManagerPanel .claw-device-manager-status");
+    document.getElementById("clawDeviceManagerPanel")?.classList.toggle("pc-login-needed", Boolean(which));
+    const status = document.getElementById("clawDeviceManagerStatus");
     let action = document.getElementById("clawDeviceManagerLogin");
     if (status && which && !action) {
       action = button("pc-connect-install");

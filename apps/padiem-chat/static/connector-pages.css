@@ -175,6 +175,8 @@
  * button, so the page offers one action only. */
 .pc-login-needed > .pc-pairing,
 .pc-login-needed > .pc-connector-advanced,
+.pc-login-needed > .claw-device-manager-connect,
+#connectorsView:has(#connectorDetailBody > .pc-login-needed) #connectorsLiveStatus,
 #connectorDetailConnect[hidden],
 #clawDeviceManagerLogin[hidden] {
   display: none;
