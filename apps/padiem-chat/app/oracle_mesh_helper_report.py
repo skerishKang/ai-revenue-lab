@@ -206,7 +206,7 @@ def read_reports(raw: bytes) -> list[tuple[str, dict[str, Any]]] | None:
         return None
     reports = [read_report(single) for single in singles]
     if (any(report is None for report in reports)
-            or any(report["kind"] == "final" for report in reports[:-1])
+            or any(report["kind"] == "final" for report in reports[:-1])  # tier-limit-keep: 1 security: refuse a bundle whose end is not its last report
             or len({report.get("attempt") for report in reports}) != 1):
         return None
     return [(hashlib.sha256(single).hexdigest(), report) for single, report in zip(singles, reports)]
