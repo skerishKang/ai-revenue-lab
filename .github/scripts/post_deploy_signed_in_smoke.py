@@ -14,9 +14,9 @@ This step is the missing proof, in the order the browser actually walks it:
                      real session cookie is required
     /api/auth/status the session read that answers for the whole UI
     /api/conversations
-    /api/orchestration   one real signed-in turn
-                     (``--chat-route stream`` asks /api/chat/stream instead, the
-                     lane that stays; no gate passes it yet)
+    /api/chat/stream one real signed-in turn, asked with ``--chat-route stream``
+                     as both gate steps do. Without it the turn still goes to
+                     /api/orchestration, the lane that is being closed
 
 Any 5xx, any non-200 on a session read, a session that does not report itself
 authenticated, or an empty answer is a failure and the gate stays red. Like the

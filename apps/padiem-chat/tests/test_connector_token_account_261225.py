@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,7 @@ from app.control_plane_identity_worker import CloudflareControlPlaneIdentityAuth
 from app.identity_call_cache import CachedIdentityAuthority
 from app.mcp_gateway_account_routes import authenticate_mcp_request
 from app.worker_config import settings_from_worker_bindings
-from _support.mcp_gateway_account import account_app, issued, setup
+from _support.mcp_gateway_account import DEVICE, account_app, client_for, issued, session, setup
 
 SWITCH = "PADIEM_CHAT_CONNECTOR_TOKEN_ACCOUNT_ENABLED"
 LOOKUP = "resolve_connector_account_for_product_user"
@@ -148,3 +149,27 @@ def test_the_switch_is_off_unless_it_is_set_and_a_typo_is_refused(monkeypatch):
         SimpleNamespace(**{SWITCH: "true"})).connector_token_account_enabled is True
     with pytest.raises(ConfigError, match=SWITCH):
         Settings.from_values(connector_token_account_enabled="maybe")
+
+
+@pytest.mark.asyncio
+async def test_the_logout_notice_is_only_for_a_member_whose_ai_keeps_working():
+    db, owner, other, store = setup()
+    app = account_app(db, owner, store)
+
+    async def notice(user):
+        async with client_for(app) as client:
+            client.cookies.update(session(app, user))
+            answer = await client.get("/api/account/mcp/tokens")
+        assert answer.status_code == 200
+        return answer.json().get("works_after_logout", "absent")
+
+    live = await store.issue_token(user_id=owner, device_id=DEVICE, name="AI")
+    assert await notice(owner) == "absent"  # off: the answer is what it was
+    app.state.settings = dataclasses.replace(app.state.settings, connector_token_account_enabled=True)
+    assert await notice(owner) is True
+    assert await notice(other) is False
+    app.state.pc_device_pairing_store.active = False
+    assert await notice(owner) is False
+    app.state.pc_device_pairing_store.active = True
+    await store.revoke_token(user_id=owner, token_id=live["id"])
+    assert await notice(owner) is False

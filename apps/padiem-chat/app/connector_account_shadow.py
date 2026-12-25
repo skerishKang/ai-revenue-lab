@@ -13,6 +13,7 @@ from .connector_account_subject import (
     VerifiedConnectorSubject, account_key_mode_enabled, shadow_context_enabled, subject_for_connector_read,
     subject_lookup, detach_shadow_request,
 )
+from .connector_token_account import granted_account
 from .control_plane_identity import IdentityBridgeError
 from .identity_cache_metrics import record_rpc
 
@@ -531,6 +532,12 @@ async def mode_connector_read(authority, method, *, session_id, device_id=None):
     """
     if method not in _MODE_METHODS:
         raise ValueError("mode_connector_read_method_invalid")
+    account = granted_account(session_id=session_id)
+    if account is not None:
+        # A connector token proves the PC scope and nothing else.
+        if method != "owner_scope":
+            raise IdentityBridgeError(401, "canonical_auth_session_not_found", "Canonical session unavailable.")
+        return account.owner_scope()
     if account_key_mode_enabled():
         subject = subject_for_connector_read(session_id, method)
         if subject is None:

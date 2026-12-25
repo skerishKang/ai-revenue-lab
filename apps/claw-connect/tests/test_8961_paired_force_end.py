@@ -22,6 +22,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
 
 VERSION = "0.3.0-rc6"
@@ -154,7 +157,7 @@ def _run(tmp_path, case):
     work.mkdir()
     source = tmp_path / "update.ps1"
     driver = tmp_path / "driver.ps1"
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(_DRIVER, encoding="utf-8")
     (work / "padiem-user-helper.exe").write_bytes(OLD_HELPER)
     (work / "padiem-document-parser.exe").write_bytes(OLD_PARSER)

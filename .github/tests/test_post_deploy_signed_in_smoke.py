@@ -102,7 +102,7 @@ def test_the_proof_runs_after_the_rollback_and_is_never_conditional() -> None:
     step = next(item for item in steps if item.get("name") == STEP_NAME)
     assert "if" not in step, step
     body = str(step.get("run", ""))
-    assert "post_deploy_signed_in_smoke.py" in body
+    assert "post_deploy_signed_in_smoke.py --chat-route stream" in body
     # The QA identity is named, never valued: the gate carries no credential text.
     env = step.get("env") or {}
     assert env["QA_SMOKE_USERNAME"].startswith("${{ secrets."), env

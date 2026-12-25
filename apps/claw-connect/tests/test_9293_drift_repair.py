@@ -26,6 +26,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
 
@@ -122,7 +125,7 @@ class Box:
         self.root = tmp_path
         self.source = tmp_path / "update.ps1"
         self.driver = tmp_path / "driver.ps1"
-        self.source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+        self.source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
         self.driver.write_text(_DRIVER, encoding="utf-8")
 
     def prepare(self, *, exe=DEV, recorded=OFF2, version="0.3.0-rc2", parser=None, bundle=None, recorded_parser=None,
@@ -431,7 +434,7 @@ def test_registration_is_not_refused_by_a_recorded_hash_that_is_not_the_installe
     # (installed_digest_mismatch) kept the repair from ever reaching that PC.
     source = tmp_path / "source.ps1"
     driver = tmp_path / "register.ps1"
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(_REGISTER_DRIVER, encoding="utf-8")
     (tmp_path / "helper.exe").write_text(DEV, encoding="utf-8")
     (tmp_path / "status.json").write_text(json.dumps({
@@ -510,7 +513,7 @@ foreach ($pair in @(@('ROOT',$dir),@('FILE',$file))) {
 def _ps(tmp_path, driver_text, *args):
     source = tmp_path / "source.ps1"
     driver = tmp_path / "acl.ps1"
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(driver_text, encoding="utf-8")
     return subprocess.run(
         [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",

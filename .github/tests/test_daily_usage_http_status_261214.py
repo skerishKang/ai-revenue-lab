@@ -13,6 +13,9 @@ import importlib.util
 import sys
 from types import SimpleNamespace
 
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "scripts"))
+from b62_live_long_context_canary import error_code  # noqa: E402
+
 HERE = __import__("pathlib").Path(__file__).resolve().parent
 
 
@@ -48,10 +51,27 @@ def _load_browser_module():
 
 # --- chat_turn (API 흐름) ----------------------------------------------------
 
+def _stream_of(reply):
+    """흐르는 답 하나. 글자는 조각으로만 건네고 기록에는 싣지 않는다(실제 읽는 쪽과 같다)."""
+    status, body, _cookie = reply
+    text = body.get("answer", "")
+
+    def call(_opener, path, *, payload, timeout, cookie, on_delta):
+        assert (path, cookie) == ("/api/chat/stream", "cookie")
+        for piece in (text[:4], text[4:]):
+            if piece:
+                on_delta(piece)
+        return {"status": status, "answer_chars": len(text), "done": bool(text),
+                "conversation_id": None, "unfinished_code": None,
+                "error_code": error_code(body) if "error" in body else None}
+
+    return call
+
+
 def _run_chat_turn(monkeypatch, reply):
     mod = _load_daily_module()
     monkeypatch.setattr(mod, "_login", lambda opener: "cookie")
-    monkeypatch.setattr(mod, "bounded_call", lambda *args, **kwargs: reply)
+    monkeypatch.setattr(mod, "bounded_stream_call", _stream_of(reply))
     flow = mod.Flow("chat_turn")
     mod.flow_chat_turn(flow, object())
     return flow
