@@ -83,12 +83,15 @@ function Stop-HelperTask {
     # record to stop saying "running".
     $existing = Get-ScheduledTask -TaskPath $TaskFolder -TaskName $TaskName -ErrorAction SilentlyContinue
     if (-not $existing) { return }
+    # Switched off first, or the task would bring the helper back within a minute.
+    Disable-ScheduledTask -TaskPath $TaskFolder -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
     Stop-ScheduledTask -TaskPath $TaskFolder -TaskName $TaskName -ErrorAction SilentlyContinue
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
         $existing = Get-ScheduledTask -TaskPath $TaskFolder -TaskName $TaskName -ErrorAction SilentlyContinue
         if (-not $existing -or $existing.State -ne 'Running') { return }
         Start-Sleep -Milliseconds 250
     }
+    Enable-ScheduledTask -TaskPath $TaskFolder -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
     throw "the running helper task did not end; nothing was changed"
 }
 
@@ -131,9 +134,14 @@ $argument = '-m claw_connect.user_helper_service --device-id ' + $DeviceId + ' -
 
 Stop-HelperTask
 $action = New-ScheduledTaskAction -Execute $Python -Argument $argument -WorkingDirectory $InstallRoot
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+# Windows does not start a program again because it ended with an error, so the task also asks every
+# minute: IgnoreNew leaves a helper that runs alone, and one that is gone comes back.
+$trigger = @(
+    (New-ScheduledTaskTrigger -AtLogOn -User $user),
+    (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval ([TimeSpan]::FromMinutes(1)))
+)
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 
 Register-ScheduledTask -TaskName $TaskName -TaskPath $TaskFolder -Action $action `
     -Trigger $trigger -Principal $principal -Settings $settings `

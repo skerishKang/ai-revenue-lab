@@ -75,8 +75,13 @@ def _run_as_system(scratch, executable, arguments, *, expected=0):
         + "[IO.File]::WriteAllText(" + _powershell_literal(result) + ",[string]$p.ExitCode)"
     )
     encoded = base64.b64encode(action.encode("utf-16-le")).decode("ascii")
+    # This one task is the test's own; any other real task command in the same PowerShell is refused
+    # (tests/_support/real_pc_gate.py). Imported here: this file also runs as a plain script, without the tests' setup.
+    from real_pc_gate import gate_line
+
     register = (
-        "$ErrorActionPreference='Stop'; "
+        gate_line(task)
+        + "$ErrorActionPreference='Stop'; "
         + "$a=New-ScheduledTaskAction -Execute " + _powershell_literal(ps)
         + " -Argument '-NoProfile -NonInteractive -EncodedCommand " + encoded + "'; "
         + "$p=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest; "

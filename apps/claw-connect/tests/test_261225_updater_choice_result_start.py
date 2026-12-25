@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
 
-from install_sandbox import sandboxed_updater  # noqa: E402
+from install_sandbox import HELPER_TASK, sandboxed_updater  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
 
@@ -30,7 +30,7 @@ OLDER, VERSION, NEXT = "0.3.0-rc14", "0.3.0-rc15", "0.3.0-rc16"
 HELPER, PARSER, MANIFEST, RECORD = (
     "padiem-user-helper.exe", "padiem-document-parser.exe", "pc-helper-manifest.json", "helper-status.json")
 JOURNAL, BACKUPS = "pending.json", {HELPER: "previous.exe", PARSER: "previous-parser.exe", MANIFEST: "previous-manifest.json"}
-TASK = "\\Padiem\\PadiemUserSessionHelper"
+TASK = "\\Padiem\\" + HELPER_TASK
 ON, OFF = {"auto": 1}, {"auto": 0}
 
 _DRIVER = r'''
@@ -299,10 +299,11 @@ def test_a_release_is_installed_whole_and_the_record_says_what_the_pc_goes_by(pc
 def test_turned_off_while_the_run_waited_the_release_is_not_installed(pc):
     pc.offers(NEXT, served=True)
     # On when the run began and when it fetched; off by the time the helper had gone quiet.
-    record = pc.run(choices=[ON, ON, OFF], task="Ready", process=False)
+    record = pc.run(choices=[ON, ON, OFF], task="Ready", process=False, replacing=True)
     assert len(pc.said("URL")) == 3 and pc.files() == _hashes(pc.installed)
-    # The helper had ended for the replacement that did not come. Its task was never switched off, and it is started again.
-    assert pc.said("DISABLED") == pc.said("ENABLED") == [] and pc.said("STARTED") == [TASK]
+    # The helper had ended for the replacement that did not come. Its task, off while the run waited, is on again, and it
+    # is started again.
+    assert pc.said("DISABLED") == ["Ready"] and pc.said("ENABLED") == ["Disabled"] and pc.said("STARTED") == [TASK]
     assert (record["update_result"], record["update_available_version"], record["auto_update"], record["version"]) == (
         "available", NEXT, False, VERSION)
     assert [path.name for path in pc.updater.iterdir() if path.name.startswith("candidate")] == []

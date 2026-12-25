@@ -23,6 +23,27 @@ import time
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+# No test may change a real scheduled task, service or install folder of the PC it runs on: what a test starts and
+# what it writes is looked at first. The guard is kept with the connector's tests and is loaded here by its path
+# (apps/claw-connect/tests/_support): this folder's tests do not import that app. A tree that does not hold those
+# files has nothing installed to guard, and nothing to load.
+def _load_real_pc_guard(folder) -> None:
+    import importlib.util
+
+    for name in ("real_pc_gate", "real_pc_guard", "install_sandbox"):
+        path = folder / (name + ".py")
+        if name in sys.modules or not path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    if "real_pc_guard" in sys.modules:
+        sys.modules["real_pc_guard"].install()
+
+
+_load_real_pc_guard(_REPO_ROOT / "apps" / "claw-connect" / "tests" / "_support")
+
 # Keep the full default basetemp below 20 characters: the deepest test
 # suffix is 239 characters and Windows still enforces the 259-character limit.
 def _temp_root() -> Path:

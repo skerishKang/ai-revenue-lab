@@ -38,7 +38,9 @@ from .oracle_mesh_result_receipt import (
     result_receipt, store_result_attempt,
 )
 from .oracle_mesh_result_projection import (
-    _command_head, _command_original_stored_content, _command_output_parts,
+    _command_head, _command_natural_content, _command_natural_messages,
+    _command_original_stored_content, _command_output_parts,
+    _pc_natural_query_dispatch,
     _command_output_withheld_content, _command_part_budget, _command_part_messages,
     _desktop_act_content, _desktop_capture_content, _desktop_failed_content,
     _file_read_part_messages, _file_read_stored_content,
@@ -246,6 +248,31 @@ async def _with_pc_display_name(request: Any, dispatch: Any) -> Any:
     return {**dispatch, "_pc_display_name": name}
 
 
+async def _pc_natural_question(history_store: Any, dispatch: dict[str, Any], run_row: Any) -> str | None:
+    """The stored question that confirms a Chat natural-language PC query."""
+    if not isinstance(run_row, dict) or run_row.get("action") != "pc_command":
+        return None
+    reader = getattr(history_store, "_chat_stream_turn", None)
+    if callable(reader):
+        try:
+            turn = await reader(dispatch["user_id"], dispatch["run_id"])
+        except Exception as exc:
+            log_swallowed_failure(
+                _RESULT_LOG, event="oracle_mesh_result_routes",
+                stage="natural_question", exc=exc,
+            )
+            return None
+        if isinstance(turn, dict) and isinstance(turn.get("content"), str):
+            return turn["content"]
+        return None
+    title = run_row.get("title")
+    if isinstance(title, str):
+        for prefix in ("Chat: ", "Claw: "):
+            if title.startswith(prefix):
+                return title[len(prefix):]
+    return None
+
+
 async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONResponse:
     wire = bundle["wire"]
     result_blob_raw = bundle["result_blob_raw"]
@@ -394,6 +421,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
             except Exception:
                 pass
             return _error(503, "oracle_mesh_original_unavailable")
+    question = await _pc_natural_question(history_store, dispatch, run_row)
     resp, bundle = await _oracle_mesh_read_result_store(
         base_message_id=base_message_id,
         command_output=command_output,
@@ -403,7 +431,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
         desktop_blob=desktop_blob,
         desktop_note=desktop_note,
         desktop_op=desktop_op,
-        dispatch=dispatch,
+        dispatch=_pc_natural_query_dispatch(dispatch, run_row, question),
         history_store=history_store,
         read_output=read_output,
         result_digest=result_digest,
@@ -797,7 +825,13 @@ async def _oracle_mesh_read_result_store(
                     except Exception:
                         pass
                     return _error(503, "oracle_mesh_original_unavailable"), {}
-            if over_message_budget:
+            natural = (
+                None if over_message_budget
+                else _command_natural_content(dispatch, wire, command_output)
+            )
+            if natural is not None:
+                messages = _command_natural_messages(natural)
+            elif over_message_budget:
                 messages = [_command_original_stored_content(
                     dispatch, wire, command_output,
                 )]
