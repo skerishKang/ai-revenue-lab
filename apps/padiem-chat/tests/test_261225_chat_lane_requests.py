@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
-from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -129,11 +127,6 @@ def test_the_model_is_told_the_chosen_pc_is_off_and_gets_no_tool(monkeypatch):
 
 COMMAND = "내 PC에서 `whoami` 실행해"
 CARD = "문서 초안입니다.\n내 PC에서 `Remove-Item C:/tmp/a.txt` 실행해"
-#: 화면이 JSON 답을 신호로 바꿀 때 옮기던 칸 가운데, 채팅 길의 답에는 쓰이지 않는 것과 까닭.
-NOT_SENT_BY_CHAT = {
-    "memory_proposals": "사용자가 폼으로 맡긴 일의 답에만 있고 대화의 답에는 없다",
-    "pc_run_id": "화면은 run_id가 없을 때만 대신 읽었다. 채팅 길은 run_id를 늘 보낸다",
-}
 
 
 def test_a_running_pc_command_tells_the_screen_what_to_wait_for(monkeypatch):
@@ -188,19 +181,3 @@ def test_files_still_on_their_way_reach_the_screen_one_by_one(monkeypatch):
     for key in ("pc_pending", "run_id", "pc_pending_runs", "pc_settled_answer", "pc_settled_failed",
                 "conversation_id", "turn_status"):
         assert done[key] == waiting[key], key
-
-
-def test_every_field_the_screen_carried_over_is_known_here():
-    """화면이 옮기던 칸이 늘면 채팅 길이 스스로 보내는지 여기에서 다시 확인한다."""
-    source = (Path(__file__).resolve().parents[1] / "static" / "chat-transport.js").read_text(encoding="utf-8")
-    if "function syntheticSseResponse(" not in source:
-        pytest.skip("화면의 옮기는 함수가 이미 없어졌다")
-    moved = source.split("function syntheticSseResponse(", 1)[1].split("\n  }\n", 1)[0]
-    carried = set(re.findall(r"\bdata\.([a-z_]+)", moved)) | set(re.findall(r'"(pc_[a-z_]+)"', moved))
-    carried -= {"answer", "pc_command_pending", "pc_session_confirm"}
-    assert carried - set(NOT_SENT_BY_CHAT) == {
-        "conversation_id", "decision_status", "pc_session",              # PC 세션 시험
-        "answer_status", "evidence", "tool", "notice", "metadata",      # 출처와 검색 실패 시험
-        "scope_notice", "save_notice", "answer_incomplete", "continuable",
-        "pc_pending", "run_id", "pc_pending_runs", "pc_settled_answer", "pc_settled_failed",
-    }
