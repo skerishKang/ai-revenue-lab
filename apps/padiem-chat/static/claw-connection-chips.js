@@ -82,6 +82,7 @@ const applyPcPairing=snapshot=>{
   pcDisplayTruth("checking");
   return true;
  }
+ if(snapshot.read==="login"){set("pc","unknown");pcDisplayTruth(state);return true;}
  if(!SERVER_STATES.includes(state))return false;
  const d=pcDisplay(state);
  if(state==="ready"||state==="preparing"){

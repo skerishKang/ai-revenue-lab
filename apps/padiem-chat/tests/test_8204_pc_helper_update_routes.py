@@ -51,6 +51,11 @@ def test_foreign_guest_offline_shared_and_closed_body_refused(setup):
     assert run(routes.change_update(req)).status_code == 409
     req.online = True
     store.owners = ["alice", "bob"]
+    req.payload = {"action": "auto", "enabled": False}
+    refused = run(routes.change_update(req))
+    assert refused.status_code == 403 and body(refused)["error"]["code"] == "pc_update_shared"
+    store.owners = ["bob"]  # no active link of this account any more
+    req.payload = {"action": "update"}
     assert run(routes.change_update(req)).status_code == 403
     req.payload = {"action": "update", "command": "other"}
     assert run(routes.change_update(req)).status_code == 400
