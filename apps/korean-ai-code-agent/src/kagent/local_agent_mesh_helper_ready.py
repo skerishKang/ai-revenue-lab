@@ -128,9 +128,7 @@ if(typeof p==='string'&&/^[0-9a-fA-F]{64}$/.test(p))out[k]=p.toLowerCase();
 }
 if(typeof ver==='string'&&/^[0-9][0-9A-Za-z._-]{0,63}$/.test(ver))out.helper_version=ver;
 if(typeof r==='string'&&/^[a-z_]{1,24}$/.test(r))out.update_result=r;
-var H=/^[0-9a-f]{64}$/,fs1=status.update_failed_step,fe=status.update_failed_error;
-if(r==='run_failed'&&typeof fs1==='string'&&/^(run|status|manifest|download|hash|replace)$/.test(fs1))out.update_failed_step=fs1;
-if(r==='run_failed'&&typeof fe==='string'&&/^[a-z_]{1,60}$/.test(fe))out.update_failed_error=fe;
+var H=/^[0-9a-f]{64}$/;
 if(r==='drift_repaired')for(var k in {drift_old_sha256:1,drift_new_sha256:1})if(H.test(status[k]))out[k]=status[k];
 if(typeof target==='string'&&H.test(target))out.update_target_sha256=target;
 if(typeof status.auto_update==='boolean')out.auto_update=status.auto_update;

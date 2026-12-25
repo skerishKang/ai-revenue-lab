@@ -477,15 +477,6 @@ assert.equal(build(record({update_target_sha256: 'private path'})).result.update
 assert.equal(build(record({update_result: 'registration_failed', update_registration_error: 'updater_running'})).result.update_registration_error, 'updater_running');
 assert.equal(build(record({update_result: 'registration_failed', update_registration_error: 'private path'})).result.update_registration_error, undefined);
 assert.equal(build(record({update_result: 'private text'})).result.update_result, undefined);
-// A stopped run says where and why, in the updater's own words only.
-const stopped = {update_result: 'run_failed', update_failed_step: 'replace', update_failed_error: 'replace_failed'};
-assert.equal(build(record(stopped)).result.update_failed_step, 'replace');
-assert.equal(build(record(stopped)).result.update_failed_error, 'replace_failed');
-for (const change of [{update_failed_step: 'C:/private', update_failed_error: 'C:/private'}, {update_result: 'current'}]) {
-    const seen = build(record(Object.assign({}, stopped, change))).result;
-    assert.equal(seen.update_failed_step, undefined);
-    assert.equal(seen.update_failed_error, undefined);
-}
 // #9293: a drift repair reports its result word and both hashes, only as 64 lowercase hex characters.
 const repaired = build(record({update_result: 'drift_repaired', drift_old_sha256: 'a'.repeat(64), drift_new_sha256: 'b'.repeat(64)})).result;
 assert.equal(repaired.update_result, 'drift_repaired');

@@ -1,6 +1,7 @@
 """The admin page itself: a PC whose update stopped is first, with the reason in plain words."""
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -10,6 +11,8 @@ try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
+
+from app.pc_helper_update import helper_update_script
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 ORIGIN = "http://ops-pc-failure.invalid"
@@ -66,7 +69,7 @@ def test_a_stopped_update_and_a_broken_record_come_first_in_plain_words(width):
             page.wait_for_selector("#opsPcVersionsBody tr")
             shown = page.locator("#opsPcVersionsBody tr").evaluate_all(
                 "rows => rows.map(row => [row.cells[0].textContent, row.cells[1].textContent, row.cells[1].offsetWidth > 0,"
-                " row.classList.contains('ops-pc-problem')])")
+                " row.cells[1].querySelector('strong') !== null])")
             said = {name: text for name, _, text in PCS}
             assert [row[0] for row in shown] == ORDER
             assert [row[:3] for row in shown] == [[name, said[name], True] for name in ORDER]
@@ -81,3 +84,30 @@ def test_a_stopped_update_and_a_broken_record_come_first_in_plain_words(width):
                     path=str(Path(folder) / f"admin-pc-update-failure-{width}.png"))
         finally:
             browser.close()
+
+
+def _words_that_stop_a_run():
+    """Every reason word the shipped updater can leave in a stopped run's record."""
+    script = helper_update_script()
+    #: Words of -Force, of registering or removing the updater, and of refreshing the script itself: none ends a run's record.
+    elsewhere = {"force_not_permitted", "missing_fixed_source", "pending_rollback", "task_registration_failed",
+                 "updater_running", "invalid_updater_pin", "updater_sha_mismatch"}
+    records = {name + tail for name in re.findall(r"Read-UpdateRecord \S+ '([a-z_]+)'", script)
+               for tail in re.findall(r"throw \(\$name \+ '([a-z_]+)'\)", script)}
+    return sorted((set(re.findall(r"throw '([a-z_]+)'", script)) - elsewhere) | records)
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
+def test_every_word_the_updater_can_stop_a_run_with_has_a_plain_reason():
+    words = _words_that_stop_a_run()
+    assert len(words) > 40 and {"invalid_install_record", "install_record_empty", "replace_failed"} <= set(words)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.add_script_tag(path=str(STATIC / "admin-ops-pc.js"))
+            said = page.evaluate("words => words.map(word => PadiemOpsPc.helper({helper_version: '1', "
+                                 "update_result: 'run_failed', update_failed_error: word}))", words)
+        finally:
+            browser.close()
+    assert [word for word, text in zip(words, said) if "까닭: " not in text or word in text] == []

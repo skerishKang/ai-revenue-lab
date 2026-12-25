@@ -797,13 +797,13 @@
       const pc = window.PadiemOpsPc;
       for (const item of pc.order(result.body.devices)) {
         const row = node("tr");
-        if (pc.problem(item)) row.className = "ops-pc-problem";
         const missing = pc.missing(item);
         const deviceLabel = item.display_name || (item.device_id ? "…" + item.device_id.slice(-6) : "이름 없음");
         for (const [index, value] of [deviceLabel, pc.helper(item), meshVersion(item.mesh_agent_version) || missing,
           (item.received_at || item.last_healthy_at) ? fmtDate(item.received_at || item.last_healthy_at) : missing, registrationLabel(item.updater_registration)].entries()) {
           row.append(node("td", value, ["col-name", "", "col-opt", "", "col-opt"][index] || undefined));
         }
+        if (pc.problem(item)) row.cells[1].replaceChildren(node("strong", row.cells[1].textContent));
         body.append(row);
       }
       setStatus("opsPcVersionsStatus", result.body.devices.length ? "" : "연결된 PC가 없습니다.");

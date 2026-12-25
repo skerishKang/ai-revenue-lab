@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,7 +23,6 @@ for _path in (REPO / "apps/claw-connect", REPO / "apps/korean-ai-code-agent/src"
 from app import pc_helper_version_routes as routes  # noqa: E402
 from app.d1_sqlite import SqliteD1  # noqa: E402
 from app.mesh_device_drive_store import D1MeshDeviceDriveStore  # noqa: E402
-from app.pc_helper_update import helper_update_script  # noqa: E402
 from claw_connect import helper_status_report as own  # noqa: E402
 from kagent.local_agent_mesh_helper_ready import _file_state  # noqa: E402
 from padiem_ai_core import pc_helper_ready as wire  # noqa: E402
@@ -121,16 +119,3 @@ def test_a_report_cannot_say_broken_beside_an_installed_release():
                    {"helper_sha256": "a" * 64, "helper_build": "a" * 12}):
         with pytest.raises(wire.HelperReadyError):
             wire.validate_helper_ready({**broken, **change})
-
-
-def test_every_word_the_updater_can_stop_a_run_with_has_a_plain_korean_reason():
-    page = (REPO / "apps/padiem-chat/static/admin-ops-pc.js").read_text(encoding="utf-8")
-    known = set(re.findall(r"[a-z_]{4,}", " ".join(re.findall(r'\["[^"]+", "([a-z_ ]+)"\]', page))))
-    script = helper_update_script()
-    #: Words of -Force, of registering or removing the updater, and of refreshing the script itself: none ends a run's record.
-    elsewhere = {"force_not_permitted", "missing_fixed_source", "pending_rollback", "task_registration_failed",
-                 "updater_running", "invalid_updater_pin", "updater_sha_mismatch"}
-    thrown = set(re.findall(r"throw '([a-z_]+)'", script)) - elsewhere
-    thrown |= {name + tail for name in re.findall(r"Read-UpdateRecord \S+ '([a-z_]+)'", script)
-               for tail in re.findall(r"throw \(\$name \+ '([a-z_]+)'\)", script)}
-    assert len(thrown) > 40 and thrown - known == set()
