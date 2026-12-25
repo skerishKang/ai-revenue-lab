@@ -20,6 +20,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
 
 BASE = "https://downloads.padiem.net/pc-helper-updater/"
@@ -61,7 +64,7 @@ Write-Output ('URLS=' + ($script:Urls -join ','))
 class Box:
     def __init__(self, tmp_path):
         self.root = tmp_path
-        (tmp_path / "source.ps1").write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+        (tmp_path / "source.ps1").write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
         (tmp_path / "driver.ps1").write_text(_DRIVER, encoding="utf-8")
         (tmp_path / "installed-update.ps1").write_bytes(OLD.encode("utf-8"))
 

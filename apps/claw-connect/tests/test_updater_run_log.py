@@ -20,6 +20,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 LINE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z step=[a-z_]+ result=[a-z_]+ exception=[A-Za-z_]+$")
 
 _DRIVER = r'''
@@ -86,7 +89,7 @@ def _powershell(driver, *args):
 def _run(tmp_path, case):
     source = tmp_path / "update.ps1"
     driver = tmp_path / "driver.ps1"
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(_DRIVER, encoding="utf-8")
     return _powershell(driver, "-Source", str(source), "-TestRoot", str(tmp_path), "-Case", case)
 
@@ -172,7 +175,7 @@ def test_the_default_log_sits_in_the_locked_root(tmp_path):
     driver = tmp_path / "paths.ps1"
     source = tmp_path / "update.ps1"
     driver.write_text(_PATHS, encoding="utf-8")
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     result = _powershell(driver, "-Source", str(source))
     assert result.returncode == 0, result.stdout + result.stderr
     values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
