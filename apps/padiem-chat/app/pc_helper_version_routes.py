@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from padiem_ai_core.pc_helper_ready import install_record_state
+
 from .central_model_control_routes import _central_admin
 from .view_only_privacy import view_only_masked
 from .pc_device_pairing_routes import _body, _now, user_helper_config
@@ -235,7 +237,12 @@ async def admin_ops_pc_versions(request):
                          "last_healthy_at": row.get("last_healthy_at"),
                          "received_at": row.get("received_at"),
                          **({"update_registration_error": observation["update_registration_error"]}
-                            if observation.get("update_registration_error") else {})})
+                            if observation.get("update_registration_error") else {}),
+                         **{name: observation[name] for name in ("update_failed_step", "update_failed_error")
+                            if observation.get(name)},
+                         **({"install_record": recorded}
+                            if row.get("received_at") and (recorded := install_record_state(observation)) != "installed"
+                            else {})})
         if callable(getattr(pairing, "is_managed_link", None)) and callable(getattr(store, "load_updater_registration", None)):
             for item in rows:
                 item["updater_registration"] = await registration_view(
