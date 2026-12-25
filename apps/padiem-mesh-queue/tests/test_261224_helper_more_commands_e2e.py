@@ -347,7 +347,7 @@ def test_a_run_whose_end_came_but_whose_answer_is_lost_is_stored_once_and_never_
                 assert not pc.loop.asked                       # no executor had a part in it
             else:
                 await pc.landed(job)
-            await asyncio.sleep(1)
+            await pc.until(lambda: lost[-1].get("released") is True and len(lost) > 1, "the end sent again, and let go")
             assert pc.loop.dispatch(job)[:2] == ("done", "exited") and times_run(pc) == 1
             assert pc.loop.helper_row(job)[1] == 1
             receipts = pc.loop.queue_db.execute(

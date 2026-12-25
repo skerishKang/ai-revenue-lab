@@ -59,7 +59,7 @@ class DesktopPc:
         self.after_take = lambda job: None
         self.before_step = lambda: None
         self.before_report = lambda body: None
-        self.after_report = lambda body: None
+        self.after_report = lambda job, body, answer: None
 
     # -- the server --------------------------------------------------------------
     def restart_queue(self, **changed):
@@ -160,7 +160,7 @@ class DesktopPc:
                 return bridge.front(path, headers, body)
             self.before_report(body)
             answer = bridge.front(path, headers, body)
-            self.after_report(body)
+            self.after_report(headers[helper.DISPATCH_HEADER], body, answer)
             return answer
 
         serve = partial(serve_desktop_step, win=self.win,

@@ -6,6 +6,7 @@ between, and what nobody can know is said as unknown. Only the Windows layer is 
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 import sys
 import threading
@@ -165,19 +166,27 @@ def test_the_helper_ends_right_after_the_press(pc, an_input):
 def test_the_answer_to_the_result_is_lost_and_it_is_sent_again_but_not_pressed_again(pc, an_input):
     async def go():
         stage, presses = an_input
-        lost = []
-
-        def once(body):
-            if b'"final"' in body and not lost:
-                lost.append(True)
-                raise OSError("the line is gone")
+        finals = []
 
         async with pc.helper():
-            await pc.look()
-            pc.after_report = once
+            look = await pc.look()
+
+            def first_is_lost(job, body, answer):
+                # The look's own last answer may still be on its way to the helper: it is not the one to lose.
+                if job != look and b'"final"' in body:
+                    finals.append((job, body, json.loads(answer.body).get("released")))
+                    if len(finals) == 1:
+                        raise OSError("the line is gone")
+
+            pc.after_report = first_is_lost
             job = await stage(pc)
             await pc.landed(job, ("done", "acted"))
-            assert lost == [True]
+            # The step can be done before the helper has lost the answer: wait until it lost it, sent the very
+            # same report again and heard that it may let go.
+            await pc.until(lambda: len(finals) > 1 and finals[-1][2] is True, "the result sent again and let go")
+            assert {(sent, body) for sent, body, _ in finals} == {(job, finals[0][1])}
+            assert len(_presses(pc)) == presses and len(pc.jobs_seen) == 2
+            assert len(pc.loop.messages()) == 2
         await _never_again(pc, job, presses, ("done", "acted"))
     _run(go())
 
