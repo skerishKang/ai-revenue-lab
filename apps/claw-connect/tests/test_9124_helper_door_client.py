@@ -299,7 +299,7 @@ def test_the_helper_today_imports_reads_and_starts_nothing_of_the_door(monkeypat
     assert capsys.readouterr().out == "served=0 refused=0\n"
     assert "claw_connect.helper_door_client" not in sys.modules
     assert "padiem-helper-door" not in seen["threads"]
-    assert set(seen["serve"]) == {"device_id", "secret", "max_requests", "update_requested", "announce_ready",
+    assert set(seen["serve"]) == {"device_id", "secret", "max_requests", "update_requested", "still_working", "announce_ready",
                                   "sessions"}
 
 
