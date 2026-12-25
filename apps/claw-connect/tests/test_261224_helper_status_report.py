@@ -269,6 +269,12 @@ def test_the_take_loop_hands_over_what_the_server_wants_after_every_answer():
         def next_wait(self, _knock):
             return 0
 
+        def heard(self):
+            return None
+
+        def let_go(self, usual):
+            return usual
+
         def _note(self, *_args):
             return None
 
