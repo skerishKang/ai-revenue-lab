@@ -48,7 +48,7 @@ Start-Sleep -Seconds 8
 try {
     if ($Case -eq 'tree') {
         $before = @(Get-HelperProcesses).Count
-        Stop-ScheduledTask -TaskName 'PadiemUserSessionHelper' -TaskPath '\Padiem\'
+        Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
         Start-Sleep -Seconds 2
         $afterTask = @(Get-HelperProcesses).Count
         $ok = Stop-HelperTree
@@ -69,7 +69,7 @@ try {
         $ready = [PSCustomObject]@{}
         $readyNow = ($Case -eq 'busy')
         $ready | Add-Member ScriptMethod WaitOne { param($t) $readyNow }
-        if ($Case -eq 'rollback') { Stop-ScheduledTask -TaskName 'PadiemUserSessionHelper' -TaskPath '\Padiem\'; Start-Sleep -Seconds 2 }
+        if ($Case -eq 'rollback') { Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder; Start-Sleep -Seconds 2 }
         $journal = [PSCustomObject]@{paired=$false; next=[PSCustomObject]@{}}
         try { Complete-PendingUpdate $journal $drain $ready; 'RESULT=ok' } catch { 'RESULT=error:' + $_.Exception.Message }
         "LEFT=" + @(Get-HelperProcesses).Count

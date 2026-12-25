@@ -47,7 +47,7 @@ from claw_connect import user_helper_provisioning as provisioning
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
 
-from install_sandbox import BLOCK_CHECK, sandboxed_program, sandboxed_updater  # noqa: E402
+from install_sandbox import BLOCK_CHECK, sandboxed_block, sandboxed_program, sandboxed_updater  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32", reason="Windows descriptors and Windows PowerShell",
@@ -294,13 +294,13 @@ Say "RESULT_TYPE" $result.GetType().Name
 
 @pytest.fixture(scope="module")
 def block(tmp_path_factory) -> Path:
-    """The helper block exactly as the wrapper ships it, as a file to dot-source."""
+    """The helper block as the wrapper ships it, as a file to dot-source; its task has a stand-in name."""
     wrapper = WRAPPER.read_text(encoding="utf-8-sig")
     text = wrapper[wrapper.index(BLOCK_START):wrapper.index(BLOCK_END)]
     path = tmp_path_factory.mktemp("block") / "helper-block.ps1"
     # With a byte-order mark, the way both lanes ship: Windows PowerShell reads
     # a file without one in the machine's code page.
-    path.write_text(text, encoding="utf-8-sig")
+    path.write_text(sandboxed_block(text), encoding="utf-8-sig")
     return path
 
 

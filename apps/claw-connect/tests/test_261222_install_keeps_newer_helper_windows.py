@@ -72,7 +72,7 @@ for _path in (str(REPO / "apps" / "padiem-chat"), str(REPO / "packages" / "padie
         sys.path.insert(0, _path)
 
 from app.pc_pairing_agent_install import render_user_helper_install_block  # noqa: E402
-from install_sandbox import sandboxed_program  # noqa: E402  (the lockdown tests put _support on the path)
+from install_sandbox import sandboxed_block, sandboxed_program  # noqa: E402  (the lockdown tests put _support on the path)
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32", reason="Windows PowerShell and the .NET Framework compiler",
@@ -468,7 +468,7 @@ def test_block_runs_the_ticket_step_in_the_kept_path(tmp_path, block, stand):
         ' $DeviceId + "|" + $PadiemHelperTicket + "`n")\n'
     )
     ticket_block = tmp_path / "ticket-block.ps1"
-    ticket_block.write_text(render_user_helper_install_block(ticket_setup=marker), encoding="utf-8-sig")
+    ticket_block.write_text(sandboxed_block(render_user_helper_install_block(ticket_setup=marker)), encoding="utf-8-sig")
     values, output, _ = _run_block(
         tmp_path, ticket_block, stand, _body(extra='\n$PadiemHelperTicket = "t10273"\n'),
     )

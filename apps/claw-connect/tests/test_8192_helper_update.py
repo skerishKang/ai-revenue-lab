@@ -162,7 +162,7 @@ if ($Case -eq 'register') {
     }
     function Register-ScheduledTask {
         param($TaskPath,$TaskName,$Action,$Trigger,$Principal,$Settings,[switch]$Force)
-        Assert ($TaskPath -eq '\Padiem\' -and $TaskName -eq 'PadiemUserHelperUpdater') 'wrong task'
+        Assert ($TaskPath -eq '\Padiem\' -and $TaskName -eq 'PadiemUserHelperUpdaterTestStandIn') 'wrong task'
         Assert ($Principal.UserId -eq 'SYSTEM' -and $Principal.LogonType -eq 'ServiceAccount' -and $Principal.RunLevel -eq 'Highest') 'wrong principal'
         Assert ($Action.Execute -eq (Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe')) 'wrong executable'
         Assert ($Action.Argument -eq ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script:ScriptFile + '"')) 'wrong script'
