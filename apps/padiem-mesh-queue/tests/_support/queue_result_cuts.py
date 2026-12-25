@@ -27,6 +27,7 @@ async def cut_and_start_again(loop, dispatch_id, reported, step, *, queue_too, o
     ``others`` names more steps of the history store that a sort of result goes through.
     """
     cut, asked, finals = [], [], []
+    loop.queue.state.pc_helper_report_store._now = lambda: loop.now      # one clock, however far a test has moved it
 
     def dying(real, name):
         async def call(*given, **named):
@@ -38,7 +39,7 @@ async def cut_and_start_again(loop, dispatch_id, reported, step, *, queue_too, o
             return result
         return call
 
-    remote = loop.client.call
+    remote, whole = loop.client.call, {}
 
     async def call(method, **arguments):
         asked.append(method)
@@ -47,7 +48,8 @@ async def cut_and_start_again(loop, dispatch_id, reported, step, *, queue_too, o
     loop.client.call = call
     for name in (*STEPS, *others):
         if name.startswith(("store_", "append_", "seal_")):
-            setattr(loop.history, name, dying(getattr(loop.history, name), name))
+            whole[name] = getattr(loop.history, name)
+            setattr(loop.history, name, dying(whole[name], name))
     try:
         finals = await reported()
     except (asyncio.CancelledError, RuntimeError):
@@ -71,4 +73,7 @@ async def cut_and_start_again(loop, dispatch_id, reported, step, *, queue_too, o
     assert _inbox(loop) == 0 and not list(loop.queue.state.pc_helper_report_store.directory.iterdir())
     asked.clear()
     assert await look(loop) is None and asked == ["waiting_helper_results"]
+    loop.client.call = remote                                   # for the next job of the same test
+    for name, real in whole.items():
+        setattr(loop.history, name, real)
     return True

@@ -10,6 +10,7 @@ import asyncio
 import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -124,16 +125,16 @@ def pc(make_loop, tmp_path, monkeypatch):  # noqa: F811
 
 
 # -- both ways the same ---------------------------------------------------------------------------
-@pytest.mark.parametrize("op", OPS)
-def test_the_host_and_the_executor_leave_the_same_message_and_the_same_receipt(pc, op):
+def test_the_host_and_the_executor_leave_the_same_message_and_the_same_receipt(pc):
     async def run():
         await pc.begin(on=False)
-        by = {way: await pc.stored(op, way, _frame(op)) for way in ("executor", "chat")}
-        assert by["chat"] == by["executor"]
-        assert by["chat"]["dispatch"] == ("done", "captured" if op == "capture" else "acted")
-        assert len(by["chat"]["receipts"]) == len(by["chat"]["messages"]) == 1
-        if op == "capture":
-            assert by["chat"]["kept"] == (JPEG, hashlib.sha256(JPEG).hexdigest())
+        for op in OPS:
+            by = {way: await pc.stored(op, way, _frame(op)) for way in ("executor", "chat")}
+            assert by["chat"] == by["executor"], op
+            assert by["chat"]["dispatch"] == ("done", "captured" if op == "capture" else "acted"), op
+            assert len(by["chat"]["receipts"]) == len(by["chat"]["messages"]) == 1, op
+            if op == "capture":
+                assert by["chat"]["kept"] == (JPEG, hashlib.sha256(JPEG).hexdigest())
         await pc.loop.client.aclose()
 
     _run(run())
@@ -143,15 +144,14 @@ UNREADABLE = {"nothing": lambda op: b"", "plain text": lambda op: "읽을 수 �
               "another picture": lambda op: _frame("capture")[:-1] + b"?", "cut": lambda op: _frame(op)[:60]}
 
 
-@pytest.mark.parametrize("op", OPS)
-@pytest.mark.parametrize("answer", UNREADABLE)
-def test_an_answer_nobody_can_read_is_unknown_both_ways_and_never_not_done(pc, op, answer):
+def test_an_answer_nobody_can_read_is_unknown_both_ways_and_never_not_done(pc):
     async def run():
         await pc.begin(on=False)
-        by = {way: await pc.stored(op, way, UNREADABLE[answer](op)) for way in ("executor", "chat")}
-        assert by["chat"] == by["executor"] and by["chat"]["dispatch"] == ("failed", "timed_out")
-        message, = by["chat"]["messages"]
-        assert "종료 상태: 모름" in message and "읽을 수 없는 말" not in message
+        for answer, op in itertools.product(UNREADABLE, OPS):
+            by = {way: await pc.stored(op, way, UNREADABLE[answer](op)) for way in ("executor", "chat")}
+            assert by["chat"] == by["executor"] and by["chat"]["dispatch"] == ("failed", "timed_out"), (answer, op)
+            message, = by["chat"]["messages"]
+            assert "종료 상태: 모름" in message and "읽을 수 없는 말" not in message, (answer, op)
         await pc.loop.client.aclose()
 
     _run(run())
@@ -239,32 +239,36 @@ def test_a_click_after_a_look_the_host_stored_carries_the_word_of_that_very_scre
 
 # -- once ----------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("queue_too", [False, True], ids=["chat", "chat_and_queue"])
-@pytest.mark.parametrize("op", OPS)
-@pytest.mark.parametrize("step", ["accept_helper_report", "read_helper_result", "consume_oracle_mesh_dispatch",
-                                  "store_oracle_mesh_command_result", "append_step_result_message",
-                                  "finish_oracle_mesh_dispatch", "helper_result_followed"])
-def test_a_host_that_stops_after_any_step_and_starts_again_stores_the_answer_once(pc, step, op, queue_too):
+def test_a_host_that_stops_after_any_step_and_starts_again_stores_the_answer_once(pc, queue_too):
     async def run():
         await pc.begin(on=True)
-        loop, told = pc.loop, len(pc.loop.messages())
-        job = await pc.taken(op)
-
-        async def reported():
-            return (await pc.report(job, _frame(op)))[0]
-
-        assert await cut_and_start_again(loop, job, reported, step, queue_too=queue_too,
-                                         others=["append_step_result_message"])
-        assert pc.state(job) == ("done", "captured" if op == "capture" else "acted")
-        assert len(loop.messages()) == told + 1
-        if op == "capture":
-            assert await pc.kept(job) == (JPEG, hashlib.sha256(JPEG).hexdigest())
+        loop = pc.loop
+        for step, op in itertools.product((
+                "accept_helper_report", "read_helper_result", "consume_oracle_mesh_dispatch",
+                "store_oracle_mesh_command_result", "append_step_result_message", "finish_oracle_mesh_dispatch",
+                "helper_result_followed"), OPS):
             assert await pc.take() is None                       # the helper is there again
-            click = await pc.put("click")
-            if queue_too and step in ("finish_oracle_mesh_dispatch", "helper_result_followed"):
-                # The queue forgot the screen after the look was stored: look again, as ever.
-                assert pc.state(click) == ("failed", "not_executed")
-            else:
-                assert (await pc.take())["desktop_op"]["screen"] == SCREEN
+            if op == "click":                                    # a click is made on a picture the queue still knows
+                await pc.report(await pc.taken("capture"), _frame("capture"))
+            told, job = len(loop.messages()), await pc.taken(op)
+
+            async def reported():
+                return (await pc.report(job, _frame(op)))[0]
+
+            assert await cut_and_start_again(loop, job, reported, step, queue_too=queue_too,
+                                             others=["append_step_result_message"]), (step, op)
+            assert pc.state(job) == ("done", "captured" if op == "capture" else "acted"), (step, op)
+            assert len(loop.messages()) == told + 1, (step, op)
+            if op == "capture":
+                assert await pc.kept(job) == (JPEG, hashlib.sha256(JPEG).hexdigest()), step
+                assert await pc.take() is None                   # the helper is there again
+                click = await pc.put("click")
+                if queue_too and step in ("finish_oracle_mesh_dispatch", "helper_result_followed"):
+                    # The queue forgot the screen after the look was stored: look again, as ever.
+                    assert pc.state(click) == ("failed", "not_executed"), step
+                else:
+                    assert (await pc.take())["desktop_op"]["screen"] == SCREEN, step
+                    await pc.report(click, _frame("click"))
         await loop.client.aclose()
 
     _run(run())
@@ -297,65 +301,74 @@ def test_the_host_and_the_executor_who_bring_one_answer_together_leave_one(pc):
 
 
 # -- an older one on the other side -------------------------------------------------------------------------
-@pytest.mark.parametrize("op", ["capture", "type"])
-@pytest.mark.parametrize("older", ["queue", "chat"])
-def test_beside_an_older_queue_or_an_older_host_the_executor_brings_it_and_nothing_is_lost(pc, monkeypatch, older, op):
-    async def run():
-        await pc.begin(on=True)
+def test_beside_an_older_queue_or_an_older_host_the_executor_brings_it_and_nothing_is_lost(pc, monkeypatch):
+    async def run(older, op):
         loop, told = pc.loop, len(pc.loop.messages())
-        if older == "queue":
-            monkeypatch.setattr(store, "HOST_KINDS", store.HOST_KINDS - {"desktop"})
-        else:
-            real = direct._result
-            monkeypatch.setattr(direct, "_result", lambda job, *more: None if job["kind"] == "desktop" else real(job, *more))
+        assert await pc.take() is None                           # the helper is there again
         job = await pc.taken(op)
         answers, seq, final = await pc.report(job, _frame(op))
-        assert answers[-1].json()["released"] is False and _receipts(loop, job) == []
+        assert answers[-1].json()["released"] is False and _receipts(loop, job) == [], (older, op)
         if older == "chat":                                      # it has read it, so the executor waits one lease
             assert await _executor(loop) is None
             later(loop)
             await look(loop)
             assert _receipts(loop, job) == []
-        assert (await _executor(loop))["ok"] is True
+        assert (await _executor(loop))["ok"] is True, (older, op)
         assert (await loop.report(pc.key, job, seq, final)).json() == {"ok": True, "released": True}
-        assert _receipts(loop, job) == [(job, "result", 1)] and len(loop.messages()) == told + 1
-        await loop.client.aclose()
+        assert _receipts(loop, job) == [(job, "result", 1)] and len(loop.messages()) == told + 1, (older, op)
 
-    _run(run())
+    async def both():
+        await pc.begin(on=True)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "HOST_KINDS", store.HOST_KINDS - {"desktop"})
+            for op in ("capture", "type"):
+                await run("queue", op)
+        real = direct._result
+        monkeypatch.setattr(direct, "_result", lambda job, *more: None if job["kind"] == "desktop" else real(job, *more))
+        for op in ("capture", "type"):
+            await run("chat", op)
+        await pc.loop.client.aclose()
+
+    _run(both())
 
 
 # -- unseen ----------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("ending", ["stored", "said back", "left"])
-def test_a_typed_text_leaves_nothing_of_itself_whatever_the_pc_answers(pc, tmp_path, caplog, capsys, ending):
+def test_a_typed_text_leaves_nothing_of_itself_whatever_the_pc_answers(pc, tmp_path, caplog, capsys):
     """The PC here is a bad one: it says the text back in an answer nobody can read."""
     forms = {TYPED.encode("utf-8"), base64.b64encode(TYPED.encode("utf-8")), json.dumps(TYPED).strip('"').encode(),
              TYPED.encode("utf-16-le")}
 
+    def unseen(ending):
+        printed = capsys.readouterr()
+        kept = {path.name: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+        kept["log"] = (caplog.text + printed.out + printed.err).encode("utf-8")
+        assert any(name.endswith("sqlite3") for name in kept)
+        for name, data in kept.items():
+            assert not [form for form in forms if form in data], (ending, name)
+
     async def run():
         caplog.set_level("DEBUG")
         await pc.begin(on=True)
-        loop, job = pc.loop, await pc.taken("type")
-        assert pc.job["desktop_text"] == TYPED
-        if ending == "left":
-            async def down(**_):
-                raise RuntimeError("the original store is away")
-            loop.history.store_oracle_mesh_command_result, real = down, loop.history.store_oracle_mesh_command_result
-        await pc.report(job, _frame("type") if ending == "stored" else ("PS> " + TYPED).encode("utf-8"))
-        if ending == "left":
-            assert _inbox(loop) == 1
-            loop.history.store_oracle_mesh_command_result = real
-            _switch(loop, True)
-            later(loop)
-            assert await look(loop) is None
-        assert pc.state(job) == (("done", "acted") if ending == "stored" else ("failed", "timed_out")) and _inbox(loop) == 0
-        for name in ("queue_db", "chat_db"):
-            getattr(loop, name).execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        loop = pc.loop
+        for ending in ("stored", "said back", "left"):
+            job = await pc.taken("type")
+            assert pc.job["desktop_text"] == TYPED
+            if ending == "left":
+                async def down(**_):
+                    raise RuntimeError("the original store is away")
+                loop.history.store_oracle_mesh_command_result, real = down, loop.history.store_oracle_mesh_command_result
+            await pc.report(job, _frame("type") if ending == "stored" else ("PS> " + TYPED).encode("utf-8"))
+            if ending == "left":
+                assert _inbox(loop) == 1
+                loop.history.store_oracle_mesh_command_result = real
+                _switch(loop, True)
+                later(loop)
+                assert await look(loop) is None
+            assert pc.state(job) == (("done", "acted") if ending == "stored" else ("failed", "timed_out")), ending
+            assert _inbox(loop) == 0, ending
+            for name in ("queue_db", "chat_db"):
+                getattr(loop, name).execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            unseen(ending)
         await loop.client.aclose()
 
     _run(run())
-    printed = capsys.readouterr()
-    kept = {path.name: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
-    kept["log"] = (caplog.text + printed.out + printed.err).encode("utf-8")
-    assert any(name.endswith("sqlite3") for name in kept)
-    for name, data in kept.items():
-        assert not [form for form in forms if form in data], name

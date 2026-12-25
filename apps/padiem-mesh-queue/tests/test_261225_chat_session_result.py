@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import itertools
 import json
 import secrets
 import sys
@@ -127,15 +128,15 @@ class Sessions:
 
 
 # -- both ways the same ---------------------------------------------------------------------------
-@pytest.mark.parametrize("op", ["start", "read", "input", "stop", "status"])
-def test_the_host_and_the_executor_leave_the_same_message_and_the_same_receipt(make_loop, op):
+def test_the_host_and_the_executor_leave_the_same_message_and_the_same_receipt(make_loop):
     async def run():
         pc = await Sessions().begin(make_loop, on=False)
-        by = {way: await pc.stored(op, way) for way in ("executor", "chat")}
-        assert by["chat"] == by["executor"]
-        assert by["chat"]["dispatch"] == ("done", "exited") and len(by["chat"]["receipts"]) == 1
-        assert len(by["chat"]["messages"]) == 1 and _inbox(pc.loop) == 0
-        assert (WORDS in by["chat"]["messages"][0]) is (op != "status")
+        for op in ("start", "read", "input", "stop", "status"):
+            by = {way: await pc.stored(op, way) for way in ("executor", "chat")}
+            assert by["chat"] == by["executor"], op
+            assert by["chat"]["dispatch"] == ("done", "exited") and len(by["chat"]["receipts"]) == 1, op
+            assert len(by["chat"]["messages"]) == 1 and _inbox(pc.loop) == 0, op
+            assert (WORDS in by["chat"]["messages"][0]) is (op != "status"), op
         await pc.loop.client.aclose()
 
     _run(run())
@@ -149,16 +150,16 @@ REFUSED = {
 }
 
 
-@pytest.mark.parametrize("op", ["read", "input", "status"])
-@pytest.mark.parametrize("answer", REFUSED)
-def test_what_does_not_pass_the_check_is_kept_as_the_executors_refusal_and_never_as_it_came(make_loop, op, answer):
+def test_what_does_not_pass_the_check_is_kept_as_the_executors_refusal_and_never_as_it_came(make_loop):
     async def run():
         pc = await Sessions().begin(make_loop, on=False)
-        by = {way: await pc.stored(op, way, **REFUSED[answer]()) for way in ("executor", "chat")}
-        assert by["chat"] == by["executor"] and by["chat"]["dispatch"][0] == "failed"
-        kept = json.loads(by["chat"]["kept"])
-        assert set(kept) == {"ok", "error_code"} and kept["ok"] is False
-        assert not any(word in text for word in (WORDS, FOREIGN) for text in (by["chat"]["kept"], *by["chat"]["messages"]))
+        for op, answer in itertools.product(("read", "input", "status"), REFUSED):
+            by = {way: await pc.stored(op, way, **REFUSED[answer]()) for way in ("executor", "chat")}
+            assert by["chat"] == by["executor"] and by["chat"]["dispatch"][0] == "failed", (op, answer)
+            kept = json.loads(by["chat"]["kept"])
+            assert set(kept) == {"ok", "error_code"} and kept["ok"] is False, (op, answer)
+            assert not any(word in text for word in (WORDS, FOREIGN)
+                           for text in (by["chat"]["kept"], *by["chat"]["messages"])), (op, answer)
         await pc.loop.client.aclose()
 
     _run(run())
@@ -200,21 +201,22 @@ def test_the_host_and_the_executor_send_the_same_answer_to_the_same_steps(case):
 
 # -- once ----------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("queue_too", [False, True], ids=["chat", "chat_and_queue"])
-@pytest.mark.parametrize("op", ["start", "input"])
-@pytest.mark.parametrize("step", [step for step in CUTS if step != "store_oracle_mesh_stream_bytes"])
-def test_a_host_that_stops_after_any_step_and_starts_again_stores_the_answer_once(make_loop, step, op, queue_too):
+def test_a_host_that_stops_after_any_step_and_starts_again_stores_the_answer_once(make_loop, queue_too):
     async def run():
         pc = await Sessions().begin(make_loop, on=True)
-        loop, told = pc.loop, len(pc.loop.messages())
-        run_id, status = await _connector_run(loop)
-        job = await pc.taken(op, run=run_id)
+        loop = pc.loop
+        for step, op in itertools.product((step for step in CUTS if step != "store_oracle_mesh_stream_bytes"), ("start", "input")):
+            told = len(loop.messages())
+            assert await loop.take(pc.key, headers=SAYS) is None      # the helper is there again
+            run_id, status = await _connector_run(loop, "run_" + secrets.token_hex(16))
+            job = await pc.taken(op, run=run_id)
 
-        async def reported():
-            return (await loop.run_job(pc.key, job, stdout=pc.answer(op, job)))[0]
+            async def reported():
+                return (await loop.run_job(pc.key, job, stdout=pc.answer(op, job)))[0]
 
-        assert await cut_and_start_again(loop, job, reported, step, queue_too=queue_too)
-        assert loop.dispatch(job)[:2] == ("done", "exited") and status() == "completed"
-        assert sum(WORDS in text for text in loop.messages()[told:]) == 1
+            assert await cut_and_start_again(loop, job, reported, step, queue_too=queue_too), (step, op)
+            assert loop.dispatch(job)[:2] == ("done", "exited") and status() == "completed", (step, op)
+            assert sum(WORDS in text for text in loop.messages()[told:]) == 1, (step, op)
         await loop.client.aclose()
 
     _run(run())
@@ -247,65 +249,70 @@ def test_the_host_and_the_executor_who_bring_one_answer_together_leave_one(make_
 
 
 # -- an older one on the other side -------------------------------------------------------------------------
-@pytest.mark.parametrize("older", ["queue", "chat"])
-def test_beside_an_older_queue_or_an_older_host_the_executor_brings_it_and_nothing_is_lost(make_loop, monkeypatch, older):
-    async def run():
-        pc = await Sessions().begin(make_loop, on=True)
+def test_beside_an_older_queue_or_an_older_host_the_executor_brings_it_and_nothing_is_lost(make_loop, monkeypatch):
+    async def run(older, pc):
         loop, told = pc.loop, len(pc.loop.messages())
-        if older == "queue":
-            monkeypatch.setattr(store, "HOST_KINDS", store.HOST_KINDS - {"session"})
-        else:
-            real = direct._result
-            monkeypatch.setattr(direct, "_result", lambda job, *more: None if job["kind"] == "session" else real(job, *more))
         job = await pc.taken("input")
         answers, seq, final = await loop.run_job(pc.key, job, stdout=pc.answer("input", job))
-        assert answers[-1].json()["released"] is False and _receipts(loop, job) == []
+        assert answers[-1].json()["released"] is False and _receipts(loop, job) == [], older
         if older == "chat":                                      # it has read it, so the executor waits one lease
             assert await _executor(loop) is None
             later(loop)
             await look(loop)
             assert _receipts(loop, job) == []
-        assert (await _executor(loop))["ok"] is True
+        assert (await _executor(loop))["ok"] is True, older
         assert (await loop.report(pc.key, job, seq, final)).json() == {"ok": True, "released": True}
-        assert _receipts(loop, job) == [(job, "result", 1)] and len(loop.messages()) == told + 1
-        await loop.client.aclose()
+        assert _receipts(loop, job) == [(job, "result", 1)] and len(loop.messages()) == told + 1, older
 
-    _run(run())
+    async def both():
+        pc = await Sessions().begin(make_loop, on=True)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "HOST_KINDS", store.HOST_KINDS - {"session"})
+            await run("queue", pc)
+        real = direct._result
+        monkeypatch.setattr(direct, "_result", lambda job, *more: None if job["kind"] == "session" else real(job, *more))
+        await run("chat", pc)
+        await pc.loop.client.aclose()
+
+    _run(both())
 
 
 # -- unseen ----------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("ending", ["stored", "refused", "left"])
-def test_a_secret_input_leaves_nothing_of_itself_whatever_the_pc_answers(make_loop, tmp_path, caplog, capsys, ending):
+def test_a_secret_input_leaves_nothing_of_itself_whatever_the_pc_answers(make_loop, tmp_path, caplog, capsys):
     """The PC here is a bad one: it says the secret back in an answer that is not the one asked for."""
     forms = {SECRET.encode("utf-8"), base64.b64encode(SECRET.encode("utf-8")), json.dumps(SECRET).strip('"').encode(),
              hashlib.sha256(SECRET.encode("utf-8")).hexdigest()[:8].encode()}
+
+    def unseen(ending):
+        printed = capsys.readouterr()
+        kept = {path.name: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+        kept["log"] = (caplog.text + printed.out + printed.err).encode("utf-8")
+        assert any(name.endswith("sqlite3") for name in kept)
+        for name, data in kept.items():
+            assert not [form for form in forms if form in data], (ending, name)
 
     async def run():
         caplog.set_level("DEBUG")
         pc = await Sessions().begin(make_loop, on=True)
         loop = pc.loop
-        job = await pc.taken("input", secret=SECRET)
-        if ending == "left":
-            async def down(**_):
-                raise RuntimeError("the original store is away")
-            loop.history.store_oracle_mesh_command_result, real = down, loop.history.store_oracle_mesh_command_result
-        answer = pc.answer("input", job) if ending == "stored" else ("PS> " + SECRET).encode("utf-8")
-        await loop.run_job(pc.key, job, stdout=answer)
-        if ending == "left":
-            assert _receipts(loop, job) and _inbox(loop) == 1
-            loop.history.store_oracle_mesh_command_result = real
-            _switch(loop, True)
-            later(loop)
-            assert await look(loop) is None
-        assert loop.dispatch(job)[0] == ("done" if ending == "stored" else "failed") and _inbox(loop) == 0
-        for name in ("queue_db", "chat_db"):
-            getattr(loop, name).execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for ending in ("stored", "refused", "left"):
+            job = await pc.taken("input", secret=SECRET)
+            if ending == "left":
+                async def down(**_):
+                    raise RuntimeError("the original store is away")
+                loop.history.store_oracle_mesh_command_result, real = down, loop.history.store_oracle_mesh_command_result
+            answer = pc.answer("input", job) if ending == "stored" else ("PS> " + SECRET).encode("utf-8")
+            await loop.run_job(pc.key, job, stdout=answer)
+            if ending == "left":
+                assert _receipts(loop, job) and _inbox(loop) == 1
+                loop.history.store_oracle_mesh_command_result = real
+                _switch(loop, True)
+                later(loop)
+                assert await look(loop) is None
+            assert loop.dispatch(job)[0] == ("done" if ending == "stored" else "failed") and _inbox(loop) == 0, ending
+            for name in ("queue_db", "chat_db"):
+                getattr(loop, name).execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            unseen(ending)
         await loop.client.aclose()
 
     _run(run())
-    printed = capsys.readouterr()
-    kept = {path.name: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
-    kept["log"] = (caplog.text + printed.out + printed.err).encode("utf-8")
-    assert any(name.endswith("sqlite3") for name in kept)
-    for name, data in kept.items():
-        assert not [form for form in forms if form in data], name
