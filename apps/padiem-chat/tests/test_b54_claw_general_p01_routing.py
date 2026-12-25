@@ -29,7 +29,7 @@ def test_b62_chat_general_path_unchanged() -> None:
     # Standalone Padiem Chat keeps the direct B62 stream.
     streaming_fn = _js_function(TRANSPORT_SOURCE, "requestStreaming")
     assert '"/api/chat/stream"' in streaming_fn
-    assert '"/api/orchestration"' in TRANSPORT_SOURCE
+    assert '"/api/orchestration"' not in streaming_fn
     stream_source = streaming_module_source()
     # The Claw decision is state-scoped in app.js and only annotates the route.
     assert "clawGeneralRequest" in APP_JS_SOURCE

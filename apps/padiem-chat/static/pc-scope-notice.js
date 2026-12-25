@@ -37,10 +37,6 @@
     // below it, whether the answer is already drawn (live stream completion)
     // or the container was just cleared (JSON answer, recovered result).
     if (content.firstChild !== line) {
-      if (Array.isArray(content.children)) {
-        var at = content.children.indexOf(line);
-        if (at >= 0) content.children.splice(at, 1);
-      }
       content.insertBefore(line, content.firstChild || null);
     }
     return line;

@@ -54,8 +54,10 @@ class FakeNode {
     return this.children.length ? this.children[0] : null;
   }
   insertBefore(node, ref) {
-    const at = ref ? this.children.indexOf(ref) : this.children.length;
-    this.children.splice(at, 0, node);
+    const old = this.children.indexOf(node);
+    if (old >= 0) this.children.splice(old, 1);
+    const at = ref ? this.children.indexOf(ref) : -1;
+    this.children.splice(at < 0 ? this.children.length : at, 0, node);
     return node;
   }
   appendChild(node) {
@@ -202,6 +204,8 @@ function makeDom() {
     replaceChildren() { this.children = []; },
     appendChild(c) { this.children.push(c); return c; },
     insertBefore(c, ref) {
+      const old = this.children.indexOf(c);
+      if (old >= 0) this.children.splice(old, 1);
       const idx = ref ? this.children.indexOf(ref) : -1;
       if (idx === -1) this.children.push(c);
       else this.children.splice(idx, 0, c);
@@ -332,6 +336,8 @@ function makeNode(dom, tag) {
     getAttribute(k) { return attrs[k] === undefined ? null : attrs[k]; },
     appendChild(x) { x.parentElement = this; this.children.push(x); return x; },
     insertBefore(x, ref) {
+      const old = this.children.indexOf(x);
+      if (old >= 0) this.children.splice(old, 1);
       x.parentElement = this;
       const i = ref ? this.children.indexOf(ref) : -1;
       if (i < 0) this.children.push(x); else this.children.splice(i, 0, x);
