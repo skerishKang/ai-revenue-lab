@@ -22,6 +22,15 @@ DESKTOP_WARNING = (
     "(Chat env와 P01 env에 같은 값 필요)"
 )
 
+#: Warning only: a wrong tier-read key turns that service's grade lookup off
+#: (the API itself refuses it); it must not stop Chat from starting. The names
+#: and the length match app/member_tier_read_routes.py.
+TIER_READ_KEY_ENVS = (
+    "PADIEM_TIER_READ_KEY_LOVETREE",
+    "PADIEM_TIER_READ_KEY_GLOBAL_CLASSROOM",
+)
+TIER_READ_KEY_MIN_CHARS = 16
+
 
 def _flag(name: str, default: str = "false") -> bool:
     return os.environ.get(name, default).strip().lower() in {"1", "true", "yes", "on"}
@@ -123,6 +132,19 @@ def desktop_tools_warning() -> str | None:
     return DESKTOP_WARNING
 
 
+def tier_read_key_warnings() -> list[str]:
+    """Names only, never a value. Blank is fine: that service is simply off."""
+    values = {name: os.environ.get(name, "").strip() for name in TIER_READ_KEY_ENVS}
+    lines = [
+        f"{name} {TIER_READ_KEY_MIN_CHARS}자 미만: 이 서비스의 등급 읽기 꺼짐"
+        for name, value in values.items() if 0 < len(value) < TIER_READ_KEY_MIN_CHARS
+    ]
+    usable = [value for value in values.values() if len(value) >= TIER_READ_KEY_MIN_CHARS]
+    if len(set(usable)) != len(usable):
+        lines.append(" · ".join(TIER_READ_KEY_ENVS) + " 값이 같음: 등급 읽기 모두 꺼짐")
+    return lines
+
+
 if __name__ == "__main__":
     if _workers_at_least_two() and not _multi_worker_escape():
         # ExecCondition exit 2: the launch contract itself is violated, not
@@ -134,4 +156,6 @@ if __name__ == "__main__":
     warning = desktop_tools_warning()
     if warning is not None:
         print("CHAT_COM2_CONFIG_WARNING: " + warning)
+    for line in tier_read_key_warnings():
+        print("CHAT_COM2_CONFIG_WARNING: " + line)
     raise SystemExit(0 if valid else 1)

@@ -10,17 +10,12 @@ import os
 import time
 from pathlib import Path
 
-from starlette.responses import RedirectResponse
-
 from .auth_routes import current_user_id
 from .shared_auth_adapter import SharedChatAuth
 from .shared_auth_compare_flow import _un64, exchange_with_httpx
 from . import httpx_compat as httpx
-from .shared_login_flow import (
-    SharedLoginFlow, attach_chat_default_session, clear_login_return_cookie,
-    issue_shared_cookies, login_return_target, parse_extra_origins,
-    revoke_with_httpx,
-)
+from .login_session_cookies import issue_login_session
+from .shared_login_flow import SharedLoginFlow, parse_extra_origins, revoke_with_httpx
 from .shared_login_timing import record_login_timing
 from .session_revocation_guard import (
     LOCAL_VERIFY_LEEWAY_SECONDS,
@@ -244,12 +239,7 @@ def create_host_shared_login_flow(env, authority, public_base_url,
             await provision_shared_profile(request, user, access, tokens, verifier=verifier,
                 store=store, legacy_user=current_user_id, notify=deliver_after_signup)
         async def issue(request, user, access, refresh):
-            response = RedirectResponse(login_return_target(request), status_code=302)
-            await attach_chat_default_session(
-                response, request, user_id=user, access=access, verifier=verifier,
-            )
-            issue_shared_cookies(response, access, refresh)
-            return clear_login_return_cookie(response)
+            return await issue_login_session(request, user, access, refresh, verifier=verifier)
         flow = SharedLoginFlow(state_key=_un64(state), client_id=client_id,
             public_base_url=public_base_url, client_jwk=client_jwk, kid=str(kid),
             extra_origins=parse_extra_origins(env.get('PADIEM_CHAT_PUBLIC_BASE_URLS')),

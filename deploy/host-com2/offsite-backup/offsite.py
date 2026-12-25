@@ -15,6 +15,9 @@ newest one per service off the machine:
 * the **lovetree DB dump** (`lovetree-db`, #9378) is the newest `lovetree-*.dump` in its
   folder, carried as it is: nothing opens it, its restore check is the hashes, and its
   rehearsal adds `pg_restore --list` when that tool is installed;
+* the **MeshCentral identity** (`mesh`: config, certificates, keys, main DB) is bundled in
+  memory while the server runs, only when `OFFSITE_MESH_BACKUP=on` and after every other
+  target, so its failure is its own row (see offsite_mesh.py and README.md);
 * encryption uses the SAME reviewed envelope as `scripts/ops/com2_backup.py`
   (PADIEM-CBE1, AES-256-GCM; AAD binds the service and backup id). The key file
   stays on COM2 (0600) and is NEVER uploaded — a stolen bucket without the key
@@ -41,7 +44,8 @@ first. The R2 token is a bucket-scoped Object Read & Write token supplied as
 0600 files; it is not created by this tool.
 
 The implementation lives beside this entry point in offsite_common.py,
-offsite_store.py, offsite_sources.py, offsite_upload.py and offsite_recovery.py.
+offsite_store.py, offsite_sources.py, offsite_upload.py, offsite_recovery.py and
+offsite_mesh.py.
 Their names are re-exported here so importers keep the same module surface.
 """
 from __future__ import annotations
@@ -55,8 +59,9 @@ import sqlite3
 import subprocess
 import sys
 from datetime import datetime
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 _MODULE_DIR = str(Path(__file__).resolve().parent)
 if _MODULE_DIR not in sys.path:
@@ -72,12 +77,13 @@ from offsite_common import (  # noqa: E402
 )
 from offsite_store import FileSystemR2, S3R2Store  # noqa: E402
 from offsite_sources import (  # noqa: E402
-    SERVICES, ServiceSource, _generation_captured, _import_generation_ops,
+    MESH_SERVICE, SERVICES, ServiceSource, _generation_captured, _import_generation_ops,
     _is_file_kind, _latest_backup, _load_generation_ops, _resolve_generation,
     _resolve_source, generations_dir, service_installed, unit_present,
 )
 from offsite_upload import _manifest_key, _upload_one, prune_prefix  # noqa: E402
 from offsite_recovery import _rehearse_file, count_dump_items, dump_list  # noqa: E402
+from offsite_mesh import bundle, mesh_enabled, rehearse_mesh, restore_mesh  # noqa: E402
 
 __all__ = [
     "FileSystemR2", "S3R2Store", "main", "prune_prefix", "restore_generation",
@@ -139,6 +145,24 @@ def _store_from_env(env: dict[str, str]) -> Any:
     return S3R2Store(endpoint, bucket, token_id, token_secret)
 
 
+def _default_services(env: dict[str, str]) -> list[str]:
+    return [name for name in SERVICES if name != MESH_SERVICE or mesh_enabled(env)]
+
+
+def _mesh_row(upload: Callable[..., dict[str, Any]]) -> dict[str, Any]:
+    """The mesh target, whose every failure is one FAIL row and never the run's end."""
+    source = SERVICES[MESH_SERVICE]
+    directory = Path(source.default_dir)
+    try:
+        plaintext, evidence = bundle(directory)
+        return upload(service=source.name, path=directory, evidence=evidence, plaintext=plaintext)
+    except OffsiteError as exc:
+        reason = str(exc)
+    except Exception as exc:  # its message may quote what it was reading: the type is enough
+        reason = f"mesh_{type(exc).__name__}"
+    return {"service": source.name, "status": STATUS_FAIL, "reason": reason}
+
+
 def run_upload(
     env: dict[str, str], *, services: list[str] | None = None, now: datetime | None = None,
     unit_dirs: tuple[str, ...] = UNIT_DIRS,
@@ -149,10 +173,12 @@ def run_upload(
     deciding the fate of the D1 generations. A failure of *our* write (store, key,
     verification) still aborts the run, because then nothing stored is trustable.
     """
-    requested = list(dict.fromkeys(services or list(SERVICES)))
+    requested = list(dict.fromkeys(services or _default_services(env)))
     unknown = [name for name in requested if name not in SERVICES]
     if unknown:
         raise OffsiteError("service_unknown:" + ",".join(unknown))
+    if MESH_SERVICE in requested and not mesh_enabled(env):
+        raise OffsiteError("mesh_backup_off")
 
     crypto = _load_crypto()
     key, key_id = load_key(env, crypto)
@@ -183,6 +209,8 @@ def run_upload(
     ready: list[tuple[ServiceSource, Path, dict[str, Any]]] = []
     for name in requested:
         source = SERVICES[name]
+        if source.kind == "mesh":
+            continue  # after all the others, below
         if not service_installed(source, env, unit_dirs=unit_dirs):
             rows[name] = {
                 "service": name, "status": STATUS_NOT_INSTALLED,
@@ -202,12 +230,14 @@ def run_upload(
             continue
         ready.append((source, path, evidence))
 
+    upload = partial(
+        _upload_one, store, crypto, key, key_id, backup_id=backup_id, state_dir=state_dir,
+        now=now, keep_daily=keep_daily, keep_weekly=keep_weekly,
+    )
     for source, path, evidence in ready:
-        rows[source.name] = _upload_one(
-            store, crypto, key, key_id, service=source.name, backup_id=backup_id,
-            path=path, evidence=evidence, state_dir=state_dir, now=now,
-            keep_daily=keep_daily, keep_weekly=keep_weekly,
-        )
+        rows[source.name] = upload(service=source.name, path=path, evidence=evidence)
+    if MESH_SERVICE in requested:
+        rows[MESH_SERVICE] = _mesh_row(upload)
     return [rows[name] for name in requested]
 
 
@@ -279,6 +309,9 @@ def restore_generation(
     )
     if _sha256(plaintext) != manifest.get("plaintext_sha256"):
         raise OffsiteError("restore_plaintext_mismatch")
+    if SERVICES[service].kind == "mesh":
+        # Never staged: a plaintext bundle of server keys must not be left on this disk.
+        return restore_mesh(plaintext, manifest, target=target, replace=replace)
 
     staging = Path(env.get(STATE_DIR_ENV, "/var/lib/padiem-offsite-backup")) / "restore"
     staging.mkdir(parents=True, exist_ok=True)
@@ -323,6 +356,14 @@ def rehearse(env: dict[str, str], *, service: str, now: datetime | None = None) 
     if not env.get(R2_DIR_ENV, "").strip():
         raise OffsiteError("rehearse_requires_local_bucket")
     source = SERVICES[service]
+    if source.kind == "mesh":
+        row = run_upload(env, services=[service], now=now)[0]
+        if row["status"] != STATUS_OK:
+            raise OffsiteError(f"rehearse_upload_{row['status'].lower()}:{row.get('reason')}")
+        return rehearse_mesh(row, restore_generation(
+            env, service=service, backup_id=row["backup_id"], weekly_week=None,
+            target=None, replace=False,
+        ))
     generation = (
         _resolve_generation(
             env, max_age_hours=MAX_AGE_HOURS, reference=now or _now()
@@ -421,7 +462,12 @@ def main(argv: list[str] | None = None) -> int:
                 target=Path(args.target) if args.target else None,
                 replace=args.replace,
             )
-            if _is_file_kind(args.service):
+            if args.service == MESH_SERVICE:
+                print(
+                    "OFFSITE_RESTORE=PASS service={service} backup={backup_id} bytes={bytes} "
+                    "check={check} files={files} target={target}".format(**result)
+                )
+            elif _is_file_kind(args.service):
                 print(
                     "OFFSITE_RESTORE=PASS service={service} backup={backup_id} bytes={bytes} "
                     "check={check} replaced={replaced} staged={staged}".format(**result)
@@ -434,7 +480,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "rehearse":
             result = rehearse(env, service=args.service)
-            if _is_file_kind(args.service):
+            if args.service == MESH_SERVICE:
+                print(
+                    "OFFSITE_REHEARSAL=PASS service={service} backup={backup_id} "
+                    "source={source_file} bytes={bytes} files={files} sha256={sha256}".format(**result)
+                )
+            elif _is_file_kind(args.service):
                 listed = f"DUMP_LIST={result['dump_list']}"
                 if result["dump_list"] == "PASS":
                     listed += f" DUMP_ITEMS={result['dump_items']}"

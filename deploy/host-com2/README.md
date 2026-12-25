@@ -10,6 +10,7 @@
 | `p01/` | P01 엔진(127.0.0.1:8811), #6442 버전 디렉터리 + 롤백 스냅숏 |
 | `b14/` | B14(127.0.0.1:8789) 유닛·드롭인·logrotate·ingress 템플릿 |
 | `broker/`, `identity/`, `file-lane/`, `cron/`, `connector-watch/`, `offsite-backup/`, `restart-policy/` | 주변 서비스 |
+| `mesh-health/` | 메시 1분 점검(서비스·포트·HTTP 답). 답 없음에 다시 띄우기는 기본 꺼짐 |
 | `boot-recovery/` | 호스트 재부팅 복구 |
 | `deploy_from_main.sh` | **main 머지 후 컴2 반영** 표준 절차 (아래) |
 

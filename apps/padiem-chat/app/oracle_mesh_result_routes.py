@@ -46,6 +46,7 @@ from .oracle_mesh_result_projection import (
     _oracle_mesh_read_result_verify, _pc_share_unavailable_output, _shaped_result,
 )
 from .swallowed_failure_log import log_swallowed_failure
+from .pc_display_name import pc_display_name_for_dispatch
 
 
 #: #9124 A2: the queue's own markers for a direct-migration handoff dispatch.  A PC-sent
@@ -232,6 +233,19 @@ async def store_helper_result(request: Any, history_store: Any, wire: dict, blob
     return resp if resp is not None else await _store_verified_result(request, bundle)
 
 
+async def _with_pc_display_name(request: Any, dispatch: Any) -> Any:
+    """The dispatch row with the name of the PC it ran on, for the result header.
+
+    The name comes from the link of the dispatch's own device id, never from the
+    PC selected now: the selection can change after the command ran. A missing
+    name leaves the header with no PC name at all.
+    """
+    if not isinstance(dispatch, dict):
+        return dispatch
+    name = await pc_display_name_for_dispatch(request, dispatch)
+    return {**dispatch, "_pc_display_name": name}
+
+
 async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONResponse:
     wire = bundle["wire"]
     result_blob_raw = bundle["result_blob_raw"]
@@ -241,6 +255,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
     audit = result_log, result_run_hash, result_dispatch_id
     history_store = bundle["history_store"]
     dispatch = bundle["dispatch"]
+    dispatch = await _with_pc_display_name(request, dispatch)
     claim = bundle["claim"]
     page = await _page_request_of(history_store, dispatch)
     if page is not None:
@@ -272,6 +287,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
         resp, dispatch, raw = await receive_result_attempt(history_store, wire, bundle)
         if resp is not None:
             return resp
+        dispatch = await _with_pc_display_name(request, dispatch)
         # #106: a search answer that names next_cursor links that cursor to its recorded call.
         from .pc_search_cursor import attach_search_cursor, dispatched_search_ref
         await attach_search_cursor(history_store, uid=dispatch.get("user_id"),

@@ -2,10 +2,11 @@
 //
 // The brand is chosen only from the registered client_id the auth Worker has
 // already validated; there is no separate `service` parameter to choose a skin.
-// A client without an entry here keeps the plain PADIEM screen. Two brands are
+// A client without an entry here keeps the plain PADIEM screen. Three brands are
 // registered: LoveTree (lovetree-4.0 PR #208; the four orbit photos and their
 // size/opacity tokens follow #347) and PADIEM Chat (b62, the approved light/dark
-// Chat skin without orbit photos). The heading/lead come from the brand table
+// Chat skin without orbit photos) and Global Classroom, which wears the same
+// Chat skin under its own name. The heading/lead come from the brand table
 // and the small fixed line states that this is a PADIEM account, in both
 // languages.
 import { AUTH_SKIN_ASSETS } from './skin-assets.mjs';
@@ -128,6 +129,65 @@ export const AUTH_BRANDS = Object.freeze({
       }),
     }),
   }),
+  'global-classroom': Object.freeze({
+    id: 'global-classroom',
+    skin: 'chat',
+    wordmark: 'Global Classroom',
+    wordmarkSuffix: '',
+    defaultTheme: 'light',
+    orbit: false,
+    returnLink: true,
+    strings: Object.freeze({
+      ko: Object.freeze({
+        loginTitle: 'Global Classroom에 로그인',
+        signupTitle: '이메일로 회원가입',
+        eyebrow: 'PADIEM 계정',
+        google: 'Google 계정으로 계속',
+        divider: '또는 이메일로',
+        email: '이메일',
+        password: '비밀번호',
+        name: '이름',
+        optional: '선택',
+        loginSubmit: '이메일로 로그인',
+        signupSubmit: '회원가입',
+        loginAlt: '이메일로 회원가입',
+        signupAlt: '이메일로 로그인',
+        completeAction: 'Global Classroom으로 돌아가기',
+        ageConfirm: '만 14세 이상입니다',
+        ageRequired: '(필수)',
+        under14: '만 14세 미만이에요',
+        needCheck: '만 14세 이상 확인에 체크해 주세요.',
+        under14Notice: 'Global Classroom은 만 14세 이상부터 가입할 수 있어요.',
+        under14Back: '가입 화면으로 돌아가기',
+        privacyLabel: '개인정보처리방침',
+        termsLabel: '이용약관',
+      }),
+      en: Object.freeze({
+        loginTitle: 'Sign in to Global Classroom',
+        signupTitle: 'Create your account',
+        eyebrow: 'PADIEM account',
+        google: 'Continue with Google',
+        divider: 'or with email',
+        email: 'Email',
+        password: 'Password',
+        name: 'Name',
+        optional: 'optional',
+        loginSubmit: 'Sign in with email',
+        signupSubmit: 'Create account',
+        loginAlt: 'Create an account with email',
+        signupAlt: 'Sign in with email',
+        completeAction: 'Return to Global Classroom',
+        ageConfirm: 'I am 14 or older',
+        ageRequired: '(required)',
+        under14: 'I am under 14',
+        needCheck: 'Please confirm you are 14 or older.',
+        under14Notice: 'You must be 14 or older to sign up for Global Classroom.',
+        under14Back: 'Back to sign up',
+        privacyLabel: 'Privacy Policy',
+        termsLabel: 'Terms of Service',
+      }),
+    }),
+  }),
 });
 
 const ACCOUNT_LINE = Object.freeze({
@@ -135,10 +195,45 @@ const ACCOUNT_LINE = Object.freeze({
   en: 'Signing in with a PADIEM account · One account works across PADIEM services',
 });
 
-export function resolveBrand(clientId) {
-  return typeof clientId === 'string' && Object.prototype.hasOwnProperty.call(AUTH_BRANDS, clientId)
-    ? AUTH_BRANDS[clientId]
-    : null;
+// A service that signs in through another service's registered client. The entry
+// is looked up under that client only, so a variant changes a few words of the
+// client's own brand and can never select a different brand. Everything that is
+// not named here stays the brand's own.
+const AUTH_BRAND_VARIANTS = Object.freeze({
+  'b62': Object.freeze({
+    council: Object.freeze({
+      wordmark: 'PADIEM 의원3종',
+      strings: Object.freeze({
+        ko: Object.freeze({
+          loginTitle: '의원3종에 로그인',
+          completeAction: '의원3종으로 돌아가기',
+          under14Notice: 'PADIEM 의원3종은 만 14세 이상부터 가입할 수 있어요.',
+        }),
+        en: Object.freeze({
+          loginTitle: 'Sign in to Council Tools',
+          completeAction: 'Return to Council Tools',
+          under14Notice: 'You must be 14 or older to sign up for PADIEM Council Tools.',
+        }),
+      }),
+    }),
+  }),
+});
+
+const ownEntry = (table, key) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : null;
+
+const VARIANT_BRANDS = Object.freeze(Object.fromEntries(Object.entries(AUTH_BRAND_VARIANTS).map(([clientId, variants]) => {
+  const base = AUTH_BRANDS[clientId];
+  return [clientId, Object.freeze(Object.fromEntries(Object.entries(variants).map(([variant, words]) => [variant, Object.freeze({
+    ...base,
+    variant,
+    wordmark: words.wordmark,
+    strings: Object.freeze(Object.fromEntries(Object.entries(base.strings).map(([lang, strings]) => [lang, Object.freeze({ ...strings, ...words.strings[lang] })]))),
+  })])))];
+})));
+
+// An unknown variant, or one listed under another client, is simply ignored.
+export function resolveBrand(clientId, variant = '') {
+  return ownEntry(ownEntry(VARIANT_BRANDS, clientId) || {}, variant) || ownEntry(AUTH_BRANDS, clientId);
 }
 
 // Only a registered brand gets a themed skin. LoveTree only honors the
@@ -402,18 +497,22 @@ const ageGateScript = `<script>(function(){var c=document.getElementById("ageCon
 const ageSubmitOnceScript = `<script>(function(){var b=document.getElementById("signupSubmit");if(!b||!b.form)return;var s=false;b.form.addEventListener("submit",function(e){if(s){e.preventDefault();return}s=true;setTimeout(function(){b.disabled=true},0)})})();<\/script>`;
 const under14Button = (s) => `<button class="alt-link" type="submit" name="under14" value="1">${esc(s.under14)}</button>`;
 
-export function brandLoginPage({ brand, theme, lang, googleHref, formAction, signupHref, message = '', showGoogle = true }) {
+// The way back to the service, on the brands that switch it on (`returnLink`).
+// The address comes from the caller: the registered redirect's own origin.
+const returnLink = (s, href) => href ? `<a class="alt-link" href="${esc(href)}">${esc(s.completeAction)}</a>` : '';
+
+export function brandLoginPage({ brand, theme, lang, googleHref, formAction, signupHref, message = '', showGoogle = true, returnHref = '' }) {
   const s = brand.strings[displayLang(lang)] || brand.strings.ko;
   const google = showGoogle && googleHref
     ? `<a class="btn google" href="${esc(googleHref)}"><img class="g-logo" src="/assets/auth-skin/googleg-standard-color.svg" alt="" width="18" height="18">${esc(s.google)}</a><div class="divider"><span>${esc(s.divider)}</span></div>`
     : '';
-  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p><h1 id="login-title">${esc(s.loginTitle)}</h1>${google}<form method="post" action="${esc(formAction)}">${hiddenTheme(theme)}${emailField(s)}${passwordField(s, 'current-password')}<p class="error" role="alert">${esc(message)}</p><button class="btn primary submit" type="submit">${esc(s.loginSubmit)}</button></form><a class="alt-link" href="${esc(signupHref)}">${esc(s.loginAlt)}</a>${docLinks(s)}`;
+  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p><h1 id="login-title">${esc(s.loginTitle)}</h1>${google}<form method="post" action="${esc(formAction)}">${hiddenTheme(theme)}${emailField(s)}${passwordField(s, 'current-password')}<p class="error" role="alert">${esc(message)}</p><button class="btn primary submit" type="submit">${esc(s.loginSubmit)}</button></form><a class="alt-link" href="${esc(signupHref)}">${esc(s.loginAlt)}</a>${returnLink(s, returnHref)}${docLinks(s)}`;
   return shell({ brand, headingId: 'login-title', title: `${s.loginTitle} · ${brand.wordmark}`, lang, theme, body });
 }
 
-export function brandSignupPage({ brand, theme, lang, formAction, loginHref, message = '', carry = '' }) {
+export function brandSignupPage({ brand, theme, lang, formAction, loginHref, message = '', carry = '', returnHref = '' }) {
   const s = brand.strings[displayLang(lang)] || brand.strings.ko;
-  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p><h1 id="signup-title">${esc(s.signupTitle)}</h1><form method="post" action="${esc(formAction)}">${hiddenTheme(theme)}${hiddenBrand(brand)}${hiddenCarry(carry)}<label class="field" for="name">${esc(s.name)} <small>${esc(s.optional)}</small><input id="name" name="name" type="text" maxlength="160" autocomplete="name"></label>${emailField(s)}${passwordField(s, 'new-password')}${ageField(s)}<p class="error" role="alert">${esc(message)}</p><button id="signupSubmit" class="btn primary submit" type="submit">${esc(s.signupSubmit)}</button>${under14Button(s)}</form>${loginHref ? `<a class="alt-link" href="${esc(loginHref)}">${esc(s.signupAlt)}</a>` : ''}${docLinks(s)}${ageGateScript}`;
+  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p><h1 id="signup-title">${esc(s.signupTitle)}</h1><form method="post" action="${esc(formAction)}">${hiddenTheme(theme)}${hiddenBrand(brand)}${hiddenCarry(carry)}<label class="field" for="name">${esc(s.name)} <small>${esc(s.optional)}</small><input id="name" name="name" type="text" maxlength="160" autocomplete="name"></label>${emailField(s)}${passwordField(s, 'new-password')}${ageField(s)}<p class="error" role="alert">${esc(message)}</p><button id="signupSubmit" class="btn primary submit" type="submit">${esc(s.signupSubmit)}</button>${under14Button(s)}</form>${loginHref ? `<a class="alt-link" href="${esc(loginHref)}">${esc(s.signupAlt)}</a>` : ''}${returnLink(s, returnHref)}${docLinks(s)}${ageGateScript}`;
   return shell({ brand, headingId: 'signup-title', title: `${s.signupTitle} · ${brand.wordmark}`, lang, theme, body });
 }
 

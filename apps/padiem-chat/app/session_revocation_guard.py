@@ -55,6 +55,7 @@ from starlette.responses import JSONResponse
 
 from .auth import SESSION_COOKIE, decode_session_claims, sidless_session_cutoff_passed
 from .config import session_local_verify_enabled, session_user_row_check_enabled
+from .login_session_cookies import clear_refused_cookies, clearing_send
 from .request_timing import measure
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -105,6 +106,10 @@ _LOCAL_VERIFY_EXEMPT_PATHS: frozenset[str] = SESSION_GUARD_EXEMPT_PATHS | frozen
     }
 )
 
+# What a verdict names when it positively found the Chat cookie itself ended: the answer to that
+# request removes it. Never set for "could not check", nor for a denial that only fences a time.
+_CHAT_ENDED = ("chat",)
+
 # Canonical session states that are no longer effective-ACTIVE.
 _TERMINAL_SESSION_CODES = frozenset(
     {
@@ -123,6 +128,8 @@ class SessionVerdict:
     user_id: str | None = None
     canonical_session_id: str | None = None
     reason: str = "absent"
+    #: Cookie families this request proved dead ("chat", "shared"); the answer removes them.
+    stale: tuple[str, ...] = ()
 
 
 class _InactiveCachedSession(Exception):
@@ -457,8 +464,20 @@ async def _end_revoked_persona_key_session(scope, state, settings, verdict):
             stage="end_revoked_persona_key_session", exc=exc)
         return SessionVerdict(authenticated=False, reason="unavailable")
     if revoked:
-        return SessionVerdict(authenticated=False, reason="persona_key_revoked")
+        return SessionVerdict(authenticated=False, reason="persona_key_revoked",
+                              stale=_CHAT_ENDED if store is not None else ())
     return verdict
+
+
+async def _session_itself_ended(is_revoked_fn: Any, claims: Any) -> bool:
+    """Whether the denylist names this Chat cookie's own session, not only its account.
+
+    An account-wide denial is a time fence that a later login passes; only the end of this very
+    session is final for the cookie that carries it.
+    """
+
+    sid = getattr(claims, "canonical_session_id", None)
+    return bool(sid) and bool(await is_revoked_fn(session_ids=(sid,)))
 
 
 class SessionRevocationGuardMiddleware:
@@ -572,6 +591,7 @@ class SessionRevocationGuardMiddleware:
                         user_id=claims.user_id,
                         canonical_session_id=None,
                         reason="user_row_missing",
+                        stale=_CHAT_ENDED,
                     )
             elif (str(getattr(settings, "runtime_mode", "")).strip().lower() == "b14"
                     and session_user_row_check_enabled(settings)):
@@ -587,6 +607,7 @@ class SessionRevocationGuardMiddleware:
                     user_id=claims.user_id,
                     canonical_session_id=None,
                     reason="revoked",
+                    stale=_CHAT_ENDED,
                 )
             return None
         cache = getattr(state, 'auth_validation_cache', None)
@@ -652,6 +673,7 @@ class SessionRevocationGuardMiddleware:
                         user_id=claims.user_id,
                         canonical_session_id=canonical_session_id,
                         reason="revoked",
+                        stale=_CHAT_ENDED,
                     )
                 # The authority itself is unavailable. The verdict is unknown, so
                 # the request is refused with a retryable error rather than being
@@ -668,6 +690,7 @@ class SessionRevocationGuardMiddleware:
                     user_id=claims.user_id,
                     canonical_session_id=canonical_session_id,
                     reason="revoked",
+                    stale=_CHAT_ENDED,
                 )
             return SessionVerdict(
                 authenticated=True,
@@ -732,6 +755,8 @@ class SessionRevocationGuardMiddleware:
                         ),
                         user_id=legacy_claims.user_id,
                     )
+                    chat_ended = legacy_denied and await _session_itself_ended(
+                        is_revoked_fn, legacy_claims)
                 except Exception:
                     # Denylist unreadable -> fail closed (503), unchanged.
                     verdict = SessionVerdict(authenticated=False, reason="unavailable")
@@ -743,6 +768,7 @@ class SessionRevocationGuardMiddleware:
                             user_id=legacy_claims.user_id,
                             canonical_session_id=legacy_claims.canonical_session_id,
                             reason="revoked",
+                            stale=_CHAT_ENDED if chat_ended else (),
                         )
                         outcome = "revoked"
             if verdict is None:
@@ -802,6 +828,8 @@ class SessionRevocationGuardMiddleware:
                     account_id=account_id,
                     user_id=user_id,
                 )
+                # Whether the Chat cookie itself is ended, not only the login beside it.
+                chat_ended = revoked and await _session_itself_ended(is_revoked_fn, legacy_claims)
             except Exception as exc:
                 # SQLite / revocation check error -> fail closed (503).
                 log_swallowed_failure(_LOG, event="session_revocation_guard", stage="resolve_local_verdict", exc=exc)
@@ -817,13 +845,16 @@ class SessionRevocationGuardMiddleware:
                     user_id=user_id if isinstance(user_id, str) else None,
                     canonical_session_id=token_sid,
                     reason="revoked",
+                    stale=_CHAT_ENDED if chat_ended else (),
                 )
             if legacy_claims is not None and legacy_claims.user_id != user_id:
+                # Two members' cookies in one browser: neither is taken, both are removed.
                 return SessionVerdict(
                     authenticated=False,
                     user_id=user_id,
                     canonical_session_id=token_sid,
                     reason="revoked",
+                    stale=("chat", "shared"),
                 )
             from .connector_account_subject import _remember_verified_login
             _remember_verified_login(verified, user_id)
@@ -889,11 +920,15 @@ class SessionRevocationGuardMiddleware:
                 self._duplicate_session_cookie_count(scope) > 1
                 or (local_mode and self._duplicate_cookie_count(scope, ACCESS_COOKIE) > 1)
             ):
-                await _error(
+                # Neither copy is taken; the refusal removes them so a new login is not refused too.
+                duplicated = tuple(
+                    family for family, name in (("chat", SESSION_COOKIE), ("shared", ACCESS_COOKIE))
+                    if self._duplicate_cookie_count(scope, name) > 1)
+                await clear_refused_cookies(_error(
                     401,
                     SESSION_COOKIE_DUPLICATED_CODE,
                     SESSION_COOKIE_DUPLICATED_MESSAGE,
-                )(scope, receive, send)
+                ), scope, duplicated)(scope, receive, send)
                 return
         with measure('auth'):
             verdict = await self.resolve_verdict(scope)
@@ -916,6 +951,8 @@ class SessionRevocationGuardMiddleware:
                 SESSION_AUTHORITY_UNAVAILABLE_MESSAGE,
             )(scope, receive, send)
             return
+        if verdict.stale:
+            send = clearing_send(send, scope, verdict.stale)
         state = scope.setdefault("state", None)
         if not isinstance(state, dict):
             state = {}

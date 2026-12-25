@@ -40,6 +40,12 @@ WAIT_MS = 15000
 
 
 class _Handler(SimpleHTTPRequestHandler):
+    # The "down" step closes the connection without an answer. On a reused
+    # HTTP/1.1 keep-alive connection Chromium retries that request on its own,
+    # so this handler keeps the HTTP/1.0 one-request-per-connection behaviour
+    # the request counts in this file were measured on.
+    protocol_version = "HTTP/1.0"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(shipped.static_dir()), **kwargs)
 

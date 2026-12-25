@@ -28,6 +28,7 @@ export class AuthState {
     )`);
     try { this.sql.exec('ALTER TABLE login_requests ADD COLUMN lt_theme TEXT'); } catch { /* column already exists */ }
     try { this.sql.exec('ALTER TABLE login_requests ADD COLUMN lt_lang TEXT'); } catch { /* column already exists */ }
+    try { this.sql.exec('ALTER TABLE login_requests ADD COLUMN lt_variant TEXT'); } catch { /* column already exists */ }
     // #7818 PR 2: a verified external identity waits here server-side while the
     // visitor confirms 14-or-older. The browser holds only an opaque handle.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS age_confirmations (
@@ -126,6 +127,7 @@ export class AuthState {
       this.sql.exec('CREATE TABLE IF NOT EXISTS login_requests (state_digest TEXT PRIMARY KEY, browser_digest TEXT NOT NULL, client TEXT NOT NULL, redirect TEXT NOT NULL, service_state TEXT NOT NULL, service_challenge TEXT NOT NULL, google_nonce TEXT NOT NULL, google_verifier TEXT NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)');
       try { this.sql.exec('ALTER TABLE login_requests ADD COLUMN lt_theme TEXT'); } catch { /* already migrated */ }
       try { this.sql.exec('ALTER TABLE login_requests ADD COLUMN lt_lang TEXT'); } catch { /* already migrated */ }
+      try { this.sql.exec('ALTER TABLE login_requests ADD COLUMN lt_variant TEXT'); } catch { /* already migrated */ }
       this.sql.exec('CREATE TABLE IF NOT EXISTS password_attempts (state_digest TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS codes (digest TEXT PRIMARY KEY, client TEXT NOT NULL, redirect TEXT NOT NULL, challenge TEXT NOT NULL, subject TEXT NOT NULL, account_id TEXT NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, amr TEXT)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS code_profiles (digest TEXT PRIMARY KEY, ciphertext TEXT NOT NULL, expires INTEGER NOT NULL)');
@@ -428,13 +430,13 @@ export class AuthState {
     });
   }
 
-  createLogin({ stateDigest, browserDigest, client, redirect, serviceState, serviceChallenge, googleNonce, googleVerifier, expires, ltTheme = null, ltLang = null }) {
-    this.sql.exec('INSERT INTO login_requests(state_digest,browser_digest,client,redirect,service_state,service_challenge,google_nonce,google_verifier,lt_theme,lt_lang,expires) VALUES(?,?,?,?,?,?,?,?,?,?,?)', stateDigest, browserDigest, client, redirect, serviceState, serviceChallenge, googleNonce, googleVerifier, ltTheme, ltLang, expires);
+  createLogin({ stateDigest, browserDigest, client, redirect, serviceState, serviceChallenge, googleNonce, googleVerifier, expires, ltTheme = null, ltLang = null, ltVariant = null }) {
+    this.sql.exec('INSERT INTO login_requests(state_digest,browser_digest,client,redirect,service_state,service_challenge,google_nonce,google_verifier,lt_theme,lt_lang,lt_variant,expires) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', stateDigest, browserDigest, client, redirect, serviceState, serviceChallenge, googleNonce, googleVerifier, ltTheme, ltLang, ltVariant, expires);
   }
 
   consumeLogin({ stateDigest, browserDigest, now }) {
     return this.storage.transactionSync(() => {
-      const rows = this.sql.exec('UPDATE login_requests SET consumed=1 WHERE state_digest=? AND browser_digest=? AND consumed=0 AND expires>? RETURNING client,redirect,service_state,service_challenge,google_nonce,google_verifier,lt_theme,lt_lang', stateDigest, browserDigest, now).toArray();
+      const rows = this.sql.exec('UPDATE login_requests SET consumed=1 WHERE state_digest=? AND browser_digest=? AND consumed=0 AND expires>? RETURNING client,redirect,service_state,service_challenge,google_nonce,google_verifier,lt_theme,lt_lang,lt_variant', stateDigest, browserDigest, now).toArray();
       return rows[0] || null;
     });
   }
@@ -489,7 +491,7 @@ export class AuthState {
   beginPasswordAttempt({ stateDigest, browserDigest, now, maxAttempts = 5 }) {
     return this.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM password_attempts WHERE expires<=?', now);
-      const rows = this.sql.exec('SELECT client,redirect,service_state,service_challenge,lt_lang FROM login_requests WHERE state_digest=? AND browser_digest=? AND consumed=0 AND expires>?', stateDigest, browserDigest, now).toArray();
+      const rows = this.sql.exec('SELECT client,redirect,service_state,service_challenge,lt_lang,lt_variant FROM login_requests WHERE state_digest=? AND browser_digest=? AND consumed=0 AND expires>?', stateDigest, browserDigest, now).toArray();
       if (rows.length !== 1) return { ok: false, reason: 'invalid' };
       const counted = this.sql.exec('INSERT INTO password_attempts(state_digest,attempts,expires) VALUES(?,1,?) ON CONFLICT(state_digest) DO UPDATE SET attempts=attempts+1 RETURNING attempts', stateDigest, now + 600).toArray()[0];
       if (Number(counted?.attempts) > maxAttempts) {

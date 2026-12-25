@@ -79,7 +79,7 @@
       const keys = {
         ready: "connected", preparing: "checking", offline: "offline",
         paused: "paused", none: "disconnected", check_failed: "failed",
-        checking: "checking",
+        checking: "checking", login_ended: "login", guest: "login",
       };
       return keys[computerVerdict(card)] || "checking";
     }
@@ -186,11 +186,34 @@
     // word (the same word as its list rows and status line); every other
     // connector page shows its shared connector vocabulary word. There is no
     // second PC count line that could disagree with the rows below it.
-    const text = statusText(card);
+    const text = (isComputerCard(card) && window.PadiemPcLogin?.sentence(computerVerdict(card)))
+      || statusText(card);
     if (status.textContent !== text) status.textContent = text;
   }
 
+  // The web session ended: one sign-in button takes the place of 연결하기 and
+  // 다시 확인, because neither can answer before the sign-in.
+  function syncDetailLogin(card) {
+    const login = window.PadiemPcLogin;
+    const wanted = Boolean(login) && isComputerCard(card) && stateOf(card) === "login";
+    // Every install, pairing and retry control of this page waits with it.
+    for (const node of [byId("connectorDetailConnect"), byId("connectorsLiveStatus"),
+      card.querySelector(".pc-pairing"), card.querySelector(".pc-connector-advanced")]) {
+      if (node && node.hidden !== wanted) node.hidden = wanted;
+    }
+    let action = byId("connectorDetailLogin");
+    if (!wanted) { if (action) action.remove(); return; }
+    if (!action) {
+      action = login.button("connector-detail-connect tool-primary");
+      action.id = "connectorDetailLogin";
+      byId("connectorDetailActions")?.appendChild(action);
+    }
+    const label = login.actionLabel(computerVerdict(card));
+    if (action.textContent !== label) action.textContent = label;
+  }
+
   function syncDetailRetry(card) {
+    syncDetailLogin(card);
     let link = byId("connectorDetailRetry");
     const failed = stateOf(card) === "failed";
     if (!failed) { if (link) link.remove(); return; }
@@ -220,6 +243,8 @@
     }
     detailed.card = null;
     detailed.home = null;
+    const live = byId("connectorsLiveStatus");
+    if (live) live.hidden = false; // the grid's own status line, for every service
     detail.hidden = true;
     grid.hidden = false;
     makeTiles();
@@ -247,7 +272,8 @@
     if (back) { closeDetail(false); return; }
     if (event.target.closest && event.target.closest("#connectorDetailConnect")) {
       const flow = window.PadiemPcConnectFlow;
-      if (flow && typeof flow.openModal === "function") flow.openModal();
+      if (window.PadiemPcLogin) void window.PadiemPcLogin.offerInstall();
+      else if (flow && typeof flow.openModal === "function") flow.openModal();
       return;
     }
     if (detailed.card) return;

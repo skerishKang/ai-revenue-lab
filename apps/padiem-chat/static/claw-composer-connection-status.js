@@ -134,7 +134,8 @@
       circle.setAttribute("r", "3.6");
       svg.append(circle);
       mark.setAttribute("d", "M12 8.7v1.8l1.4 1.1");
-    } else if (state === "none" || state === "guest" || state === "disconnected") {
+    } else if (state === "none" || state === "guest" || state === "login_ended"
+      || state === "disconnected") {
       mark.setAttribute("d", "M7 14.5L17 6.5");
     } else {
       mark.setAttribute("d", "M12 6.8v4.6M12 14.1v.01");
@@ -195,12 +196,14 @@
     function displayFor(next) {
       const api = window.PadiemPcConnectionDisplay;
       if (!api) return null;
-      const known = api.STATES.includes(next) || next === "checking" || next === "guest";
+      const known = api.STATES.includes(next) || next === "checking" || next === "guest"
+        || next === "login_ended";
       return known ? api.of(next) : null;
     }
 
     function hintFor(next) {
       const t = locale();
+      if (next === "login_ended") return window.PadiemPcLogin?.sentence(next) || t.guest;
       if (next === "ready" || next === "connected") return t.connectedHint;
       if (next === "offline") {
         const reason = window.PadiemPcConnectionDisplay?.sharedOfflineReason?.(pairingSnapshot()?.links);
@@ -240,7 +243,7 @@
     function paint(next) {
       const signedOut = window.PadiemAuthGate?.authenticated?.() === false;
       const legacy = !signedOut && LEGACY_STATES.includes(next);
-      state = signedOut ? "guest" : next;
+      state = signedOut ? (window.PadiemPcLogin?.kind() || "guest") : next;
       button.dataset.state = state;
       const display = displayFor(state);
       label.textContent = withoutDotMarker(labelFor(state));
@@ -256,7 +259,7 @@
       const previousMark = icon.querySelector(".composer-pc-status-mark");
       if (previousMark) previousMark.remove();
       icon.append(stateMark(state));
-      const hint = signedOut ? locale().guest : hintFor(state);
+      const hint = state === "guest" ? locale().guest : hintFor(state);
       button.setAttribute("aria-label", hint);
       // The shared product tooltip replaces the native popup, so the owner
       // never sees two hints at once.

@@ -61,6 +61,8 @@
     // never to the Windows protocol, installer, or connector management.
     // We do not remember a privileged click across the login boundary.
     function promptForPcLogin() {
+      // The page may still look signed in after the web session ended.
+      if (window.PadiemPcLogin?.needed()) { window.PadiemPcLogin.prompt(); return true; }
       if (signedIn()) return false;
       pcNote("\uCEF4\uD4E8\uD130\uB97C \uC5F0\uACB0\uD558\uB824\uBA74 \uBA3C\uC800 Padiem\uC5D0 \uB85C\uADF8\uC778\uD574 \uC8FC\uC138\uC694.",
              "Sign in to Padiem before connecting your computer.");
@@ -407,6 +409,7 @@
     check_failed: ["확인 실패 · 다시 시도", "Check failed · Try again"],
     checking: ["확인 중…", "Checking…"],
     guest: ["로그인하면 쓸 수 있어요", "Sign in to use"],
+    login_ended: ["로그인이 끝났어요", "Your sign-in has ended"],
   };
   const LEGACY_COMPUTER_STATES = Object.freeze({
     connected: "ready", offline: "offline", disconnected: "none",

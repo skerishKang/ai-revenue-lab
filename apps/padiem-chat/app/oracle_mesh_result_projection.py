@@ -26,6 +26,7 @@ from .oracle_mesh_http import (
 )
 from .oracle_mesh_log import _RESULT_LOG
 from .oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF
+from .pc_display_name import command_header_title
 from .pc_share_timeout import PC_SHARE_UNAVAILABLE_CODE, PC_SHARE_UNAVAILABLE_MESSAGE_KO
 from .pc_tool_missing_diagnosis import diagnose as _diagnose_missing_tool
 from .pc_tool_missing_diagnosis import guidance as _missing_tool_guidance
@@ -281,11 +282,14 @@ def _pc_share_unavailable_output(output: str) -> bool:
 def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]:
     """The fixed head of one command message: what ran, how, and what is known.
 
+    The first line names the PC the dispatch ran on, by the pairing link of that
+    dispatch's own device id. With no name found it says only "명령 실행 결과":
+    a guessed name or a device id would name a machine the reader cannot check.
     A wait timeout is never reported as a terminated process, and an unobserved
     exit code stays "확인되지 않음" instead of 0.
     """
     lines = [
-        "COM1 명령 실행 결과",
+        command_header_title(dispatch.get("_pc_display_name")),
         "명령: " + str(dispatch.get("command_text") or ""),
         "실행 방식: " + _COMMAND_SHELL_LABEL,
         "출력: stdout+stderr 병합",

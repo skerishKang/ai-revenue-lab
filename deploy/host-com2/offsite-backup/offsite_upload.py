@@ -28,10 +28,14 @@ def _manifest_key(payload_key: str) -> str:
 def _upload_one(
     store: Any, crypto: Any, key: bytes, key_id: str, *, service: str, backup_id: str,
     path: Path, evidence: dict[str, Any], state_dir: Path, now: datetime | None,
-    keep_daily: int, keep_weekly: int,
+    keep_daily: int, keep_weekly: int, plaintext: bytes | None = None,
 ) -> dict[str, Any]:
-    """One service's ciphertext, manifest, re-read verification, retention, ledger."""
-    plaintext = path.read_bytes()
+    """One service's ciphertext, manifest, re-read verification, retention, ledger.
+
+    `plaintext` is given by a source that only exists in memory; `path` is then a label.
+    """
+    if plaintext is None:
+        plaintext = path.read_bytes()
     ciphertext = crypto.encrypt_payload(plaintext, key, key_id, service, backup_id)
     payload_key = f"{PREFIX}/{service}/daily/{backup_id}.cbe1"
     manifest = {

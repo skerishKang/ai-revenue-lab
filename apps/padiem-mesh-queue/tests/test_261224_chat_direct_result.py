@@ -67,9 +67,8 @@ async def _until_released(loop, key, dispatch_id, seq, final, *, between=None):
     raise AssertionError("never released")
 
 
-async def _connector_run(loop):
+async def _connector_run(loop, run="run_" + "9" * 32):
     """A run an outside connector staged: it ends when its command's result is stored, and only then."""
-    run = "run_" + "9" * 32
     await loop.history.record_claw_run(OWNER, run, "claw", "pc_files_query", CONNECTOR_RUN_TITLE_PREFIX + "test",
                                        "running", conversation_id=CONV)
     loop.recorded.add(run)

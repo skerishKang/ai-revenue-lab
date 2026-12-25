@@ -1,0 +1,9 @@
+[Unit]
+Description=PADIEM MeshCentral health: service, port, HTTP answer, executor
+
+[Service]
+Type=oneshot
+# Off: a server that does not answer is recorded, not ended. Turned on with a drop-in
+# (README.md), so this file and an older copy on the host behave the same.
+Environment=MESH_HEALTH_RESTART_NO_ANSWER=off
+ExecStart=/opt/padiem/bin/health.sh

@@ -38,6 +38,8 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
 * More commands (``helper_command_input``). On Windows the helper also says that it runs the server's fixed
   read-only commands and commands with a large input (``X-Padiem-Device-Commands-Level``). The input's
   bytes are asked for like those of a large write, and nothing starts before they are whole.
+* Fewer requests (``helper_one_trip``). The helper says that it reads the stop state from the job's own answer and
+  sends what it has to report together; it does both only for a job whose answer says the server knows them.
 * Browser steps (#105). On Windows the helper says at every take that it runs browser steps
   (``X-Padiem-Device-Browser: 1``, beside the stop opt-in) and accepts a job that names one
   (``browser_op``). Such a job starts only after the strict stop read confirms it is not stopped,
@@ -70,6 +72,7 @@ from .helper_command_input import (
 )
 from .helper_desktop_jobs import DESKTOP_OPT_IN_HEADER, default_desktop_execute, job_shapes, step_runner
 from .helper_file_wire import FILES_LEVEL, READ_LENGTH_MAX
+from .helper_one_trip import NOT_TOGETHER, ONE_TRIP_FIELD, ONE_TRIP_HEADER, Since, bundle, stop_said, take_word
 from .helper_session_ops import SESSIONS_LEVEL, serve_session, serve_session_input, session_request
 from .phone_files import build_phone_request
 from .swallowed_failure_log import log_and_return
@@ -91,6 +94,8 @@ FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
 FILES_LEVEL_HEADER = "X-Padiem-Device-Files-Level"
 WAIT_HEADER = "X-Padiem-Device-Wait"
 REPORT_PIECE_BYTES = 256 * 1024  # tier-limit-keep: 3 one output piece, the inbox's own value; longer output is more pieces, never a cut
+#: How much goes together in one request: what one full piece takes on the wire. A full piece goes alone.
+TOGETHER_BYTES = len(base64.b64encode(bytes(REPORT_PIECE_BYTES)))
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 STATUS_NAME = "helper-direct-status.json"
 
@@ -187,6 +192,7 @@ class JobsDoor:
         # A newer helper accepts a per-dispatch cancel capability. Older queue
         # versions omit it, in which case this run behaves exactly as before.
         headers[CANCEL_OPT_IN_HEADER] = "1"
+        headers[ONE_TRIP_HEADER] = "1"
         headers[WAIT_HEADER] = str(int(HELD_TAKE))
         if self._browser:
             headers[BROWSER_OPT_IN_HEADER] = "1"
@@ -198,6 +204,7 @@ class JobsDoor:
             headers[DESKTOP_OPT_IN_HEADER] = "1"
         if self._commands:
             headers[COMMANDS_LEVEL_HEADER] = str(SESSIONS_LEVEL if self._sessions else COMMANDS_LEVEL)
+        sent = Since()
         try:
             answer = self._take_post(JOBS_TAKE_PATH, headers, body)
         except Exception:
@@ -223,8 +230,11 @@ class JobsDoor:
                   + ((_JOB_FILES_FIELDS, _JOB_WRITE_FIELDS) if self._files else ())
                   + (job_shapes(_JOB_FIELDS | _JOB_CANCEL_FIELDS) if self._desktop else ())
                   + ((_JOB_INPUT_FIELDS,) if self._commands else ()))
+        word = take_word(job, sent) if type(job) is dict else None
         if type(job) is not dict or set(job) not in shapes:
             return "refused", None, None
+        if word is not None:
+            job[ONE_TRIP_FIELD] = word
         return "job", job, None
 
     def data(self, job: dict, offset: int) -> tuple[str, Any, int | None]:
@@ -268,6 +278,8 @@ class JobsDoor:
 
     def cancel(self, job: dict) -> bool:
         """Read the per-job stop flag; any malformed or failed read keeps the job running."""
+        if (said := stop_said(job)) is not None:
+            return said
         try:
             payload = self._cancel_answer(job, strict=False)
             return type(payload) is dict and payload.get("ok") is True and payload.get("cancelled") is True
@@ -279,8 +291,10 @@ class JobsDoor:
 
         "cancelled" on a confirmed yes; "unconfirmed" for an error, a failed or refused read, or
         an answer of any other shape (#9994: work is never released on a read that did not
-        happen).
+        happen). The word that came with the job is such a read, while it is young (helper_one_trip).
         """
+        if (said := stop_said(job)) is not None:
+            return "cancelled" if said else "running"
         try:
             payload = self._cancel_answer(job, strict=True)
         except Exception:
@@ -292,6 +306,19 @@ class JobsDoor:
 
     def report(self, dispatch_id: str, seq: int, body: bytes) -> tuple[str, int | None, int | None]:
         """One signed report: (outcome, next_seq, retry_after)."""
+        outcome, next_seq, retry, _ = self._report(dispatch_id, seq, body)
+        return outcome, next_seq, retry
+
+    def report_together(self, dispatch_id: str, seq: int, body: bytes) -> tuple[str, int | None, int | None, bool]:
+        """Several reports in one request, the first at ``seq``: as ``report``, and whether the job was stopped
+        meanwhile. "alone": this server does not take them together."""
+        outcome, next_seq, retry, payload = self._report(dispatch_id, seq, body)
+        error = payload.get("error")
+        if outcome == "stop" and type(error) is dict and error.get("code") in NOT_TOGETHER:
+            outcome = "alone"
+        return outcome, next_seq, retry, payload.get("cancelled") is True
+
+    def _report(self, dispatch_id: str, seq: int, body: bytes) -> tuple[str, int | None, int | None, dict]:
         digest = hashlib.sha256(body).hexdigest()
         headers = self._headers(
             lambda sent_at, nonce: report_message(dispatch_id, seq, sent_at, nonce, digest))
@@ -300,30 +327,30 @@ class JobsDoor:
         try:
             answer = self._report_post(REPORT_PATH, headers, body)
         except Exception:
-            return "unreachable", None, None
+            return "unreachable", None, None, {}
         if not isinstance(answer, DoorAnswer):
-            return "unreachable", None, None
+            return "unreachable", None, None, {}
         self.door.learn(answer)
         payload = _json(answer.body)
         payload = payload if type(payload) is dict else {}
         next_seq = payload.get("next_seq") if type(payload.get("next_seq")) is int else None
         if answer.status == 200 and payload.get("released") is True:
-            return "released", None, None
+            return "released", None, None, payload
         if answer.status == 200 and payload.get("received") in ("accepted", "duplicate"):
-            return "accepted", next_seq, None
+            return "accepted", next_seq, None, payload
         if answer.status == 429:
             retry = answer.headers.get("retry-after", "")
-            return "throttled", None, int(retry) if retry.isdecimal() and int(retry) > 0 else None
+            return "throttled", None, int(retry) if retry.isdecimal() and int(retry) > 0 else None, payload
         if answer.status >= 500:
-            return "unreachable", None, None
+            return "unreachable", None, None, payload
         code = (payload.get("error") or {}).get("code") if type(payload.get("error")) is dict else None
         if code == "helper_report_out_of_order" and next_seq is not None:
-            return "out_of_order", next_seq, None
+            return "out_of_order", next_seq, None, payload
         if code == "helper_report_stale_attempt":
             # #9124-11: the job belongs to a newer attempt now. End this run's
             # reporting instead of resending old pieces over its output.
-            return "stale_attempt", next_seq, None
-        return "stop", None, None
+            return "stale_attempt", next_seq, None, payload
+        return "stop", None, None, payload
 
 
 def build_request(job: dict, secret: bytes):
@@ -372,6 +399,8 @@ class JobRun:
         self._execute = execute
         self._request = request
         self._cancel_job = job if _JOB_CANCEL_FIELDS <= set(job) else None
+        #: What there is to report goes together: only for a job of a server that takes it so.
+        self._together = ONE_TRIP_FIELD in job
         self._wait = wait
         self._clock = clock
         now = clock()
@@ -525,42 +554,70 @@ class JobRun:
                 self.stop.set()
                 return
 
-    def _next_body(self) -> bytes | None:
+    def _next_bodies(self) -> list[bytes]:
+        """What is to be reported now: the next one, or everything there is when it goes together."""
         with self._ready:
             if not self._queue:
                 self._ready.wait(self.every)
-            if self._queue:
-                return self._queue.pop(0)
-        return None
+            count = len(self._queue) if self._together else 1
+            bodies = self._queue[:count]
+            del self._queue[:count]
+        return bodies
 
     def _report_all(self) -> str:
         final_seq = None
         while True:
             if final_seq is None:
-                body = self._next_body()
-                if body is None:
+                bodies = self._next_bodies()
+                if not bodies:
                     # Nothing new to say this third of a lease: say it is still running.
                     report = {"kind": "running"}
                     if self._attempt is not None:
                         report["attempt"] = self._attempt
-                    body = json.dumps(report, separators=(",", ":")).encode("utf-8")
-                self._bodies.append(body)
-                seq = len(self._bodies)
-                if json.loads(body)["kind"] == "final":
-                    final_seq = seq
+                    bodies = [json.dumps(report, separators=(",", ":")).encode("utf-8")]
+                first = len(self._bodies) + 1
+                self._bodies.extend(bodies)
+                if json.loads(bodies[-1])["kind"] == "final":
+                    final_seq = len(self._bodies)
+                word = self._deliver_from(first)
             else:
                 if self._expires is not None and self._clock() > self._expires:
                     return "expired"
                 if self._wait(self.every):
                     return "stopped"
-                seq = final_seq
-            word = self._deliver(seq)
+                word = self._deliver(final_seq)
             if word == "released":
                 return "released"
             if word != "accepted":
                 return word
             if final_seq is not None:
                 self._leave("final")
+
+    def _deliver_from(self, seq: int) -> str:
+        """Send every report from ``seq`` on: together while the server takes them so, else one by one."""
+        while self._together and seq <= len(self._bodies):
+            body, count = bundle(self._bodies[seq - 1:], TOGETHER_BYTES)
+            outcome, next_seq, retry, stopped = self._jobs.report_together(self.dispatch_id, seq, body)
+            if stopped:
+                self.stop.set()
+            if outcome == "accepted":
+                seq += count
+            elif outcome == "out_of_order" and next_seq is not None and 1 <= next_seq < seq:
+                seq = next_seq
+            elif outcome in ("unreachable", "throttled"):
+                if self._wait(max(self.every, retry or 0)):
+                    return "stopped"
+            elif outcome == "alone":
+                # The very same texts, one by one, for the rest of this job.
+                self._together = False
+            else:
+                return "refused" if outcome == "stop" else outcome
+        while seq <= len(self._bodies):
+            word = self._deliver(seq)
+            if word != "accepted":
+                return word
+            seq += 1
+        return "accepted"
 
     def _deliver(self, seq: int) -> str:
         """Send one sequence until the inbox took it, resending earlier ones it asks for."""
