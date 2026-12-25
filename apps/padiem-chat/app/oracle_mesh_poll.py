@@ -207,12 +207,13 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
             return _refuse(request, 503, "oracle_mesh_dispatch_unavailable")
         if pending is not None or time.monotonic() >= deadline:
             break
-        pause = min(2, max(0.01, deadline - time.monotonic()))
         if line is None:
-            await asyncio.sleep(pause)
+            await asyncio.sleep(min(2, max(0.01, deadline - time.monotonic())))
             continue
+        # The same pause, ended early when the line moves.
+        moved = line.moved_since(mark, min(2, max(0.01, deadline - time.monotonic())))
         try:
-            await answer_while_connected(request, line.moved_since(mark, pause))
+            await answer_while_connected(request, moved)
         except (CallerGone, ServerStopping):
             # Nobody hears this, or this server is going away: nothing is claimed for them.
             return _response({"ok": True, "dispatch": None})
