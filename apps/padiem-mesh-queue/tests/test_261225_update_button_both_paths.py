@@ -2,7 +2,10 @@
 
 The queue hands a user-mode command to the PC's helper only when it can read it, the helper runs only
 what it can read, and the executor of the old path does the same. All three are the real functions.
+Then one command goes the whole way on the real server (door, queue, result store), and the route's
+own reading of its result is what the presser is told.
 """
+import asyncio
 import base64
 import json
 import subprocess
@@ -14,11 +17,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "claw-connect"))
 
-from app.pc_helper_update_routes import _control_text, control_command  # noqa: E402
+from app.pc_helper_update_routes import _control_text, _outcome, control_command  # noqa: E402
 from claw_connect.helper_direct_jobs import build_request  # noqa: E402
 from claw_connect.user_session_helper import powershell_envelope, windows_powershell_executable  # noqa: E402
 from kagent.local_agent_oracle_user_mode import run_user_mode_command  # noqa: E402
 from pc_helper_command_store import direct_command  # noqa: E402
+from test_9124_helper_commands import FUTURE, OWNER, _run, make_loop  # noqa: E402,F401  (make_loop is the fixture)
 
 BUTTONS = {"auto_on": {"auto": True}, "auto_off": {"auto": False}, "update": {"version": "0.4.0-rc2"}}
 
@@ -86,3 +90,44 @@ def test_the_exit_code_says_whether_the_updater_was_started(button, starts):
             "update": "set ManualVersion=0.4.0-rc2"}[button]
     assert ran.stdout.splitlines() == [said, "run /Run /TN \\Padiem\\PadiemUserHelperUpdater"], ran.stderr
     assert (ran.returncode == 0) is starts
+
+
+@pytest.mark.parametrize("results", [False, True], ids=["executor-stores", "chat-stores"])
+@pytest.mark.parametrize("status,exit_code,told", [("ok", 0, "applied"), ("ok", 1, None), ("error", None, None)],
+                         ids=["updater-started", "updater-not-started", "helper-could-not-run-it"])
+def test_the_presser_is_told_what_the_pc_itself_reported(make_loop, results, status, exit_code, told):
+    async def run():
+        loop = make_loop(results=results)
+        key = await loop.enrolled()
+        assert await loop.take(key) is None                          # the helper is there, asking
+        text = control_command(version="0.4.0-rc2")
+        dispatch_id = await loop.stage(text=text)
+        assert loop.helper_row(dispatch_id)[:2] == ("assigned", 0)   # the queue gave it to the helper
+        job = await loop.take(key)
+        assert job["command_text"] == text
+        assert helper_reads(job["command_text"]) == ("powershell", _control_text(version="0.4.0-rc2"))
+        request = SimpleNamespace(app=loop.chat)
+        staged = {"dispatch_id": dispatch_id, "expires_at": FUTURE}
+        with pytest.raises(asyncio.TimeoutError):                    # taken and not finished: nothing is told yet
+            await asyncio.wait_for(_outcome(request, uid=OWNER, staged=staged), 0.3)
+        answers, _, _ = await loop.run_job(key, dispatch_id, stdout=b"", status=status, exit_code=exit_code)
+        assert answers[-1].status_code == 200, answers[-1].text
+        await asyncio.to_thread(loop.executor(asyncio.get_running_loop()).run_once)
+        assert await asyncio.wait_for(_outcome(request, uid=OWNER, staged=staged), 30) == told
+        # Nobody else is told anything about it.
+        assert await asyncio.wait_for(_outcome(request, uid="usr_" + "9" * 32, staged=staged), 30) is None
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_a_bare_script_on_the_real_queue_was_left_to_the_old_path(make_loop):
+    async def run():
+        loop = make_loop()
+        key = await loop.enrolled()
+        assert await loop.take(key) is None
+        dispatch_id = await loop.stage(text=_control_text(version="0.4.0-rc2"))
+        assert loop.helper_row(dispatch_id) is None and await loop.take(key) is None
+        await loop.client.aclose()
+
+    _run(run())

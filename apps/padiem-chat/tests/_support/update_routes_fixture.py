@@ -44,10 +44,11 @@ class History:
     """The PC's side of a staged command: the rows its reads answer, the last one again and again."""
 
     def __init__(self, *rows):
-        self.rows, self.reads = list(rows) or [RAN], 0
+        self.rows, self.reads, self.readers = list(rows) or [RAN], 0, []
 
     async def get_oracle_mesh_dispatch_for_owner(self, *, user_id, dispatch_id):
-        assert (user_id, dispatch_id) == ("alice", DISPATCH)
+        assert dispatch_id == DISPATCH
+        self.readers.append(user_id)
         self.reads += 1
         row = self.rows.pop(0) if self.rows[1:] else self.rows[0]
         if isinstance(row, Exception):

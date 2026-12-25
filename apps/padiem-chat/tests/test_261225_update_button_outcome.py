@@ -37,7 +37,7 @@ def test_the_setting_is_written_only_after_the_pc_took_it(setup):  # noqa: F811
     req.app.state.history_store = history = History(PENDING, ConnectionError("queue"), PENDING, RAN)
     answer = press(req, {"action": "auto", "enabled": False})
     assert answer.status_code == 200 and body(answer) == {"ok": True, "state": "applied"}
-    assert history.reads == 4 and store.writes == [{"auto": False}]
+    assert history.reads == 4 and set(history.readers) == {"alice"} and store.writes == [{"auto": False}]
 
 
 def test_a_pc_that_never_takes_it_ends_with_the_commands_own_time(setup):  # noqa: F811
@@ -64,6 +64,22 @@ def test_a_slow_pc_is_told_as_waiting_and_its_setting_still_arrives(setup, monke
                 break
             await asyncio.sleep(0.01)
         assert store.writes == [{"auto": False}]
+
+    asyncio.run(run())
+
+
+def test_a_slow_update_is_told_as_waiting_and_is_not_watched_any_longer(setup, monkeypatch):  # noqa: F811
+    req, store, _ = setup
+    req.app.state.history_store = history = History(PENDING)
+    monkeypatch.setattr(routes, "HELPER_WAIT_SECONDS", 0.05)
+    req.payload = {"action": "update"}
+
+    async def run():
+        answer = await routes.change_update(req)
+        assert answer.status_code == 200 and body(answer) == {"ok": True, "state": "working"}
+        seen = history.reads
+        await asyncio.sleep(0.2)
+        assert history.reads == seen and store.writes == []
 
     asyncio.run(run())
 

@@ -242,7 +242,9 @@ async def change_update(request):
         session, owner_id, workspace = owner
         if owner_id != uid:
             return failure("pc_update_owner_required", 403)
-        target, denial = await _dispatch_target(request, session=session, uid=uid, link=row)
+        # This account was proved just above and the link is its own: that proof is handed to the target check,
+        # which otherwise admits only a PC the deployment's own ownership list names.
+        target, denial = await _dispatch_target(request, session=session, uid=uid, link=row, owner_ref=uid)
         if denial is not None:
             return denial
         command = control_command(auto=body["enabled"]) if action == "auto" else control_command(version=view["latest_version"])
@@ -258,12 +260,12 @@ async def change_update(request):
         staged = json.loads(answer.body)
         if answer.status_code != 200 or not staged.get("dispatch_id"):
             return answer if answer.status_code != 200 else failure("pc_update_unavailable", 503)
-        # Queued is not done. The presser waits a moment for the PC's own answer; past that the
-        # follower goes on by itself, so a slow PC's setting still reaches the server.
+        # Queued is not done. The presser waits a moment for the PC's own answer. A setting is followed past
+        # that moment, so a slow PC's answer still reaches the server; an update has nothing more to write.
+        work = _follow(request, uid=uid, link_id=row["link_id"], staged=staged,
+                       auto=body["enabled"] if action == "auto" else None)
         try:
-            return await asyncio.wait_for(finish_even_if_left(_follow(
-                request, uid=uid, link_id=row["link_id"], staged=staged,
-                auto=body["enabled"] if action == "auto" else None)), HELPER_WAIT_SECONDS)
+            return await asyncio.wait_for(finish_even_if_left(work) if action == "auto" else work, HELPER_WAIT_SECONDS)
         except asyncio.TimeoutError:
             return response({"ok": True, "state": WORKING})
     except Exception as exc:
