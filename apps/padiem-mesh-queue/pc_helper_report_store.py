@@ -78,7 +78,7 @@ _DIRECT_JOB = (
 )
 #: A final nobody has stored yet, of the helper attempt that holds (or last held) the job, when the job
 #: did something: a read changed nothing on the PC and is simply asked for again (pc_helper_source_files).
-#: Nor a session's answer or a screen step's: only the executor stores those, and never after a day.
+#: Nor a session's answer or a screen step's: those leave after a day, stored or not.
 _UNSTORED = (
     "inbox.final_json IS NOT NULL AND inbox.refused IS NULL "
     "AND EXISTS (SELECT 1 FROM queue_helper_jobs AS h JOIN oracle_mesh_dispatch AS d "
