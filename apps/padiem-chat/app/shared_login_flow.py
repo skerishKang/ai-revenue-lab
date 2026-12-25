@@ -369,9 +369,9 @@ async def attach_chat_default_session(
     The verified access claims are re-read here (JWKS is cached), the canonical
     subject is bound to one B62 session, its shadow pointer is written, and the
     signed Chat session cookie is set on the response. The canonical session is
-    the one the logout paths revoke (#5225/#7334). Any failure leaves the
-    response untouched and returns None; the caller decides what that means
-    (an authority-backed login ends retryable, a refresh keeps its cookies).
+    the one the logout paths revoke (#5225/#7334). A failure never raises and
+    returns None; the caller decides what that means (an authority-backed
+    login ends retryable, a refresh keeps its renewed cookies).
     """
 
     try:
