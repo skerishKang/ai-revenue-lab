@@ -186,7 +186,7 @@ Chat 배포 단위는 `flock -w 900`으로 최대 900초 기다리며 잡고, �
 | `PADIEM_COM2_STATE_DIR` | `/var/lib/padiem-com2-deploy` | 실행 사본 보관 |
 | `PADIEM_COM2_DEPLOY_LOCK` | `/run/lock/padiem-com2-deploy.lock` | 컴2 공용 배포 잠금 파일(모든 자동 배포가 공유) |
 | `PADIEM_COM2_DEPLOY_LOCK_WAIT` | `900` | 잠금을 기다리는 최대 시간(초). 넘으면 `LOCK=timeout`으로 멈춘다 |
-| `PADIEM_COM2_PREVIOUS_DIR` | `/opt/padiem/com2-deploy/previous` | root 소유·서비스 읽기 가능한 직전 체크아웃 |
+| `PADIEM_COM2_PREVIOUS_DIR` | `/opt/padiem/com2-deploy/previous` | root 소유·서비스 읽기 가능한 직전 판. 저장소 전체가 아니라 서비스를 설치하는 경로(`SOURCE_PATHS`)만 담는다. 쓰다가 끊긴 사본은 `.partial-<sha>` 표시가 남고 다음 배포가 다시 쓴다 |
 | `PADIEM_COM2_COPY_PRUNE` | `1` | 배포 성공 뒤 오래된 SHA별 사본 정리(#9696). 기본은 지움, `dry-run`은 미리보기(보고만 하고 지우지 않음), `0`·`off`는 끔. 모르는 값은 미리보기로 취급 |
 | `PADIEM_COM2_KEEP_SOURCE_COPIES` | `20` | 남기는 소스 미러·실행기 릴리스 사본 수 |
 | `PADIEM_COM2_KEEP_PREVIOUS_COPIES` | `5` | 남기는 롤백용 이전 버전 수 |
