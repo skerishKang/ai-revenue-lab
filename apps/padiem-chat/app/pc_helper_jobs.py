@@ -56,7 +56,8 @@ the material, and the helper asks for its bytes like those of a large write.
 ``"shell":"session"`` and the operation, and only a queue with MESH_QUEUE_PC_HELPER_SESSIONS=on hands one over. ``4`` adds the inputs: ``"input"`` then
 names the text's lengths, and its digest's first letters unless it is a secret.
 
-Screen steps have a switch and a header of their own on the same ground: pc_helper_desktop_door.
+Screen steps have a switch and a header of their own on the same ground: pc_helper_desktop_door. So has the
+stop state that comes with a job: pc_helper_one_trip_door.
 
 A helper that sends ``X-Padiem-Device-Wait: <seconds>`` waits for its next job: with none there
 the request is held until one is assigned to its PC, for at most that long and never longer than
@@ -90,6 +91,7 @@ from .pc_device_key_wire import JOBS_TAKE_PATH, hex_32_bytes
 from .pc_file_write_direct import writes_switch_on
 from .pc_helper_desktop_door import desktop_asked, desktop_fields, desktop_switch_on
 from .pc_helper_job_data_door import data_ask, job_data_answer
+from .pc_helper_one_trip_door import one_trip_asked, one_trip_field, one_trip_switch_on
 from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
 from .pc_helper_result_store import install_pc_helper_results
 from .pc_helper_status import status_wanted
@@ -143,6 +145,7 @@ def install_pc_helper_jobs(app: Any, env: Any = None) -> bool:
         str(env.get(HELPER_FILES_ENV, "") or "").strip().lower() == "on")
     app.state.pc_helper_file_writes_enabled = writes_switch_on(env)
     app.state.pc_helper_desktop_enabled = desktop_switch_on(env)
+    app.state.pc_helper_one_trip_enabled = one_trip_switch_on(env)
     # #9124: with its own switch on as well, this host stores the helpers' results itself.
     install_pc_helper_results(app, env)
     return True
@@ -188,7 +191,7 @@ def _input(value: Any, commands_level: int) -> dict[str, Any] | None:
 
 
 def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False,
-            files_level: int = 0, desktop_opt_in: bool = False, commands_level: int = 0,
+            files_level: int = 0, desktop_opt_in: bool = False, commands_level: int = 0, one_trip: bool = False,
             status: dict[str, Any] | None = None) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
@@ -208,6 +211,8 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
             url, token = original.get("cancel_poll_url"), original.get("cancel_token")
             if isinstance(url, str) and url and isinstance(token, str) and token:
                 job.update(cancel_poll_url=url, cancel_token=token)
+                if one_trip:
+                    job.update(one_trip_field(original))
         if browser_opt_in and outcome["job"].get("browser_op") in PC_BROWSER_CLAIMED_OPS:
             job["browser_op"] = outcome["job"]["browser_op"]
         if "input" in outcome["job"]:
@@ -240,21 +245,23 @@ def _wait(request: Request) -> int:
     return int(said) if len(said) <= len("60") and said.isascii() and said.isdecimal() else 0
 
 
-async def _take(request: Request, call: Any, wait: int, arguments: dict[str, Any]) -> Any:
-    if not wait:
-        return await call("take_pc_helper_job", **arguments)
-    try:
-        return await answer_while_connected(
-            request, call("take_pc_helper_job", **arguments, wait=wait))
-    except QueueUnavailable as refused:
-        if refused.status_code != 502:
-            raise
-        # A queue from before the wait does not know the word and refused it before it read the
-        # request, so the same request is asked plainly. If it had been read, its nonce is spent
-        # and the answer is a refusal, which says nothing about this helper.
-        outcome = await call("take_pc_helper_job", **arguments)
-        if isinstance(outcome, dict) and outcome.get("outcome") == "unknown":
-            raise
+async def _take(request: Request, call: Any, arguments: dict[str, Any], newer: dict[str, Any]) -> Any:
+    """``newer``: what a queue may be too old to know, the newest word first."""
+    refused = None
+    while True:
+        asked = call("take_pc_helper_job", **arguments, **newer)
+        try:
+            outcome = await (answer_while_connected(request, asked) if "wait" in newer else asked)
+        except QueueUnavailable as away:
+            if away.status_code != 502 or not newer:
+                raise
+            # A queue from before the word does not know it and refused it before it read the request, so the
+            # same request is asked without it. If it had been read, its nonce is spent and the answer is a
+            # refusal, which says nothing about this helper.
+            refused, newer = away, dict(list(newer.items())[1:])
+            continue
+        if refused is not None and isinstance(outcome, dict) and outcome.get("outcome") == "unknown":
+            raise refused
         return outcome
 
 
@@ -284,6 +291,8 @@ async def pc_helper_take(request: Request) -> JSONResponse:
                       and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
     files_level = _files_level(request) if cancel_opt_in else 0
     desktop_opt_in = cancel_opt_in and desktop_asked(request)
+    one_trip = cancel_opt_in and one_trip_asked(request)
+    wait = _wait(request)
     commands_level = {str(level): level for level in (MORE_COMMANDS, SESSION_COMMANDS, SESSION_INPUTS)}.get(
         request.headers.get(COMMANDS_LEVEL_HEADER), 0) if cancel_opt_in else 0
     try:
@@ -298,13 +307,14 @@ async def pc_helper_take(request: Request) -> JSONResponse:
             options["files_level"] = files_level
         if desktop_opt_in:
             options["desktop_opt_in"] = True
-        outcome = await _take(request, call, _wait(request), dict(
-            node=node, body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options))
+        outcome = await _take(request, call, dict(
+            node=node, body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options),
+            {**({"one_trip": True} if one_trip else {}), **({"wait": wait} if wait else {})})
     except (CallerGone, ServerStopping):
         # Nobody hears this, or the server is going away: no job, and the helper's usual pause.
         return _response({"ok": True, "job": None, "server_time": int(time.time())})
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
     return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in,
-                   files_level=files_level, desktop_opt_in=desktop_opt_in, commands_level=commands_level,
+                   files_level=files_level, desktop_opt_in=desktop_opt_in, commands_level=commands_level, one_trip=one_trip,
                    status=status_wanted(request.app.state, outcome))
