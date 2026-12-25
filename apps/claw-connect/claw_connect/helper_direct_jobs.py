@@ -928,6 +928,7 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     from .device_key_storage import load_device_key
     from .helper_device_key import DeviceKeyRefused
     from .helper_door_client import https_post
+    from .helper_kept_post import kept_https_post
 
     try:
         key = (load_key or load_device_key)(None)
@@ -961,10 +962,12 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     make_post = post_factory or https_post
     door_post = make_post(settings.door_host)
     # A change's bytes come with its job, so only this one answer may be longer than a door answer.
+    # The asks and the reports of a job follow one another closely: their connections are kept.
     take_post = (post_factory(settings.door_host) if post_factory is not None
-                 else https_post(settings.door_host, answer_bytes=READ_LENGTH_MAX, waits=HELD_TAKE))
+                 else kept_https_post(settings.door_host, answer_bytes=READ_LENGTH_MAX, waits=HELD_TAKE))
+    report_post = (post_factory or partial(kept_https_post, name="report"))(settings.report_host)
     door = HelperDoorClient(key=key, post=door_post)
-    jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=make_post(settings.report_host),
+    jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=report_post,
                     cancel_host=settings.report_host, browser=browser_execute is not None,
                     files=file_execute is not None, desktop=desktop_execute is not None,
                     commands=sys.platform == "win32", sessions=sessions is not None)

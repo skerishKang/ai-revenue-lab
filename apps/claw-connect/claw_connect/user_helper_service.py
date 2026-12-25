@@ -888,6 +888,14 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None,
                 # uses a failed heartbeat write as its disconnect signal.
                 cancelled = True
                 _kill_process_tree(process, job)
+            if pending == 0:
+                # Both streams have ended and nothing more is read: wait for the exit itself, which
+                # ends this at once, and look at the stop between waits.
+                try:
+                    process.wait(timeout=ACCEPT_POLL_SECONDS)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
             try:
                 name, chunk = events.get(timeout=0.2)
             except queue.Empty:
@@ -1150,6 +1158,10 @@ def _run(argv: list[str] | None, reason: list[str]) -> int:
         # Windows started this helper while the updater holds the program: leave at once, start nothing.
         reason[0] = "update"
         return 0
+    # Its task starts the helper below a program the user started; its shells would inherit that.
+    from .helper_process_priority import run_at_normal_priority
+
+    run_at_normal_priority()
     direct = sessions = None
     told_to_end = False
     try:
