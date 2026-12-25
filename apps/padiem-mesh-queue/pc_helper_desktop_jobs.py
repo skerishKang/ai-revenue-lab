@@ -33,9 +33,8 @@ from typing import Any
 from app.history import _changed_rows, _now_iso
 from app.oracle_mesh_desktop_ops import _desktop_text_ref, _parse_desktop_op_text
 from desktop_text_store import text_marker
-from pc_helper_report_store import _QUIET_SECONDS
+from pc_helper_report_store import _QUIET_SECONDS, LOOK
 
-LOOK = "desktop:capture"
 _AUDIT_HEAD = "pc_helper_job action=assign"
 _SCREEN = re.compile(r"[0-9a-f]{64}")
 

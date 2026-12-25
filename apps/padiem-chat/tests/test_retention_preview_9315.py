@@ -32,10 +32,12 @@ class FrozenDateTime(datetime):
 
 
 @pytest.fixture
-def snapshots(tmp_path):
+def snapshots(tmp_path, monkeypatch):
     host = open_host(tmp_path)
     queue = tmp_path / "fixture #%.sqlite3"
     schema = Path(__file__).resolve().parents[2] / "padiem-mesh-queue" / "schema.py"
+    # The queue runs from its own folder, so its modules import each other by bare name.
+    monkeypatch.syspath_prepend(str(schema.parent))
     spec = importlib.util.spec_from_file_location("retention_fixture_queue_schema", schema)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

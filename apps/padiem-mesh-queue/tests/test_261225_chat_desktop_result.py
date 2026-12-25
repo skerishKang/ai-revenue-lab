@@ -66,12 +66,12 @@ class Screens(DesktopPc):
     async def take(self):
         return await self.loop.take(self.key, headers=SAYS)
 
-    async def put(self, op):
-        return await (self.stage_text(TYPED) if op == "type" else self.stage(
-            {"capture": "desktop:capture", "click": "desktop:click\n960,540", "keys": "desktop:keys\nctrl+s"}[op]))
+    async def put(self, op, **more):
+        return await (self.stage_text(TYPED, **more) if op == "type" else self.stage(
+            {"capture": "desktop:capture", "click": "desktop:click\n960,540", "keys": "desktop:keys\nctrl+s"}[op], **more))
 
-    async def taken(self, op):
-        job = await self.put(op)
+    async def taken(self, op, **more):
+        job = await self.put(op, **more)
         self.job = await self.take()
         assert self.job["dispatch_id"] == job
         return job
