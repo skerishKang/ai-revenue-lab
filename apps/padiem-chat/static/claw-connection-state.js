@@ -134,6 +134,8 @@
   }
 
   function classifyPairing(snapshot) {
+    // The web session ended: a sign-in word, never a PC verdict or a failure.
+    if (snapshot && snapshot.read === "login") return snapshot.state;
     const verdict = serverVerdict(snapshot);
     if (verdict) return verdict;
     if (snapshot && (snapshot.read === "not_ready" || snapshot.read === "unavailable")) {

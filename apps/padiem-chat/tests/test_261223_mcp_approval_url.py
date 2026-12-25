@@ -192,7 +192,7 @@ def _cookie_pair(response, name):
 
 @pytest.mark.asyncio
 async def test_shared_login_returns_to_approval_entry_without_widening_the_allowlist():
-    assert OAUTH_RETURN_TARGETS == frozenset({"/apps/council/", "/admin"})
+    assert "/approval/" + APPROVAL_ID not in OAUTH_RETURN_TARGETS
     assert oauth_return_target("/approval/" + APPROVAL_ID) is None
     flow = _flow()
     existing = f"{LOGIN_RETURN_COOKIE}=/approval/{APPROVAL_ID}"

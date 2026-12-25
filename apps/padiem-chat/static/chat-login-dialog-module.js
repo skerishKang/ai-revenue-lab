@@ -198,6 +198,14 @@
         return href + (href.includes("?") ? "&" : "?") + "lang=" + lang;
       }
 
+      // A PC screen asked for this sign-in: the start address names the way back,
+      // and the server's exact allowlist decides. Nobody else carries one.
+      function withPcReturn(href) {
+        const back = window.PadiemPcLogin?.returnTo?.();
+        if (!back) return href;
+        return href + (href.includes("?") ? "&" : "?") + "return_to=" + encodeURIComponent(back);
+      }
+
       // #8312: the /admin gate's return asks for /admin as the OAuth
       // continuation. The server keeps the exact allowlist (app/auth.py); a
       // login without the ask — everyone else — never carries one.
@@ -207,6 +215,10 @@
           && window.PadiemAdminSession.pendingAdminReturn() === true;
         // Same common login as the bare google start, which accepts no parameter.
         const shared = "/auth/shared/start?provider=google";
+        if (!pending && withPcReturn("") && deps.authState?.shared_login_enabled === true) {
+          return withPcReturn(withLoginLang(shared));
+        }
+        if (!pending && withPcReturn("")) return withPcReturn("/auth/google/start");
         if (!pending && deps.authState?.shared_login_enabled === true && withLoginLang(shared) !== shared) {
           return withLoginLang(shared);
         }
@@ -216,7 +228,7 @@
       function wireGoogleLogin() {
         const emailContinue = emailContinueElement();
         emailContinue?.addEventListener?.("click", () => {
-          emailContinue.setAttribute("href", withLoginLang("/auth/shared/start"));
+          emailContinue.setAttribute("href", withPcReturn(withLoginLang("/auth/shared/start")));
         });
         if (deps.googleLoginButton) {
           deps.googleLoginButton.addEventListener("click", () => {

@@ -264,7 +264,7 @@
   }
 
   function messageFor(result, t) {
-    if (result.status === 401) return t.login;
+    if (result.status === 401) return window.PadiemPcLogin?.refusal(t.login) || t.login;
     if (result.code === "pc_pairing_not_ready") return t.notReady;
     if (result.code === "pc_pairing_install_url_missing") return t.notReady;
     if (result.code === "pc_pairing_unavailable") return t.unavailable;
@@ -290,7 +290,7 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROGRAM_TIMEOUT_MS);
     try {
-      const response = await fetch(INSTALL_EXE, {
+      const response = await (window.PadiemPcLogin?.send || fetch)(INSTALL_EXE, {
         method: "POST",
         credentials: "same-origin",
         signal: controller.signal,
@@ -657,7 +657,7 @@
       if (window.PadiemAuthGate?.authenticated() === false) {
         activeInstall?.unanswered();
         lastLinks = []; lastCodes = [];
-        view.list.replaceChildren(); say(false, t.login); return;
+        view.list.replaceChildren(); say(false, messageFor({ status: 401 }, t)); return;
       }
       if (!silent) say(true, t.loading);
       // A person's look may read the PC; the install poll only watches.
