@@ -28,7 +28,10 @@ export const normalise = (html) => html
   .replace(/state=[A-Za-z0-9._%-]+/g, 'state=STATE');
 
 // `overrides` reach createApp as they are (for example a feature switch).
-export async function createSkinHarness(overrides = {}) {
+// `clients` adds registered clients ({ id: { redirect_uris, ... } }), `verify`
+// answers the password check of an email sign-in, and `extra` of begin/signup
+// may name any request value (redirect_uri, variant, lang ...).
+export async function createSkinHarness({ clients = {}, verify, ...overrides } = {}) {
   const signing = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const refreshKey = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(8), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const identityKey = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(9), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -58,6 +61,7 @@ export async function createSkinHarness(overrides = {}) {
       'lovetree-4-0': { id: 'lovetree-4-0', password_login: true, redirect_uris: [REDIRECT], jwks: { keys: [publicClient] } },
       b62: { id: 'b62', password_login: true, redirect_uris: [REDIRECT], jwks: { keys: [publicClient] } },
       brandless: { id: 'brandless', password_login: true, redirect_uris: [REDIRECT], jwks: { keys: [publicClient] } },
+      ...Object.fromEntries(Object.entries(clients).map(([id, client]) => [id, { password_login: true, ...client, id, jwks: { keys: [publicClient] } }])),
     },
     googleClientId: 'google-client', googleClientSecret: 'synthetic', identityKey, refreshKey,
     adminSecret: 'synthetic-admin-secret', accountDeleteRpcSecret: 'synthetic-account-delete-secret-32chars',
@@ -70,6 +74,7 @@ export async function createSkinHarness(overrides = {}) {
       if (path === '/internal/password-register') {
         return Response.json({ ok: true, product_user_id: `usr_${String(++registered).padStart(32, '0')}`, credential_epoch: '2026-11-12T00:00:00+00:00' });
       }
+      if (path === '/internal/password-verify' && verify) return verify(JSON.parse(Buffer.from(options.body).toString('utf8')));
       if (path === '/internal/email-confirmation/send') {
         const payload = JSON.parse(Buffer.from(options.body).toString('utf8'));
         const token = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mail-${mails.length}`)));
@@ -81,7 +86,7 @@ export async function createSkinHarness(overrides = {}) {
   });
   async function begin(path = '/login', clientId = 'lovetree-4-0', extra = {}, headers = {}) {
     const q = new URLSearchParams({ client_id: clientId, redirect_uri: REDIRECT, state: rand(), code_challenge: await sum(rand()), code_challenge_method: 'S256' });
-    if (extra.lt_theme) q.set('lt_theme', extra.lt_theme);
+    for (const [name, value] of Object.entries(extra)) if (value) q.set(name, value);
     const response = await app.fetch(new Request(`${url}${path}?${q}`, { headers }));
     return { response, html: await response.text() };
   }
