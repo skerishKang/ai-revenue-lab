@@ -984,7 +984,9 @@ function Invoke-HelperUpdate {
                 Set-Result $status 'signature_mismatch'; return
             }
             # Off before the helper is asked to leave: its task would bring it back within a minute, in the middle of this.
-            # Switching the task off leaves a running helper alone.
+            # Switching the task off leaves a running helper alone. A run that ends before the replacement only switches it
+            # on again; whether a helper is to be started is then seen at the end of the run (Start-StoppedHelper).
+            $replacing = $false
             Disable-OriginalHelper
             try {
                 # Old binaries do not understand the event. Wait for logoff/boot
@@ -1007,6 +1009,7 @@ function Invoke-HelperUpdate {
                     Set-Result $status 'deferred'
                     return
                 }
+                $replacing = $true
                 if (@(Get-HelperProcesses).Count -ne 0) { Set-Result $status 'deferred'; return }
                 $choice = Read-UpdatePreference $sid
                 $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
@@ -1051,7 +1054,7 @@ function Invoke-HelperUpdate {
             } finally {
                 [void]$drain.Reset()
                 Enable-OriginalHelper
-                if ((Get-HelperTask).State -ne 'Running' -and (Get-CimInstance Win32_ComputerSystem).UserName) { Start-OriginalHelper }
+                if ($replacing -and (Get-HelperTask).State -ne 'Running' -and (Get-CimInstance Win32_ComputerSystem).UserName) { Start-OriginalHelper }
             }
         } finally {
             if (Test-Path -LiteralPath $script:Candidate) { Remove-Item -LiteralPath $script:Candidate -Force }
@@ -1152,7 +1155,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "83dd4175ba95e86dab6e0b2d38e324fa962e02ae56dcbe390968ec40aeffb7b0"
+UPDATER_SHA256 = "207807e1a808311dc670ac8669e7542d2eb1636fb2cc705500bee33767e4866d"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection

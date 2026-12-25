@@ -219,7 +219,9 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
             Set-Result $status 'signature_mismatch'; return
         }
         # Off before the helper is asked to leave: its task would bring it back within a minute, in the middle of this.
-        # Switching the task off leaves a running helper alone.
+        # Switching the task off leaves a running helper alone. A run that ends before the replacement only switches it
+        # on again; whether a helper is to be started is then seen at the end of the run (Start-StoppedHelper).
+        $replacing=$false
         Disable-OriginalHelper
         try {
             if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
@@ -250,6 +252,7 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
                 $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
                 Set-Result $status 'available'; return
             }
+            $replacing=$true
             if(@(Get-HelperProcesses).Count -ne 0){Set-Result $status 'deferred';return}
             $next=$status | ConvertTo-Json -Depth 8 | ConvertFrom-Json
             $next.sha256=$m.sha256
@@ -301,7 +304,7 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         } finally {
             [void]$drain.Reset()
             Enable-OriginalHelper
-            if((Get-HelperTask).State -ne 'Running' -and
+            if($replacing -and (Get-HelperTask).State -ne 'Running' -and
                (Get-CimInstance Win32_ComputerSystem).UserName){Start-OriginalHelper}
         }
     } finally {
