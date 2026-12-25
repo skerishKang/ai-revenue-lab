@@ -59,6 +59,17 @@ INPUT_ORDER_SQL = f"""NOT ({_is_input_sql('candidate')} AND EXISTS (
 WAITING_INPUT_SQL = f"""({_is_input_sql('waiting')} AND EXISTS (
     SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=waiting.dispatch_id AND h.state='assigned'))"""
 
+#: How the row of an operation that only asks begins: a read, a status. Both cuts fall on a border of three bytes too.
+_ASKING_HEADS = tuple(SESSION_ROW + ',"command":"' + base64.b64encode(head).decode("ascii")
+                      for head in (b'{"v":1,"op":"read"', b'{"v":1,"op":"statu'))
+
+
+def only_asks_sql(row) -> str:
+    """Whether a row is a session operation that changes nothing on the PC and can simply be asked again."""
+    return "(" + " OR ".join(
+        f"substr(COALESCE({row}.command_text,''),1,{len(head)})='{head}'" for head in _ASKING_HEADS) + ")"
+
+
 _OPENED_HERE = """
     SELECT 1 FROM oracle_mesh_dispatch AS d
     JOIN queue_background_dispatch AS b ON b.dispatch_id=d.dispatch_id

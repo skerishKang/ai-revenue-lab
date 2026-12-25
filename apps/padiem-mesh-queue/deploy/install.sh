@@ -91,6 +91,9 @@ PC_HELPER_FILE_WRITES=${PC_HELPER_FILE_WRITES:-off}
 # #9124: the helper's own report of its versions, update result and drives. Same rule: a prior value is kept, a fresh install is off.
 PC_HELPER_STATUS=$(grep -s '^MESH_QUEUE_PC_HELPER_STATUS=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 PC_HELPER_STATUS=${PC_HELPER_STATUS:-off}
+# A waiting executor poll is answered when the line moves. Same rule: a prior value is kept, a fresh install is off.
+EXECUTOR_WAKE=$(grep -s '^MESH_QUEUE_EXECUTOR_WAKE=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
+EXECUTOR_WAKE=${EXECUTOR_WAKE:-off}
 # #9124 desktop: screen steps on the helper's own path. Same rule: a prior value is kept, a fresh install is off.
 PC_HELPER_DESKTOP=$(grep -s '^MESH_QUEUE_PC_HELPER_DESKTOP=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 PC_HELPER_DESKTOP=${PC_HELPER_DESKTOP:-off}
@@ -142,6 +145,7 @@ MESH_QUEUE_PC_HELPER_BROWSER=$PC_HELPER_BROWSER
 MESH_QUEUE_PC_HELPER_FILES=$PC_HELPER_FILES
 MESH_QUEUE_PC_HELPER_FILE_WRITES=$PC_HELPER_FILE_WRITES
 MESH_QUEUE_PC_HELPER_STATUS=$PC_HELPER_STATUS
+MESH_QUEUE_EXECUTOR_WAKE=$EXECUTOR_WAKE
 MESH_QUEUE_PC_HELPER_DESKTOP=$PC_HELPER_DESKTOP
 MESH_QUEUE_PC_HELPER_SESSIONS=$PC_HELPER_SESSIONS
 MESH_QUEUE_PC_HELPER_ONE_TRIP=$PC_HELPER_ONE_TRIP
