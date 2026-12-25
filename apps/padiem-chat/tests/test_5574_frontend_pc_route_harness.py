@@ -8,9 +8,8 @@ from source on this branch before writing:
   are monkeypatched here.
 * ``static/chat-transport.js``: ``createChatPcRunId`` mints
   ``chat_pcq_ + 32 hex, ``requestStreaming`` adds calendar fields, tries
-  /api/orchestration first (after GET /api/orchestration/status), falls back
-  to /api/chat/stream (real SSE), synthetic-SSE-composes JSON orchestration
-  answers, and errorFor carries only ``error.code``.
+  /api/chat/stream directly (real SSE); the closed work-lane start probe was
+  removed, and errorFor carries only ``error.code``.
 * ``app/orchestration_routes.py`` / ``chat_routes.py``: contract validation
   (malformed pc_run_id -> 422 invalid_request), the pc lane entry
   conditions, error envelope shapes and the pc lane JSON/SSE shapes.
@@ -1122,21 +1121,21 @@ def test_pc_list_turn_runs_one_lane_call_with_the_saved_target_and_completes() -
     harness, result = asyncio.run(flow())
     step = result["steps"][0]
     minted = step["pc_run_id"]
-    assert _has_call(step, "POST", "/api/orchestration")
-    assert _has_call(step, "GET", "/api/orchestration/status")
+    # 작업 길 선요청이 사라져 화면은 라우트가 설치되어 있어도 채팅 스트림으로 직행한다.
+    assert not _has_call(step, "POST", "/api/orchestration"), step["calls"]
+    assert not _has_call(step, "GET", "/api/orchestration/status"), step["calls"]
+    assert _has_call(step, "POST", "/api/chat/stream"), step["calls"]
     assert step["answer"].strip() != "", step
-    assert step["events"] == ["pc_progress"] * 4 + ["delta", "done"], step["events"]
+    assert step["events"] == ["meta", "progress", "progress", "progress", "delta", "done"], step["events"]
     assert step["conversation_id"] is not None, step
-    assert not _has_call(step, "POST", "/api/chat/stream"), step["calls"]
-    _assert_b14_tool_calls(harness)
+    _assert_b14_tool_calls(harness, choice="required")  # 채팅 길은 PC 일을 도구로 꼭 부르게 한다
     assert len(harness.bridge.requests) == 1
     call = harness.bridge.requests[0]
     assert call["user_id"] == OWNER and call["subject_id"] == SUBJECT_ID
     assert call["session_id"] == minted
-    assert call["pc_tools"] == {"device_id": DEVICE_ID, "allowed_scopes": ["query_drives", "browser", "files_list", "files"]}
-    assert "agent_plan" not in call and "tool_arguments" not in call
+    assert call["agent_plan"]
+    assert call["tool_arguments"] == {"files": {"device_id": DEVICE_ID}}
     assert call["conversation_id"] == step["conversation_id"]
-    assert step["events"] == ["pc_progress"] * 4 + ["delta", "done"]
 
     row = _assert_pc_run_completed(harness, minted)
     assert row["conversation_id"] == step["conversation_id"]
@@ -1157,11 +1156,9 @@ def test_general_turn_keeps_ordinary_route_without_pc_work(
 ) -> None:
     """An ordinary question never stages a PC run, on any lane.
 
-    #6694: the orchestration lane attaches the PC tool set only to a turn that
-    itself names PC work, so this question keeps the plain Engine call (no
-    pc_tools, no session_id, no staged run). The plain Chat stream lane still
-    offers the declared PC tools on the same turn and answers in text without
-    executing.
+    #6694: 작업 길 선요청이 사라져 orchestration 인자는 라우트 설치 여부만
+    정한다. 화면은 두 경우 모두 /api/chat/stream으로 보내고, 평문 질문은
+    pc_tools 선언만 하며 실행·staged run 없이 텍스트로 답한다.
     """
 
     async def flow():
@@ -1181,23 +1178,15 @@ def test_general_turn_keeps_ordinary_route_without_pc_work(
     assert step["answer"].strip()
     assert harness.store.runs == {}
 
-    if orchestration:
-        assert _has_call(step, "POST", "/api/orchestration")
-        assert not _has_call(step, "POST", "/api/chat/stream")
-        assert len(harness.bridge.requests) == 1
-        call = harness.bridge.requests[0]
-        assert "pc_tools" not in call and "session_id" not in call
-        assert "agent_plan" not in call and "tool_arguments" not in call
-        assert harness.b14.calls == []  # the plain lane never reaches the model seam
-        assert step["events"] == ["delta", "done"]
-    else:
-        assert _has_call(step, "POST", "/api/chat/stream")
-        assert harness.bridge.requests == []
-        assert len(harness.b14.calls) == 1  # one answer call; no classification
-        call = harness.b14.calls[0]
-        assert call["messages"][-1]["content"] == GENERAL_5574_TEXT
-        assert call["tools"] == (["query_drives", "files_list", "files", "browser"] if tools_declared else [])
-        assert step["events"] == ["meta", "progress", "delta", "delta", "done"]
+    assert not _has_call(step, "POST", "/api/orchestration"), step["calls"]
+    assert not _has_call(step, "GET", "/api/orchestration/status"), step["calls"]
+    assert _has_call(step, "POST", "/api/chat/stream"), step["calls"]
+    assert harness.bridge.requests == []
+    assert len(harness.b14.calls) == 1  # one answer call; no classification
+    call = harness.b14.calls[0]
+    assert call["messages"][-1]["content"] == GENERAL_5574_TEXT
+    assert call["tools"] == (["query_drives", "files_list", "files", "browser"] if tools_declared else [])
+    assert step["events"] == ["meta", "progress", "delta", "delta", "done"]
 
 
 def test_followup_reuses_conversation_and_leaves_more_prior_turns_in_the_call() -> None:
@@ -1224,13 +1213,18 @@ def test_followup_reuses_conversation_and_leaves_more_prior_turns_in_the_call() 
     assert second["conversation_id"] == first["conversation_id"]
     assert second["answer"].strip() != "", second
     assert len(harness.bridge.requests) == 2, harness.bridge.requests
+    assert not _has_call(first, "POST", "/api/orchestration"), first["calls"]
+    assert not _has_call(second, "POST", "/api/orchestration"), second["calls"]
+    assert _has_call(first, "POST", "/api/chat/stream"), first["calls"]
+    assert _has_call(second, "POST", "/api/chat/stream"), second["calls"]
 
     followup_call = harness.bridge.requests[1]
     assert followup_call["session_id"] == second["pc_run_id"]
     # The existing policy may move an older user question into system context.
     context = json.dumps(followup_call["messages"], ensure_ascii=False) + (followup_call.get("additional_system_context") or "")
     assert CHROME_5574_TEXT in context
-    assert any(row["role"] == "assistant" and row["content"] == first["answer"] for row in followup_call["messages"])
+    # 채팅 길은 이전 차례를 시스템 문맥(transcript)으로 넣으므로 첫 답도 문맥에 있어야 한다.
+    assert first["answer"] in context
     assert followup_call["messages"][-1] == {"role": "user", "content": FOLLOWUP_5574_TEXT}
 
     _assert_pc_run_completed(harness, first["pc_run_id"])
@@ -1238,7 +1232,7 @@ def test_followup_reuses_conversation_and_leaves_more_prior_turns_in_the_call() 
     assert second_row["conversation_id"] == first["conversation_id"]
     # Both turns reached the lane through their own model tool call; the
     # follow-up pronoun needed no PC marker in the sentence.
-    _assert_b14_tool_calls(harness, 2)
+    _assert_b14_tool_calls(harness, 2, choice="required")
 
 
 def test_malformed_pc_run_id_is_refused_by_the_contract_as_invalid_request() -> None:
@@ -1257,7 +1251,7 @@ def test_malformed_pc_run_id_is_refused_by_the_contract_as_invalid_request() -> 
     step = result["steps"][0]
     assert step["generic_error"]["code"] == "invalid_request", step
     assert any(
-        call["method"] == "POST" and call["path"] == "/api/orchestration" and call["status"] == 422
+        call["method"] == "POST" and call["path"] == "/api/chat/stream" and call["status"] == 422
         for call in step["calls"]
     ), step["calls"]
     _demand_no_engine_calls(harness)
@@ -1281,10 +1275,11 @@ def test_replayed_pc_run_id_is_refused_as_a_conflict_and_never_repayed() -> None
     harness, result = asyncio.run(flow())
     first, replay = result["steps"]
     assert first["generic_error"] is None
-    assert replay["generic_error"] is not None
-    assert replay["generic_error"]["code"] == "chat_pc_run_id_conflict", replay
+    # 채팅 스트림은 200으로 시작해 error 프레임으로 충돌을 알린다.
+    error_frame = json.loads(replay["frames"]["error"])
+    assert error_frame["error"]["code"] == "chat_pc_run_id_conflict", error_frame
     assert any(
-        call["method"] == "POST" and call["path"] == "/api/orchestration" and call["status"] == 409
+        call["method"] == "POST" and call["path"] == "/api/chat/stream" and call["status"] == 200
         for call in replay["calls"]
     ), replay["calls"]
     assert first["pc_run_id"] == replay["pc_run_id"]
@@ -1295,9 +1290,11 @@ def test_replayed_pc_run_id_is_refused_as_a_conflict_and_never_repayed() -> None
     assert list(harness.store.runs) == [first["pc_run_id"]]
     row = _assert_pc_run_completed(harness, first["pc_run_id"])
     assert row["status"] == "completed"
-    # The receipt conflict is rejected before even the first model call.
-    assert len(harness.b14.calls) == 1
-    assert not _has_call(replay, "POST", "/api/chat/stream")
+    # 채팅 길은 모델이 PC 도구를 고른 뒤 레인에서 충돌을 거절한다. 새 단계·엔진 실행은 없고
+    # 각 차례가 자기 도구 선택 호출 한 번씩만 모델을 부른다.
+    assert len(harness.b14.calls) == 2
+    assert not _has_call(replay, "POST", "/api/orchestration")
+    assert _has_call(replay, "POST", "/api/chat/stream")
 
 
 def test_stream_route_lane_call_with_budgeted_candidates() -> None:

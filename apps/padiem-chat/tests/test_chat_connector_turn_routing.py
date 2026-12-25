@@ -410,8 +410,8 @@ def run_node(source: str) -> Any:
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-def test_the_browser_falls_back_to_the_main_stream_on_the_connector_refusal():
-    """The streaming lane's 409 not_applicable falls back to /api/chat/stream."""
+def test_the_browser_goes_directly_to_the_main_stream_for_a_connector_question():
+    """닫힌 작업 길에 먼저 묻지 않고 /api/chat/stream 한 번으로 보낸다."""
     result = run_node("""
 const assert=require('node:assert/strict');
 const calls=[];
@@ -420,10 +420,6 @@ global.window={
 };
 global.fetch=async(url,init)=>{
   calls.push(url);
-  if(url==='/api/orchestration/status')
-    return {ok:true,status:200,json:async()=>({orchestration_ready:true,authenticated:true})};
-  if(url==='/api/orchestration')
-    return {ok:false,status:409,json:async()=>({error:{code:'orchestration_not_applicable',message:'x'}})};
   if(url==='/api/chat/stream')
     return {ok:true,status:200,headers:{get:()=>'text/event-stream'}};
   throw new Error('unexpected '+url);
@@ -432,16 +428,16 @@ global.fetch=async(url,init)=>{
 (async()=>{
   const transport=window.PadiemChatTransport;
   const response=await transport.requestStreaming({messages:[{role:'user',content:'이번 주 구글 캘린더 일정 알려줘'}]});
-  assert.deepEqual(calls,['/api/orchestration/status','/api/orchestration','/api/chat/stream']);
+  assert.deepEqual(calls,['/api/chat/stream']);
   assert.equal(response.ok,true);
-  console.log(JSON.stringify({fallback:'/api/chat/stream',calls:calls.length}));
+  console.log(JSON.stringify({direct:'/api/chat/stream',calls:calls.length}));
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)
-    assert result == {"fallback": "/api/chat/stream", "calls": 3}
+    assert result == {"direct": "/api/chat/stream", "calls": 1}
 
 
 def test_a_real_stream_refusal_still_throws_without_a_silent_fallback():
-    """Only the connector refusal may hand the turn to the main stream."""
+    """채팅 스트림의 거절은 다른 길로 숨겨 넘기지 않고 그대로 오류로 남긴다."""
     result = run_node("""
 const assert=require('node:assert/strict');
 const calls=[];
@@ -450,20 +446,18 @@ global.window={
 };
 global.fetch=async(url,init)=>{
   calls.push(url);
-  if(url==='/api/orchestration/status')
-    return {ok:true,status:200,json:async()=>({orchestration_ready:true,authenticated:true})};
-  return {ok:false,status:503,json:async()=>({error:{code:'orchestration_unavailable',message:'x'}})};
+  return {ok:false,status:503,headers:{get:()=>'application/json'},json:async()=>({error:{code:'orchestration_unavailable',message:'x'}})};
 };
 """ + TRANSPORT_SOURCE + """
 (async()=>{
   const transport=window.PadiemChatTransport;
   await assert.rejects(()=>transport.requestStreaming({messages:[{role:'user',content:'안녕'}]}),
     (e)=>e.code==='orchestration_unavailable');
-  assert.deepEqual(calls,['/api/orchestration/status','/api/orchestration']);
+  assert.deepEqual(calls,['/api/chat/stream']);
   console.log(JSON.stringify({threw:true,calls:calls.length}));
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)
-    assert result == {"threw": True, "calls": 2}
+    assert result == {"threw": True, "calls": 1}
 
 
 BROAD_CALENDAR_QUESTIONS = (

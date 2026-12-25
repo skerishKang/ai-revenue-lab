@@ -164,16 +164,24 @@ class OrchestrationSavedSourcesReopen(unittest.TestCase):
             elif path.endswith("/api/auth/status"):
                 route.fulfill(status=200, content_type="application/json",
                               body=json.dumps(SIGNED_IN))
-            elif path.endswith("/api/orchestration"):
+            elif path.endswith("/api/chat/stream"):
+                # 보내기가 채팅 스트림 직행으로 바뀌어, 실제 저장 핸들러가 만든 답을
+                # 그대로 SSE delta/done 프레임에 실어 화면에 보낸다.
                 status, body = orchestration_body(
                     (route.request.post_data or "").encode("utf-8"),
                 )
-                if status == 200:
-                    captured["conversation_id"] = json.loads(body)["conversation_id"]
-                route.fulfill(status=status, content_type="application/json", body=body)
-            elif path.endswith("/api/chat/stream"):
-                route.fulfill(status=500, content_type="application/json",
-                              body=json.dumps({"error": "stream must not be used"}))
+                if status != 200:
+                    route.fulfill(status=status, content_type="application/json", body=body)
+                else:
+                    data = json.loads(body)
+                    captured["conversation_id"] = data["conversation_id"]
+                    frames = [
+                        ("delta", {"delta": data["answer"]}),
+                        ("done", {**data, "done": True}),
+                    ]
+                    route.fulfill(status=200, content_type="text/event-stream", body="".join(
+                        f"event: {name}\ndata: {json.dumps(value, ensure_ascii=False)}\n\n"
+                        for name, value in frames))
             elif "/api/conversations/" in path:
                 detail = _run_sync(lambda: store.get_conversation(
                     OWNER, captured["conversation_id"],
@@ -214,7 +222,7 @@ class OrchestrationSavedSourcesReopen(unittest.TestCase):
                 page.wait_for_selector("#messageInput")
                 page.wait_for_timeout(1200)
 
-                # 1) 전송 → orchestration 응답의 출처가 접힌 목록으로 보인다
+                # 1) 전송 → 채팅 스트림 답의 출처가 접힌 목록으로 보인다
                 page.locator("#messageInput").fill(USER_TEXT)
                 page.locator("#sendButton").click()
                 page.wait_for_selector(

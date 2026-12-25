@@ -45,14 +45,16 @@ def _route(route):
         body = SIGNED_IN
     elif path.endswith("/api/orchestration/status"):
         body = {"orchestration_ready": True, "authenticated": True}
-    elif path.endswith("/api/orchestration"):
-        lines = [
-            {"type": "meta", "stream": True}, {"type": "delta", "text": "답입니다"},
-            {"type": "delta", "text": "\n[턴상태: 완료]"},
-            {"type": "done", "done": True, "turn_status": "complete"},
+    elif path.endswith("/api/chat/stream"):
+        # 보내기가 채팅 스트림 직행으로 바뀌어 같은 꼬리말이 섞인 답을 SSE로 보낸다.
+        frames = [
+            ("meta", {"stream": True}), ("delta", {"delta": "답입니다"}),
+            ("delta", {"delta": "\n[턴상태: 완료]"}),
+            ("done", {"done": True, "turn_status": "complete"}),
         ]
-        route.fulfill(status=200, content_type="application/x-ndjson", body="".join(
-            json.dumps(line, ensure_ascii=False) + "\n" for line in lines))
+        route.fulfill(status=200, content_type="text/event-stream", body="".join(
+            f"event: {name}\ndata: {json.dumps(value, ensure_ascii=False)}\n\n"
+            for name, value in frames))
         return
     elif "/api/" in path:
         body = {"ok": True, "projects": [], "conversations": [], "has_more": False}

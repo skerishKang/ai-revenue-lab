@@ -56,6 +56,17 @@ SESSION_OPEN_REFUSED = "session_open_refused"
 SESSION_OPEN_TIMEOUT = "session_open_timeout"
 #: #52: a read-only command whose console said nothing goes once more under a new id.
 SILENT_RETRY = "silent_retry"
+#: Between ``spawn`` and ``reply``, as the client saw them (local_agent_mesh_client_marks):
+#: its process runs, the server accepted the login, the command left, the PC's first words came,
+#: PowerShell is up on the PC, the command is over there, the answer is here, the process ended.
+CLIENT_UP = "client_up"
+MESH_LOGIN = "mesh_login"
+COMMAND_SENT = "command_sent"
+PC_FIRST = "pc_first"
+PC_SHELL_UP = "pc_shell_up"
+PC_DONE = "pc_done"
+PC_ANSWER = "pc_answer"
+CLIENT_EXIT = "client_exit"
 
 #: Every phase name the command journal may print, in one tuple so a test can
 #: pin the whole vocabulary at once. ``CANCEL_KILL`` phases are composed:
@@ -67,5 +78,6 @@ ALL_PHASES = (
     LINE_GATE_BUSY, LINE_PROBE, LINE_PROBE_REFUSED, LINE_PROBE_UNOBSERVED,
     LINE_CLEARED, LINE_RUNNING, SESSION_LANE, SESSION_FALLBACK,
     SESSION_OPEN_REFUSED, SESSION_OPEN_TIMEOUT, CANCEL_KILL,
-    CANCEL_KILL_UNVERIFIED, CANCEL_KILL_REFUSED, SILENT_RETRY,
+    CANCEL_KILL_UNVERIFIED, CANCEL_KILL_REFUSED, SILENT_RETRY, CLIENT_UP, MESH_LOGIN,
+    COMMAND_SENT, PC_FIRST, PC_SHELL_UP, PC_DONE, PC_ANSWER, CLIENT_EXIT,
 )

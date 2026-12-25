@@ -7,20 +7,22 @@ from _r2_chat_transport_harness import observe
 from _support import orchestration_stream_browser_source as sheets
 
 
-def test_browser_stream_requests_ndjson_by_default_and_has_runtime_off_switch():
+def test_browser_stream_requests_chat_stream_directly_without_work_lane_probe():
+    """보내기는 작업 길 상태 조회·시도 없이 /api/chat/stream 한 번으로 나간다."""
     surface = observe()["request_surface"]
-    assert surface["defaultStreaming"] is True
     by_key = {(request["method"], request["url"]): request for request in surface["requests"]}
-    orchestration = by_key[("POST", "/api/orchestration")]
-    # 기본 경로는 NDJSON을 명시하고, 본문은 호출자가 준 payload 그대로다.
-    assert orchestration["accept"] == "application/x-ndjson"
-    assert json.loads(orchestration["body"]) == {
-        "messages": [{"role": "user", "content": "질문"}], "tier": "plus",
-    }
-    # 런타임 스위치를 끄면 같은 호출이 기존 SSE 경로로 내려간다.
-    assert ("POST", "/api/chat/stream") in {
-        (request["method"], request["url"]) for request in surface["requests"]
-    }
+    stream = by_key[("POST", "/api/chat/stream")]
+    assert stream["accept"] == "text/event-stream"
+    body = json.loads(stream["body"])
+    assert body["messages"] == [{"role": "user", "content": "질문"}]
+    assert body["tier"] == "plus"
+    assert "stream" not in body
+    # 보내기 한 번에 나간 첫 요청은 채팅 스트림 하나뿐이다.
+    assert surface["startPaths"] == [["POST", "/api/chat/stream"]]
+    # 닫힌 작업 길 상태 조회·시도는 나가지 않는다.
+    all_paths = {(request["method"], request["url"]) for request in surface["requests"]}
+    assert ("GET", "/api/orchestration/status") not in all_paths
+    assert ("POST", "/api/orchestration") not in all_paths
     # 부재 계약: 브라우저는 스트림 여부를 본문 필드로 서버에 다시 묻지 않는다.
     # 본문 관찰이 payload 그대로임을 보장하지만, 토큰 자체가 다시 생기지 않도록
     # 소스 부재도 이유를 남기고 유지한다.

@@ -106,6 +106,8 @@ def offline_client(tmp_path, monkeypatch, request):
     def spawn(argv, **kwargs):
         process = subprocess.Popen(argv, **kwargs)
         process.kill = Mock(wraps=process.kill)
+        # The port closes its pipes with the answer; what the client said stays readable here.
+        process.said = os.fdopen(os.dup(process.stderr.fileno()), "rb")
         calls.append((argv, process))
         return process
 
@@ -142,7 +144,7 @@ def offline_client(tmp_path, monkeypatch, request):
             if process.poll() is None:
                 process.kill()
             process.wait(timeout=5)
-            for stream in (process.stdin, process.stdout, process.stderr):
+            for stream in (process.stdin, process.stdout, process.stderr, process.said):
                 stream.close()
 
 
@@ -260,7 +262,7 @@ def test_permit_releases_exact_authorized_frame_on_queue_even_with_session_enabl
     argv, child = calls[0]
     assert argv[3:5] == [str(cli), "runcommand"]
     assert all(PASSWORD not in arg and KEY not in arg and BODY not in arg for arg in argv)
-    assert child.stderr.read() == b""
+    assert child.said.read() == b""
 
 
 @pytest.mark.parametrize("offline_client", ["allow"], indirect=True)

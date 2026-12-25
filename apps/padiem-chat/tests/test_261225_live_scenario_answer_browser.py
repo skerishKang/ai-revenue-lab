@@ -25,7 +25,6 @@ SIGNED_IN = {
     "history_ready": True, "project_files_ready": True,
     "shared_login_enabled": True, "shared_session_present": True,
 }
-HANDED = (409, {"error": {"code": "orchestration_not_applicable", "message": "이 요청은 기존 채팅 경로에서 처리합니다."}})
 SAID = ("delta", {"delta": "안녕하세요"})
 
 
@@ -58,7 +57,7 @@ def browser():
         opened.close()
 
 
-def ask(browser, origin, work, chat):
+def ask(browser, origin, chat):
     """화면을 열고 라이브 점검의 질문 단계를 그대로 돌린다."""
     asked: list[str] = []
 
@@ -67,15 +66,15 @@ def ask(browser, origin, work, chat):
         if "/api/" not in path:
             return route.continue_()
         name, found = path.split("/api/")[1], None
-        if name in ("orchestration", "chat/stream"):
+        if name == "chat/stream":
+            # 보내기가 채팅 스트림 직행으로 바뀌어 이 길만 관찰한다.
             asked.append(name)
-            found = work if name == "orchestration" else chat
+            found = chat
             if isinstance(found, list):
                 return route.fulfill(status=200, content_type="text/event-stream", body="".join(
                     f"event: {kind}\ndata: {json.dumps(value)}\n\n" for kind, value in found))
         status, body = found or (200, {
             "auth/status": SIGNED_IN,
-            "orchestration/status": {"orchestration_ready": True, "authenticated": True},
         }.get(name, {"ok": True, "projects": [], "conversations": [], "runs": [], "has_more": False}))
         return route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
 
@@ -92,9 +91,9 @@ def ask(browser, origin, work, chat):
 
 
 def test_the_answer_on_the_chat_lane_is_what_passes(browser, origin):
-    response, asked = ask(browser, origin, HANDED, [SAID, ("done", {"done": True})])
+    response, asked = ask(browser, origin, [SAID, ("done", {"done": True})])
     assert (response.status, response.url) == (200, origin + "/api/chat/stream")
-    assert asked == ["orchestration", "chat/stream"]
+    assert asked == ["chat/stream"]
 
 
 BROKEN = {
@@ -105,11 +104,12 @@ BROKEN = {
 
 
 @pytest.mark.parametrize(("chat", "reason"), BROKEN.values(), ids=["5xx", "refused", "error"])
-def test_a_broken_chat_lane_behind_the_409_fails(browser, origin, chat, reason):
+def test_a_broken_chat_stream_fails(browser, origin, chat, reason):
     with pytest.raises(AssertionError, match=reason):
-        ask(browser, origin, HANDED, chat)
+        ask(browser, origin, chat)
 
 
-def test_another_refusal_on_the_work_lane_is_not_skipped(browser, origin):
+def test_a_login_refusal_on_chat_stream_is_not_skipped(browser, origin):
+    # 보내기가 채팅 스트림 직행이 되어 거절도 이 길에서 바로 판정한다.
     with pytest.raises(AssertionError, match="HTTP 401"):
-        ask(browser, origin, (401, {"error": {"code": "unauthorized"}}), [SAID, ("done", {"done": True})])
+        ask(browser, origin, (401, {"error": {"code": "unauthorized"}}))

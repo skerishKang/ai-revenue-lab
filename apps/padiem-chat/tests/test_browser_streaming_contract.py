@@ -375,7 +375,9 @@ const streamEnd = streamMod.indexOf("\n  function cancelActiveStream(", streamSt
 const renderStart = conv.indexOf("  function renderStreamError(");
 const renderEnd = conv.indexOf("\n  function clearAttachment(", renderStart);
 (async () => {
-  for (const wire of ["sse", "message", "ndjson", "ndjson-eof"]) {
+  // 보내기가 /api/chat/stream 직행으로 바뀌어 이 경로는 text/event-stream만 받는다.
+  // 작업 길 NDJSON이던 wire 두 가지는 화면 보내기에서 더 이상 나가지 않는다.
+  for (const wire of ["sse", "message"]) {
     for (const message of ["드라이브 입력을 확인해 주세요. <script>unsafe()</script>", ""]) {
       const record = JSON.stringify({ok:false,error:{code:"input_schema_rejected",message}});
       const bytes = wire.startsWith("ndjson") ? record + (wire.endsWith("eof") ? "" : "\n")
@@ -396,8 +398,8 @@ const renderEnd = conv.indexOf("\n  function clearAttachment(", renderStart);
         })},
       };
       global.fetch = async (url) => {
-        if (url === "/api/orchestration/status") return {ok:true,json:async()=>({orchestration_ready:true,authenticated:true})};
-        if (url === "/api/orchestration") return response;
+        // 보내기는 작업 길 상태 조회 없이 /api/chat/stream 한 번으로 나간다.
+        if (url === "/api/chat/stream") return response;
         throw Error("terminal refusal must not poll pending-result: " + url);
       };
       const typing = {remove() {this.removed=true;}};
@@ -432,10 +434,11 @@ const renderEnd = conv.indexOf("\n  function clearAttachment(", renderStart);
       if (!wire.endsWith("eof")) assert.equal(cancelled,true);
     }
   }
-  global.fetch = async (url) => url.endsWith("/status")
-    ? {ok:true,json:async()=>({orchestration_ready:true,authenticated:true})}
-    : {ok:true,headers:new Headers({"content-type":"application/json"}),
+  global.fetch = async (url) => {
+    assert.equal(url, "/api/chat/stream");
+    return {ok:true,headers:new Headers({"content-type":"application/json"}),
        json:async()=>({ok:false,error:{code:"input_schema_rejected",message:"입력이 거부되었습니다."}})};
+  };
   await assert.rejects(PadiemChatTransport.requestStreaming({},null), error =>
     error.terminalRecord === true && error.code === "input_schema_rejected" && error.message === "보낸 내용을 확인할 수 없습니다. 내용을 확인한 뒤 다시 시도해 주세요.");
   // #9632 후속: 늦음/멈춤/모델 없음은 원인별 고정 문구로 구분한다.

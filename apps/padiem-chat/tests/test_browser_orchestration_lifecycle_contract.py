@@ -189,8 +189,8 @@ def test_transport_relays_the_same_engine_stream_without_a_second_request():
   const response = new Response(wire, {headers:{'Content-Type':'text/event-stream'}});
   global.fetch = async (path, options) => {
     calls.push({path, body:options.body});
-    return path.endsWith('/status')
-      ? new Response(JSON.stringify({orchestration_ready:true,authenticated:true})) : response;
+    // 보내기가 채팅 스트림 직행으로 바뀌어 상태 주소 없이 이 스트림만 받는다.
+    return response;
   };
   const result = await PadiemChatTransport.requestStreaming({messages:[{role:'user',content:'hello'}]});
   await PadiemChatTransport.readSseEvents(result, frame => { frames.push(frame); return false; });
@@ -198,7 +198,7 @@ def test_transport_relays_the_same_engine_stream_without_a_second_request():
 })();
 ''')
     assert out["same"] is True
-    assert [call["path"] for call in out["calls"]] == ["/api/orchestration/status", "/api/orchestration"]
+    assert [call["path"] for call in out["calls"]] == ["/api/chat/stream"]
     assert [frame["event"] for frame in out["frames"]] == ["heartbeat", "delta", "done"]
     assert json.loads(out["frames"][1]["data"]) == {"delta": "hello"}
 
@@ -209,10 +209,9 @@ def test_streamed_approval_keeps_the_existing_pause_handler_and_never_finishes()
 (async () => {
   const payload={messages:[{role:'user',content:'hello'}]}, frames=[];
   let pause=null, caught=null;
-  global.fetch=async path => path.endsWith('/status')
-    ? new Response(JSON.stringify({orchestration_ready:true,authenticated:true}))
-    : new Response('event: orchestration_pause\ndata: {"orchestration":{"approval_pause":{"status":"paused"}}}\n\n',
-      {headers:{'Content-Type':'text/event-stream'}});
+  global.fetch=async path => new Response(
+    'event: orchestration_pause\ndata: {"orchestration":{"approval_pause":{"status":"paused"}}}\n\n',
+    {headers:{'Content-Type':'text/event-stream'}});
   PadiemChatTransport.setOrchestrationPauseHandler(value => { pause=value; });
   const response=await PadiemChatTransport.requestStreaming(payload);
   try { await PadiemChatTransport.readSseEvents(response, frame => { frames.push(frame); }); }

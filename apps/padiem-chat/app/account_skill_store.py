@@ -200,6 +200,20 @@ class AccountSkillStore:
             return None
         return row["configured"] is None or bool(row["configured"])
 
+    async def reference_state(self, uid):
+        """Read the preference and whether any saved skill exists in one query."""
+        row = await self._first(
+            "SELECT (SELECT p.auto_reference_enabled FROM claw_account_skill_preferences p "
+            "WHERE p.user_id=u.id) AS configured, "
+            "(SELECT 1 FROM claw_account_skills s WHERE s.user_id=u.id "
+            "AND s.deleted_at IS NULL LIMIT 1) AS saved "
+            "FROM users u WHERE u.id=?", uid,
+        )
+        if row is None:
+            return None
+        return {"auto_reference_enabled": row["configured"] is None or bool(row["configured"]),
+                "has_saved_skills": row["saved"] is not None}
+
     async def set_auto_reference_enabled(self, uid, enabled):
         """Upsert only under an existing canonical user, not browser identity."""
         result = await self._statement(
