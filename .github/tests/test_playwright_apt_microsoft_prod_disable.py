@@ -73,7 +73,9 @@ def test_shared_script_exists_and_never_swallows_failure():
 
 def test_every_host_apt_job_disables_microsoft_prod_before_first_apt_step():
     jobs = host_apt_jobs()
-    assert len(jobs) >= 36, jobs
+    # 36 -> 35: b62-padiem-chat-react-ci.yml (react-clone) was removed with the
+    # React clone in #10369, so one host apt job no longer exists.
+    assert len(jobs) >= 35, jobs
     for file_name, job_name, steps, first_apt in jobs:
         before = [step for step in steps[:first_apt] if isinstance(step, dict)]
         # Only lines that execute the script count; a step that merely names it

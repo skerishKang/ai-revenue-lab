@@ -332,8 +332,23 @@
         if (!stillOpen()) return;
         deps.setNote(deps.idleNote());
         if (result.kind === "completed" && result.conversationId === conversationId) {
-          await deps.openSavedConversation(conversationId);
+          // A conversation is never redrawn under an answer that is still being made.
+          if (deps.inFlight) showUnderItsQuestion(result);
+          else await deps.openSavedConversation(conversationId);
         }
+      }
+
+      // A reopened conversation shows the question whose PC work was still running with no
+      // answer under it. The stored result goes right there. With no such question, or
+      // more than one, nothing is guessed: opening the conversation again shows it.
+      function showUnderItsQuestion(result) {
+        const waiting = [...deps.messageList.querySelectorAll(".user-message")].filter(
+          (question) => !question.nextElementSibling?.classList.contains("assistant-message"));
+        if (waiting.length !== 1) return;
+        deps.renderStoredAssistant(result.answer, null);
+        const article = deps.messageList.lastElementChild;
+        waiting[0].after(article);
+        window.PadiemChatPcScopeNotice?.render?.(article.querySelector(".assistant-content"), result.scopeNotice);
       }
 
       function renderStoredPcAnswer(article, result, outboundMessages, contextSnapshot) {

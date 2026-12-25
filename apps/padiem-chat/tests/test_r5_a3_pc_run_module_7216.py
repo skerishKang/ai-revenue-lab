@@ -49,9 +49,12 @@ EXPECTED_GETTERS = {
     "conversationState",
     "findUnfinishedPcRun",
     "idleNote",
+    "inFlight",
     "loadRecentConversations",
+    "messageList",
     "openSavedConversation",
     "pcWaitElapsed",
+    "renderStoredAssistant",
     "renderStoredPcAnswer",
     "renderStreamError",
     "setNote",
@@ -162,7 +165,8 @@ def test_deps_getters_and_setters_match_exact_closure_surface() -> None:
     sets = set(re.findall(r"set (\w+)\(value\)", block))
     assert gets <= EXPECTED_GETTERS
     assert 'app.provide("entry", window.PadiemChatEntryModule.create(app))' in APP
-    assert gets | (EXPECTED_GETTERS & (context_names(APP) | {"openSavedConversation"})) == EXPECTED_GETTERS
+    provided = {"openSavedConversation", "renderStoredAssistant"}  # 다른 모듈이 등록부에 올린 함수
+    assert gets | (EXPECTED_GETTERS & (context_names(APP) | provided)) == EXPECTED_GETTERS
     assert sets == set()
 
 
@@ -269,6 +273,7 @@ const deps = ctx.r5StrictDeps({
   },
   get findUnfinishedPcRun() { return (...a) => mod.findUnfinishedPcRun(...a); },
   get idleNote() { return () => "idle-note"; },
+  get inFlight() { return false; },
   get loadRecentConversations() { return () => { recentReloads += 1; }; },
   get openSavedConversation() { return async (id) => { reopened.push(id); }; },
   get pcWaitElapsed() { return (...a) => mod.pcWaitElapsed(...a); },

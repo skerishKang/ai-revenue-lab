@@ -173,7 +173,7 @@ def test_the_answer_to_the_result_is_lost_and_it_is_sent_again_but_not_pressed_a
 
             def first_is_lost(job, body, answer):
                 # The look's own last answer may still be on its way to the helper: it is not the one to lose.
-                if job != look and b'"final"' in body:
+                if job != look and b"final" in body:
                     finals.append((job, body, json.loads(answer.body).get("released")))
                     if len(finals) == 1:
                         raise OSError("the line is gone")

@@ -408,7 +408,7 @@ def test_account_deletion_drains_reports_and_erases_only_one_owners_data(make_la
         _accepted(await lane.report(other, other_job, body=part), 2)
         waiting, blocked, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
         inbox_store = lane.queue.state.pc_helper_report_store
-        accept = inbox_store._accept
+        accept = inbox_store._accept_all
         block = lane.queue_store.device_keys.block_account
 
         async def wait_on_first_report(dispatch_id, *args):
@@ -421,7 +421,7 @@ def test_account_deletion_drains_reports_and_erases_only_one_owners_data(make_la
             await block(user_id)
             blocked.set()
 
-        monkeypatch.setattr(inbox_store, "_accept", wait_on_first_report)
+        monkeypatch.setattr(inbox_store, "_accept_all", wait_on_first_report)
         monkeypatch.setattr(lane.queue_store.device_keys, "block_account", observe_block)
         report = asyncio.create_task(lane.report(key, own_job, body=part))
         await waiting.wait()

@@ -178,7 +178,11 @@
     else window.addEventListener("load", start, { once: true, passive: true });
   }
 
-  window.PadiemAuthStatusRead = Object.freeze({ read: readAuthStatus, readBoot, invalidate: invalidateAuthStatus });
+  window.PadiemAuthStatusRead = Object.freeze({
+    read: readAuthStatus, readBoot, invalidate: invalidateAuthStatus,
+    // 이미 받은 마지막 답을 그 자리에서 돌려준다(없으면 null). 요청은 만들지 않는다.
+    last: () => (statusCache ? statusCache.answer : null),
+  });
   window.PadiemBootIdle = Object.freeze({
     run: runAfterBootPaint,
     // 시험 하니스·bfcache 복귀처럼 기다리지 않고 미뤄둔 읽기를 지금 드레인해야

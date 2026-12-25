@@ -51,6 +51,7 @@ from .b54_canonical_session import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .config import Settings
+from .login_session_cookies import clear_scoped_chat_session_cookies
 from .control_plane_identity import (
     PADIEM_CHAT_PRODUCT_ID,
     TrustedProductAuthEvidence,
@@ -562,7 +563,7 @@ async def _write_shared_identity_shadow_after_login(
     Returns the canonical session id to bind into the Chat session cookie, or
     ``None`` when this deployment has no canonical authority/shadow (the
     cookie-only compatibility mode) or the authority could not establish the
-    session. A shadow failure never fails the login.
+    session. A failure never raises here; the caller decides what follows.
     """
 
     authority = getattr(request.app.state, "control_plane_identity_authority", None)
@@ -825,6 +826,8 @@ async def google_callback(request: Request) -> Response:
     response = RedirectResponse(
         verified_oauth_return_target(settings, cookie_state), status_code=302
     )
+    # A same-named cookie in another scope would be sent beside the new one and refused with it.
+    clear_scoped_chat_session_cookies(response, request)
     response.set_cookie(SESSION_COOKIE, session, **session_cookie_kwargs(settings))
     response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
     return response

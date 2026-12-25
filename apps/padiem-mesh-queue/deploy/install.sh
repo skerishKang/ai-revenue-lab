@@ -100,6 +100,9 @@ PC_HELPER_DESKTOP=${PC_HELPER_DESKTOP:-off}
 # #9124: interactive sessions on the helper's own path. Same rule: a prior value is kept, a fresh install is off.
 PC_HELPER_SESSIONS=$(grep -s '^MESH_QUEUE_PC_HELPER_SESSIONS=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 PC_HELPER_SESSIONS=${PC_HELPER_SESSIONS:-off}
+# #9124: the stop state with a job and several reports in one request. Same rule: a prior value is kept, a fresh install is off.
+PC_HELPER_ONE_TRIP=$(grep -s '^MESH_QUEUE_PC_HELPER_ONE_TRIP=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
+PC_HELPER_ONE_TRIP=${PC_HELPER_ONE_TRIP:-off}
 # #9124: an already-linked PC moves onto the direct path with a one-use ticket. Same rule: a prior
 # value is kept, and a fresh install leaves it off.
 PC_HELPER_DIRECT_MIGRATION=$(grep -s '^MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
@@ -145,6 +148,7 @@ MESH_QUEUE_PC_HELPER_STATUS=$PC_HELPER_STATUS
 MESH_QUEUE_EXECUTOR_WAKE=$EXECUTOR_WAKE
 MESH_QUEUE_PC_HELPER_DESKTOP=$PC_HELPER_DESKTOP
 MESH_QUEUE_PC_HELPER_SESSIONS=$PC_HELPER_SESSIONS
+MESH_QUEUE_PC_HELPER_ONE_TRIP=$PC_HELPER_ONE_TRIP
 MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION=$PC_HELPER_DIRECT_MIGRATION
 $PC_HELPER_DIRECT_DOOR_ORIGIN
 MESH_QUEUE_CANCEL_POLL=$CANCEL_POLL

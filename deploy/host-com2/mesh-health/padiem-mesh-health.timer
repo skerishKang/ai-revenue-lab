@@ -1,0 +1,9 @@
+[Unit]
+Description=PADIEM MeshCentral health every minute
+
+[Timer]
+OnCalendar=minutely
+Unit=padiem-mesh-health.service
+
+[Install]
+WantedBy=timers.target

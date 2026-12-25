@@ -89,7 +89,35 @@ function runRow(overrides = {}) {
   };
 }
 
+// The thread as the screen holds it: every bubble knows the one below it.
+function fakeThread(kinds) {
+  const bubbles = [];
+  const add = (kind, text) => {
+    const bubble = {
+      kind, text,
+      classList: { contains: (name) => name === kind + "-message" },
+      get nextElementSibling() { return bubbles[bubbles.indexOf(bubble) + 1] || null; },
+      after(other) {
+        bubbles.splice(bubbles.indexOf(other), 1);
+        bubbles.splice(bubbles.indexOf(bubble) + 1, 0, other);
+      },
+      querySelector: () => null,
+    };
+    bubbles.push(bubble);
+  };
+  kinds.forEach((kind) => add(kind, kind));
+  return {
+    list: {
+      querySelectorAll: (selector) => bubbles.filter((bubble) => selector === "." + bubble.kind + "-message"),
+      get lastElementChild() { return bubbles[bubbles.length - 1] || null; },
+    },
+    addAnswer: (text) => add("assistant", text),
+    read: () => bubbles.map((bubble) => bubble.text),
+  };
+}
+
 function appHarness(options) {
+  const thread = fakeThread(options.thread || []);
   const notes = [];
   const reopened = [];
   const handles = [];
@@ -138,12 +166,17 @@ function appHarness(options) {
     get uiT() { return (key, variables) => localeText(key, variables); },
     get idleNote() { return () => IDLE_NOTE; },
     get openSavedConversation() { return async (id) => { reopened.push(id); return true; }; },
+    // Whether another answer is being made on this screen right now.
+    get inFlight() { return options.answering === true; },
+    get messageList() { return thread.list; },
+    get renderStoredAssistant() { return (text) => { thread.addAnswer(text); }; },
   }, "pcRunDeps");
   mod = context.window.PadiemChatPcRunModule.create(deps);
   return {
     resume: () => mod.resumeUnfinishedPcRun(CONVERSATION_ID),
     notes, reopened, handles, reads,
     pcResultRecovery,
+    thread: thread.read,
   };
 }
 
@@ -235,6 +268,34 @@ test("the stored answer lands in the same conversation and is not waited on twic
   await harness.resume();
   assert.equal(harness.handles.length, 1);
   assert.deepEqual(harness.reopened, [CONVERSATION_ID]);
+});
+
+// A conversation is never redrawn under an answer that is still being made, so the reopen
+// did nothing then and the stored result stayed off the screen until the next reopen.
+test("a result read while another answer is being made goes under its question", async () => {
+  const harness = appHarness({
+    runs: [runRow()], answering: true, thread: ["user", "user", "assistant"],
+    result: { kind: "completed", conversationId: CONVERSATION_ID, answer: "stored answer" },
+  });
+  await harness.resume();
+  assert.deepEqual(harness.reopened, [], "nothing is redrawn under the running answer");
+  assert.deepEqual(harness.thread(), ["user", "stored answer", "user", "assistant"]);
+  assert.equal(harness.notes.at(-1).text, IDLE_NOTE);
+});
+
+test("with no unanswered question, or more than one, the place is not guessed", async () => {
+  for (const thread of [
+    ["user", "assistant", "user", "assistant"],
+    ["user", "user", "user", "assistant"],
+  ]) {
+    const harness = appHarness({
+      runs: [runRow()], answering: true, thread,
+      result: { kind: "completed", conversationId: CONVERSATION_ID, answer: "stored answer" },
+    });
+    await harness.resume();
+    assert.deepEqual(harness.reopened, []);
+    assert.deepEqual(harness.thread(), thread, "reopening the conversation shows the stored order");
+  }
 });
 
 test("a terminal verdict that is not an answer stops claiming work is running", async () => {

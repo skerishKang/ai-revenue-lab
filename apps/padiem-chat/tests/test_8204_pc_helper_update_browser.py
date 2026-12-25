@@ -37,7 +37,7 @@ def test_update_banner_settings_guest_and_dismiss_per_version(width, theme):
                 elif action["action"] == "auto":
                     state["auto_update"] = action["enabled"]
                     state["notice"] = not action["enabled"]
-                req.fulfill(content_type="application/json", body='{"ok":true}')
+                req.fulfill(content_type="application/json", body='{"ok":true,"state":"applied"}')
             else:
                 req.fulfill(path=str(STATIC / path.lstrip("/")), **({"content_type": "application/javascript; charset=utf-8"} if path.endswith(".js") else {}))
 
@@ -52,6 +52,7 @@ def test_update_banner_settings_guest_and_dismiss_per_version(width, theme):
         panel.get_by_role("button", name="지금 업데이트").click()
         page.wait_for_function("() => document.querySelector('#pcHelperUpdateBanner button') && !document.querySelector('#pcHelperUpdateBanner button').disabled")
         assert {"action": "update"} in calls
+        assert panel.get_by_text("PC가 업데이트 확인을 시작했어요.", exact=False).is_visible()
         panel.get_by_role("button", name="닫기").click()
         panel.wait_for(state="hidden")
         assert {"action": "dismiss", "version": "0.4.0"} in calls

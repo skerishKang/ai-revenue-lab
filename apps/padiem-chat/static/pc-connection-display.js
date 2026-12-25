@@ -11,7 +11,8 @@
 // Surfaces never classify a link themselves: they read each link's server
 // `connection_state` and ask this module for the display entry. `checking` and
 // `guest` are transient client states for a read that has not settled yet or
-// a signed-out page, not server verdicts.
+// a signed-out page, not server verdicts. `login_ended` is the same kind: the
+// server refused the read for the web session, so the PC itself is unknown.
 (() => {
   "use strict";
 
@@ -48,6 +49,10 @@
     guest: Object.freeze({
       ko: "로그인하면 쓸 수 있어요", en: "Sign in to use",
       color: "--c3-small-copy-ink", tone: "idle",
+    }),
+    login_ended: Object.freeze({
+      ko: "로그인이 끝났어요", en: "Your sign-in has ended",
+      color: "--pc-warning", tone: "pending",
     }),
   });
 
