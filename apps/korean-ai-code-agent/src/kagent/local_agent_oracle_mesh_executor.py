@@ -2216,12 +2216,10 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         # base64 expansion of it. Persist the image before any refusal.
 
         self._pending = (dispatch, outcome)
-        persist_started = time.monotonic()
-        persist_error = self._persist_pending()
         # #39: the desktop leg is the same persist-then-post shape as the text
         # leg, so it carries the same phase names. Without them the journal of a
         # slow screenshot submit stopped at ``result`` and named no product.
-        self._trace_persist(dispatch, persist_started, persist_error)
+        persisted = self._start_persist(dispatch)
         submit_started = time.monotonic()
         self._trace_command(dispatch, phases.SUBMIT, submit_started)
         try:
@@ -2234,16 +2232,20 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._transients += 1
             return self._with_persist_warning(
                 {"ok": False, "retryable": True, "resend_pending": True,
-                 "wait_seconds": wait}, persist_error)
+                 "wait_seconds": wait}, persisted())
+        except BaseException:
+            persisted()
+            raise
         if status == 200 and data.get("ok") is True:
             self._trace_command(dispatch, phases.SUBMIT_OK, submit_started, status=status)
+            persisted()
             self._pending = None
             self._rejections = 0
             self._transients = 0
             self._clear_persisted_pending()
             return data
         self._trace_command(dispatch, phases.SUBMIT_REFUSED, submit_started, status=status)
-        return self._submit_refused(status, data, persist_error)
+        return self._submit_refused(status, data, persisted())
 
     def _submit_refused(
         self, status: Any, data: dict[str, Any], persist_error: Optional[str]
@@ -2295,8 +2297,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
     ) -> dict[str, Any]:
         """Submit one outcome, and keep it until the server decides it.
 
-        The bytes are persisted before the post and resent unchanged on a
-        transient refusal — the PC file is never read a second time and a
+        The bytes are persisted before the post (or beside it, by a switch: see
+        ``_start_persist``) and resent unchanged on a transient refusal — the PC file is never read a second time and a
         held command is never re-executed. ``resend_pending`` reports that
         held outcome so the caller can drive the retry without touching
         either port.
@@ -2313,12 +2315,10 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         # A persistence failure is reported, never hidden: the bytes stay in
         # memory and are still submitted, but the operator must be able to see
         # that this result is not durable across a restart.
-        persist_started = time.monotonic()
-        persist_error = self._persist_pending()
         # The read_ok→submit gap suspects the persist (it owns the fsyncs): one
         # phase line in the existing format names how long it took. It carries
         # no values and no paths — instrumentation only, never a behaviour.
-        self._trace_persist(dispatch, persist_started, persist_error)
+        persisted = self._start_persist(dispatch)
         submit_started = time.monotonic()
         self._trace_command(dispatch, phases.SUBMIT, submit_started)
         try:
@@ -2332,11 +2332,15 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._transients += 1
             return self._with_persist_warning(
                 {"ok": False, "retryable": True, "resend_pending": True,
-                 "wait_seconds": wait}, persist_error)
+                 "wait_seconds": wait}, persisted())
+        except BaseException:
+            persisted()
+            raise
         if status == 200 and data.get("ok") is True:
             self._trace_command(
                 dispatch, phases.SUBMIT_OK, submit_started, status=status,
             )
+            persisted()
             if outcome.helper_receipt is not None and outcome.termination in ("exited", "cancelled"):
                 acknowledge_user_mode_result(self, dispatch, outcome.helper_receipt)
             self._pending = None
@@ -2347,7 +2351,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         self._trace_command(
             dispatch, phases.SUBMIT_REFUSED, submit_started, status=status,
         )
-        return self._submit_refused(status, data, persist_error)
+        return self._submit_refused(status, data, persisted())
 
     @staticmethod
     def _with_persist_warning(report: dict[str, Any], persist_error: Optional[str]):
@@ -3081,6 +3085,10 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     job's result is sent by its own thread the moment the job
                                     ends, whatever this worker is doing. off, 0, false or no
                                     restores sending it in the worker's next round
+      ORACLE_MESH_PERSIST_BESIDE_SUBMIT
+                                    optional; on writes the held copy of a result while the
+                                    result is posted, not before it, so the caller does not
+                                    wait for this disk. Default off
       ORACLE_MESH_HELPER_RESULTS    optional; on carries a job a PC helper ran itself
                                     (#9124) from the queue's finals route to the result
                                     route. Needs ORACLE_MESH_QUEUE_ORIGIN; default off
