@@ -21,6 +21,7 @@
 | 5 | 리스 갱신 | 20초마다 `renew_oracle_mesh_claim` | 갱신 간격 20초 | 상수 `RENEW_INTERVAL_SECONDS`=20 (실행기:73) | 실행기 스레드 → 채팅 | 실행기 2815, 채팅 `history.py:3426-3448` |
 | 6 | spawn | `phase=spawn` — meshctrl runcommand 자식 프로세스 기동 | — | — | 포트 | 포트 1671(스트리밍 `_run_streaming`)·1365(버퍼 경로) |
 | 7 | frames | 콘솔 출력 청크 읽기 루프. 받은 바이트마다 무음 시계 재시작 | 라인 정체 관측 창 120초 | 상수 `LINE_STALL_WAIT_SECONDS`=120 (포트:261) | 포트 | 포트 1673-1760 |
+| 7a | 보냄과 답 사이(2026-12-25) | 아래 "spawn과 reply 사이" 참고. 이름은 `local_agent_mesh_command_phases.py` | — | — | 공식 클라이언트 앞의 부트스트랩 → 포트 | `local_agent_mesh_client_marks.py` |
 | 8 | result(정상) | `phase=result`, `termination=exited`·`no_exit_code` | 명령 자체에 상한 없음(#5895) | — | 실행기 → 채팅 결과 경로 | 실행기 1934-1935(termination 이름), 포트 975(`parse_transcript`) |
 | 9 | timed_out(명시) | `phase=timeout` — 호출자가 deadline을 준 경우만 | 호출자 지정 | — | 포트(자식 kill) | 포트 1372(버퍼)·1688,1697(스트리밍) |
 | 10 | silent_timeout | `phase=silent_timeout`, `termination=timed_out` — 총 무음 상한 | 600초, 0=끔 | `PADIEM_MESH_SILENT_WAIT_SECONDS`=600 | 포트(클라이언트 kill, PC는 건드리지 않음) | 포트 655-656(이름·기본값), 1729 |
@@ -29,6 +30,27 @@
 | 13 | 결과 제출 | `submit` → nonce 게이트 → `state=done`/`failed` | 재제출 백오프 5→60초, 거부 3회 후 보관 | 상수 `MAX_RESULT_REJECTIONS`=3(287), `_BACKOFF_FIRST_SECONDS`=5·`_BACKOFF_MAX_SECONDS`=60(291-292) | 실행기(보관) → 채팅(수납) | 실행기 2535(`submit`), 2104(`_persist_pending`), 2420(백오프); 채팅 `history.py:3486` |
 | 14 | 유휴 콘솔 정리 | `phase=idle_reap` — timed_out 뒤에만 실행 | 최소 나이 900초 | `PADIEM_MESH_IDLE_CONSOLE_REAP`(기본 on), `PADIEM_MESH_IDLE_CONSOLE_MIN_AGE_SECONDS`=900 | 포트(PC에서 pid kill) | 포트 1585-1640, 337-346(sweep 모드) |
 | 15 | 대기 소비자(응답 조립) | 엔진 첫 대기 / 채팅 완료 대기 | 엔진 21초(clamp 1-120), 채팅 600초 | `PADIEM_PC_FILES_WAIT_SECONDS`=21, `PADIEM_CHAT_COMPLETED_TIMEOUT_SECONDS`=600 | 엔진·채팅 | 엔진 `claw_pc_query_step_driver.py:141-153`; 채팅 `config.py:120` |
+
+### spawn과 reply 사이 (2026-12-25)
+
+`spawn`과 `reply` 사이가 한 덩어리라 느린 명령의 까닭을 알 수 없었다. 같은 모양의 줄이 그 사이에 더 남는다.
+`elapsed_ms`는 다른 줄처럼 명령을 시작한 때부터다.
+
+| phase | 뜻 | 앞 줄과의 차이가 말하는 것 |
+|------|------|------|
+| `client_up` | node 프로세스가 떠서 돌기 시작했다 | node가 뜨는 시간 |
+| `mesh_login` | 메시 서버가 로그인을 받아들였다 | 연결과 로그인 |
+| `command_sent` | 명령을 보냈다 | 공식 클라이언트는 연결이 열리면 바로 보내므로 `mesh_login`보다 먼저 찍힐 수 있다 |
+| `pc_first` | PC의 첫 글자가 왔다 | |
+| `pc_shell_up` | PC에서 PowerShell이 떠서 첫 줄을 찍었다 | 보낸 뒤 여기까지가 PowerShell이 뜨는 시간 |
+| `pc_done` | 명령이 끝나 종료 줄이 찍혔다 | 여기까지가 명령이 도는 시간 |
+| `pc_answer` | 답 전체가 왔다 | PowerShell이 끝나기를 기다린 시간(에이전트는 끝난 뒤에 답을 한 번에 보낸다) |
+| `client_exit` | node 프로세스가 끝났다 | `reply`보다 뒤에 찍힌다. 답이 다 오면 기다리지 않는다 |
+
+- 표시는 클라이언트의 표준 오류로만 다니고 정해진 낱말뿐이다. 답이 오는 표준 출력에는 아무것도 섞지 않는다.
+- 답이 다 왔다는 것은 이 명령의 봉투와 종료 코드 줄이 줄바꿈까지 온 것이다. 하나라도 모자라면 예전처럼 끝까지 기다린다.
+- 브라우저 조작 명령은 보내기 직전에 중지를 다시 묻는 길을 따로 쓴다. 그 길에는 표시를 넣지 않아 `client_exit`만 남는다.
+- PC의 콘솔 글이 실시간으로 오지 않으면 `pc_shell_up`과 `pc_done`은 빠지고 나머지는 남는다.
 
 사용자 모드 명령은 6-9가 클라이언트 스크립트 안에서 이렇게 바뀐다:
 
