@@ -68,7 +68,7 @@ _STREAMS = ("stdout", "stderr")
 #: The Chat host's read of one finished job (service secret, internal store door only).
 HELPER_RESULT_METHODS = frozenset({"read_helper_result", "waiting_helper_results", "helper_result_followed"})
 #: The sorts of result that host knows how to store. Any other stays with the executor.
-HOST_KINDS = frozenset({"command", "read", "document", "session"})
+HOST_KINDS = frozenset({"command", "read", "document", "session", "desktop"})
 #: How many results one ask of that host is handed.
 HANDED_AT_ONCE = 16
 #: In claim leases: how long a result is left alone after it came in, then after each time it was handed
@@ -295,7 +295,7 @@ class PcHelperCommandStore:
                 **{stream + "_sha256": final[stream + "_sha256"] for stream in _STREAMS},
                 # Only a file the helper fetched says so: its bytes are then shaped as that file.
                 # A session's answer says so too: whoever stores it checks it first, by the one check there is.
-                # A screen step's answer is one frame the executor opens.
+                # A screen step's answer is one frame, opened by whoever stores it.
                 **({"kind": "desktop"} if row["kind"] == "desktop" else final_kind(row)), **session_final(row)}
 
     async def _note_look(self, row, epoch) -> None:
@@ -337,7 +337,9 @@ class PcHelperCommandStore:
             if not await self.reports.holds_whole(dispatch_id, sizes, json.loads(row["final_json"])):
                 return None
             # The executor leaves it alone for one lease; after that it may bring it, and either is one result.
-            self._host_read.setdefault(dispatch_id, int(self._now().timestamp()))
+            epoch = int(self._now().timestamp())
+            self._host_read.setdefault(dispatch_id, epoch)
+            await self._note_look(row, epoch)
             return {**job, **{name + "_bytes": size for name, size in sizes.items()},
                     "names_storer": True, "asks_follow": True}
         block = await self.reports.read_helper_output(dispatch_id=dispatch_id, stream=stream, offset=offset)

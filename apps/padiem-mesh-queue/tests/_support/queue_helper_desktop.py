@@ -59,7 +59,7 @@ class DesktopPc:
         self.after_take = lambda job: None
         self.before_step = lambda: None
         self.before_report = lambda body: None
-        self.after_report = lambda body: None
+        self.after_report = lambda job, body, answer: None
 
     # -- the server --------------------------------------------------------------
     def restart_queue(self, **changed):
@@ -124,9 +124,12 @@ class DesktopPc:
             (job,)).fetchone() is not None
 
     async def landed(self, job, ends):
-        await self.until(lambda: self.final_there(job), "the helper's answer")
-        report = await asyncio.to_thread(self.loop.executor(asyncio.get_running_loop()).run_once)
-        assert report["ok"] is True, report
+        if self.loop.by_chat:
+            await self.until(lambda: self.state(job)[0] != "pending", "the host stored it")
+        else:
+            await self.until(lambda: self.final_there(job), "the helper's answer")
+            report = await asyncio.to_thread(self.loop.executor(asyncio.get_running_loop()).run_once)
+            assert report["ok"] is True, report
         assert self.state(job) == ends
 
     async def look(self, **more):
@@ -157,7 +160,7 @@ class DesktopPc:
                 return bridge.front(path, headers, body)
             self.before_report(body)
             answer = bridge.front(path, headers, body)
-            self.after_report(body)
+            self.after_report(headers[helper.DISPATCH_HEADER], body, answer)
             return answer
 
         serve = partial(serve_desktop_step, win=self.win,
