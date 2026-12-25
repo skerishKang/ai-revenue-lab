@@ -14,6 +14,8 @@ answer tells the helper that its result is stored, and the helper drops its copy
 * The helper gives its connection ten seconds. The answer waits for the storing no longer than
   ``ANSWER_WITHIN`` after the report came in; the storing itself goes on.
 * At most ``AT_ONCE`` results are read into memory at a time; the others wait in the queue's files.
+* An answer of an interactive session is checked before it is kept, by the check the executor applies
+  (``padiem_ai_core.pc_session_result``): what does not pass is stored as a refusal, never as it came.
 * A sort of result this host does not know is left to the executor.
 * What waits is looked for (``_look``). A host that stopped in the middle, or a PC that went off before
   its final was answered, leaves a result in the queue that nobody speaks of again. So every process of
@@ -36,6 +38,7 @@ from typing import Any
 from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
 from padiem_ai_core.pc_file_result import helper_outcome
 from padiem_ai_core.pc_result_text import result_payload
+from padiem_ai_core.pc_session_result import helper_session_outcome
 
 from .history_mesh_original import ORACLE_MESH_ORIGINAL_MAX_BYTES
 from .lifespan_hooks import lifespan_hooks
@@ -224,7 +227,10 @@ def _result(job: dict[str, Any], which: dict[str, Any], stdout: bytes, stderr: b
     if any(hashlib.sha256(data).hexdigest() != job[name + "_sha256"]
            for name, data in (("stdout", stdout), ("stderr", stderr))):
         return None
-    told = helper_outcome(job.get("kind"), job["status"], job["exit_code"], stdout, stderr)
+    if job.get("kind") == "session":
+        told = helper_session_outcome(job, which["dispatch_id"], stdout, stderr)
+    else:
+        told = helper_outcome(job.get("kind"), job["status"], job["exit_code"], stdout, stderr)
     if told is None:
         return None
     dispatch = SimpleNamespace(
