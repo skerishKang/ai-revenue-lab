@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from .connector_conversation_id import connector_conversation_id
 from .pc_command_confirmation import STATUS_AWAITING_CONFIRMATION, STATUS_EXPIRED
 from .workspace_storage import _safe_identifier
 from .history_claw_threads import claw_thread_runs
@@ -904,12 +905,6 @@ class RunStore(StoreCore):
             "answer": answer,
             "answer_source": "model_reply",
         }
-
-
-def connector_conversation_id(user_id: str, scope_key: str, day: str) -> str:
-    """The one conversation of one account, connector token and UTC day."""
-    ref = "chat-pc-drive-conversation:" + user_id + ":" + scope_key + ":" + day
-    return validate_conversation_id("chat_" + hashlib.sha256(ref.encode("utf-8")).hexdigest()[:32])
 
 
 async def _ensure_chat_pc_drive_conversation(

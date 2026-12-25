@@ -8,20 +8,28 @@ A disconnected connector, a disconnected PC or a web run matches nothing.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Any
 
+from .connector_conversation_id import connector_conversation_id
 from .connector_token_account import (
     ConnectorTokenAccount, connector_token_account, connector_token_account_enabled,
     forget_connector_token, remember_verified_connector_token,
 )
 from .history import _row_to_dict
 from .history_constants import CONNECTOR_RUN_TITLE_PREFIX
-from .history_store_runs import connector_conversation_id
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
+
+
+def _utc_day(stored: Any) -> date:
+    """The UTC day of a stored time. A time without an offset was written in UTC."""
+    moment = datetime.fromisoformat(str(stored))
+    if moment.tzinfo is None:
+        return moment.date()
+    return moment.astimezone(timezone.utc).date()
 
 
 async def _run_origin(state: Any, *, owner_id: str, run_id: str) -> dict[str, Any] | None:
@@ -39,7 +47,7 @@ async def _live_run_token(request: Any, *, owner_id: str, run_id: str) -> str | 
     origin = await _run_origin(state, owner_id=owner_id, run_id=run_id)
     if not origin or not str(origin.get("title") or "").startswith(CONNECTOR_RUN_TITLE_PREFIX):
         return None
-    made = date.fromisoformat(str(origin["created_at"])[:10])
+    made = _utc_day(origin["created_at"])
     # The day is taken just before the row is written, so it may be the day before.
     days = [made.isoformat(), (made - timedelta(days=1)).isoformat()]
     for token in await state.mcp_gateway_store.live_tokens(user_id=owner_id):

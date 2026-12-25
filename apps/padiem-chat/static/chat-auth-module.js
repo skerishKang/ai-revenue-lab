@@ -362,7 +362,7 @@
   // still signed in; no answer in time means no notice, never a blocked sign-out.
   async function connectedAiNotice() {
     try {
-      const response = await fetch("/api/account/mcp/tokens", { headers: { "Accept": "application/json" }, cache: "no-store", signal: AbortSignal.timeout(3000) });
+      const response = await fetch("/api/account/mcp/tokens", { headers: { "Accept": "application/json" }, cache: "no-store", signal: AbortSignal.timeout(3000) }); // tier-limit-keep: 4 물리 보호 - 안내를 기다리느라 로그아웃이 늦어지지 않게
       const body = response.ok ? await response.json() : null;
       return body && body.works_after_logout === true ? deps.uiT("logout-connected-ai") : "";
     } catch (_) {

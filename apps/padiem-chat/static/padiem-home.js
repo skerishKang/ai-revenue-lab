@@ -381,7 +381,7 @@
         credentials: "same-origin",
         cache: "no-store",
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(3000), // tier-limit-keep: 4 물리 보호 - 안내를 기다리느라 로그아웃이 늦어지지 않게
       });
       const body = response.ok ? await response.json() : null;
       return Boolean(body && body.works_after_logout === true);
