@@ -131,10 +131,10 @@ def answer_complete(chunks: list[bytes], envelope_tag: str | None) -> bool:
 class WatchedClient:
     """One started client: its process, with the words it says turned into phases."""
 
-    def __init__(self, process: Any, phase: Callable[..., None]) -> None:
+    def __init__(self, process: Any, phase: Callable[..., None], *, speaks: bool = True) -> None:
         self._process, self._phase = process, phase
         self._words = b""
-        self._listening = True
+        self._listening = speaks  # False: started without the words, its standard error is left alone
         self._ended = False
 
     def __getattr__(self, name: str) -> Any:
@@ -195,7 +195,8 @@ class WatchedClient:
     def end(self) -> None:
         """The answer is whole: end the client now, collect it and close its pipes."""
         try:
-            self._process.kill()
+            if self.poll() is None:
+                self._process.kill()
             self._process.wait()
             self._say_ended()
             for pipe in (self._process.stdout, self._process.stderr):

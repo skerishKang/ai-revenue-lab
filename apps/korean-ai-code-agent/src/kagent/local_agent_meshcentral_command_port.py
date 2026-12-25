@@ -1651,7 +1651,7 @@ class MeshCentralCliCommandPort:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-        ), phase)
+        ), phase, speaks=gate is None)
         phase(phases.SPAWN)
         chunks: list[bytes] = []
         recorded_pid: int | None = None
