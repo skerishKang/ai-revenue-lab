@@ -35,7 +35,8 @@ $script:Status = Join-Path $TestRoot 'status.json'
 $script:Journal = Join-Path $TestRoot 'journal.json'
 $script:LogPath = Join-Path $TestRoot 'updater.log'
 function Assert-Locked { param($path,[switch]$Private) }
-function Get-HelperTask { [PSCustomObject]@{State='Ready'} }
+# The helper of this PC is running, as on any healthy PC: a run then has nothing to start and adds no line of its own.
+function Get-HelperTask { [PSCustomObject]@{State='Running'} }
 function Write-AtomicJson { param($path,$value) }
 function Get-UpdateAcl { param($path) $null }
 function Test-UpdateAcl { param($path,$sddl) $true }

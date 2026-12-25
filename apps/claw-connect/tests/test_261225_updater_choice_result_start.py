@@ -333,6 +333,14 @@ def test_an_older_offer_for_a_paired_release_is_put_off_as_before(pc):
 
 # -- a helper that stopped ------------------------------------------------------------------------------------------
 
+def test_a_run_on_a_pc_whose_helper_is_running_leaves_three_lines_and_touches_nothing(either):
+    either.one()
+    either.run()
+    assert either.left_alone() and either.log() == [
+        "step=run result=started exception=none", "step=result result=current exception=none",
+        "step=run result=finished exception=none"]
+
+
 def test_a_stopped_helper_is_started_once_when_its_owner_is_signed_in(either):
     either.one()
     assert either.run(task="Ready", process=False)["update_result"] == "current"
