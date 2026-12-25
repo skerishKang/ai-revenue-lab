@@ -17,7 +17,7 @@ from test_9124_helper_commands import NODE, OWNER, _run, make_loop  # noqa: F401
 DISPATCH = "dsp_0123456789abcdef0123456789abcdef"
 AT = datetime(2026, 12, 25, 3, 0, 0, tzinfo=timezone.utc)
 LINE = re.compile(
-    r"^pc_helper_roundtrip dispatch=([0-9a-f]{8}) by=(chat|executor) outcome=(\w+) pickup_ms=(\d+|-) "
+    r"^pc_helper_roundtrip dispatch=(dsp_[0-9a-f]{32}) by=(chat|executor) outcome=(\w+) pickup_ms=(\d+|-) "
     r"pre_run_ms=(\d+|-) run_ms=(\d+|-) store_ms=(\d+|-) reports=(\d+|-)$", re.M)
 
 
@@ -32,7 +32,7 @@ def _times(**change):
 
 def test_the_line_says_each_step_in_milliseconds_and_the_number_of_reports():
     line = roundtrip_line(DISPATCH, _times(), by="chat", outcome="done", kept_at=AT + timedelta(seconds=17))
-    assert line == ("pc_helper_roundtrip dispatch=01234567 by=chat outcome=done pickup_ms=3200 "
+    assert line == ("pc_helper_roundtrip dispatch=" + DISPATCH + " by=chat outcome=done pickup_ms=3200 "
                     "pre_run_ms=5600 run_ms=3700 store_ms=4500 reports=3")
     assert LINE.fullmatch(line)
 
@@ -73,11 +73,11 @@ def test_a_job_the_chat_host_keeps_gets_one_line_with_its_times_and_nobodys_name
     dispatch_id, seq = _run(run())
     out = capsys.readouterr().out
     (job, by, outcome, pickup, pre_run, ran, store, reports), = LINE.findall(out)
-    assert (job, by, outcome, reports) == (dispatch_id[4:12], "chat", "done", str(seq))
+    assert (job, by, outcome, reports) == (dispatch_id, "chat", "done", str(seq))
     # Given and taken are read from one clock, first and final report from one clock.
     assert pickup.isdecimal() and ran.isdecimal()
     line = [line for line in out.splitlines() if line.startswith("pc_helper_roundtrip")][0]
-    assert not any(word in line for word in (dispatch_id, OWNER, NODE))
+    assert not any(word in line for word in (OWNER, NODE))
 
 
 def test_a_job_the_executor_keeps_gets_the_same_line_in_its_name(make_loop, capsys):
@@ -92,4 +92,4 @@ def test_a_job_the_executor_keeps_gets_the_same_line_in_its_name(make_loop, caps
 
     dispatch_id, seq = _run(run())
     (job, by, outcome, _, _, _, _, reports), = _lines(capsys)
-    assert (job, by, outcome, reports) == (dispatch_id[4:12], "executor", "done", str(seq))
+    assert (job, by, outcome, reports) == (dispatch_id, "executor", "done", str(seq))
