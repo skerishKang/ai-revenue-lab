@@ -278,7 +278,8 @@
     function setStatus(value) {
       stateCode = value;
       const t = locale();
-      status.textContent = t[value] || t.failed;
+      status.textContent = (value === "login"
+        && window.PadiemPcLogin?.sentence(window.PadiemPcLogin.needed())) || t[value] || t.failed;
       if (status.style) status.style.color = "";
     }
 
@@ -729,6 +730,7 @@
         const payload = window.PadiemClawDeviceManagerPairings?.derive(snapshot);
         return payload ? { payload } : null;
       }
+      if (snapshot.read === "login") return { login: true };
       if (snapshot.read === "unavailable" || snapshot.read === "not_ready") {
         if (window.PadiemAuthGate?.authenticated?.() === false) return { login: true };
         return { failed: true };

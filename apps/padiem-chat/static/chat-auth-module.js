@@ -516,7 +516,24 @@
         });
       }
 
+      // A PC screen was refused for the web session and offers one sign-in button.
+      // The page may still believe it is signed in, so the session is read first;
+      // the dialog opens unless that read shows the PC list answers again.
+      async function signInAgain() {
+        await deps.loadAuthStatus({ recheck: true });
+        if (!deps.authState.ready) {
+          deps.setNote(deps.uiT(deps.authState.status_reachable === false ? "login-unreachable-title" : "login-unavailable-title"), "error");
+          return;
+        }
+        if (deps.authState.authenticated) {
+          const answer = await window.PadiemPcConnectFlow?.refresh?.();
+          if (answer && answer.status !== 401) return;
+        }
+        deps.openAuthDialog();
+      }
+
       function wireLogoutButton() {
+        document.addEventListener("padiem:login-again", () => { void signInAgain(); });
         if (!deps.settingsLogoutButton) return;
         deps.settingsLogoutButton.addEventListener("click", async () => {
           if (!deps.authState.ready || !deps.authState.authenticated) return;

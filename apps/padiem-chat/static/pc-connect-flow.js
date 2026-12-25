@@ -233,7 +233,9 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROGRAM_TIMEOUT_MS);
     try {
-      const response = await fetch(url, {
+      // The list read renews an expired access cookie once; the program asks the same way.
+      const send = window.PadiemSharedSession?.fetchWithSessionRetry || fetch;
+      const response = await send(url, {
         method: "POST",
         credentials: "same-origin",
         signal: controller.signal,
@@ -262,7 +264,7 @@
     links: [],
     codes: [],
     selectedDeviceId: null,
-    read: "idle", // idle | ok | not_ready | unavailable
+    read: "idle", // idle | ok | not_ready | unavailable | login
     everRead: false, // display only: has any read answered this session
     polling: null,
     // A page/static harness with no pairing route at all keeps the older
@@ -274,7 +276,12 @@
   // The pairing list already carries the server's per-link connection_state.
   // This module never re-derives a state from online/helper flags: it takes
   // the server verdict as-is (aggregating several links only by precedence).
+  // The web session ended: the PC state is unknown, never "check failed" or
+  // "not connected". null keeps the failure word (the session is unconfirmed).
+  const loginKind = () => window.PadiemPcLogin?.kind?.() || null;
+
   function serverState() {
+    if (state.read === "login") return loginKind() || "check_failed";
     if (state.read === "not_ready" || state.read === "unavailable") return "check_failed";
     if (state.read !== "ok") return "checking";
     const display = connectionDisplay();
@@ -286,7 +293,7 @@
   }
 
   function displayState() {
-    if (window.PadiemAuthGate?.authenticated?.() === false) return "guest";
+    if (window.PadiemAuthGate?.authenticated?.() === false) return loginKind() || "guest";
     return serverState();
   }
 
@@ -342,7 +349,7 @@
     if (window.PadiemAuthGate?.authenticated() === false) {
       activeInstall?.unanswered();
       state.links = []; state.codes = []; state.selectedDeviceId = null;
-      state.read = "unavailable"; state.everRead = false;
+      state.read = loginKind() ? "login" : "unavailable"; state.everRead = false;
       invalidatePairings();
       publish();
       return {ok: false, status: 401};
@@ -391,6 +398,10 @@
         state.endpointMissing = false;
         pairingsReadAt = Date.now();
         if (install?.helperTicket && install === activeInstall) install.inspect(state.codes);
+      } else if (result.status === 401 && loginKind()) {
+        state.links = []; state.codes = []; state.selectedDeviceId = null;
+        state.read = "login";
+        state.endpointMissing = false;
       } else if (result.code === "pc_pairing_not_ready" || result.status === 503) {
         state.selectedDeviceId = null;
         state.read = "not_ready";
@@ -695,6 +706,12 @@
       return false;
     }
     p.refusal.textContent = refusalMessage(program, t);
+    if (program.status === 401 && loginKind()) {
+      closeModal(); // the session ended meanwhile: the sign-in window takes over
+      state.read = "login";
+      publish();
+      window.PadiemPcLogin.prompt();
+    }
     return false;
   }
 
@@ -863,6 +880,7 @@
     const t = locale();
     // A person opened this surface: answer from the server, not a window.
     await readPairings({ force: true });
+    if (state.read === "login") return window.PadiemPcLogin.prompt();
     if (classifiedState() === "ready") {
       toast(t.toast);
       return "connected";
@@ -920,7 +938,7 @@
   const boot = () => {
     window.PadiemPcConnectFlow = {
       open,
-      openModal: () => openModal(),
+      openModal: () => (state.read === "login" ? window.PadiemPcLogin.prompt() : openModal()),
       closeModal,
       togglePopover,
       refresh: () => readPairings({ force: true }),
