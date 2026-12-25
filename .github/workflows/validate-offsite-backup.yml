@@ -34,6 +34,8 @@ jobs:
       # #9378: the file kind (lovetree dump carried as-is): upload, restore hash, rehearsal.
       - name: File kind (lovetree dump as-is, restore and rehearsal checks)
         run: python -m unittest deploy/host-com2/offsite-backup/tests/test_offsite_file_kind.py -q
+      - name: Mesh target (switch, round trip, running server, no plaintext left)
+        run: python -m unittest deploy/host-com2/offsite-backup/tests/test_offsite_mesh.py -q
       - name: Packaging (installer, units, env names, pins)
         run: python -m unittest deploy/host-com2/offsite-backup/tests/test_packaging.py -q
       # #6737: the restore smoke script is what proves a generation can be read
