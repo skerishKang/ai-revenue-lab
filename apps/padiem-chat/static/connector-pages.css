@@ -171,17 +171,6 @@
   display: none;
 }
 
-/* The web session ended: every install and pairing control waits for the sign-in
- * button, so the page offers one action only. */
-.pc-login-needed > .pc-pairing,
-.pc-login-needed > .pc-connector-advanced,
-.pc-login-needed > .claw-device-manager-connect,
-#connectorsView:has(#connectorDetailBody > .pc-login-needed) #connectorsLiveStatus,
-#connectorDetailConnect[hidden],
-#clawDeviceManagerLogin[hidden] {
-  display: none;
-}
-
 /* The computer page keeps the existing card; its advanced lane folds to one
  * summary so the page leads with the PC list and one action. */
 .pc-connector-advanced {

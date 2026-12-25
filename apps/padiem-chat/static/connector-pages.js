@@ -196,8 +196,11 @@
   function syncDetailLogin(card) {
     const login = window.PadiemPcLogin;
     const wanted = Boolean(login) && isComputerCard(card) && stateOf(card) === "login";
-    const connect = byId("connectorDetailConnect");
-    if (connect && connect.hidden !== wanted) connect.hidden = wanted;
+    // Every install, pairing and retry control of this page waits with it.
+    for (const node of [byId("connectorDetailConnect"), byId("connectorsLiveStatus"),
+      card.querySelector(".pc-pairing"), card.querySelector(".pc-connector-advanced")]) {
+      if (node && node.hidden !== wanted) node.hidden = wanted;
+    }
     let action = byId("connectorDetailLogin");
     if (!wanted) { if (action) action.remove(); return; }
     if (!action) {
@@ -240,6 +243,8 @@
     }
     detailed.card = null;
     detailed.home = null;
+    const live = byId("connectorsLiveStatus");
+    if (live) live.hidden = false; // the grid's own status line, for every service
     detail.hidden = true;
     grid.hidden = false;
     makeTiles();

@@ -154,8 +154,8 @@
     const which = needed();
     // PC 목록이 다시 답하면 다녀올 로그인이 없다: 남은 표시가 나중에 이 화면을 열지 않는다.
     if (returning && window.PadiemPcConnectFlow?.current?.().read === "ok") setReturn(false);
-    document.getElementById("connectorComputerCard")?.classList.toggle("pc-login-needed", Boolean(which));
-    document.getElementById("clawDeviceManagerPanel")?.classList.toggle("pc-login-needed", Boolean(which));
+    const guide = document.getElementById("clawDeviceManagerConnect");
+    if (guide && which) guide.hidden = true; // 다시 보일지는 기기 관리가 목록을 그릴 때 정한다.
     const status = document.getElementById("clawDeviceManagerStatus");
     let action = document.getElementById("clawDeviceManagerLogin");
     if (status && which && !action) {

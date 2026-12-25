@@ -352,7 +352,7 @@
       connectCopy.textContent = t.entryDescription;
       connectAction.textContent = t.connectAction;
       // The guidance belongs to the not-connected state only.
-      connect.hidden = Boolean(device);
+      connect.hidden = Boolean(device || window.PadiemPcLogin?.needed());
     }
 
     // The EXISTING Claw computer connect screen: the Connectors surface that

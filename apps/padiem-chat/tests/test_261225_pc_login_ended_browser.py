@@ -137,6 +137,8 @@ def test_an_ended_sign_in_offers_one_sign_in_button(calendar_browser, site, case
     assert chip.get_attribute("aria-label") == sentence
     page.evaluate("document.getElementById('clawDeviceManagerToggle').click()")
     wait_text(page, "#clawDeviceManagerStatus", sentence)
+    page.click("#connectorDetailBack")  # 다른 서비스의 상태 줄은 목록에서 그대로 보인다
+    assert page.evaluate("document.getElementById('connectorsLiveStatus').hidden") is False
     page.context.close()
 
 
@@ -260,6 +262,8 @@ def test_a_session_that_recovered_elsewhere_needs_no_sign_in(calendar_browser, s
     server.pairings = 200  # 다른 탭에서 로그인을 마쳤다
     page.evaluate("window.PadiemPcLogin.again()")
     wait_text(page, "#connectorDetailStatus", "연결됨")
+    page.wait_for_selector("#connectorDetail .pc-pairing-link")
+    assert page.is_visible("#connectorDetail .pc-connector-advanced")
     page.wait_for_function("() => sessionStorage.length === 0")
     assert not shown(page, "#authDialog")
     page.context.close()
