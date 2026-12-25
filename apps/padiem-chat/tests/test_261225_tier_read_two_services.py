@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from _support.tier_read_call import ACCOUNT_ID, call_tier_read
 from app import member_tier_read_routes as tier_read
-from test_2592_member_tier_read import ACCOUNT_ID, _state, body_of, submit
 
 LOVETREE_ENV = "PADIEM_TIER_READ_KEY_LOVETREE"
 CLASSROOM_ENV = "PADIEM_TIER_READ_KEY_GLOBAL_CLASSROOM"
@@ -26,8 +26,7 @@ def put(monkeypatch, *, lovetree=None, classroom=None):
 
 
 def ask(key):
-    response = asyncio.run(submit(_state(), key=key))
-    return response.status_code, body_of(response)
+    return asyncio.run(call_tier_read(key))
 
 
 def config_check():
