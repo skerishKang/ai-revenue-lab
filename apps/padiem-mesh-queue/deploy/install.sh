@@ -88,6 +88,9 @@ PC_HELPER_FILES=${PC_HELPER_FILES:-off}
 # #9124 files level 3: file changes on the helper's own path. Same rule: a prior value is kept, a fresh install is off.
 PC_HELPER_FILE_WRITES=$(grep -s '^MESH_QUEUE_PC_HELPER_FILE_WRITES=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 PC_HELPER_FILE_WRITES=${PC_HELPER_FILE_WRITES:-off}
+# #9124: the helper's own report of its versions, update result and drives. Same rule: a prior value is kept, a fresh install is off.
+PC_HELPER_STATUS=$(grep -s '^MESH_QUEUE_PC_HELPER_STATUS=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
+PC_HELPER_STATUS=${PC_HELPER_STATUS:-off}
 # #9124 desktop: screen steps on the helper's own path. Same rule: a prior value is kept, a fresh install is off.
 PC_HELPER_DESKTOP=$(grep -s '^MESH_QUEUE_PC_HELPER_DESKTOP=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 PC_HELPER_DESKTOP=${PC_HELPER_DESKTOP:-off}
@@ -135,6 +138,7 @@ MESH_QUEUE_PC_HELPER_COMMANDS=$PC_HELPER_COMMANDS
 MESH_QUEUE_PC_HELPER_BROWSER=$PC_HELPER_BROWSER
 MESH_QUEUE_PC_HELPER_FILES=$PC_HELPER_FILES
 MESH_QUEUE_PC_HELPER_FILE_WRITES=$PC_HELPER_FILE_WRITES
+MESH_QUEUE_PC_HELPER_STATUS=$PC_HELPER_STATUS
 MESH_QUEUE_PC_HELPER_DESKTOP=$PC_HELPER_DESKTOP
 MESH_QUEUE_PC_HELPER_SESSIONS=$PC_HELPER_SESSIONS
 MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION=$PC_HELPER_DIRECT_MIGRATION

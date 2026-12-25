@@ -180,6 +180,8 @@ class QueueHistoryStore(D1HistoryStore):
         self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None, stored_by=None,
     ):
         final_at = await self._final_at(dispatch_id)
+        if stored_by == "chat" and self.helper_reports is not None:
+            await self.helper_reports.mark_stored(dispatch_id)
         finished = await super().finish_oracle_mesh_dispatch(
             dispatch_id=dispatch_id, outcome=outcome,
             receipt_ref=receipt_ref, original_message_id=original_message_id,
@@ -201,7 +203,7 @@ class QueueHistoryStore(D1HistoryStore):
                 (datetime.now(timezone.utc) - final_at) / timedelta(milliseconds=1), outcome), flush=True)
         if finished and self.helper_reports is not None:
             try:
-                await self.helper_reports.settled(dispatch_id, heard=stored_by == "chat")
+                await self.helper_reports.settled(dispatch_id, by_host=stored_by == "chat")
             except Exception:
                 # The result is recorded; the once-a-minute cleanup takes the file instead.
                 logging.getLogger(__name__).warning("pc_helper_report_cleanup=deferred")

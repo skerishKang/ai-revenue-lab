@@ -6,6 +6,7 @@ answer can be lost.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import base64
 import json
 import sys
@@ -231,6 +232,28 @@ def test_a_sessions_answer_is_not_given_to_a_reader_that_does_not_check_it(pc):
             names.pop("tool_call_ref")
             assert names and await pc.loop.commands.read_helper_result(dispatch_id=job, **names) is None
             await pc.settled(job)
+    run(go())
+
+
+def test_a_sessions_answer_is_not_offered_to_the_host_and_leaves_after_a_day(pc):
+    async def go():
+        async with pc.helper():
+            job = await pc.put("start", terminal=False, wait_ms=0)
+
+            def kept():
+                return pc.loop.queue_db.execute(
+                    "SELECT 1 FROM queue_helper_report_inbox WHERE dispatch_id=? AND final_json IS NOT NULL", (job,)).fetchone()
+
+            await pc.until(kept, "the answer in the inbox")
+            commands, reports = pc.loop.commands, pc.loop.queue.state.pc_helper_report_store
+            later = datetime.now(timezone.utc)
+            commands._now = reports._now = lambda: later + timedelta(hours=2)
+            assert await commands.waiting_helper_results() == {"results": [], "again_in": None}
+            await reports.prune(force=True)
+            assert kept()
+            reports._now = lambda: later + timedelta(days=2)
+            await reports.prune(force=True)
+            assert not kept()
     run(go())
 
 
