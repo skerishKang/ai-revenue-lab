@@ -594,12 +594,9 @@
     }
   }
 
-  async function tryOrchestration(payload, signal, required = false, requestPayload = payload) {
-    if (!required && sessionDefinitelyNotOrchestratable()) return null;
-    if (!await orchestrationReady(signal)) {
-      if (required) throw errorFor({error: {code: "orchestration_unavailable", message: "AI 작업 연결을 현재 사용할 수 없습니다."}});
-      return null;
-    }
+  async function tryOrchestration(payload, signal, requestPayload = payload) {
+    if (sessionDefinitelyNotOrchestratable()) return null;
+    if (!await orchestrationReady(signal)) return null;
     let data;
     try {
       data = await postOrchestration("/api/orchestration", payload, signal, requestPayload);
@@ -647,14 +644,13 @@
     const requestPayload = payload;
     payload = withCardCapability(payload);
     const wire = withDeviceSelection(payload);
-    // The server-owned opt-in defaults off; the legacy custom path stays exact.
-    const byokViaB14 = payload && payload.custom && window.PadiemCustomSelection?.viaEngine?.() === true;
-    const orchestrationPayload = byokViaB14 ? wire : payload;
-    const orchestrated = payload && payload.custom && !byokViaB14
+    // 회원이 자기 키로 묻는 차례는 늘 채팅 길이 답한다. 작업 길은 이 차례를 받지 않으므로
+    // 그 준비 상태를 묻지도, 기다리지도 않는다.
+    const orchestrated = payload && payload.custom
       ? null
       : orchestrationStreamingEnabled()
-        ? await requestOrchestrationStream(orchestrationPayload, signal, byokViaB14, requestPayload)
-        : await tryOrchestration(orchestrationPayload, signal, byokViaB14, requestPayload);
+        ? await requestOrchestrationStream(payload, signal, requestPayload)
+        : await tryOrchestration(payload, signal, requestPayload);
     if (orchestrated) return orchestrated;
 
     const response = await fetch("/api/chat/stream", {
@@ -717,16 +713,13 @@
     }
   }
 
-  async function requestOrchestrationStream(payload, signal, required = false, requestPayload = payload) {
+  async function requestOrchestrationStream(payload, signal, requestPayload = payload) {
     // #6799: the streaming lane owes the guest the same skip tryOrchestration
     // already has - a signed-out session can never be orchestration-ready, so
     // the probe would be one paid round trip before the refusal.
-    if (!required && sessionDefinitelyNotOrchestratable()) return null;
-    if (!orchestrationStreamingEnabled()) return tryOrchestration(payload, signal, required, requestPayload);
-    if (!await orchestrationReady(signal)) {
-      if (required) throw errorFor({ error: { code: "orchestration_unavailable" } });
-      return null;
-    }
+    if (sessionDefinitelyNotOrchestratable()) return null;
+    if (!orchestrationStreamingEnabled()) return tryOrchestration(payload, signal, requestPayload);
+    if (!await orchestrationReady(signal)) return null;
     const response = await fetch("/api/orchestration", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "Accept-Language": requestLanguage() },

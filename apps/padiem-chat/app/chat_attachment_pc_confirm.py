@@ -39,6 +39,8 @@ from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 PENDING_PREFIX = "attachment-save:"
+#: 저장할지 묻는 카드의 끝. 이미 답한 카드인지 가릴 때도 이 값과 견준다.
+ASK_SAVE_SUFFIX = "에 첨부를 저장할까요? 저장하려면 '네'라고 답해 주세요."
 NOT_KEPT_PREFIX = (
     "확인을 받은 뒤에는 원본을 다시 읽을 수 없어 저장할 수 없는 첨부: "
 )
@@ -172,7 +174,7 @@ async def ask_attachment_save(
         staged.append(run_id)
     paths = ", ".join(entry["path"] for entry in kept)
     answer = "\n".join([
-        f"`{paths}`에 첨부를 저장할까요? 저장하려면 '네'라고 답해 주세요.", *notes,
+        f"`{paths}`{ASK_SAVE_SUFFIX}", *notes,
     ])
     try:
         await store.append_step_result_message(
