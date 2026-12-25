@@ -94,6 +94,7 @@ from starlette.routing import Route
 
 from app.d1_sqlite import SqliteD1
 from background_history import QueueHistoryStore
+from executor_line import ExecutorLine
 from pc_output_store import PcOutputStore, PC_OUTPUT_METHODS
 from pc_shell_input_store import PcShellInputStore, SHELL_INPUT_METHODS
 from pc_page_store import PcPageStore, PAGE_METHODS
@@ -256,7 +257,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                direct_door_origin: str | None = None,
                pc_helper_files: bool = False, pc_helper_file_writes: bool = False,
                pc_helper_sessions: bool = False, pc_helper_desktop: bool = False,
-               pc_helper_status: bool = False, pc_helper_one_trip: bool = False) -> Starlette:
+               pc_helper_status: bool = False, pc_helper_one_trip: bool = False,
+               executor_wake: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
@@ -275,6 +277,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         raise ValueError("the helper files switches must be true or false")
     if type(pc_helper_status) is not bool:
         raise ValueError("the helper status switch must be true or false")
+    if type(executor_wake) is not bool:
+        raise ValueError("the executor wake switch must be true or false")
     if type(pc_helper_desktop) is not bool:
         raise ValueError("the helper desktop switch must be true or false")
     if type(pc_helper_one_trip) is not bool:
@@ -364,6 +368,9 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         pc_device_keys_enabled=pc_device_keys,
     )
     app.state.history_store = QueueHistoryStore(database, run_ownership=_forwarded_run_ownership)
+    if executor_wake:
+        # A poll that waits is answered when the line moves, not at its next look (executor_line).
+        app.state.history_store.executor_line = ExecutorLine()
     app.state.mesh_device_presence_store = D1MeshDevicePresenceStore(
         database, rewrite_after_seconds=PRESENCE_REWRITE_SECONDS)
     # #261201: the presence beat marks owners here; the Chat host takes them. This
@@ -665,6 +672,7 @@ def app_from_environment() -> Starlette:
         pc_helper_files=switch("MESH_QUEUE_PC_HELPER_FILES"),
         pc_helper_file_writes=switch("MESH_QUEUE_PC_HELPER_FILE_WRITES"),
         pc_helper_status=switch("MESH_QUEUE_PC_HELPER_STATUS"),
+        executor_wake=switch("MESH_QUEUE_EXECUTOR_WAKE"),
         pc_helper_desktop=switch("MESH_QUEUE_PC_HELPER_DESKTOP"),
         pc_helper_sessions=switch("MESH_QUEUE_PC_HELPER_SESSIONS"),
         pc_helper_one_trip=switch("MESH_QUEUE_PC_HELPER_ONE_TRIP"),

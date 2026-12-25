@@ -22,6 +22,7 @@ from .oracle_mesh_desktop_ops import _desktop_text_ref
 from .oracle_mesh_helper_report import helper_report_fields
 from .mesh_presence_diagnostics import BeatTrace
 from .oracle_mesh_presence import _read_presence, _record_mesh_presence
+from .held_request import CallerGone, ServerStopping, answer_while_connected
 from .swallowed_failure_log import log_swallowed_failure
 
 
@@ -194,14 +195,31 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
     # the ceiling is now five seconds and a legacy "20" is capped to it too.
     wait_seconds = 5 if wait_header in ("5", "20") else 0
     deadline = time.monotonic() + wait_seconds
+    # MESH_QUEUE_EXECUTOR_WAKE: a store that says when its line moves (the queue's executor_line)
+    # is waited on instead of the clock. Any other store, and the switch off, is the wait it was.
+    line = getattr(history_store, "executor_line", None) if wait_seconds else None
+
+    async def by_the_clock():
+        await asyncio.sleep(min(2, max(0.01, deadline - time.monotonic())))
+
     while True:
+        # Taken before the look, so a dispatch staged right after it is not missed.
+        mark = getattr(line, "mark", None)
         try:
             pending = await history_store.oldest_pending_oracle_mesh_dispatch(short_only=True) if short_only else await history_store.oldest_pending_oracle_mesh_dispatch()
         except Exception:
             return _refuse(request, 503, "oracle_mesh_dispatch_unavailable")
         if pending is not None or time.monotonic() >= deadline:
             break
-        await asyncio.sleep(min(2, max(0.01, deadline - time.monotonic())))
+        if line is None:
+            await by_the_clock()
+            continue
+        try:
+            # The same pause, ended early when the line moves.
+            await answer_while_connected(request, line.moved_since(mark, by_the_clock))
+        except (CallerGone, ServerStopping):
+            # Nobody hears this, or this server is going away: nothing is claimed for them.
+            return _response({"ok": True, "dispatch": None})
     if pending is None:
         return _response({"ok": True, "dispatch": None})
     # #7076d: the execution mode is the one fact this response may never guess.

@@ -589,7 +589,9 @@ def test_migration_093_is_idempotent_and_only_hash_shaped() -> None:
             )
 
 
-def test_the_queue_schema_ledger_applies_093_and_the_proxy_may_ask_for_it(tmp_path) -> None:
+def test_the_queue_schema_ledger_applies_093_and_the_proxy_may_ask_for_it(tmp_path, monkeypatch) -> None:
+    # The queue runs from its own folder, so its modules import each other by bare name.
+    monkeypatch.syspath_prepend(str(SCHEMA_MODULE.parent))
     spec = importlib.util.spec_from_file_location("queue_schema", SCHEMA_MODULE)
     assert spec is not None and spec.loader is not None
     schema = importlib.util.module_from_spec(spec)
