@@ -28,6 +28,10 @@ READY = _link("켜진 PC", "c", online=True, connection_state="ready")
 def _screens(page, links, lang="ko"):
     page.wait_for_function(
         "(n) => window.PadiemPcConnectFlow?.current?.().links.length === n", arg=len(links), timeout=15000)
+    page.evaluate("""() => {
+      document.getElementById('connectorsNavButton').click();
+      window.PadiemConnectorPages?.open?.('computer');
+    }""")
     page.wait_for_function(
         "(n) => document.querySelectorAll('#pcPairingSection .pc-pairing-detail').length === n",
         arg=len(links), timeout=15000)
@@ -42,7 +46,8 @@ def _screens(page, links, lang="ko"):
         drawn: [...document.querySelectorAll('#pcPairingSection .pc-pairing-detail')].map((n) => n.textContent),
         badge: [...document.querySelectorAll('#pcPairingSection .pc-pairing-state')].map((n) => n.textContent),
         popover: popover.map((n) => n.textContent),
-        wide: popover.every((n) => n.scrollWidth <= n.clientWidth + 1),
+        whole: [...document.querySelectorAll('.pc-connect-popover-reason, #pcPairingSection .pc-pairing-detail')]
+          .every((n) => n.scrollWidth <= n.clientWidth + 1),
         hint: document.getElementById('composerPcStatus').getAttribute('aria-label'),
         shared: window.PadiemPcConnectionDisplay.sharedOfflineReason(links),
         manager: window.PadiemClawDeviceManagerPairings.derive(flow.current()).devices
@@ -58,8 +63,9 @@ def test_only_the_pc_with_a_silent_helper_gets_the_sentence(browser, site):  # n
         seen = _screens(page, [AWAY, OLD, READY])
         for surface in ("card", "drawn", "popover"):
             assert [KO in text for text in seen[surface]] == [True, False, False], (surface, seen[surface])
-        assert "작업실 PC" in seen["popover"][0] and seen["wide"] is True
+        assert "작업실 PC" in seen["popover"][0]
         assert seen["badge"][0].startswith("현재 연결 끊김") and seen["badge"][1].startswith("현재 연결 끊김")
+        assert seen["whole"] is True, "the sentence must not be cut on a 390 px screen"
         assert seen["manager"] == [KO, "", ""]
         assert seen["shared"] == "" and KO not in seen["hint"]
     finally:
