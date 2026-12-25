@@ -53,6 +53,8 @@ dispatch row cannot say: which PC link may take the job, and how many times it d
 * A user command with a large input and a fixed read-only command (pc_helper_more_commands) go only to a
   helper that says it runs them (``commands_level`` 2).
 
+* A helper that says it saves trips is told with its job whether the job was stopped (pc_helper_one_trip).
+
 * A helper that says it waits (``wait``) and finds no job is held until one is assigned to
   its PC, see pc_helper_waiting. The signature, the time, the nonce and the budget were checked when
   it asked, and its key and link are looked at once more before a held request is given a job.
@@ -85,6 +87,7 @@ from pc_helper_desktop_jobs import (
 )
 from pc_helper_file_jobs import assign_file_job, file_work_of_row, helper_may_take, sweep_waiting_files
 from pc_helper_more_commands import LEVEL_MORE, LEVEL_PLAIN, command_level, command_work_of_row, sweep_waiting_commands
+from pc_helper_one_trip import one_trip_word
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job", "read_pc_helper_job_data"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
@@ -237,6 +240,8 @@ class PcHelperJobStore:
         self._desktop: set[str] = set()
         self.screens = SeenScreens()
         self.desktop_texts = None
+        #: The stop state goes along with a job. Set only while the one-trip switch is on (and the stop read with it).
+        self.one_trip = False
         #: Step six: a job the helper runs itself never holds the PC's console, so its take marks
         #: the console released and another command for the same PC may run beside it, and it does
         #: not wait for a command the executor has on that console. Set only while the helper
@@ -366,10 +371,10 @@ class PcHelperJobStore:
 
     async def take_pc_helper_job(self, *, node, body_sha256, device_proof, cancel_opt_in=False,
                                  browser_opt_in=False, files_opt_in=False, files_level=1,
-                                 desktop_opt_in=False, commands_level=LEVEL_PLAIN, wait=0):
+                                 desktop_opt_in=False, commands_level=LEVEL_PLAIN, wait=0, one_trip=False):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
         if type(wait) is not int or wait < 0 or (type(cancel_opt_in) is not bool or type(browser_opt_in) is not bool
-                or type(desktop_opt_in) is not bool
+                or type(desktop_opt_in) is not bool or type(one_trip) is not bool
                 or type(files_opt_in) is not bool or type(files_level) is not int or files_level < 1
                 or type(commands_level) is not int or commands_level < LEVEL_PLAIN):
             return {"outcome": "unknown"}
@@ -385,13 +390,16 @@ class PcHelperJobStore:
         commands = commands_level if cancel_opt_in and self.cancel_fields is not None else LEVEL_PLAIN
         if not self.sessions:
             commands = min(commands, LEVEL_MORE)
+        one_trip = self.one_trip and one_trip and cancel_opt_in and self.cancel_fields is not None
         held, knock = None, Knock()
 
-        def taken(link_id, job, epoch):
+        async def taken(link_id, job, epoch):
             # An ask that leaves with a job is not one of the asks the budget is there to hold back.
             self.door.uncount("take", link_id, knock)
             if cancel_opt_in and self.cancel_fields is not None:
                 job.update(self.cancel_fields(job["dispatch_id"]))
+            if one_trip:
+                job["one_trip"] = await one_trip_word(self.history, job["dispatch_id"])
             return {"outcome": "taken", "job": job, "server_time": epoch}
 
         async def take(link_id, epoch):
@@ -404,7 +412,7 @@ class PcHelperJobStore:
             if job is None:
                 reply = {"outcome": "empty", "server_time": epoch}
                 return reply, "empty", "none_waiting", " attempt=none"
-            return taken(link_id, job, epoch), "taken", "leased", " attempt=%d" % job["attempt"]
+            return await taken(link_id, job, epoch), "taken", "leased", " attempt=%d" % job["attempt"]
 
         try:
             reply = await self.door.guarded(
@@ -422,7 +430,7 @@ class PcHelperJobStore:
                         {**reply, "server_time": self._epoch_now(), **({"ask_again": True} if job else {})})
             self.door._audit("taken", "leased_waiting", node, device_proof["source_sha256"],
                              head="pc_helper_job action=take", tail=" attempt=%d" % job["attempt"])
-            return taken(held[0], job, self._epoch_now())
+            return await taken(held[0], job, self._epoch_now())
         finally:
             if held is not None:
                 self.waiting.leave(*held)

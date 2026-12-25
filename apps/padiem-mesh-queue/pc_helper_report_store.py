@@ -15,6 +15,8 @@ Rules a helper can rely on:
   longer exists). A job that merely timed out or was stopped is not released, because
   its result can still be recorded late. A helper whose own end is "cancelled" has no
   other result to come: it is released once the stop of its attempt is recorded;
+- several reports in one request (one trip, pc_helper_one_trip) go by the same rules and are taken all together
+  or not at all: nothing of them is on the disk or in the row before all of them have been found good;
 - a helper keeps every piece until it is released, so when a file here turns out shorter
   than its row, or no longer the output the end named, the helper is asked for all of it again;
 - a file of the member that a read brought here is off the disk as soon as its result is recorded or
@@ -38,10 +40,11 @@ import time
 
 from app.history_text import _iso
 from app.oracle_mesh_helper_report import (
-    BODY_BYTES, FINAL_STATUSES, OUTPUT_KINDS, PIECE_BYTES, REPORT_KINDS, read_report,
+    BODY_BYTES, FINAL_STATUSES, OUTPUT_KINDS, PIECE_BYTES, REPORT_KINDS, read_report, read_reports,
 )
 
 from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
+from pc_helper_one_trip import stop_state
 from pc_helper_sessions import SESSION_ROW
 from pc_helper_source_files import COLUMNS, brings_a_file, nobody_waits
 
@@ -135,6 +138,8 @@ class PcHelperReportStore:
         self._next_prune = 0.0
         #: #9124 step six: set only while the helper commands switch is on.
         self.helper_commands = None
+        #: Several reports in one request are taken. Set only while the one-trip switch is on.
+        self.bundles = False
 
     def _path(self, dispatch_id, stream):
         return self.directory / ("%s.%s" % (dispatch_id, stream))
@@ -174,7 +179,8 @@ class PcHelperReportStore:
             data = b""
         return data if len(data) == count else None
 
-    def _digest(self, path, size):
+    def _digest(self, path, size, more=b""):
+        """Of the first ``size`` bytes of a file here, with ``more`` after them."""
         digest, offset = hashlib.sha256(), 0
         while offset < size:
             block = self._read(path, offset, _BLOCK if size - offset > _BLOCK else size - offset)
@@ -182,12 +188,15 @@ class PcHelperReportStore:
                 return None
             digest.update(block)
             offset += len(block)
+        digest.update(more)
         return digest.hexdigest()
 
-    def _whole(self, dispatch_id, sizes, final):
+    def _whole(self, dispatch_id, sizes, final, added=None):
+        """Whether both files, with what is about to be ``added`` to them, are the output this end names."""
+        more = added or dict.fromkeys(OUTPUT_KINDS, b"")
         return all(
-            final[stream + "_bytes"] == sizes[stream]
-            and self._digest(self._path(dispatch_id, stream), sizes[stream]) == final[stream + "_sha256"]
+            final[stream + "_bytes"] == sizes[stream] + len(more[stream])
+            and self._digest(self._path(dispatch_id, stream), sizes[stream], more[stream]) == final[stream + "_sha256"]
             for stream in OUTPUT_KINDS)
 
     def _lost(self, dispatch_id, row, again) -> bool:
@@ -250,6 +259,14 @@ class PcHelperReportStore:
         async with self._turn(dispatch_id):
             return await self._accept(dispatch_id, seq, body_sha256, kind, piece, final, attempt)
 
+    def _reports(self, raw, digest):
+        """The reports of one request, each with its own body's digest: one, or a bundle of them."""
+        bundle = read_reports(raw) if self.bundles else None
+        if bundle is not None:
+            return bundle
+        report = read_report(raw)
+        return None if report is None else [(digest, report)]
+
     async def _accept_device_report(self, dispatch_id, seq, encoded_body, device_proof):
         if (
             not self.enabled or self.device_keys is None or device_proof is None
@@ -272,14 +289,14 @@ class PcHelperReportStore:
             )
             if auth["outcome"] != "verified":
                 return auth
-            report = read_report(raw)
-            if report is None:
+            told = self._reports(raw, digest)
+            if told is None:
                 return {"outcome": "invalid"}
-            kind = report["kind"]
-            final = report.get("final")
-            attempt = report.get("attempt")
-            piece = _piece(dispatch_id, seq, digest, kind, report.get("data"), final, attempt)
-            answer = await self._accept(dispatch_id, seq, digest, kind, piece, final, attempt)
+            kind, attempt = told[-1][1]["kind"], told[-1][1].get("attempt")
+            reports = [(sha256, report["kind"], _piece(
+                dispatch_id, seq + place, sha256, report["kind"], report.get("data"), report.get("final"), attempt),
+                report.get("final")) for place, (sha256, report) in enumerate(told)]
+            answer = await self._accept_all(dispatch_id, seq, reports, attempt)
             if self.helper_commands is not None and answer.get("outcome") in ("accepted", "duplicate"):
                 # #9124 step six: a helper that is still reporting still holds its claim.
                 try:
@@ -287,6 +304,9 @@ class PcHelperReportStore:
                     if kind == "final":
                         # What the caller names to read this result (read_helper_result).
                         answer = {**answer, "result_of": await self.helper_commands.result_of(dispatch_id)}
+                    elif told[0][0] != digest:
+                        # A bundle that is not the end: was the job stopped since the helper took it?
+                        answer = {**answer, **await stop_state(self.helper_commands.history, dispatch_id)}
                 except Exception:
                     logging.getLogger(__name__).warning("pc_helper_commands_renew=deferred")
             elif self.helper_commands is not None and kind == "final" and answer.get("outcome") == "released":
@@ -302,6 +322,11 @@ class PcHelperReportStore:
         return attempt if type(attempt) is int and attempt >= 1 else None
 
     async def _accept(self, dispatch_id, seq, body_sha256, kind, piece, final, attempt=None):
+        return await self._accept_all(dispatch_id, seq, [(body_sha256, kind, piece, final)], attempt)
+
+    async def _accept_all(self, dispatch_id, seq, reports, attempt=None):
+        """Take these reports, the first of them at ``seq``, all or none. One report is a bundle of one."""
+        body_sha256, kind, _, final = reports[-1]
         job = await self.db.prepare(
             "SELECT " + COLUMNS + ", nonce_sha256, "
             + _RECORDED % "oracle_mesh_dispatch.dispatch_id"
@@ -341,7 +366,7 @@ class PcHelperReportStore:
             await self._forget(dispatch_id)
             return {"outcome": "released"}
         if own and row is not None and not row["refused"]:
-            again = bool(row["final_json"]) and kind == "final" and seq == row["next_seq"] - 1
+            again = bool(row["final_json"]) and kind == "final" and seq + len(reports) == row["next_seq"]
             if await asyncio.to_thread(self._lost, dispatch_id, row, again):
                 logging.getLogger(__name__).warning("pc_helper_report=started_over reason=file_lost")
                 await self._forget(dispatch_id)
@@ -349,33 +374,40 @@ class PcHelperReportStore:
         next_seq = row["next_seq"] if row else 1
         if seq > next_seq:
             return {"outcome": "out_of_order", "next_seq": next_seq}
-        if seq < next_seq:
+        here = next_seq - seq            # how many of these the inbox has already
+        if here:
             # Only the newest report's digest is kept, so only that one can be told
             # apart from a different body sent under the same sequence.
-            changed = seq == next_seq - 1 and row["last_sha256"] != body_sha256
-            return {"outcome": "conflict" if changed else "duplicate", "next_seq": next_seq}
+            if here <= len(reports) and row["last_sha256"] != reports[here - 1][0]:
+                return {"outcome": "conflict", "next_seq": next_seq}
+            if here >= len(reports):
+                return {"outcome": "duplicate", "next_seq": next_seq}
         if row and row["final_json"]:
             return {"outcome": "closed", "next_seq": next_seq}
         sizes = {stream: row[stream + "_bytes"] if row else 0 for stream in OUTPUT_KINDS}
+        added = {stream: b"".join(piece for _, said, piece, _ in reports[here:] if said == stream)
+                 for stream in OUTPUT_KINDS}
         refused = None
-        if kind in OUTPUT_KINDS:
-            if sum(sizes.values()) + len(piece) > self.job_bytes:
-                refused = "too_large"
-            else:
-                await asyncio.to_thread(self._put, self._path(dispatch_id, kind), sizes[kind], piece)
-                sizes[kind] += len(piece)
-        elif kind == "final" and not await asyncio.to_thread(self._whole, dispatch_id, sizes, final):
+        if any(added.values()) and sum(sizes.values()) + sum(map(len, added.values())) > self.job_bytes:
+            refused = "too_large"
+        elif kind == "final" and not await asyncio.to_thread(self._whole, dispatch_id, sizes, final, added):
             refused = "output_mismatch"
         if refused:
             # Kept on the row so the executor stops waiting here and asks the console.
             await self._save(dispatch_id, row, refused=refused, attempt=stamp)
             return {"outcome": refused, "next_seq": next_seq}
+        for stream, piece in added.items():
+            if piece:
+                await asyncio.to_thread(self._put, self._path(dispatch_id, stream), sizes[stream], piece)
+                sizes[stream] += len(piece)
+        # The row is what counts: until it is written, none of these reports was taken.
+        next_seq += len(reports) - here
         await self._save(
-            dispatch_id, row, next_seq=next_seq + 1, last_kind=kind, last_sha256=body_sha256,
+            dispatch_id, row, next_seq=next_seq, last_kind=kind, last_sha256=body_sha256,
             attempt=stamp,
             stdout_bytes=sizes["stdout"], stderr_bytes=sizes["stderr"],
             final_json=json.dumps(final, sort_keys=True) if kind == "final" else None)
-        return {"outcome": "accepted", "next_seq": next_seq + 1}
+        return {"outcome": "accepted", "next_seq": next_seq}
 
     async def helper_inbox(self, *, dispatch_id):
         """What has arrived for one job, for the executor that would otherwise ask the PC."""

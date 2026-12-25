@@ -256,7 +256,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                direct_door_origin: str | None = None,
                pc_helper_files: bool = False, pc_helper_file_writes: bool = False,
                pc_helper_sessions: bool = False, pc_helper_desktop: bool = False,
-               pc_helper_status: bool = False) -> Starlette:
+               pc_helper_status: bool = False, pc_helper_one_trip: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
@@ -277,6 +277,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         raise ValueError("the helper status switch must be true or false")
     if type(pc_helper_desktop) is not bool:
         raise ValueError("the helper desktop switch must be true or false")
+    if type(pc_helper_one_trip) is not bool:
+        raise ValueError("the helper one-trip switch must be true or false")
     if type(pc_helper_sessions) is not bool:
         raise ValueError("the helper sessions switch must be true or false")
     if type(direct_migration) is not bool:
@@ -511,6 +513,11 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
     elif pc_helper_sessions:
         helper_commands.sessions = helper_jobs.sessions = True
         helper_jobs.session_texts = SessionTexts(app.state.desktop_text_store)
+    # Fewer trips (pc_helper_one_trip), on the same ground: the stop a job carries is the stop read's own.
+    if pc_helper_one_trip and (helper_commands is None or helper_jobs.cancel_fields is None):
+        print("pc_helper_one_trip=off reason=helper_commands_or_cancel_poll_off", flush=True)
+    elif pc_helper_one_trip:
+        helper_jobs.one_trip = app.state.pc_helper_report_store.bundles = True
     if service_secret is not None:
         # Added after the state exists: the handler reads the objects at call time, so
         # an allowlisted name can only ever reach what is wired here.
@@ -660,6 +667,7 @@ def app_from_environment() -> Starlette:
         pc_helper_status=switch("MESH_QUEUE_PC_HELPER_STATUS"),
         pc_helper_desktop=switch("MESH_QUEUE_PC_HELPER_DESKTOP"),
         pc_helper_sessions=switch("MESH_QUEUE_PC_HELPER_SESSIONS"),
+        pc_helper_one_trip=switch("MESH_QUEUE_PC_HELPER_ONE_TRIP"),
         direct_migration=switch("MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION"),
         direct_door_origin=(os.environ.get("MESH_QUEUE_PC_HELPER_DIRECT_DOOR_ORIGIN", "").strip()
                             or None),
