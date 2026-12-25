@@ -28,6 +28,7 @@ modules=(
   offsite_sources.py
   offsite_upload.py
   offsite_recovery.py
+  offsite_mesh.py
 )
 for required in \
   deploy/host-com2/offsite-backup/offsite.py \
