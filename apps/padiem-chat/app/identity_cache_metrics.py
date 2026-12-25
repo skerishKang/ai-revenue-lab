@@ -31,6 +31,7 @@ RPC_METHODS = frozenset({
     'resolve_active_memberships',
     'resolve_active_tenant_membership',
     'resolve_auth_session',
+    'resolve_connector_account_for_product_user',
     'resolve_connector_context',
     'resolve_connector_enrollment_consent_for_device',
     'resolve_connector_owner_scope',

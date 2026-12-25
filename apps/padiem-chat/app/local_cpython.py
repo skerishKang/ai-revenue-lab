@@ -509,6 +509,11 @@ def _install_pc_queue_stores(app: Any):
         # #9124 step five: its job table's way out, only on top of that door.
         from .pc_helper_jobs import install_pc_helper_jobs
         install_pc_helper_jobs(app, os.environ)
+        from .pc_helper_status import install_pc_helper_status
+        install_pc_helper_status(app, os.environ)
+        # #9124: results a stopped host or a PC that went off left in the queue.
+        from .pc_helper_result_store import keep_looking
+        keep_looking(app)
         # #6617: the queue client is pooled for the life of the host.
         lifespan_hooks(app).on_shutdown.append(queue_client.aclose)
         _install_context_mark_drain(app, queue_client)
@@ -1081,6 +1086,9 @@ def _install_direct_door(app: Any, settings: Settings) -> None:
         if getattr(app.state, "pc_helper_jobs_enabled", False) is True:
             from .pc_helper_jobs import PC_HELPER_JOBS_TAKE_PATH
             paths = paths | {PC_HELPER_JOBS_TAKE_PATH}
+        if getattr(app.state, "pc_helper_status_enabled", False) is True:
+            from .pc_helper_status import PC_HELPER_STATUS_PATH
+            paths = paths | {PC_HELPER_STATUS_PATH}
         doors[address.host] = paths
     elif refused:
         print("direct_door=open hosts=0 refused=" + CONNECTOR_BASE_ENV, flush=True)

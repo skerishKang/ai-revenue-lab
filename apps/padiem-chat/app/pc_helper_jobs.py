@@ -61,7 +61,8 @@ Screen steps have a switch and a header of their own on the same ground: pc_help
 A helper that sends ``X-Padiem-Device-Wait: <seconds>`` waits for its next job: with none there
 the request is held until one is assigned to its PC, for at most that long and never longer than
 the queue holds one. An empty answer then carries ``"ask_again": true`` when the helper should ask
-again at once. Without the header, or with a queue that does not know the wait, the answer is
+again at once. While the status door is open (pc_helper_status) every answer also carries
+``"status_wanted"``: what the server wants the helper to report, usually nothing. Without the header, or with a queue that does not know the wait, the answer is
 immediate and is the one above.
 """
 from __future__ import annotations
@@ -91,6 +92,7 @@ from .pc_helper_desktop_door import desktop_asked, desktop_fields, desktop_switc
 from .pc_helper_job_data_door import data_ask, job_data_answer
 from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
 from .pc_helper_result_store import install_pc_helper_results
+from .pc_helper_status import status_wanted
 from .queue_store_proxy import QueueUnavailable
 
 HELPER_JOBS_ENV = "MESH_QUEUE_PC_HELPER_JOBS"
@@ -186,7 +188,8 @@ def _input(value: Any, commands_level: int) -> dict[str, Any] | None:
 
 
 def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False,
-            files_level: int = 0, desktop_opt_in: bool = False, commands_level: int = 0) -> JSONResponse:
+            files_level: int = 0, desktop_opt_in: bool = False, commands_level: int = 0,
+            status: dict[str, Any] | None = None) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
     waiting = waiting_answer(outcome)
@@ -196,7 +199,7 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
     if type(moment) is not int or moment <= 0:
         return _error(404, "not_found")
     if word == "empty":
-        return _response({"ok": True, "job": None, "server_time": moment,
+        return _response({"ok": True, "job": None, "server_time": moment, **(status or {}),
                           **({"ask_again": True} if outcome.get("ask_again") is True else {})})
     job = _job(outcome.get("job")) if word == "taken" else None
     if job is not None:
@@ -227,7 +230,7 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
             if step is None:
                 return _error(404, "not_found")
             job.update(step)
-        return _response({"ok": True, "job": job, "server_time": moment})
+        return _response({"ok": True, "job": job, "server_time": moment, **(status or {})})
     return _error(404, "not_found")
 
 
@@ -303,4 +306,5 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
     return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in,
-                   files_level=files_level, desktop_opt_in=desktop_opt_in, commands_level=commands_level)
+                   files_level=files_level, desktop_opt_in=desktop_opt_in, commands_level=commands_level,
+                   status=status_wanted(request.app.state, outcome))

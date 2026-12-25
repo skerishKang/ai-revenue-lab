@@ -27,12 +27,17 @@ from pc_helper_sessions import INPUT_ORDER_SQL, WAITING_INPUT_SQL
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
-_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(
-    active_has_console=(
-        "NOT EXISTS (SELECT 1 FROM queue_background_dispatch AS launch "
-        "WHERE launch.dispatch_id=active.dispatch_id AND launch.console_released=1)"
-    )
+_HOLDS_CONSOLE_SQL = (
+    "NOT EXISTS (SELECT 1 FROM queue_background_dispatch AS launch "
+    "WHERE launch.dispatch_id=active.dispatch_id AND launch.console_released=1)"
 )
+_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql(active_has_console=_HOLDS_CONSOLE_SQL)
+#: #9124: the same line for a command the helper runs itself. It uses no console, so what the
+#: executor runs there does not hold it back; a step the helper itself has on the line still does.
+_BESIDE_CONSOLE_SLOT_SQL = oracle_mesh_command_slot_sql(active_has_console=(
+    f"{_HOLDS_CONSOLE_SQL} AND EXISTS (SELECT 1 FROM queue_helper_jobs AS own "
+    "WHERE own.dispatch_id=active.dispatch_id AND own.state='leased')"
+))
 
 
 _PAGE_JOB = re.compile(r"dsp_[0-9a-f]{32}")
@@ -166,6 +171,25 @@ class QueueHistoryStore(D1HistoryStore):
                     "direct_handoff_output=refused kind=%s", type(failed).__name__)
         return key
 
+    async def _wake_helpers(self, dispatch_id=None):
+        """The line moved: the helpers waiting for this dispatch's PC (or for any) look again now."""
+        if self.helper_jobs is None:
+            return
+        try:
+            if dispatch_id is None:
+                self.helper_jobs.waiting.wake_all()
+            else:
+                await self.helper_jobs.wake_same_pc(dispatch_id)
+        except Exception:
+            # What moved the line is recorded; a helper that was not woken asks again by itself.
+            logging.getLogger(__name__).warning("pc_helper_wake=missed")
+
+    async def settle_unredeliverable_oracle_mesh_claims(self):
+        settled = await super().settle_unredeliverable_oracle_mesh_claims()
+        if settled:
+            await self._wake_helpers()
+        return settled
+
     async def _final_at(self, dispatch_id):
         """When a helper's own final of this job came in, for the one line about how long it waited."""
         if self.helper_reports is None:
@@ -180,6 +204,8 @@ class QueueHistoryStore(D1HistoryStore):
         self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None, stored_by=None,
     ):
         final_at = await self._final_at(dispatch_id)
+        if stored_by == "chat" and self.helper_reports is not None:
+            await self.helper_reports.mark_stored(dispatch_id)
         finished = await super().finish_oracle_mesh_dispatch(
             dispatch_id=dispatch_id, outcome=outcome,
             receipt_ref=receipt_ref, original_message_id=original_message_id,
@@ -201,16 +227,12 @@ class QueueHistoryStore(D1HistoryStore):
                 (datetime.now(timezone.utc) - final_at) / timedelta(milliseconds=1), outcome), flush=True)
         if finished and self.helper_reports is not None:
             try:
-                await self.helper_reports.settled(dispatch_id, heard=stored_by == "chat")
+                await self.helper_reports.settled(dispatch_id, by_host=stored_by == "chat")
             except Exception:
                 # The result is recorded; the once-a-minute cleanup takes the file instead.
                 logging.getLogger(__name__).warning("pc_helper_report_cleanup=deferred")
-        if finished and self.helper_jobs is not None:
-            try:
-                await self.helper_jobs.wake_same_pc(dispatch_id)
-            except Exception:
-                # The result is recorded; a helper that was not woken asks again by itself.
-                logging.getLogger(__name__).warning("pc_helper_wake=missed")
+        if finished:
+            await self._wake_helpers(dispatch_id)
         if self.shell_inputs is not None:
             row = await self.db.prepare(
                 "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"
@@ -220,6 +242,8 @@ class QueueHistoryStore(D1HistoryStore):
 
     async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id, run_id):
         stopped = await super().cancel_oracle_mesh_dispatches_for_run(user_id=user_id, run_id=run_id)
+        if stopped:
+            await self._wake_helpers()
         if self.shell_inputs is not None:
             rows = await self.db.prepare(
                 "SELECT command_text FROM oracle_mesh_dispatch "
@@ -386,17 +410,19 @@ class QueueHistoryStore(D1HistoryStore):
         owned_sql = "" if self.helper_jobs is None else _NOT_HELPER_OWNED_SQL
         return await self._claim(dispatch_id, nonce_sha256, owned_sql, ()) is not None
 
-    async def claim_for_helper_link(self, *, dispatch_id, nonce_sha256, link_id):
+    async def claim_for_helper_link(self, *, dispatch_id, nonce_sha256, link_id, beside_console=False):
         """The helper path's claim (#9124 step five): the executor's own claim gate.
 
         The same conditional UPDATE decides, so a job is handed to exactly one claimer per
         round, the nonce rolls (the replaced attempt is kept by the existing trigger) and
-        the per-PC console line is respected. Not an allowlisted RPC name: only the jobs
-        store calls it. Returns the lease instant, or None when the claim was not won.
+        the per-PC console line is respected; ``beside_console`` says the helper runs this one
+        without it. Not an allowlisted RPC name: only the jobs store calls it. Returns the
+        lease instant, or None when the claim was not won.
         """
-        return await self._claim(dispatch_id, nonce_sha256, _HELPER_OWNED_BY_LINK_SQL, (link_id,))
+        return await self._claim(dispatch_id, nonce_sha256, _HELPER_OWNED_BY_LINK_SQL, (link_id,),
+                                 slot_sql=_BESIDE_CONSOLE_SLOT_SQL if beside_console else _COMMAND_SLOT_SQL)
 
-    async def _claim(self, dispatch_id, nonce_sha256, owned_sql, owned_args):
+    async def _claim(self, dispatch_id, nonce_sha256, owned_sql, owned_args, *, slot_sql=_COMMAND_SLOT_SQL):
         if not isinstance(dispatch_id, str) or not dispatch_id:
             raise HistoryError("dispatch_id is required")
         if not isinstance(nonce_sha256, str) or not nonce_sha256:
@@ -416,7 +442,7 @@ class QueueHistoryStore(D1HistoryStore):
             "WHERE dispatch_id=? AND state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             f"AND {TURN_NOT_ENDED_SQL} "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
-            f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
+            f"AND (SELECT COUNT(*) < ? AND {slot_sql} "
             "FROM oracle_mesh_dispatch AS active "
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
@@ -464,6 +490,8 @@ class QueueHistoryStore(D1HistoryStore):
             inspect_result=inspect_result, result_receipt=result_receipt,
             image_receipt_mode=image_receipt_mode)
         if isinstance(accepted, dict) and accepted.get("claim") == "first":
+            # The PC is done with it: the line is free before the result is stored.
+            await self._wake_helpers(accepted["dispatch_id"])
             try:
                 await self.db.prepare(
                     "UPDATE queue_background_dispatch SET finished_at=? "
@@ -489,6 +517,7 @@ class QueueHistoryStore(D1HistoryStore):
             ).bind(now, dispatch_id, nonce_sha256, now).run()
             if _changed_rows(written) != 1:
                 return None
+            await self._wake_helpers(dispatch_id)
         return await super().renew_oracle_mesh_claim(
             dispatch_id=dispatch_id, nonce_sha256=nonce_sha256,
         )

@@ -46,6 +46,8 @@ async def mesh_device_helper_ready_report(request: Request) -> JSONResponse:
         state = validate_helper_ready(wire["helper"])
         # Accept legacy agents but never retain obsolete watcher evidence.
         state.pop("self_heal_task_present", None)
+        # Only the helper's own door says a helper reported.
+        state.pop("reported_by", None)
     except HelperReadyError:
         return _error(400, "mesh_helper_ready_invalid_body")
     pairing = getattr(request.app.state, "pc_device_pairing_store", None)

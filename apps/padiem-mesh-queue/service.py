@@ -102,6 +102,7 @@ from pc_helper_report_store import PcHelperReportStore, HELPER_REPORT_METHODS
 from pc_helper_door_store import HELPER_DOOR_METHODS, PcHelperDoorStore
 from pc_helper_job_store import HELPER_JOB_METHODS, PcHelperJobStore
 from pc_helper_command_store import HELPER_RESULT_METHODS, PcHelperCommandStore
+from pc_helper_status_store import HELPER_STATUS_METHODS, PcHelperStatusStore
 from pc_helper_desktop_jobs import end_inputs_left_behind
 from pc_helper_sessions import SessionTexts
 from helper_inbox_routes import (
@@ -214,6 +215,8 @@ def store_resolvers():
         table[name] = by_holder("pc_helper_door_store")
     for name in HELPER_JOB_METHODS:
         table[name] = by_holder("pc_helper_job_store")
+    for name in HELPER_STATUS_METHODS:
+        table[name] = by_holder("pc_helper_status_store")
     for name in RUN_RECORD_METHODS:
         table[name] = by_holder("pc_run_records_store")
     for name in DESKTOP_TEXT_METHODS:
@@ -252,7 +255,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                pc_helper_browser: bool = False, direct_migration: bool = False,
                direct_door_origin: str | None = None,
                pc_helper_files: bool = False, pc_helper_file_writes: bool = False,
-               pc_helper_sessions: bool = False, pc_helper_desktop: bool = False) -> Starlette:
+               pc_helper_sessions: bool = False, pc_helper_desktop: bool = False,
+               pc_helper_status: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
@@ -269,6 +273,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         raise ValueError("the helper browser switch must be true or false")
     if type(pc_helper_files) is not bool or type(pc_helper_file_writes) is not bool:
         raise ValueError("the helper files switches must be true or false")
+    if type(pc_helper_status) is not bool:
+        raise ValueError("the helper status switch must be true or false")
     if type(pc_helper_desktop) is not bool:
         raise ValueError("the helper desktop switch must be true or false")
     if type(pc_helper_sessions) is not bool:
@@ -453,6 +459,15 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         mapping, channel_secret, mode, watch_secret)
     if app.state.oracle_mesh_return_source is None:
         raise ValueError("the queue refused to compose the channel source")
+    # #9124: the helper's own word about itself answers only on top of its door.
+    app.state.pc_helper_status_store = None
+    if pc_helper_status and helper_door is None:
+        print("pc_helper_status=off reason=helper_door_off", flush=True)
+    elif pc_helper_status:
+        app.state.pc_helper_status_store = PcHelperStatusStore(
+            helper_door, app.state.mesh_device_drive_store, app.state.pc_device_pairing_store)
+        if helper_jobs is not None:
+            app.state.pc_helper_status_store.asked_along(helper_jobs)
     if helper_jobs is not None and cancel_poll:
         from app.oracle_mesh_poll import cancel_poll_fields
 
@@ -642,6 +657,7 @@ def app_from_environment() -> Starlette:
         pc_helper_browser=switch("MESH_QUEUE_PC_HELPER_BROWSER"),
         pc_helper_files=switch("MESH_QUEUE_PC_HELPER_FILES"),
         pc_helper_file_writes=switch("MESH_QUEUE_PC_HELPER_FILE_WRITES"),
+        pc_helper_status=switch("MESH_QUEUE_PC_HELPER_STATUS"),
         pc_helper_desktop=switch("MESH_QUEUE_PC_HELPER_DESKTOP"),
         pc_helper_sessions=switch("MESH_QUEUE_PC_HELPER_SESSIONS"),
         direct_migration=switch("MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION"),
