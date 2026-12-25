@@ -6,5 +6,6 @@
 .ops-alert-table{width:100%;border-collapse:collapse;font-size:11px;color:var(--ops-text)}
 .ops-alert-table th{text-align:left;font-size:10px;color:var(--ops-muted);border-bottom:1px solid var(--ops-line);padding:6px 8px;white-space:nowrap}
 .ops-alert-table td{border-bottom:1px solid var(--ops-line);padding:6px 8px;overflow-wrap:anywhere}
+.ops-alert-table .ops-pc-problem td:nth-child(2){font-weight:700;color:var(--bad)}
 .ops-alert-channel{font-weight:750;white-space:nowrap}
 .ops-alert-pending{font-size:12px;font-weight:800;color:var(--ops-text)}

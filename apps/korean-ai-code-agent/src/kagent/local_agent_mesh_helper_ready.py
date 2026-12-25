@@ -36,8 +36,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
 from padiem_ai_core.pc_helper_ready import (
-    HELPER_READY_KEYS, HELPER_READY_OPTIONAL_KEYS, HELPER_UPDATE_RESULTS,
-    REGISTRATION_ERRORS, HelperReadyError, validate_helper_ready,
+    HELPER_FAILED_STEPS, HELPER_READY_KEYS, HELPER_READY_OPTIONAL_KEYS, HELPER_UPDATE_RESULTS,
+    REGISTRATION_ERRORS, HelperReadyError, is_failed_error, validate_helper_ready,
     validate_share_candidates,
 )
 from .local_agent_meshcentral_sysinfo_port import (
@@ -128,7 +128,9 @@ if(typeof p==='string'&&/^[0-9a-fA-F]{64}$/.test(p))out[k]=p.toLowerCase();
 }
 if(typeof ver==='string'&&/^[0-9][0-9A-Za-z._-]{0,63}$/.test(ver))out.helper_version=ver;
 if(typeof r==='string'&&/^[a-z_]{1,24}$/.test(r))out.update_result=r;
-var H=/^[0-9a-f]{64}$/;
+var H=/^[0-9a-f]{64}$/,fs1=status.update_failed_step,fe=status.update_failed_error;
+if(r==='run_failed'&&typeof fs1==='string'&&/^(run|status|manifest|download|hash|replace)$/.test(fs1))out.update_failed_step=fs1;
+if(r==='run_failed'&&typeof fe==='string'&&/^[a-z_]{1,60}$/.test(fe))out.update_failed_error=fe;
 if(r==='drift_repaired')for(var k in {drift_old_sha256:1,drift_new_sha256:1})if(H.test(status[k]))out[k]=status[k];
 if(typeof target==='string'&&H.test(target))out.update_target_sha256=target;
 if(typeof status.auto_update==='boolean')out.auto_update=status.auto_update;
@@ -317,7 +319,8 @@ _MESH_AGENT_VERSION_CACHE_SECONDS = 3600
 # helper build, release, update result or target ends the reuse at once.
 _UPDATER_EVIDENCE_CACHE_SECONDS = 600  # tier-limit-keep: 2 같은 PC의 같은 파일을 라운드마다 다시 받지 않게 하는 중복 방지 창
 _UPDATER_RECORD_KEYS = ("helper_sha256", "helper_version", "update_result",
-                        "update_target_sha256", "update_registration_error")
+                        "update_target_sha256", "update_registration_error",
+                        "update_failed_step", "update_failed_error")
 _STATUS_SHA = re.compile(r"[0-9a-fA-F]{64}\Z")
 _STATUS_VERSION = re.compile(r"[0-9][0-9A-Za-z._-]{0,63}\Z")
 _VERSION_RESOURCE_KEY = "VS_VERSION_INFO".encode("utf-16-le") + b"\x00\x00"
@@ -391,6 +394,11 @@ def _file_state(raw: Any) -> tuple[dict[str, Any], str]:
         error = text.get("update_registration_error")
         if result == "registration_failed" and isinstance(error, str) and error in REGISTRATION_ERRORS:
             state["update_registration_error"] = error
+        step, why = text.get("update_failed_step"), text.get("update_failed_error")
+        if result == "run_failed" and isinstance(step, str) and step in HELPER_FAILED_STEPS:
+            state["update_failed_step"] = step
+        if result == "run_failed" and is_failed_error(why):
+            state["update_failed_error"] = why
     target = text.get("update_target_sha256")
     if isinstance(target, str) and re.fullmatch(r"[0-9a-f]{64}", target):
         state["update_target_sha256"] = target

@@ -794,21 +794,13 @@
       }
       renderPcRollout(result.body.rollout);
       rolloutInitialized = result.body.rollout ? result.body.rollout.initialized : null;
-      for (const item of result.body.devices) {
+      const pc = window.PadiemOpsPc;
+      for (const item of pc.order(result.body.devices)) {
         const row = node("tr");
-        const missing = item.received_at ? "정보 없음" : "보고 없음";
-        const version = item.helper_version
-          ? item.helper_version + (item.helper_build ? " (" + item.helper_build + ")" : "")
-          : item.helper_build || missing;
-        const updateLabels = {current: "최신", pending: "확인 중", success: "업데이트 완료",
-          hash_mismatch: "해시 불일치", signature_mismatch: "서명 불일치",
-          download_failed: "내려받기 실패", manifest_rejected: "버전 정보 거부", deferred: "대기", rollback: "롤백",
-          available: "새 버전 있음", registration_failed: "자동 업데이트 등록 실패"};
-        const reportedVersion = updateLabels[item.update_result]
-          ? version + " · " + updateLabels[item.update_result] +
-            (item.update_registration_error ? " (" + item.update_registration_error + ")" : "") : version;
-        const deviceLabel = item.display_name || (item.device_id ? "…" + item.device_id.slice(-6) : "정보 없음");
-        for (const [index, value] of [deviceLabel, reportedVersion, meshVersion(item.mesh_agent_version) || missing,
+        if (pc.problem(item)) row.className = "ops-pc-problem";
+        const missing = pc.missing(item);
+        const deviceLabel = item.display_name || (item.device_id ? "…" + item.device_id.slice(-6) : "이름 없음");
+        for (const [index, value] of [deviceLabel, pc.helper(item), meshVersion(item.mesh_agent_version) || missing,
           (item.received_at || item.last_healthy_at) ? fmtDate(item.received_at || item.last_healthy_at) : missing, registrationLabel(item.updater_registration)].entries()) {
           row.append(node("td", value, ["col-name", "", "col-opt", "", "col-opt"][index] || undefined));
         }
