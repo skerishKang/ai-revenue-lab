@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[3]
 WRAPPER = REPO / "scripts" / "pc_pairing" / "install-padiem-pc.ps1"
 PROGRAM = REPO / "scripts" / "pc_pairing" / "connect-exe" / "PadiemPcConnect.cs"
 KEPT_LINE = "이미 더 새 버전이 있어 그대로 두었습니다"
-PROGRAM_SHA256 = "b1dffed59dc059fd435ecc58131417486c835a223be8b2da5d5fa91698ee4380"
+PROGRAM_SHA256 = "12fad41c246bed3c445124caefed233150c7ad4712110d56c24f86975d4070bd"
 
 TAG = "pd-1234abcd"
 AGENT_URL = "https://mesh.example.padiem.net/meshagents?id=4&meshid=c9yfFkUpi38"
