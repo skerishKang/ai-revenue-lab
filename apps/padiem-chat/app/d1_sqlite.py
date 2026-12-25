@@ -90,10 +90,10 @@ def _log_slow_sql(sql: str | None, duration_ms: float, *, query_ms: float | None
 __all__ = ["SqliteD1", "connect"]
 
 
-def connect(path: str) -> sqlite3.Connection:
+def connect(path: str, *, factory: type[sqlite3.Connection] = sqlite3.Connection) -> sqlite3.Connection:
     """Open the queue database the way the lane needs it: WAL, autocommit, Row access."""
 
-    connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False, factory=factory)
     connection.row_factory = sqlite3.Row
     # WAL + synchronous=NORMAL + a small autocheckpoint, decided once for every
     # connection this process opens (see app/sqlite_settings.py).

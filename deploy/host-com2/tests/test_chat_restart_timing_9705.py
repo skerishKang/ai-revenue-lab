@@ -26,7 +26,7 @@ PHASES = re.compile(
     r"down=(?P<down>\d+) stop=(?P<stop>\d+) "
     r"install=(?P<install>\d+) start_to_ready=(?P<ready>\d+) status=(?P<status>\d+)")
 TOTAL_ONLY = re.compile(
-    r"COM2_DEPLOY_RESTART_TIMING=(?P<label>[a-z-]+) total=(?P<total>\d+) status=(?P<status>\d+)")
+    r"COM2_DEPLOY_RESTART_TIMING=(?P<label>[a-z0-9-]+) total=(?P<total>\d+) status=(?P<status>\d+)")
 
 FAKE_LOGGER = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$FAKE_ROOT/logger_calls"
@@ -123,15 +123,15 @@ class ChatRestartTimingTest(_HARNESS.DeployHarness):
         self.assertIn("COM2_DEPLOY_SUMMARY=chat:PASS", result.stdout)
 
 
-class QueueRestartTimingTest(_HARNESS.DeployHarness):
-    scenario = "queue"
+class PlainRestartTimingTest(_HARNESS.DeployHarness):
+    scenario = "b14"
 
     def test_a_service_that_marks_no_phases_reports_its_total_only(self) -> None:
         result = self._run_apply(timeout=TIMEOUT)
         self.assertEqual(result.returncode, 0, result.stderr)
-        queue = [line for line in timing_lines(result.stdout) if "=queue " in line]
-        self.assertEqual(len(queue), 1, result.stdout)
-        self.assertIsNotNone(TOTAL_ONLY.fullmatch(queue[0]), queue[0])
+        plain = [line for line in timing_lines(result.stdout) if "=b14 " in line]
+        self.assertEqual(len(plain), 1, result.stdout)
+        self.assertIsNotNone(TOTAL_ONLY.fullmatch(plain[0]), plain[0])
 
 
 @unittest.skipIf(_HARNESS.BASH_BIN is None, _HARNESS.BASH_BIN_SKIP_REASON)
