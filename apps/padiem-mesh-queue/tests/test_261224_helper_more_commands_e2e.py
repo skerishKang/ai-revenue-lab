@@ -333,7 +333,7 @@ def test_a_run_whose_end_came_but_whose_answer_is_lost_is_stored_once_and_never_
 
         async def carried(app, base, path, **sent):
             answer = await post(app, base, path, **sent)
-            if b'"final"' in (sent.get("content") or b"") and path == helper.REPORT_PATH:
+            if b"final" in (sent.get("content") or b"") and path == helper.REPORT_PATH:
                 lost.append(answer.json())
                 raise OSError("the answer is gone")
             return answer
