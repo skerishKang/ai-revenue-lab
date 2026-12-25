@@ -72,6 +72,7 @@ for _path in (str(REPO / "apps" / "padiem-chat"), str(REPO / "packages" / "padie
         sys.path.insert(0, _path)
 
 from app.pc_pairing_agent_install import render_user_helper_install_block  # noqa: E402
+from install_sandbox import sandboxed_program  # noqa: E402  (the lockdown tests put _support on the path)
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32", reason="Windows PowerShell and the .NET Framework compiler",
@@ -668,7 +669,7 @@ def program_harness(tmp_path_factory) -> Path:
     if not COMPILER.is_file():
         pytest.skip("the .NET Framework compiler the build uses is not on this machine")
     work = tmp_path_factory.mktemp("newer-harness")
-    shutil.copyfile(PROGRAM_SOURCE, work / "PadiemPcConnect.cs")
+    (work / "PadiemPcConnect.cs").write_text(sandboxed_program(PROGRAM_SOURCE.read_text(encoding="utf-8-sig")), encoding="utf-8")
     (work / "NewerHarness.cs").write_text(_HARNESS, encoding="utf-8")
     done = _run([
         COMPILER, "/nologo", "/noconfig", "/target:exe", "/platform:anycpu",
