@@ -216,7 +216,7 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
             continue
         try:
             # The same pause, ended early when the line moves.
-            await answer_while_connected(request, line.moved_since(mark, by_the_clock()))
+            await answer_while_connected(request, line.moved_since(mark, by_the_clock))
         except (CallerGone, ServerStopping):
             # Nobody hears this, or this server is going away: nothing is claimed for them.
             return _response({"ok": True, "dispatch": None})

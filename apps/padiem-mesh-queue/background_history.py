@@ -286,6 +286,7 @@ class QueueHistoryStore(D1HistoryStore):
         # its mode is recorded. The existing SQLite adapter never yields during
         # its statements, and run ownership is checked before staging.
         connection.execute("SAVEPOINT queue_background_dispatch_create")
+        handed = False
         try:
             existing = {
                 row["dispatch_id"] for row in await self.db.prepare(
@@ -321,8 +322,8 @@ class QueueHistoryStore(D1HistoryStore):
                 # #9124 step six: in the same savepoint, so no poll claims it in between. A
                 # failure here leaves the command with the executor, never unstaged.
                 try:
-                    await self.helper_commands.offer(row, arguments, job_operation,
-                                                     background=background)
+                    handed = await self.helper_commands.offer(row, arguments, job_operation,
+                                                              background=background)
                 except Exception:
                     logging.getLogger(__name__).warning("pc_helper_commands_assign=deferred")
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
@@ -330,7 +331,8 @@ class QueueHistoryStore(D1HistoryStore):
             connection.execute("ROLLBACK TO SAVEPOINT queue_background_dispatch_create")
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
             raise
-        if self.executor_line is not None:
+        if self.executor_line is not None and handed is not True:
+            # One the helper's path was given is not the executor's to take: its line did not move.
             self.executor_line.moved()
         if background:
             return {**row, "background": True, "owner_ref": arguments["user_id"]}
