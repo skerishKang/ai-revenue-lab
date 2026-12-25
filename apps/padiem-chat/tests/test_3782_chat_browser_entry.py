@@ -8,6 +8,9 @@ from app import chat_pc_drive as lane
 from app.orchestration_bridge import B62EngineOrchestrationBridge
 import test_5573_pc_context_entry as entry
 from _support import pc_http_boundary as boundary
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 
 def test_browser_plan_is_closed_and_model_cannot_widen_it():

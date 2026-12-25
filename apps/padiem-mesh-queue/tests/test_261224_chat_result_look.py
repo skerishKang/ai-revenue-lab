@@ -289,7 +289,7 @@ def test_a_sort_of_result_the_host_does_not_know_is_not_handed_to_it(make_loop, 
         loop, key = await _start(make_loop)
         await _left_behind(loop, key, 1)
         _later(loop)
-        monkeypatch.setattr(store, "final_kind", lambda row: {"kind": "desktop"})
+        monkeypatch.setattr(store, "final_kind", lambda row: {"kind": "later"})
         assert await loop.client.call("waiting_helper_results") == {"results": [], "again_in": None}
         await loop.client.aclose()
 

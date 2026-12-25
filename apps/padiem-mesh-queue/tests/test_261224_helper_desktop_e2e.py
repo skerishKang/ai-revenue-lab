@@ -6,6 +6,7 @@ between, and what nobody can know is said as unknown. Only the Windows layer is 
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 import sys
 import threading
@@ -22,9 +23,10 @@ SECRET_TEXT = "비밀 글 😀 7391"
 UNKNOWN, UNDONE = ("failed", "no_reply"), ("failed", "not_executed")
 
 
-@pytest.fixture()
-def pc(make_loop, tmp_path, monkeypatch):  # noqa: F811
-    return DesktopPc(make_loop, tmp_path, monkeypatch)
+@pytest.fixture(params=[False, True], ids=["executor", "chat"])
+def pc(request, make_loop, tmp_path, monkeypatch):  # noqa: F811
+    """Whoever stores what the helper answered: the executor, or the Chat host with its switch on."""
+    return DesktopPc(make_loop, tmp_path, monkeypatch, results=request.param)
 
 
 def _presses(pc):
@@ -164,19 +166,27 @@ def test_the_helper_ends_right_after_the_press(pc, an_input):
 def test_the_answer_to_the_result_is_lost_and_it_is_sent_again_but_not_pressed_again(pc, an_input):
     async def go():
         stage, presses = an_input
-        lost = []
-
-        def once(body):
-            if b'"final"' in body and not lost:
-                lost.append(True)
-                raise OSError("the line is gone")
+        finals = []
 
         async with pc.helper():
-            await pc.look()
-            pc.after_report = once
+            look = await pc.look()
+
+            def first_is_lost(job, body, answer):
+                # The look's own last answer may still be on its way to the helper: it is not the one to lose.
+                if job != look and b'"final"' in body:
+                    finals.append((job, body, json.loads(answer.body).get("released")))
+                    if len(finals) == 1:
+                        raise OSError("the line is gone")
+
+            pc.after_report = first_is_lost
             job = await stage(pc)
             await pc.landed(job, ("done", "acted"))
-            assert lost == [True]
+            # The step can be done before the helper has lost the answer: wait until it lost it, sent the very
+            # same report again and heard that it may let go.
+            await pc.until(lambda: len(finals) > 1 and finals[-1][2] is True, "the result sent again and let go")
+            assert {(sent, body) for sent, body, _ in finals} == {(job, finals[0][1])}
+            assert len(_presses(pc)) == presses and len(pc.jobs_seen) == 2
+            assert len(pc.loop.messages()) == 2
         await _never_again(pc, job, presses, ("done", "acted"))
     _run(go())
 
@@ -265,8 +275,10 @@ def test_stop_after_the_take_and_before_the_press(pc, an_input):
             await pc.until(began.is_set, "the step begins")
             await _stop(pc)
             go_on.set()
-            await pc.until(lambda: pc.final_there(job), "the helper's answer")
-            await asyncio.to_thread(pc.loop.executor(asyncio.get_running_loop()).run_once)
+            await pc.until(lambda: pc.final_there(job) or pc.state(job)[0] != "pending", "the helper's answer")
+            if not pc.loop.by_chat:
+                await asyncio.to_thread(pc.loop.executor(asyncio.get_running_loop()).run_once)
+            await pc.until(lambda: pc.state(job)[0] != "pending", "the step ended")
             assert pc.state(job)[0] == "failed"
         pc.before_step = lambda: None
         await _never_again(pc, job, 0, pc.state(job))
@@ -341,16 +353,21 @@ def test_a_click_needs_a_look_of_the_same_run_that_is_still_known(pc):
     _run(go())
 
 
-def test_a_look_is_not_given_to_the_host_and_is_known_to_its_click_once_the_executor_has_it(pc):
+@pytest.mark.parametrize("reader", ["host", "executor"])
+def test_a_look_is_known_to_its_click_once_somebody_has_it_to_store(make_loop, tmp_path, monkeypatch, reader):  # noqa: F811
     async def go():
+        pc = DesktopPc(make_loop, tmp_path, monkeypatch)      # nobody stores by itself here
         async with pc.helper():
             look = await pc.stage("desktop:capture")
             await pc.until(lambda: pc.final_there(look), "the helper's answer")
             commands = pc.loop.commands
-            names = await commands.result_of(look)
-            names.pop("tool_call_ref")
-            assert await commands.read_helper_result(dispatch_id=look, **names) is None
-            assert (await commands.next_final())["kind"] == "desktop"
+            assert pc.jobs.screens.of(look) is None
+            if reader == "host":
+                names = await commands.result_of(look)
+                names.pop("tool_call_ref")
+                assert (await commands.read_helper_result(dispatch_id=look, **names))["kind"] == "desktop"
+            else:
+                assert (await commands.next_final())["kind"] == "desktop"
             assert pc.jobs.screens.of(look) == pc.win.layouts[-1].token
     _run(go())
 

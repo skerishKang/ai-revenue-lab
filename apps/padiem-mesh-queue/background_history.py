@@ -23,6 +23,7 @@ from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
+from pc_helper_roundtrip import roundtrip_line
 from pc_helper_sessions import INPUT_ORDER_SQL, WAITING_INPUT_SQL
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
@@ -136,6 +137,8 @@ class QueueHistoryStore(D1HistoryStore):
     helper_reports = None
     #: #9124 step five: set only while the helper jobs switch is on.
     helper_jobs = None
+    #: MESH_QUEUE_EXECUTOR_WAKE: told when the line moves, so a waiting poll looks again at once.
+    executor_line = None
     #: #9124 step six: set only while the helper commands switch is on.
     helper_commands = None
 
@@ -173,6 +176,8 @@ class QueueHistoryStore(D1HistoryStore):
 
     async def _wake_helpers(self, dispatch_id=None):
         """The line moved: the helpers waiting for this dispatch's PC (or for any) look again now."""
+        if self.executor_line is not None:
+            self.executor_line.moved()
         if self.helper_jobs is None:
             return
         try:
@@ -190,12 +195,12 @@ class QueueHistoryStore(D1HistoryStore):
             await self._wake_helpers()
         return settled
 
-    async def _final_at(self, dispatch_id):
-        """When a helper's own final of this job came in, for the one line about how long it waited."""
+    async def _helper_times(self, dispatch_id):
+        """When the steps of a helper's own job were seen here, for the lines about where its time went."""
         if self.helper_reports is None:
             return None
         try:
-            return await self.helper_reports.unsettled_final(dispatch_id)
+            return await self.helper_reports.unsettled_times(dispatch_id)
         except Exception:
             logging.getLogger(__name__).warning("pc_helper_result=unmeasured")
             return None
@@ -203,7 +208,8 @@ class QueueHistoryStore(D1HistoryStore):
     async def finish_oracle_mesh_dispatch(
         self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None, stored_by=None,
     ):
-        final_at = await self._final_at(dispatch_id)
+        times = await self._helper_times(dispatch_id)
+        final_at = None if times is None else datetime.fromisoformat(times["last_at"].replace("Z", "+00:00"))
         if stored_by == "chat" and self.helper_reports is not None:
             await self.helper_reports.mark_stored(dispatch_id)
         finished = await super().finish_oracle_mesh_dispatch(
@@ -222,9 +228,10 @@ class QueueHistoryStore(D1HistoryStore):
             finished = await finish_open_page(self, dispatch_id, outcome)
         if finished and final_at is not None:
             # How long a finished result waited to be kept, and who kept it. No number of anybody's in it.
+            by, kept_at = "chat" if stored_by == "chat" else "executor", datetime.now(timezone.utc)
             print("pc_helper_result=settled by=%s ms=%d outcome=%s" % (
-                "chat" if stored_by == "chat" else "executor",
-                (datetime.now(timezone.utc) - final_at) / timedelta(milliseconds=1), outcome), flush=True)
+                by, (kept_at - final_at) / timedelta(milliseconds=1), outcome), flush=True)
+            print(roundtrip_line(dispatch_id, times, by=by, outcome=outcome, kept_at=kept_at), flush=True)
         if finished and self.helper_reports is not None:
             try:
                 await self.helper_reports.settled(dispatch_id, by_host=stored_by == "chat")
@@ -282,6 +289,7 @@ class QueueHistoryStore(D1HistoryStore):
         # its mode is recorded. The existing SQLite adapter never yields during
         # its statements, and run ownership is checked before staging.
         connection.execute("SAVEPOINT queue_background_dispatch_create")
+        handed = False
         try:
             existing = {
                 row["dispatch_id"] for row in await self.db.prepare(
@@ -317,8 +325,8 @@ class QueueHistoryStore(D1HistoryStore):
                 # #9124 step six: in the same savepoint, so no poll claims it in between. A
                 # failure here leaves the command with the executor, never unstaged.
                 try:
-                    await self.helper_commands.offer(row, arguments, job_operation,
-                                                     background=background)
+                    handed = await self.helper_commands.offer(row, arguments, job_operation,
+                                                              background=background)
                 except Exception:
                     logging.getLogger(__name__).warning("pc_helper_commands_assign=deferred")
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
@@ -326,6 +334,9 @@ class QueueHistoryStore(D1HistoryStore):
             connection.execute("ROLLBACK TO SAVEPOINT queue_background_dispatch_create")
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
             raise
+        if self.executor_line is not None and handed is not True:
+            # One the helper's path was given is not the executor's to take: its line did not move.
+            self.executor_line.moved()
         if background:
             return {**row, "background": True, "owner_ref": arguments["user_id"]}
         return row
