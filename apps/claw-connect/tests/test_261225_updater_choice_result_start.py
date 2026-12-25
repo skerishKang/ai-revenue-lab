@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
 
-from install_sandbox import sandboxed_updater  # noqa: E402
+from install_sandbox import HELPER_TASK, sandboxed_updater  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
 
@@ -30,7 +30,7 @@ OLDER, VERSION, NEXT = "0.3.0-rc14", "0.3.0-rc15", "0.3.0-rc16"
 HELPER, PARSER, MANIFEST, RECORD = (
     "padiem-user-helper.exe", "padiem-document-parser.exe", "pc-helper-manifest.json", "helper-status.json")
 JOURNAL, BACKUPS = "pending.json", {HELPER: "previous.exe", PARSER: "previous-parser.exe", MANIFEST: "previous-manifest.json"}
-TASK = "\\Padiem\\PadiemUserSessionHelper"
+TASK = "\\Padiem\\" + HELPER_TASK
 ON, OFF = {"auto": 1}, {"auto": 0}
 
 _DRIVER = r'''

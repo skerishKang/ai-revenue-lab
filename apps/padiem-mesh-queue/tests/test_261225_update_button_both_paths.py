@@ -81,14 +81,18 @@ def test_the_exit_code_says_whether_the_updater_was_started(button, starts):
         "[Console]::Out.WriteLine('set '+$Name+'='+$Value)};"
         "function schtasks.exe{[Console]::Out.WriteLine('run '+($args -join ' '));"
         "$global:LASTEXITCODE=" + ("0" if starts else "1") + "};")
-    script = json.loads(control_command(**BUTTONS[button]))["command"]
+    # The updater's task has its stand-in name here, on both sides: no PC has a task of that name. (The folder of
+    # shared test parts is loaded by its path, by conftest.py.)
+    from install_sandbox import stand_in_names
+
+    script = stand_in_names(json.loads(control_command(**BUTTONS[button]))["command"])
     ran = subprocess.run(
         [windows_powershell_executable(), "-NoProfile", "-NonInteractive", "-EncodedCommand",
          base64.b64encode(powershell_envelope(stubs + script).encode("utf-16-le")).decode()],
         capture_output=True, text=True, encoding="utf-8", timeout=60, creationflags=0x08000000)
     said = {"auto_on": "set AutoUpdate=1", "auto_off": "set AutoUpdate=0",
             "update": "set ManualVersion=0.4.0-rc2"}[button]
-    assert ran.stdout.splitlines() == [said, "run /Run /TN \\Padiem\\PadiemUserHelperUpdater"], ran.stderr
+    assert ran.stdout.splitlines() == [said, stand_in_names("run /Run /TN \\Padiem\\PadiemUserHelperUpdater")], ran.stderr
     assert (ran.returncode == 0) is starts
 
 
