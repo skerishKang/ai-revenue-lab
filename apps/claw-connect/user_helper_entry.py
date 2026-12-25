@@ -128,9 +128,10 @@ def main() -> int:
     if sys.argv[1:] == ["--pc-browser-child"]:
         return _browser_child_main()
     _ensure_standard_streams()
+    from claw_connect.helper_exit_note import keep_exit_note
     from claw_connect.user_helper_service import main as helper_main
 
-    return helper_main()
+    return helper_main(note=keep_exit_note)
 
 
 if __name__ == "__main__":

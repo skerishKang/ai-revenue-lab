@@ -16,8 +16,8 @@ user command row, ``{"shell": "session", "command": <the operation>, ...}``, as 
   cannot tell them apart, the queue can.
 * One attempt, like any other command. A start whose answer was lost ends as ``no_reply`` and is never
   handed out again; the session it may have opened is reached by the job's own number.
-* The answer is not stored as it came. The final names the operation (``session``), and the executor
-  that carries it applies the check it applies to an answer over the pipe.
+* The answer is not stored as it came. The final names the operation (``session``), and whoever stores
+  it, the Chat host or the executor, applies the check an answer over the pipe goes through.
 """
 from __future__ import annotations
 

@@ -4,7 +4,7 @@ The reported PC's helper stayed on an old release while the rollout count showed
 ended before any result word reached the install record. The record now carries `run_failed` with the release
 it was installing, and the existing observation path (install record -> helper readiness -> rollout outcomes ->
 summarize) must count it as `failed`. The stage travels only as one of the updater's own fixed words (#9124);
-any other text, and the error word beside it, stay local to the PC.
+the error word beside it as one lowercase word. Any other text stays local to the PC.
 """
 import asyncio
 from datetime import datetime, timezone
@@ -38,9 +38,12 @@ def test_the_wire_accepts_the_run_failed_word_with_a_fixed_stage_and_no_other_te
             validate_helper_ready({**FAILED, "update_failed_step": step})
     with pytest.raises(HelperReadyError):
         validate_helper_ready({**FAILED, "update_result": "current", "update_failed_step": "replace"})
-    for error in ("replace_failed", "replace"):
+    assert validate_helper_ready({**FAILED, "update_failed_error": "replace_failed"})["update_failed_error"] == "replace_failed"
+    for error in ("Replace", "", "C:/Users/fixture/helper.exe", "two words", "a" * 61, None, 1, ["replace_failed"]):
         with pytest.raises(HelperReadyError):
             validate_helper_ready({**FAILED, "update_failed_error": error})
+    with pytest.raises(HelperReadyError):
+        validate_helper_ready({**READY, "update_result": "current", "update_failed_error": "replace_failed"})
 
 
 def test_the_store_records_a_run_failure_against_that_release():

@@ -1097,10 +1097,10 @@
       window.PadiemSearchSources.render(article, data.evidence);
     }
     const label = article.querySelector("[data-runtime-label]");
-    // The brand (Padiem Chat / Padiem Claw) stays in [data-assistant-product].
     // A finished answer releases the preparing chip; a real status stays.
     if (label && label.textContent === "AI 답") applyRuntimeLabel(article, "", RUNTIME_LABEL_STATE.STATUS);
     else releasePreparingRuntimeLabel(article);
+    if (window.PadiemChatPcRunModule?.followApproved?.(article, requestPayload, data)) return;
     const conversationState = window.PadiemChatConversationState;
     if (conversationState) {
       conversationState.commitAssistant(requestPayload.messages, data.answer, CHAT_PRODUCT);

@@ -30,9 +30,10 @@ OTHER = "usr_" + "4" * 32
 SAYS = {"X-Padiem-Device-Cancel": "1", more.COMMANDS_LEVEL_HEADER: str(ops.SESSIONS_LEVEL)}
 
 
-@pytest.fixture()
-def pc(make_loop, tmp_path, monkeypatch):  # noqa: F811
-    made = SessionPc(make_loop, tmp_path, monkeypatch)
+@pytest.fixture(params=[False, True], ids=["executor", "chat"])
+def pc(request, make_loop, tmp_path, monkeypatch):  # noqa: F811
+    """Whoever stores what the helper answered: the executor, or the Chat host with its switch on."""
+    made = SessionPc(make_loop, tmp_path, monkeypatch, results=request.param)
     yield made
     made.store.shutdown()
 
@@ -47,6 +48,14 @@ def _still(answer):
 
 def _live(pc):
     return [name for name, session in pc.store._sessions.items() if session.alive]
+
+
+@pytest.fixture()
+def nobody_stores(make_loop, tmp_path, monkeypatch):  # noqa: F811
+    """The same PC for what does not end with a stored answer, or looks at one still in the queue."""
+    made = SessionPc(make_loop, tmp_path, monkeypatch)
+    yield made
+    made.store.shutdown()
 
 
 # -- both ways, one session -----------------------------------------------------------------------------
@@ -161,7 +170,9 @@ def test_the_same_start_taken_twice_opens_one(pc):
 # -- whose session ---------------------------------------------------------------------------------------
 @pytest.mark.parametrize("whose", ["another-owners", "another-pcs", "nobodys", "not-a-session"])
 @pytest.mark.parametrize("op", ["read", "stop", "status"])
-def test_a_session_that_is_not_this_owners_on_this_pc_is_not_handed_over(pc, capsys, whose, op):
+def test_a_session_that_is_not_this_owners_on_this_pc_is_not_handed_over(nobody_stores, capsys, whose, op):
+    pc = nobody_stores
+
     async def go():
         async with pc.helper():
             session = (await pc.ask("start", terminal=False, wait_ms=5000))["session"]
@@ -221,7 +232,9 @@ def test_a_status_shows_one_session_of_the_several_on_the_pc(pc):
     run(go())
 
 
-def test_a_sessions_answer_is_not_given_to_a_reader_that_does_not_check_it(pc):
+def test_a_sessions_answer_is_given_to_the_host_with_the_operation_it_answers(nobody_stores):
+    pc = nobody_stores
+
     async def go():
         async with pc.helper():
             job = await pc.put("start", terminal=False, wait_ms=0)
@@ -230,12 +243,15 @@ def test_a_sessions_answer_is_not_given_to_a_reader_that_does_not_check_it(pc):
                 "the answer in the inbox")
             names = await pc.loop.commands.result_of(job)
             names.pop("tool_call_ref")
-            assert names and await pc.loop.commands.read_helper_result(dispatch_id=job, **names) is None
-            await pc.settled(job)
+            told = await pc.loop.commands.read_helper_result(dispatch_id=job, **names)
+            asked = json.loads(base64.b64decode(told["session"]["command"]))
+            assert (told["kind"], asked["op"], told["session"]["scope"]) == ("session", "start", None)
     run(go())
 
 
-def test_a_sessions_answer_is_not_offered_to_the_host_and_leaves_after_a_day(pc):
+def test_a_sessions_answer_is_offered_to_the_host_and_leaves_after_a_day(nobody_stores):
+    pc = nobody_stores
+
     async def go():
         async with pc.helper():
             job = await pc.put("start", terminal=False, wait_ms=0)
@@ -248,7 +264,7 @@ def test_a_sessions_answer_is_not_offered_to_the_host_and_leaves_after_a_day(pc)
             commands, reports = pc.loop.commands, pc.loop.queue.state.pc_helper_report_store
             later = datetime.now(timezone.utc)
             commands._now = reports._now = lambda: later + timedelta(hours=2)
-            assert await commands.waiting_helper_results() == {"results": [], "again_in": None}
+            assert [(row["dispatch_id"], row["stored"]) for row in (await commands.waiting_helper_results())["results"]] == [(job, False)]
             await reports.prune(force=True)
             assert kept()
             reports._now = lambda: later + timedelta(days=2)
@@ -270,7 +286,9 @@ def test_with_the_switch_off_every_session_stays_on_the_old_way(pc, capsys):
 
 @pytest.mark.parametrize("says", [{"X-Padiem-Device-Cancel": "1"}, {**SAYS, more.COMMANDS_LEVEL_HEADER: "2"},
                                   {more.COMMANDS_LEVEL_HEADER: "3"}])
-def test_a_waiting_one_goes_back_when_the_helper_stops_saying_so(pc, says):
+def test_a_waiting_one_goes_back_when_the_helper_stops_saying_so(nobody_stores, says):
+    pc = nobody_stores
+
     async def go():
         loop = pc.loop
         key = await loop.enrolled()
@@ -284,7 +302,9 @@ def test_a_waiting_one_goes_back_when_the_helper_stops_saying_so(pc, says):
     run(go())
 
 
-def test_the_helper_is_handed_no_scope_and_nothing_it_does_not_know(pc):
+def test_the_helper_is_handed_no_scope_and_nothing_it_does_not_know(nobody_stores):
+    pc = nobody_stores
+
     async def go():
         loop = pc.loop
         key = await loop.enrolled()

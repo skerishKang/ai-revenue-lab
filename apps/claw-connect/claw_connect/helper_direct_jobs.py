@@ -11,7 +11,7 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
   The wire names are copies of the server's; a parity test holds them equal.
 * Gated by the connect door. The helper first knocks (#9520, ``helper_door_client``) with that
   client's quiet pacing; only a connected helper asks for jobs. A refused take goes back to
-  knocking.
+  knocking; one that was not answered is asked again soon (``HelperDoorClient.lost``).
 * Several jobs at once. A job never holds the console, so the helper runs as many as this PC
   has processors, never more than its own connection workers (``MAX_CONNECTION_THREADS``), and
   writes how many it runs to a small status file a measurement on one managed PC can read.
@@ -805,7 +805,7 @@ class DirectHelper:
 
     def run(self, stop: threading.Event, *, wait: Callable[[float], bool] | None = None) -> None:
         pause_for = wait or stop.wait
-        connected = False
+        connected = holds = False
         self._write_status()
         while not stop.is_set():
             self._clean_once_a_day()
@@ -823,13 +823,24 @@ class DirectHelper:
             outcome, job, retry = self.jobs.take()
             if self.tell_status is not None and outcome in ("job", "empty", "again"):
                 self.tell_status(getattr(self.jobs, "status_wanted", None))
+            holds = holds or outcome == "again"
+            if outcome in ("job", "again") or (outcome == "empty" and not holds):
+                self.door.heard()
             if outcome == "job":
                 self._start(job, stop)
                 continue
             if outcome in ("empty", "again"):
                 if self._status_stale:
                     self._write_status()
-                if outcome == "empty" and pause_for(self._pause()):
+                # A server that holds an ask lets it go without a word only when it is about to stop.
+                if outcome == "empty" and pause_for(
+                        self.door.let_go(self._pause()) if holds else self._pause()):
+                    break
+                continue
+            if outcome == "unreachable":
+                pause, connected = self.door.lost()
+                _LOG.info("helper_direct state=waiting reason=take_unreachable next=%ds", int(pause))
+                if pause and pause_for(pause):
                     break
                 continue
             _LOG.info("helper_direct state=waiting reason=take_%s", outcome)
