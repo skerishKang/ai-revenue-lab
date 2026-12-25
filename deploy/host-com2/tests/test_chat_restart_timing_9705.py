@@ -26,7 +26,7 @@ PHASES = re.compile(
     r"down=(?P<down>\d+) stop=(?P<stop>\d+) "
     r"install=(?P<install>\d+) start_to_ready=(?P<ready>\d+) status=(?P<status>\d+)")
 TOTAL_ONLY = re.compile(
-    r"COM2_DEPLOY_RESTART_TIMING=(?P<label>[a-z-]+) total=(?P<total>\d+) status=(?P<status>\d+)")
+    r"COM2_DEPLOY_RESTART_TIMING=(?P<label>[a-z0-9-]+) total=(?P<total>\d+) status=(?P<status>\d+)")
 
 FAKE_LOGGER = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$FAKE_ROOT/logger_calls"
