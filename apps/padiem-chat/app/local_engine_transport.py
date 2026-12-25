@@ -363,6 +363,51 @@ class LocalEngineHttpTransport:
             headers={"content-type": content_type or "application/x-ndjson"},
         )
 
+    async def open_request(
+        self, *, method: str, url: str, headers: Mapping[str, str], body: bytes | None,
+    ) -> EngineTransportResponse | EngineStreamTransportResponse:
+        """``request`` for a caller that accepts NDJSON too: same target, waits and failures.
+
+        An NDJSON answer is handed on while it arrives; any other answer is read whole, as ever.
+        """
+        path, normalized_method, forwarded = self._validated(
+            method=method, url=url, headers=headers, body=body)
+        client = self._client or self._loop_client()
+        started = perf_counter()
+        try:
+            response = await client.send(client.build_request(
+                normalized_method, self._origin + path, headers=forwarded, content=body,
+                timeout=self._request_timeout(path, body)), stream=True)
+        except httpx.HTTPError as exc:
+            raise _request_failed(exc, started) from None
+        chunks = self._received(response, started)
+        content_type = str(response.headers.get("content-type", ""))
+        status = int(response.status_code)
+        if status == 200 and content_type.startswith("application/x-ndjson"):
+            return EngineStreamTransportResponse(
+                status=status, chunks=chunks, headers={"content-type": content_type})
+        received = bytearray()
+        async for chunk in chunks:
+            received.extend(chunk)
+            if len(received) > self._max_response_bytes:
+                await chunks.aclose()
+                raise LocalEngineTransportError("Engine response exceeded the host transport safety limit")
+        return EngineTransportResponse(
+            status=status, body=bytes(received),
+            headers={"content-type": content_type} if content_type else {})
+
+    @staticmethod
+    async def _received(response: httpx.Response, started: float):
+        """The body as it arrives; closing it closes the Engine's own request."""
+        try:
+            async for chunk in response.aiter_bytes():
+                yield chunk
+            record_duration("p01", (perf_counter() - started) * 1000)
+        except httpx.HTTPError as exc:
+            raise _request_failed(exc, started) from None
+        finally:
+            await response.aclose()
+
     def _validated(
         self,
         *,
@@ -445,16 +490,17 @@ class LocalEngineHttpTransport:
                     body=bytes(received),
                     headers=response_headers,
                 )
-        except httpx.TimeoutException:
-            record_duration("p01", (perf_counter() - started) * 1000)
-            raise LocalEngineTransportError(
-                "local engine request timed out", timed_out=True
-            ) from None
-        except httpx.HTTPError:
-            # Connection, timeout and protocol failures carry a URL and a type
-            # that must not travel into a public status line.
-            record_duration("p01", (perf_counter() - started) * 1000)
-            raise LocalEngineTransportError("local engine request failed") from None
+        except httpx.HTTPError as exc:
+            raise _request_failed(exc, started) from None
+
+
+def _request_failed(exc: httpx.HTTPError, started: float) -> LocalEngineTransportError:
+    # Connection, timeout and protocol failures carry a URL and a type
+    # that must not travel into a public status line.
+    record_duration("p01", (perf_counter() - started) * 1000)
+    if isinstance(exc, httpx.TimeoutException):
+        return LocalEngineTransportError("local engine request timed out", timed_out=True)
+    return LocalEngineTransportError("local engine request failed")
 
 
 __all__ = [

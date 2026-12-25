@@ -626,7 +626,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                                optimize_for=None, service=None, request_factory=None,
                                secret=None, tool_arguments=None, initial_decision=None,
                                compaction_store=None, compaction_token_budget=None,
-                               compaction_budget_resolver=None, compaction_store_factory=None):
+                               compaction_budget_resolver=None, compaction_store_factory=None,
+                               b14_stream_client=None):
     static_arguments = _plan_step_arguments(tool_arguments, "query_drives")
     allowed_tool_ids = _scope_allowed_tool_ids(tool_arguments)
     context_cache: dict[str, Any] = {}
@@ -688,7 +689,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
         context_cache["text"] = text
         return text
 
-    async def call_model(messages, observations=()):
+    async def call_model(messages, observations=(), sink=None):
         from padiem_ai_core.b14_execution import B14ExecutionError, B14RoutingOptions, B14ChatRequest
         request = B14ChatRequest(model=model_id, messages=tuple(messages), max_tokens=None,
             routing=B14RoutingOptions(product_tier=model_policy.get("product_tier") if model_policy else None,
@@ -705,7 +706,11 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
         model_response = None
         print("pc_step_model_call stage=start", flush=True)
         try:
-            response = await b14_client.execute(request)
+            if sink is not None:
+                from app.pc_answer_stream import read_step
+                response = await read_step(b14_stream_client, b14_client, request, sink)
+            else:
+                response = await b14_client.execute(request)
             model_response = response
         except asyncio.CancelledError:
             print("pc_step_model_call stage=done status=cancelled", flush=True)
@@ -988,7 +993,9 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                     )
             except Exception:
                 print("pc_work_metrics_compaction_failed", flush=True)
-        answer = await call_model(({"role": "user", "content": prompt},), observed_for_metrics)
+        from app.pc_answer_stream import sink_for
+        sink = sink_for(driver, observations) if b14_stream_client is not None else None
+        answer = await call_model(({"role": "user", "content": prompt},), observed_for_metrics, sink)
         try:
             decision = _model_step_payload(answer)
             if (observations
@@ -1002,7 +1009,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             compactor.record_decision(decision)
             return decision
         except ValueError as exc:
-            if observations:
+            if observations and not (sink is not None and sink.started):
+                # Text already shown cannot be replaced by another sentence: that turn ends unfinished.
                 from app.pc_context_continuation import unreadable_step_answer
                 return {"action": "complete", "answer": unreadable_step_answer(
                     observations, answer, user_text=context.input_text,
