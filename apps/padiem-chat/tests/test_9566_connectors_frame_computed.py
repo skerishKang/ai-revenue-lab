@@ -167,6 +167,10 @@ def _route(request):
         body = STATUS_BODY
     elif "/api/connectors/github/status" in url:
         body = {"ok": True, "state": "off", "linked": False}
+    elif "/api/pc/pairings" in url:
+        request.fulfill(status=503, content_type="application/json",
+                        body=json.dumps({"ok": False, "error": {"code": "pc_pairing_unavailable"}}))
+        return
     elif "/api/" in url:
         request.fulfill(status=404, content_type="application/json",
                         body=json.dumps({"ok": False}))
