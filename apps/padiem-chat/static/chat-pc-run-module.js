@@ -230,6 +230,26 @@
         }
       }
 
+      // An approved PC run can still be working when the approval request answers. That answer
+      // is not the end: keep the turn open and show the stored result when it arrives.
+      function followApproved(article, requestPayload, data) {
+        if (data?.pc_pending !== true || typeof data.run_id !== "string"
+            || typeof data.conversation_id !== "string") return false;
+        if (!article.isConnected) return true; // The member opened another conversation meanwhile.
+        const product = requestPayload?.product === "claw" ? "claw" : "chat";
+        deps.conversationState.setConversationId(data.conversation_id, product);
+        window.PadiemChatLifecycle?.applyRuntimeLabel?.(article, deps.uiT("pc-processing-note"), "status");
+        PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.STREAMING);
+        void waitForAcceptedPcRun(
+          article, data, requestPayload?.messages || [], new AbortController().signal, product,
+        ).catch(() => {
+          if (article.isConnected) PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.FAILED);
+        });
+        return true;
+      }
+      // The approval card belongs to message-lifecycle.js, which has no reader of its own.
+      window.PadiemChatPcRunModule.followApproved = followApproved;
+
       // #5895: a PC turn keeps running on the server after this tab goes away, and
       // the owner's run history already names unfinished runs (#3139 reconciles a
       // finished result back into the conversation that started it). Reopening that
