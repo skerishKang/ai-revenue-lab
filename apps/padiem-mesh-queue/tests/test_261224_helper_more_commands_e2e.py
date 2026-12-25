@@ -92,7 +92,7 @@ class CommandPc(Pc):
         self.execute = self._run
 
     def _run(self, request, sink):
-        heard = Heard(sink.stop)
+        heard, ended = Heard(sink.stop), self.shown
         self.heard.append(heard)
 
         class Both:
@@ -100,10 +100,12 @@ class CommandPc(Pc):
 
             def send(self, frame):
                 heard.send(frame)
+                if frame["status"] not in ("started", "stdout", "stderr"):
+                    ended.set()                               # from here on a cut line loses the end itself
                 return sink.send(frame)
 
         helper._serve(request, Both())
-        self.shown.set()
+        ended.set()
 
     async def large(self, arguments, *, run_id=RUN):
         """Stage one large input the way Chat does: the material beside the queue, its marker in the row."""
@@ -304,7 +306,7 @@ def test_a_stop_before_the_last_piece_is_a_stop(pc):
     run(go())
 
 
-def test_a_run_whose_answer_is_lost_is_never_run_again(pc):
+def test_a_run_whose_end_is_lost_on_the_way_is_never_run_again(pc):
     async def go():
         pc.line_cut = True
         async with pc.helper():
@@ -316,6 +318,42 @@ def test_a_run_whose_answer_is_lost_is_never_run_again(pc):
             assert pc.loop.dispatch(job)[:2] == ("failed", "no_reply")
             await asyncio.sleep(1)                            # the helper goes on asking for its next job
             assert times_run(pc) == 1 and pc.loop.helper_row(job)[1] == 1
+    run(go())
+
+
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_a_run_whose_end_came_but_whose_answer_is_lost_is_stored_once_and_never_run_again(
+        make_loop, tmp_path, monkeypatch, results):  # noqa: F811
+    monkeypatch.setenv("HOME", str(tmp_path))
+    pc = CommandPc(make_loop, tmp_path, monkeypatch, results=results)
+    lost = []
+
+    async def go():
+        post = pc.loop._post
+
+        async def carried(app, base, path, **sent):
+            answer = await post(app, base, path, **sent)
+            if b'"final"' in (sent.get("content") or b"") and path == helper.REPORT_PATH:
+                lost.append(answer.json())
+                raise OSError("the answer is gone")
+            return answer
+
+        pc.loop._post = carried
+        async with pc.helper():
+            job, _ = await pc.large(counted(pc))
+            await pc.until(lambda: lost, "the end to arrive")
+            if pc.loop.by_chat:
+                await pc.until(lambda: pc.loop.dispatch(job)[0] == "done", "the host to store it")
+                assert not pc.loop.asked                       # no executor had a part in it
+            else:
+                await pc.landed(job)
+            await asyncio.sleep(1)
+            assert pc.loop.dispatch(job)[:2] == ("done", "exited") and times_run(pc) == 1
+            assert pc.loop.helper_row(job)[1] == 1
+            receipts = pc.loop.queue_db.execute(
+                "SELECT receipt_kind, finished_at IS NOT NULL FROM oracle_mesh_result_attempts "
+                "WHERE dispatch_id=?", (job,)).fetchall()
+            assert [tuple(row) for row in receipts] == [("result", 1)]
     run(go())
 
 

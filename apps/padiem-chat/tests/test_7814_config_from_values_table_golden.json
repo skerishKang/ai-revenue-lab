@@ -83,6 +83,7 @@
         "connector_account_shadow_enabled": false,
         "connector_account_key_enabled": false,
         "pc_scope_tenant_only_enabled": false,
+        "connector_token_account_enabled": false,
         "mock_reason": null
       }
     },
@@ -171,6 +172,7 @@
         "connector_account_shadow_enabled": true,
         "connector_account_key_enabled": true,
         "pc_scope_tenant_only_enabled": false,
+        "connector_token_account_enabled": false,
         "mock_reason": null
       }
     },
@@ -259,6 +261,7 @@
         "connector_account_shadow_enabled": false,
         "connector_account_key_enabled": false,
         "pc_scope_tenant_only_enabled": false,
+        "connector_token_account_enabled": false,
         "mock_reason": null
       }
     },
@@ -345,6 +348,7 @@
         "connector_account_shadow_enabled": false,
         "connector_account_key_enabled": false,
         "pc_scope_tenant_only_enabled": false,
+        "connector_token_account_enabled": false,
         "mock_reason": null
       }
     },
@@ -621,7 +625,8 @@
       "PADIEM_AUTH_EMAIL_CONFIRMATION_ENABLED",
       "PADIEM_CHAT_CONNECTOR_ACCOUNT_SHADOW_ENABLED",
       "PADIEM_CHAT_CONNECTOR_ACCOUNT_KEY_ENABLED",
-      "PADIEM_CHAT_PC_SCOPE_TENANT_ONLY_ENABLED"
+      "PADIEM_CHAT_PC_SCOPE_TENANT_ONLY_ENABLED",
+      "PADIEM_CHAT_CONNECTOR_TOKEN_ACCOUNT_ENABLED"
     ],
     "fields": {
       "runtime_mode": "mock",
@@ -704,6 +709,7 @@
       "connector_account_shadow_enabled": false,
       "connector_account_key_enabled": false,
       "pc_scope_tenant_only_enabled": false,
+      "connector_token_account_enabled": false,
       "mock_reason": null
     }
   }

@@ -149,6 +149,9 @@ def _epoch(text: Any) -> int | None:
 class JobsDoor:
     """The two signed requests of the direct path: take a job, report a piece of one."""
 
+    #: What the last take answer said the server wants reported (helper_status_report); None: nothing said.
+    status_wanted: Any = None
+
     def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
                  cancel_host: str | None = None, browser: bool = False, files: bool = False,
                  desktop: bool = False, commands: bool = False, sessions: bool = False) -> None:
@@ -211,6 +214,7 @@ class JobsDoor:
             return "unreachable", None, None
         if answer.status != 200 or type(payload) is not dict or payload.get("ok") is not True:
             return "refused", None, None
+        self.status_wanted = payload.get("status_wanted")
         job = payload.get("job")
         if job is None:
             return "again" if payload.get("ask_again") is True else "empty", None, None
@@ -579,6 +583,9 @@ class JobRun:
 class DirectHelper:
     """Knock, then take and run jobs side by side, as many as this PC has processors."""
 
+    #: Tells the server this helper's own state when it wants it or it changed (helper_status_report).
+    tell_status: Callable | None = None
+
     def __init__(self, *, door: HelperDoorClient, jobs: JobsDoor, secret: bytes, limit: int,
                  execute: Callable, status_path: Path | None = None,
                  job_wait: Callable[[float], bool] | None = None,
@@ -814,6 +821,8 @@ class DirectHelper:
                 self._room.wait(IDLE_TAKE)
                 continue
             outcome, job, retry = self.jobs.take()
+            if self.tell_status is not None and outcome in ("job", "empty", "again"):
+                self.tell_status(getattr(self.jobs, "status_wanted", None))
             if outcome == "job":
                 self._start(job, stop)
                 continue
@@ -954,6 +963,9 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
                           phone_execute=phone_execute, browser_execute=browser_execute,
                           file_execute=file_execute, write_execute=write_execute,
                           clean_backups=clean_backups, desktop_execute=desktop_execute, sessions=sessions)
+    from .helper_status_report import status_report
+
+    helper.tell_status = status_report(key=key, door=door, post=door_post)
     stop = threading.Event()
     thread = threading.Thread(target=helper.run, args=(stop,), name="padiem-helper-direct", daemon=True)
     thread.start()

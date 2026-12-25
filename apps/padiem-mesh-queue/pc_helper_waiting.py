@@ -39,6 +39,8 @@ class Waiting:
         self.replaced = False
         #: Set when it ends because a job is there for the PC's next ask.
         self.job_there = False
+        #: Set when the server wants something else said (its status): the PC is told to ask again at once.
+        self.ask_now = False
 
     async def wake_within(self, seconds: float) -> bool:
         try:
@@ -67,6 +69,13 @@ class WaitingHelpers:
     def leave(self, link_id: str, waiting: Waiting) -> None:
         if self._by_link.get(link_id) is waiting:
             del self._by_link[link_id]
+
+    def tell(self, link_id: str) -> None:
+        """End this PC's wait now, so that the answer it gets carries what the server asks for."""
+        waiting = self._by_link.get(link_id)
+        if waiting is not None:
+            waiting.ask_now = True
+            waiting.woken.set()
 
     def wake(self, link_id: str) -> None:
         waiting = self._by_link.get(link_id)

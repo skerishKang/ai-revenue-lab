@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse
 
 from .auth_routes import current_user_id
 from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
+from .connector_token_account import forget_connector_token, remember_verified_connector_token
 from .mcp_connector_address import configured_connector, request_connector
 from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, request_resource, served_path
 from .same_origin_guard import expected_browser_origin
@@ -108,6 +109,7 @@ async def _approval_for_screen(request, owner_id, approval):
 
 async def authenticate_mcp_request(request) -> dict | None:
     """Bearer credentials never inherit an ambient browser cookie's owner."""
+    forget_connector_token()
     header = request.headers.get("authorization", "")
     parts = header.split()
     if len(parts) != 2 or parts[0].lower() != "bearer":
@@ -128,6 +130,7 @@ async def authenticate_mcp_request(request) -> dict | None:
                 return None
     except Exception as exc:
         raise McpGatewayUnavailable("MCP authentication unavailable") from exc
+    remember_verified_connector_token(owner_id=identity["user_id"], token_id=identity["token_id"])
     return {"owner_id": identity["user_id"], "device_id": identity["device_id"],
             "token_id": identity["token_id"], "name": identity["name"],
             # 2026-11-04: the consent's device scope rides with the principal
