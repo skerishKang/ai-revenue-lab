@@ -521,10 +521,9 @@
       // the dialog opens unless that read shows the PC list answers again.
       async function signInAgain() {
         await deps.loadAuthStatus({ recheck: true });
-        if (!deps.authState.ready) {
-          deps.setNote(deps.uiT(deps.authState.status_reachable === false ? "login-unreachable-title" : "login-unavailable-title"), "error");
-          return;
-        }
+        // An unread session is not an ended one: the login button's own retry and
+        // note answer it (that branch never signs out).
+        if (!deps.authState.ready) { deps.loginButton.click(); return; }
         if (deps.authState.authenticated) {
           const answer = await window.PadiemPcConnectFlow?.refresh?.();
           if (answer && answer.status !== 401) return;

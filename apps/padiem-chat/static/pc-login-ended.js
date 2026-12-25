@@ -9,9 +9,10 @@
 
   const STATE_EVENT = "padiem:pc-pairing-state";
   const AGAIN_EVENT = "padiem:login-again";
-  // 로그인은 다른 주소에 다녀온다. 돌아온 첫 화면이 PC 화면을 열도록 이 탭에만
-  // 한 번 쓰고 지우는 표시다. 회원 정보는 담지 않는다.
-  const RETURN_KEY = "padiem.chat.pc.returnAfterLogin";
+  // 로그인은 다른 주소에 다녀온다. 돌아올 자리는 로그인 시작 주소의 return_to 로 넘기고
+  // (서버가 정확히 이 값만 받는다), 돌아온 주소의 표시는 읽자마자 지운다. 브라우저에
+  // 저장하는 것은 없다.
+  const RETURN_TO = "/?pc_return=1";
   const COPY = Object.freeze({
     ko: {
       login_ended: { title: "로그인이 끝났어요", body: "다시 로그인하면 연결된 PC가 보여요.", action: "다시 로그인" },
@@ -35,21 +36,28 @@
 
   function takeReturnMark() {
     try {
-      const marked = window.sessionStorage.getItem(RETURN_KEY) === "1";
-      window.sessionStorage.removeItem(RETURN_KEY);
-      return marked;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("pc_return") !== "1") return false;
+      params.delete("pc_return");
+      const rest = params.toString();
+      window.history.replaceState(window.history.state, "",
+        window.location.pathname + (rest ? "?" + rest : "") + window.location.hash);
+      return true;
     } catch (_) {
-      return false; // 저장소를 못 쓰면 돌아오는 화면만 첫 화면이 된다.
+      return false; // 주소를 못 읽으면 돌아오는 화면만 첫 화면이 된다.
     }
   }
 
   function setReturn(on) {
     returning = on;
-    try {
-      if (on) window.sessionStorage.setItem(RETURN_KEY, "1");
-      else window.sessionStorage.removeItem(RETURN_KEY);
-    } catch (_) { /* 위와 같다: 로그인 자체는 그대로 된다. */ }
   }
+
+  // 로그인 창이 시작 주소에 붙일 값. PC 화면이 로그인을 청했을 때만 있다.
+  const returnTo = () => (returning ? RETURN_TO : "");
+  // 설치 파일 요청도 목록 읽기처럼 접근 쿠키를 한 번 갱신하고 다시 묻는다.
+  const send = (url, init) => (window.PadiemSharedSession?.fetchWithSessionRetry || fetch)(url, init);
+  // PC 요청이 401일 때 그 화면이 쓸 문장. 로그인 상태를 모르면 화면의 원래 문장이다.
+  const refusal = (fallback) => sentence(kind()) || fallback;
 
   // PC 요청이 로그인 때문에 답을 못 받았을 때만 묻는다. null 은 "로그인 상태를 확인하지
   // 못했다"이며, 부른 쪽은 지금처럼 확인 실패로 둔다.
@@ -196,5 +204,7 @@
     attributes: true, attributeFilter: ["lang"],
   });
 
-  window.PadiemPcLogin = Object.freeze({ kind, needed, sentence, actionLabel, again, prompt, offerInstall, button });
+  window.PadiemPcLogin = Object.freeze({
+    kind, needed, sentence, actionLabel, again, prompt, offerInstall, button, returnTo, send, refusal,
+  });
 })();

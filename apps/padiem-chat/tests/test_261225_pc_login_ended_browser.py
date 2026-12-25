@@ -14,9 +14,15 @@ from urllib.parse import urlsplit
 
 import pytest
 
-pytest.importorskip("playwright.sync_api")
+from _support.glass_browser_9407 import AUTH, StaticHandler, calendar_browser  # noqa: F401
 
-from _support.glass_browser_9407 import AUTH, StaticHandler, calendar_browser  # noqa: E402, F401
+try:
+    import playwright.sync_api  # noqa: F401
+except ImportError:
+    playwright = None
+
+pytestmark = pytest.mark.skipif(playwright is None, reason="Playwright not installed")
+BACK = "return_to=%2F%3Fpc_return%3D1"
 
 WORDS = {
     "ko": ("로그인이 끝났어요. 다시 로그인하면 연결된 PC가 보여요.", "다시 로그인", "로그인이 끝났어요"),
@@ -49,11 +55,14 @@ class Server:
         self.auth = auth or {**AUTH, "session_state": "signed_in", "methods": GUEST["methods"]}
         self.pairings, self.install, self.refresh = pairings, install, refresh
         self.calls: list[str] = []
+        self.starts: list[str] = []  # 로그인 시작 주소(경로와 물음표 뒤)
 
     def __call__(self, route):
         request = route.request
         path = urlsplit(request.url).path
         self.calls.append(request.method + " " + path)
+        if path.endswith("/start"):
+            self.starts.append(request.url.split("/", 3)[3])
         if path == "/api/auth/status":
             return self._json(route, 200, self.auth) if self.auth != "down" else route.abort()
         if path == "/auth/shared/refresh":
@@ -78,13 +87,13 @@ class Server:
                       body=json.dumps(body, ensure_ascii=False))
 
 
-def open_page(browser, site, server, *, lang="ko", width=1440, before=False):
+def open_page(browser, site, server, *, lang="ko", width=1440, before=False, query=""):
     page = browser.new_context(viewport={"width": width, "height": 844}, reduced_motion="reduce").new_page()
     page.add_init_script("try { localStorage.setItem('padiem.chat.locale', '%s'); } catch (e) {}" % lang)
     if before:
         page.add_init_script("try { localStorage.setItem('padiem.chat.auth.lastSignedIn', '1'); } catch (e) {}")
     page.route(re.compile(r"^https?://[^/]+/(api|auth)/.*$"), server)
-    page.goto(site, wait_until="domcontentloaded")
+    page.goto(site + query, wait_until="domcontentloaded")
     page.wait_for_function("() => window.PadiemAuthSession?.get() && window.PadiemConnectorPages")
     return page
 
@@ -225,20 +234,41 @@ def test_a_renewable_sign_in_downloads_without_a_sign_in_note(calendar_browser, 
     page.context.close()
 
 
-def test_sign_in_again_never_signs_out_and_comes_back_to_this_screen(calendar_browser, site):
+@pytest.mark.parametrize("shared,google,email", [
+    (True, "auth/shared/start?provider=google&lang=ko&" + BACK, "/auth/shared/start?lang=ko&" + BACK),
+    (False, "auth/google/start?" + BACK, "/auth/shared/start?lang=ko&" + BACK),
+])
+def test_sign_in_again_never_signs_out_and_comes_back_to_this_screen(calendar_browser, site, shared, google, email):
     server = Server()
+    server.auth = {**server.auth, "shared_login_enabled": shared}
     page = open_page(calendar_browser, site, server)
     open_pc_screen(page)
     page.click("#connectorDetailLogin")  # 화면은 아직 로그인된 줄 안다: #loginButton 은 로그아웃이다
     page.wait_for_selector("#authDialog[open]")
     assert not [call for call in server.calls if "logout" in call]
-    server.pairings = 200  # 로그인을 마치고 첫 화면 주소로 돌아온다
-    page.goto(site, wait_until="domcontentloaded")
+    # 돌아올 자리는 로그인 시작 주소가 들고 간다. 브라우저에 저장하는 것은 없다.
+    assert page.evaluate("sessionStorage.length") == 0
+    assert page.evaluate("""() => { const a = document.getElementById('passwordLoginContinue');
+      a.addEventListener('click', (e) => e.preventDefault()); a.click(); return a.getAttribute('href'); }""") == email
+    page.click("#googleLoginButton")
+    page.wait_for_function("() => !document.getElementById('connectorDetail')")  # 로그인 주소로 떠났다
+    assert server.starts == [google]
+    server.pairings = 200  # 로그인을 마치면 서버가 그 자리로 돌려보낸다
+    page.goto(site + "?pc_return=1", wait_until="domcontentloaded")
     page.wait_for_selector("#connectorDetail:not([hidden])")
     wait_text(page, "#connectorDetailStatus", "연결됨")
+    assert "pc_return" not in page.url  # 표시는 읽자마자 주소에서 지운다
     assert page.is_visible("#connectorDetailConnect") and not page.query_selector("#connectorDetailLogin")
-    page.goto(site + "?again", wait_until="domcontentloaded")  # 표시는 한 번만 쓴다
+    assert page.evaluate("window.PadiemPcLogin.returnTo()") == ""
+    page.reload(wait_until="domcontentloaded")  # 그래서 새로 고침은 이 화면을 다시 열지 않는다
     page.wait_for_function("() => window.PadiemPcConnectFlow?.current().read === 'ok'")
+    assert not shown(page, "#connectorDetail")
+    page.context.close()
+
+
+def test_a_return_that_did_not_sign_in_opens_nothing(calendar_browser, site):
+    page = open_page(calendar_browser, site, Server(auth=GUEST), query="?lang=ko&pc_return=1")
+    assert page.url.endswith("/index.html?lang=ko")
     assert not shown(page, "#connectorDetail")
     page.context.close()
 
@@ -248,9 +278,9 @@ def test_closing_the_sign_in_window_forgets_the_way_back(calendar_browser, site)
     open_pc_screen(page)
     page.click("#connectorDetailLogin")
     page.wait_for_selector("#authDialog[open]")
-    assert page.evaluate("sessionStorage.length") == 1
+    assert page.evaluate("window.PadiemPcLogin.returnTo()") == "/?pc_return=1"
     page.click("#authDialogClose")
-    page.wait_for_function("() => sessionStorage.length === 0")
+    page.wait_for_function("() => window.PadiemPcLogin.returnTo() === ''")
     page.context.close()
 
 
@@ -264,6 +294,6 @@ def test_a_session_that_recovered_elsewhere_needs_no_sign_in(calendar_browser, s
     wait_text(page, "#connectorDetailStatus", "연결됨")
     page.wait_for_selector("#connectorDetail .pc-pairing-link")
     assert page.is_visible("#connectorDetail .pc-connector-advanced")
-    page.wait_for_function("() => sessionStorage.length === 0")
+    page.wait_for_function("() => window.PadiemPcLogin.returnTo() === ''")
     assert not shown(page, "#authDialog")
     page.context.close()

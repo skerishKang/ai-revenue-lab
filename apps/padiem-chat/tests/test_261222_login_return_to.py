@@ -90,7 +90,7 @@ async def _finish(flow, start, extra_cookie=""):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("target", [COUNCIL, ADMIN])
+@pytest.mark.parametrize("target", [COUNCIL, ADMIN, "/?pc_return=1"])
 async def test_allowed_return_to_is_set_and_finish_returns_there_then_clears(target):
     flow = _flow()
     start = await flow.start_login(_request("return_to=" + quote(target, safe="")))
@@ -112,6 +112,8 @@ async def test_allowed_return_to_is_set_and_finish_returns_there_then_clears(tar
     "/admin/",
     "/apps/council/../admin",
     "/api/chat",
+    "/?pc_return=1&next=//evil.example/",
+    "//evil.example/?pc_return=1",
 ])
 async def test_unlisted_and_external_return_to_is_ignored_and_lands_on_root(target):
     flow = _flow()

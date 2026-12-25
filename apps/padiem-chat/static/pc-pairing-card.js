@@ -264,9 +264,7 @@
   }
 
   function messageFor(result, t) {
-    if (result.status === 401) {
-      return window.PadiemPcLogin?.sentence(window.PadiemPcLogin.kind()) || t.login;
-    }
+    if (result.status === 401) return window.PadiemPcLogin?.refusal(t.login) || t.login;
     if (result.code === "pc_pairing_not_ready") return t.notReady;
     if (result.code === "pc_pairing_install_url_missing") return t.notReady;
     if (result.code === "pc_pairing_unavailable") return t.unavailable;
@@ -292,8 +290,7 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROGRAM_TIMEOUT_MS);
     try {
-      const send = window.PadiemSharedSession?.fetchWithSessionRetry || fetch;
-      const response = await send(INSTALL_EXE, {
+      const response = await (window.PadiemPcLogin?.send || fetch)(INSTALL_EXE, {
         method: "POST",
         credentials: "same-origin",
         signal: controller.signal,

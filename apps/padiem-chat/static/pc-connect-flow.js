@@ -234,8 +234,7 @@
     const timer = setTimeout(() => controller.abort(), PROGRAM_TIMEOUT_MS);
     try {
       // The list read renews an expired access cookie once; the program asks the same way.
-      const send = window.PadiemSharedSession?.fetchWithSessionRetry || fetch;
-      const response = await send(url, {
+      const response = await (window.PadiemPcLogin?.send || fetch)(url, {
         method: "POST",
         credentials: "same-origin",
         signal: controller.signal,
