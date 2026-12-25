@@ -17,6 +17,9 @@ from app.main import create_app
 from app.model_policy import current_request_route_model
 
 from _support.b66_conversation_isolation import D1Sqlite, OWNER, OTHER_OWNER, setup_database
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 ORIGIN = "https://chat.test"
 OPTIONS = "/api/chat/conversation-options"

@@ -34,6 +34,10 @@ from app.pc_device_pairing_store import _NAME_SEPARATOR
 from _support.pc_http_boundary import (
     DEVICE, LIST_ONLY, ORIGIN, OTHER_DEVICE, OWNER, PC_RUN, PC_TEXT, PLAIN_TEXT,
     SECOND, SESSION_SECRET, _Bridge, _Store, _client, _post, _settings, _wire)
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
+
 
 def _two_linked_pcs(monkeypatch):
     """The account's pairing directory: two linked PCs, each answering to two names.

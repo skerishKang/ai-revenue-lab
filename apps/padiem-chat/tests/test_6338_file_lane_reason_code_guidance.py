@@ -33,6 +33,9 @@ from app.auth import SESSION_COOKIE, create_session_token
 from app.config import Settings
 from app.file_lane import ticket_headers
 from _support import pc_connect_file_lane_source as sheets
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 ROOT = Path(__file__).resolve().parents[1]
 LANE_SRC = ROOT.parent / "padiem-file-lane" / "src"

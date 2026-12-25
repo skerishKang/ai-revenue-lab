@@ -41,8 +41,9 @@ from app.oracle_mesh_helper_report import (
     BODY_BYTES, FINAL_STATUSES, OUTPUT_KINDS, PIECE_BYTES, REPORT_KINDS, read_report,
 )
 
+from padiem_ai_core.output_store import configured_retention_seconds
 from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
-from pc_helper_sessions import SESSION_ROW
+from pc_helper_sessions import only_asks_sql
 from pc_helper_source_files import COLUMNS, brings_a_file, nobody_waits
 
 HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
@@ -76,15 +77,17 @@ _DIRECT_JOB = (
     "EXISTS (SELECT 1 FROM queue_helper_jobs AS helper WHERE helper.dispatch_id=d.dispatch_id "
     "AND (helper.state='assigned' OR helper.nonce_sha256=d.nonce_sha256))"
 )
+#: A screen step that only looks: its answer is a picture of the member's screen.
+LOOK = "desktop:capture"
 #: A final nobody has stored yet, of the helper attempt that holds (or last held) the job, when the job
-#: did something: a read changed nothing on the PC and is simply asked for again (pc_helper_source_files).
-#: Nor a session's answer or a screen step's: those leave after a day, stored or not.
+#: did something. What only asked is simply asked again and leaves after a day: a file or a read-only
+#: command (pc_helper_source_files), a session's read or status, and a look at the screen.
 _UNSTORED = (
     "inbox.final_json IS NOT NULL AND inbox.refused IS NULL "
     "AND EXISTS (SELECT 1 FROM queue_helper_jobs AS h JOIN oracle_mesh_dispatch AS d "
     "ON d.dispatch_id=h.dispatch_id AND d.nonce_sha256=h.nonce_sha256 WHERE h.dispatch_id=inbox.dispatch_id "
-    "AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=0 AND d.kind<>'desktop' "
-    "AND substr(COALESCE(d.command_text,''),1," + str(len(SESSION_ROW)) + ")<>'" + SESSION_ROW + "') "
+    "AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=0 "
+    "AND NOT (d.kind='desktop' AND COALESCE(d.command_text,'')='" + LOOK + "') AND NOT " + only_asks_sql("d") + ") "
     "AND NOT " + _RECORDED % "inbox.dispatch_id" + " AND NOT ("
     "json_extract(inbox.final_json,'$.status')='cancelled' AND " + _STOP_RECORDED % "inbox.dispatch_id" + ")"
 )
@@ -464,17 +467,18 @@ class PcHelperReportStore:
             count = min(length, committed - offset)
             return {"frame": await self._stdout_frame(dispatch_id, offset, count, committed)}
 
-    async def unsettled_final(self, dispatch_id):
-        """When the final of a helper's job came in, while its result is not recorded yet; else None."""
+    async def unsettled_times(self, dispatch_id):
+        """When a helper's job was given, taken, first reported and finally reported, and how far its
+        reports counted, while its result is not recorded yet; else None (pc_helper_roundtrip)."""
         row = await self.db.prepare(
-            "SELECT i.last_at FROM queue_helper_report_inbox AS i "
+            "SELECT h.assigned_at, h.taken_at, i.first_at, i.last_at, i.next_seq "
+            "FROM queue_helper_report_inbox AS i "
             "JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=i.dispatch_id "
             "JOIN queue_helper_jobs AS h ON h.dispatch_id=d.dispatch_id AND h.nonce_sha256=d.nonce_sha256 "
             "WHERE i.dispatch_id=? AND i.final_json IS NOT NULL AND i.refused IS NULL "
             "AND NOT " + _RECORDED % "d.dispatch_id" + " AND NOT " + _STOP_RECORDED % "d.dispatch_id"
         ).bind(dispatch_id).first()
-        return None if row is None else datetime.fromisoformat(row["last_at"].replace("Z", "+00:00"))
-
+        return None if row is None else dict(row)
     async def mark_stored(self, dispatch_id):
         """The Chat host is about to end this job: its row stays until that host says it did what follows."""
         await self.db.prepare(
@@ -514,8 +518,9 @@ class PcHelperReportStore:
     async def prune(self, *, force=False):
         """Drop inboxes whose result is recorded, files nobody waits for, and what nobody wrote to for a day.
 
-        A whole result nobody could store yet is not dropped by its age: it is the only trace of what ran
-        once its PC is off. It goes with its job. A read keeps the day it had.
+        A whole result nobody could store yet is the only trace of what ran once its PC is off. It stays as
+        long as the PC outputs beside it do (``configured_retention_seconds``), and goes earlier with its job.
+        What only asked keeps the day it had.
         """
         moment = time.monotonic()
         if not force and moment < self._next_prune:
@@ -523,11 +528,13 @@ class PcHelperReportStore:
         self._next_prune = moment + 60
         await self._drop_unwanted_files()
         cutoff = self._now() - timedelta(seconds=_QUIET_SECONDS)
-        stale = ("inbox.last_at<? AND NOT (" + _UNSTORED + ") OR inbox.last_kind<>'" + STORED + "' AND "
-                 + _RECORDED % "inbox.dispatch_id")
+        given_up = self._now() - timedelta(seconds=configured_retention_seconds())
+        stale = ("inbox.last_at<CASE WHEN " + _UNSTORED + " THEN ? ELSE ? END OR inbox.last_kind<>'" + STORED
+                 + "' AND " + _RECORDED % "inbox.dispatch_id")
+        ages = _iso(given_up), _iso(cutoff)
         rows = await self.db.prepare(
             "SELECT inbox.dispatch_id FROM queue_helper_report_inbox AS inbox WHERE " + stale
-        ).bind(_iso(cutoff)).all()
+        ).bind(*ages).all()
         # A file whose row never landed is known only by its age.
         orphans = await asyncio.to_thread(self._held, cutoff.timestamp())
         for dispatch_id in sorted({row["dispatch_id"] for row in rows} | orphans):
@@ -536,8 +543,11 @@ class PcHelperReportStore:
                 kept = await self.db.prepare(
                     "SELECT 1 AS kept FROM queue_helper_report_inbox AS inbox "
                     "WHERE inbox.dispatch_id=? AND NOT (" + stale + ")"
-                ).bind(dispatch_id, _iso(cutoff)).first()
+                ).bind(dispatch_id, *ages).first()
                 if kept is None:
+                    if await self.db.prepare("SELECT 1 FROM queue_helper_report_inbox AS inbox WHERE "
+                                             "inbox.dispatch_id=? AND " + _UNSTORED).bind(dispatch_id).first():
+                        logging.getLogger(__name__).warning("pc_helper_report=dropped reason=never_stored")
                     await self._forget(dispatch_id)
 
     async def forget(self, dispatch_ids):

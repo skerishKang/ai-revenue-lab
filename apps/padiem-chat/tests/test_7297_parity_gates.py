@@ -47,6 +47,9 @@ from app.config import Settings
 from app.main import create_app
 from app.orchestration_bridge import B62EngineOrchestrationBridge
 from app.orchestration_routes import install_orchestration_routes
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 ORIGIN = "https://chat.example.test"
 SESSION_SECRET = "parity-7297-session-secret-not-a-real-credential"

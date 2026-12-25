@@ -20,6 +20,10 @@ _ACTION = re.compile(r"찾|검색|읽|요약|내용|보여|알려|정리|최근|
 _READ_INTENT = re.compile(r"읽|요약|내용|정리|분석|알려")
 _CLEAN = re.compile(r"(?:구글\s*)?드라이브(?:에서|에|의)?|google\s*drive|(?:파일|문서|자료)(?:을|를|의)?|(?:좀|해\s*줘|해주세요|찾아서|찾아|검색|읽어|요약|내용|정리|알려|보여|주세요|해봐|줘|해줘|해\s*줘|해서|하고|후|그|최근|목록|전체)", re.IGNORECASE)
 _MAX_QUERY = 200
+#: PC에 달린 드라이브를 가리키는 말: 드라이브 문자(C드라이브, D: 드라이브)와 꽂아 쓰는 저장 장치.
+_PC_DRIVE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]\s*:?\s*드라이브|(?:USB|외장|이동식|로컬)\s*드라이브", re.IGNORECASE)
+#: 구글이라고 말하지 않은 질문이 구글 드라이브로 답할 수 없을 때. PC가 연결돼 있으면 PC 일로 둔다.
+_NOT_FOR_GOOGLE = frozenset({"drive_not_connected", "drive_query_required"})
 
 
 class DriveGroundingError(ValueError):
@@ -39,7 +43,37 @@ def drive_search_intent(user_text: Any) -> str | None:
     return cleaned[:_MAX_QUERY]
 
 
+def names_a_pc_drive(user_text: Any) -> bool:
+    """구글 드라이브가 아니라 회원의 PC에 있는 드라이브를 말하는가."""
+    from .chat_connector_tools import google_connector_intent
+    from .chat_pc_note import pc_request_requires_pc
+
+    if not isinstance(user_text, str) or google_connector_intent(user_text):
+        return False
+    return bool(_PC_DRIVE.search(user_text)) or pc_request_requires_pc(user_text)
+
+
 async def drive_general_grounding(
+    request: Request, user_text: str
+) -> tuple[str | None, tuple[dict[str, str], ...]]:
+    """구글 드라이브에서 찾은 자료. PC의 드라이브를 묻는 말은 맡지 않고 PC 도구에 둔다."""
+    if names_a_pc_drive(user_text):
+        return None, ()
+    try:
+        return await _google_drive_grounding(request, user_text)
+    except DriveGroundingError as exc:
+        from .chat_connector_tools import google_connector_intent
+        from .chat_pc_drive import chat_pc_connection_available
+
+        if exc.code not in _NOT_FOR_GOOGLE or google_connector_intent(user_text):
+            raise
+        uid = current_user_id(request) if auth_ready(request) else None
+        if uid is None or not await chat_pc_connection_available(request, uid=uid):
+            raise
+        return None, ()
+
+
+async def _google_drive_grounding(
     request: Request, user_text: str
 ) -> tuple[str | None, tuple[dict[str, str], ...]]:
     """One workspace READ list and at most one unambiguous text READ."""

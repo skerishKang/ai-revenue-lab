@@ -1,4 +1,4 @@
-"""#9124 desktop: open a PC helper's answer to one screen step for the result route.
+"""A PC helper's answer to one screen step, opened for whoever stores it: the executor or the Chat host.
 
 The helper answers with one frame on standard output: four bytes of header length, a UTF-8 JSON header
 and, for a look at the screen, the JPEG. Its ``result`` holds the words the result route already knows for
@@ -12,6 +12,11 @@ import hashlib
 import json
 import re
 
+from .pc_file_result import HelperOutcome
+
+__all__ = ["PICTURE_MEDIA", "blob_payload", "helper_desktop_outcome"]
+
+PICTURE_MEDIA = "image/jpeg"
 _ENDS = frozenset({"captured", "acted", "not_executed", "timed_out", "desktop_unavailable", "output_too_large"})
 #: The helper's own short words about a step: plain ASCII, on one line.
 _NOTE = re.compile(r"[ -~]+")
@@ -36,16 +41,29 @@ def _opened(frame):
     return end, note, picture
 
 
-def desktop_result(job, stdout):
-    from .local_agent_oracle_mesh_executor import OracleMeshDispatch, OracleMeshExecutionOutcome
-
-    dispatch = OracleMeshDispatch(
-        dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"], file_path="command",
-        command_id="", run_id="", kind="desktop")
+def helper_desktop_outcome(job: dict, stdout: bytes) -> HelperOutcome:
     if job["status"] == "cancelled":
         # The helper says this word only for a step it did not begin.
         opened = ("not_executed", "stopped", b"")
     else:
         opened = (_opened(stdout) if job["status"] == "ok" else None) or ("timed_out", "answer_unreadable", b"")
     end, note, picture = opened
-    return dispatch, OracleMeshExecutionOutcome(termination=end, exit_code=None, body=picture, note=note)
+    return HelperOutcome("desktop", end, None, picture, note=note)
+
+
+def blob_payload(dispatch, outcome, *, note: str, media: str) -> dict:
+    """The result's fields when its bytes travel beside them: a screen's picture, a document's file.
+
+    The digest is the bytes' own when there are any, else the note's.
+    """
+    body = bytes(outcome.body)
+    pinned = body or note.encode("utf-8")
+    digest = hashlib.sha256(pinned).hexdigest()
+    payload = {
+        "dispatch_id": dispatch.dispatch_id, "nonce": dispatch.nonce, "node_ref": dispatch.node_ref,
+        "termination": outcome.termination, "exit_code": outcome.exit_code,
+        "content_utf8": note, "content_sha256": digest, "content_bytes": len(pinned),
+    }
+    if body:
+        payload.update(content_blob_sha256=digest, content_blob_bytes=len(body), content_blob_media_type=media)
+    return payload

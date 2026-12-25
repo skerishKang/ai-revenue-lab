@@ -44,6 +44,7 @@ import sys
 from typing import Any
 
 from app.d1_sqlite import SqliteD1, connect
+from slow_write import TimedConnection
 
 
 def migration_dir(base: pathlib.Path | None = None) -> pathlib.Path:
@@ -583,6 +584,6 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
 def open_queue(path: str):
     """Open (creating if needed) the queue database and its D1-shaped surface."""
 
-    connection = connect(path)
+    connection = connect(path, factory=TimedConnection)
     apply(connection)
     return connection, SqliteD1(connection)

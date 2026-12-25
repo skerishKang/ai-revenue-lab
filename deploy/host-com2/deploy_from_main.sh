@@ -220,9 +220,14 @@ say() { printf 'COM2_DEPLOY_%s\n' "$*"; }
 #   stop            stop command plus waiting for the old process and its port to go
 #   install         what runs between the stop and the start (the link switch)
 #   start_to_ready  start command until the readiness ladder passes
+# A step that also marks these splits two of the parts above (the queue does):
+#   check           the readability check inside prepare
+#   start, health   start_to_ready: the start command, then the wait for the health answer
 restart_prepared_at=''
 restart_stopped_at=''
 restart_installed_at=''
+restart_checked_at=''
+restart_started_at=''
 logger_bin=${PADIEM_COM2_LOGGER:-logger}
 # What a deploy_* function returns when it failed before it touched the running service:
 # the loop must not roll back (a rollback stops the unit), and it ends the run as failed.
@@ -233,6 +238,8 @@ timed_restart() {
   restart_prepared_at=''
   restart_stopped_at=''
   restart_installed_at=''
+  restart_checked_at=''
+  restart_started_at=''
   "$@" || status=$?
   ended=$SECONDS
   line="RESTART_TIMING=$label total=$((ended - began))"
@@ -246,6 +253,10 @@ timed_restart() {
     line+=" stop=$((restart_stopped_at - down_from))"
     line+=" install=$((restart_installed_at - restart_stopped_at))"
     line+=" start_to_ready=$((ended - restart_installed_at))"
+    if [[ -n $restart_checked_at ]]; then line+=" check=$((restart_checked_at - began))"; fi
+    if [[ -n $restart_started_at ]]; then
+      line+=" start=$((restart_started_at - restart_installed_at)) health=$((ended - restart_started_at))"
+    fi
   fi
   line+=" status=$status"
   say_journal "$line"
@@ -2691,6 +2702,11 @@ PRESENCE_PY
 deploy_queue() {
   local before_active=0
   if unit_running_or_restarting "$QUEUE_UNIT"; then before_active=1; fi
+  # Beside the running queue, not after its stop: nothing writes the mirror between here and
+  # there, and a tree the queue's account cannot read must never take the live queue down.
+  assert_service_readable QUEUE_SOURCE "$staged/apps/padiem-mesh-queue" "$queue_account" \
+    || { say 'QUEUE_PRECHECK=FAILED SERVICE_UNTOUCHED=YES'; return "$deploy_untouched_rc"; }
+  restart_checked_at=$SECONDS
   # The import proof runs BEFORE the service is stopped (it touches no service,
   # no database, no port): a tree that cannot import must never take the live
   # queue down. The proof is the same venv + PYTHONPATH the unit uses, against
@@ -2698,11 +2714,11 @@ deploy_queue() {
   queue_import_proof "$staged/apps/padiem-mesh-queue" "$staged" \
     || { say 'QUEUE_PRECHECK=FAILED SERVICE_UNTOUCHED=YES'; return "$deploy_untouched_rc"; }
   say 'QUEUE_PRECHECK=PASS'
+  restart_prepared_at=$SECONDS
   # The presence check's "before" window ends here, when the live queue is stopped.
   queue_stopped_at=$(date +%s)
   with_service_stopped "$QUEUE_UNIT" QUEUE || return 1
-  assert_service_readable QUEUE_SOURCE "$staged/apps/padiem-mesh-queue" "$queue_account" \
-    || return 1
+  restart_stopped_at=$SECONDS
   stage_queue_code "$staged/apps/padiem-mesh-queue" "$staged" || return 1
   # The units and the secret provisioner install.sh installs follow the same
   # commit as the code; only what differs is copied, and only a changed unit
@@ -2713,10 +2729,12 @@ deploy_queue() {
   # database; running it here keeps the host's backup copy on the code that
   # just landed, right after the queue's own tree is staged.
   bash "$staged/deploy/host-com2/mesh-queue-backup/install.sh" --apply || return 1
+  restart_installed_at=$SECONDS
   if (( before_active )); then
     # The presence beat is judged against the moment the new process came up.
     queue_restarted_at=$(date +%s)
     "$systemctl_bin" start "$QUEUE_UNIT" || return 1
+    restart_started_at=$SECONDS
     wait_for_health QUEUE queue_health_ok bash "$queue_root/deploy/health_check.sh"
   else
     say 'QUEUE_START=SKIPPED_NOT_ACTIVE_BEFORE'
@@ -2740,6 +2758,7 @@ rollback_queue() {
   fi
   if [[ -n $source ]]; then
     with_service_stopped "$QUEUE_UNIT" QUEUE_ROLLBACK || return 1
+    restart_stopped_at=$SECONDS
     stage_queue_code "$source" "$link_root" || return 1
   else
     printf 'COM2_DEPLOY_QUEUE_ROLLBACK=MANUAL PREVIOUS=%s\n' \
@@ -2748,6 +2767,7 @@ rollback_queue() {
   # The forward run replaced the installer-owned files; put them back before the
   # unit starts on the previous code.
   restore_queue_installer_files "$resolved" || return 1
+  restart_installed_at=$SECONDS
   if [[ -z $source ]]; then
     # Nothing this script owns can put the code back. A stopped unit is not a
     # rollback either, so bring it up on whatever the root holds — but the run
@@ -2760,6 +2780,7 @@ rollback_queue() {
     return 1
   fi
   "$systemctl_bin" start "$QUEUE_UNIT" || return 1
+  restart_started_at=$SECONDS
   wait_for_health QUEUE_ROLLBACK queue_health_ok bash "$queue_root/deploy/health_check.sh"
 }
 

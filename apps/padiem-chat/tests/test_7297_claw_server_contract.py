@@ -22,6 +22,10 @@ from app.app_factory import create_app
 from app.auth import SESSION_COOKIE, create_session_token
 
 from _support import claw_general_routing as base
+import pytest
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 
 class RecordingStore:
