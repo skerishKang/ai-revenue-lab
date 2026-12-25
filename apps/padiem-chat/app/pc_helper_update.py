@@ -1108,7 +1108,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "05c7acea7033ae49064db46b43a5096450e81c2752a44d2e6fcbad2a945a6730"
+UPDATER_SHA256 = "9abb491567a6e4adf8db4698fd02a0d5a9531ebb97ce905248a53cc4a71fab7c"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection
