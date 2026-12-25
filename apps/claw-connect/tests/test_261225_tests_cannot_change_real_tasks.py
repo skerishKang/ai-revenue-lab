@@ -233,10 +233,14 @@ def test_the_program_given_to_tests_starts_the_task_tool_only_for_a_tests_own_ta
 
 
 def test_every_folder_of_tests_that_starts_programs_looks_at_them_first():
-    for folder in ("apps/claw-connect/tests", "apps/padiem-chat/tests", "apps/padiem-mesh-queue",
-                   "apps/korean-ai-code-agent/tests"):
+    text = (REPO / "apps/claw-connect/tests/conftest.py").read_text(encoding="utf-8")
+    assert "import real_pc_guard" in text and "real_pc_guard.install()" in text
+    # The other folders load the same files by their path, so that their tests import nothing of this app.
+    for folder in ("apps/padiem-chat/tests", "apps/padiem-mesh-queue", "apps/korean-ai-code-agent/tests"):
         text = (REPO / folder / "conftest.py").read_text(encoding="utf-8")
-        assert "import real_pc_guard" in text and "real_pc_guard.install()" in text, folder
+        assert '_load_real_pc_guard(' in text and '.modules["real_pc_guard"].install()' in text, folder
+        assert '"apps" / "claw-connect" / "tests" / "_support"' in text, folder
+    assert (REPO / "apps/claw-connect/tests/_support/real_pc_guard.py").is_file()
     assert getattr(subprocess.Popen, "padiem_looked_at_first", False)
 
 

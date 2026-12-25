@@ -21,14 +21,25 @@ for _p in (
         _sys.path.insert(0, _p)
 
 # No test may change a real scheduled task, service or install folder of the PC it runs on: what a test starts and
-# what it writes is looked at first (apps/claw-connect/tests/_support/real_pc_guard.py).
-_real_pc_guard = str(_repo_root / "apps" / "claw-connect" / "tests" / "_support")
-if _real_pc_guard not in _sys.path:
-    _sys.path.append(_real_pc_guard)
+# what it writes is looked at first. The guard is kept with the connector's tests and is loaded here by its path
+# (apps/claw-connect/tests/_support): this folder's tests do not import that app. A tree that does not hold those
+# files has nothing installed to guard, and nothing to load.
+def _load_real_pc_guard(folder) -> None:
+    import importlib.util
 
-import real_pc_guard  # noqa: E402
+    for name in ("real_pc_gate", "real_pc_guard", "install_sandbox"):
+        path = folder / (name + ".py")
+        if name in _sys.modules or not path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        _sys.modules[name] = module
+        spec.loader.exec_module(module)
+    if "real_pc_guard" in _sys.modules:
+        _sys.modules["real_pc_guard"].install()
 
-real_pc_guard.install()
+
+_load_real_pc_guard(_repo_root / "apps" / "claw-connect" / "tests" / "_support")
 
 import importlib
 import json

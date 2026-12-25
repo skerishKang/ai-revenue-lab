@@ -25,7 +25,6 @@ from app.pc_helper_registration import (
     SOURCE_SHA256, parse_receipt, parse_refresh_detail, registration_command,
 )
 from app.pc_helper_update import helper_update_script
-from install_sandbox import sandboxed_updater  # (the tests' conftest puts the shared test parts on the path)
 
 POWERSHELL_5 = shutil.which("powershell.exe") if sys.platform == "win32" else None
 pytestmark = pytest.mark.skipif(not POWERSHELL_5, reason="Windows PowerShell 5.1 is needed")
@@ -70,7 +69,10 @@ def _codepoints(text: str) -> str:
 
 
 def _source() -> str:
-    """The updater as a test may run it: its places beside the script and its tasks under stand-in names."""
+    """The updater as a test may run it: its places beside the script and its tasks under stand-in names
+    (apps/claw-connect/tests/_support, which the tests' conftest loads by its path)."""
+    from install_sandbox import sandboxed_updater
+
     return sandboxed_updater(helper_update_script())
 
 

@@ -35,8 +35,6 @@ from pathlib import Path
 
 import pytest
 
-from install_sandbox import sandboxed_program  # (the tests' conftest puts the shared test parts on the path)
-
 REPO = Path(__file__).resolve().parents[3]
 PROGRAM_SOURCE = REPO / "scripts" / "pc_pairing" / "connect-exe" / "PadiemPcConnect.cs"
 
@@ -153,7 +151,10 @@ def harness(tmp_path_factory) -> Path:
         pytest.skip("the .NET Framework compiler the build uses is not on this machine")
     work = tmp_path_factory.mktemp("harness")
     # The program as a test may build it: it ends itself before it starts a program outside the test's own folder,
-    # so not even a slip here can stop or remove somebody's own agent (apps/claw-connect/tests/_support).
+    # so not even a slip here can stop or remove somebody's own agent (apps/claw-connect/tests/_support, which the
+    # tests' conftest loads by its path).
+    from install_sandbox import sandboxed_program
+
     (work / "PadiemPcConnect.cs").write_text(
         sandboxed_program(PROGRAM_SOURCE.read_text(encoding="utf-8-sig")), encoding="utf-8")
     (work / "ReinstallHarness.cs").write_text(_HARNESS, encoding="utf-8")
