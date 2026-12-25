@@ -1790,7 +1790,7 @@ class MeshCentralCliCommandPort:
                         phase(phases.HELPER_HEARTBEAT)
                 stall_at = last_byte_at + LINE_STALL_WAIT_SECONDS
                 if answer_complete(chunks, envelope_tag):
-                    process.let_go()  # everything is here; the client's exit is not part of the answer
+                    process.end()  # everything is here; the client's own exit is not waited for
                     break
         except BrowserSendCancelled:
             return _cancelled_outcome(phase), None

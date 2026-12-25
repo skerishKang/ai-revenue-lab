@@ -17,15 +17,13 @@ wrapper prints first (its pid, under a token made for this run) means PowerShell
 line means the command is over. The answer itself follows when PowerShell has ended.
 
 ``answer_complete`` is the other half: the answer is whole once this run's own frame and the line with
-its exit code have arrived, and the wait ends there. The client's own exit is awaited beside the
-next step, and a client that does not end is ended.
+its exit code have arrived. The wait ends there and the client is ended at once: by then the PC's
+PowerShell has already ended, so nothing on the PC depends on the client any more.
 """
 from __future__ import annotations
 
 import json
 import os
-import subprocess
-import threading
 from typing import Any, Callable
 
 from . import local_agent_mesh_command_phases as phases
@@ -90,15 +88,21 @@ _MARKS_JS = r"""(() => {
 
 def with_marks(argv: list[str], node_ref: str | None, pid_token: str | None) -> list[str]:
     """The same client command line, whose bootstrap first sets up the words above."""
-    if argv[:2] != ["node", "-e"] or not node_ref:
+    if not node_ref:
         return argv
+    match argv:
+        case ["node", "-e", bootstrap, *arguments]:
+            return ["node", "-e", _marks(node_ref, pid_token) + bootstrap, *arguments]
+    return argv
+
+
+def _marks(node_ref: str, pid_token: str | None) -> str:
     # The server names a device in full in what it sends; the caller may hold the last part only.
     device = json.dumps(node_ref.split("/")[-1])[1:]
     shell = None if pid_token is None else PID_HANDSHAKE_PREFIX + pid_token + "="
     names = {"WORD": _WORD, "NODE": device, "SHELL": shell, "EXIT": EXIT_SENTINEL}
     head = "".join("const %s=%s;" % (name, json.dumps(value)) for name, value in names.items())
-    marks = _MARKS_JS.replace("(() => {", "(() => {" + head, 1)
-    return [*argv[:2], marks + argv[2], *argv[3:]]
+    return _MARKS_JS.replace("(() => {", "(() => {" + head, 1)
 
 
 def answer_complete(chunks: list[bytes], envelope_tag: str | None) -> bool:
@@ -110,8 +114,8 @@ def answer_complete(chunks: list[bytes], envelope_tag: str | None) -> bool:
     if envelope_tag is None or not chunks:
         return False
     sentinel = EXIT_SENTINEL.encode("ascii")
-    before = chunks[-2][-2 * len(sentinel):] if len(chunks) > 1 else b""
-    if sentinel not in before + chunks[-1]:
+    # Looked for in the newest read and the one before it: the line may have come in two parts.
+    if sentinel not in b"".join(chunks[-2:]):
         return False
     data = b"".join(chunks)
     marker = ENVELOPE_PREFIX.encode("ascii")
@@ -188,17 +192,11 @@ class WatchedClient:
             self._ended = True
             self._phase(phases.CLIENT_EXIT)
 
-    def let_go(self) -> None:
-        """The answer is whole: the client ends beside the next step, and is ended if it does not."""
-        threading.Thread(target=self._see_off, name="mesh-client-exit", daemon=True).start()
-
-    def _see_off(self) -> None:
+    def end(self) -> None:
+        """The answer is whole: end the client now, collect it and close its pipes."""
         try:
-            try:
-                self._process.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                self._process.kill()
-                self._process.wait()
+            self._process.kill()
+            self._process.wait()
             self._say_ended()
             for pipe in (self._process.stdout, self._process.stderr):
                 pipe.close()

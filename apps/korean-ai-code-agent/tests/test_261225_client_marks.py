@@ -24,7 +24,7 @@ from kagent.local_agent_meshcentral_command_port import MeshCentralCliCommandPor
 TAG = "dsp_" + "a" * 32 + ":" + "b" * 32
 FRAME = b"PADIEM_B64=" + TAG.encode() + b":b2s=\r\n"
 STEPS = [phases.SPAWN, phases.CLIENT_UP, phases.MESH_LOGIN, phases.COMMAND_SENT, phases.PC_FIRST, phases.PC_SHELL_UP,
-         phases.PC_DONE, phases.PC_ANSWER, phases.REPLY, phases.CLIENT_EXIT]
+         phases.PC_DONE, phases.PC_ANSWER, phases.CLIENT_EXIT, phases.REPLY]
 PRIVATE = "fixture-private-words"
 
 _WS = r"""
@@ -121,20 +121,15 @@ class OneCommand(unittest.TestCase):
             node_ref="node//pc", command="Write-Output '" + PRIVATE + "'", dispatch_id="dsp_" + secrets.token_hex(16),
             phase_observer=observer or (lambda name, **fields: seen.append((name, fields))))
         self.took = time.monotonic() - started
-        deadline = time.monotonic() + 10
-        while self.children[0].poll() is None or not observer and phases.CLIENT_EXIT not in [name for name, _ in seen]:
-            self.assertLess(time.monotonic(), deadline, seen)
-            time.sleep(0.01)
         self.assertEqual(len(self.children), 1)
+        self.assertIsNotNone(self.children[0].returncode, "the client was not collected")
         return outcome, seen
 
     def assert_answered(self, outcome):
         self.assertEqual((outcome.termination, outcome.exit_code, outcome.output), ("exited", 12, b"ok"))
 
     def assert_steps(self, seen):
-        names = [name for name, _ in seen]
-        # The client's own end is seen beside the next step, so those two have no order.
-        self.assertEqual(names[:-2] + sorted(names[-2:], key=STEPS.index), STEPS)
+        self.assertEqual([name for name, _ in seen], STEPS)
 
     def test_each_step_is_journaled_once_in_order_and_says_nothing_else(self):
         outcome, seen = self.run_one()
@@ -175,7 +170,7 @@ class OneCommand(unittest.TestCase):
         outcome, seen = self.run_one(ws=False)
         self.assert_answered(outcome)
         self.assertEqual([name for name, _ in seen],
-                         [phases.SPAWN, phases.CLIENT_UP, phases.REPLY, phases.CLIENT_EXIT])
+                         [phases.SPAWN, phases.CLIENT_UP, phases.CLIENT_EXIT, phases.REPLY])
 
     def test_the_words_themselves_carry_nothing_of_the_command(self):
         with tempfile.TemporaryDirectory() as folder:
