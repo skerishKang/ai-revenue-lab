@@ -137,7 +137,9 @@ def test_unanswered_send_stays_unconfirmed_and_never_resends_a_browser(monkeypat
         assert calls[0] == calls[1]
         assert outcome == unconfirmed
         common = [(name, {}) for name in (port.phases.SPAWN, port.phases.LINE_STALLED, port.phases.LINE_RETRY)]
-        assert callbacks == common + [(port.phases.SPAWN, {}), (port.phases.REPLY, {})]
+        # The second client had ended by itself, and the journal says so.
+        assert callbacks == common + [(name, {}) for name in (
+            port.phases.SPAWN, port.phases.CLIENT_EXIT, port.phases.REPLY)]
 
 
 def test_inline_browser_stop_with_session_lane_enabled_does_not_open_session_or_spawn():

@@ -23,7 +23,17 @@ def console_line_too_long(wrapped: str) -> bool:
 
 
 def _read_some(process: Any, timeout_seconds: float) -> bytes:
-    """One bounded read from a child's stdout, empty when nothing is ready."""
+    """One bounded read from a child's stdout, empty when nothing is ready.
+
+    A client that also says which step it is at reads both of its streams itself.
+    """
+    watched = getattr(type(process), "read_some", None)
+    if watched is not None:
+        return watched(process, _read_pipe, timeout_seconds)
+    return _read_pipe(process, timeout_seconds)
+
+
+def _read_pipe(process: Any, timeout_seconds: float) -> bytes:
 
     import selectors
     import time

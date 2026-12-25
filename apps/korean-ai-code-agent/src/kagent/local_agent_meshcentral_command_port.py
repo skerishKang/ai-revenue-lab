@@ -63,6 +63,7 @@ from .local_agent_mesh_silent_window import (
 from . import local_agent_mesh_command_phases as phases
 from .local_agent_mesh_silent_release import reap_deferred, relay_phase, silent_fields, stop_or_defer
 from .local_agent_mesh_console_progress import console_progress_tap
+from .local_agent_mesh_client_marks import WatchedClient, answer_complete, with_marks
 from .local_agent_meshcentral_browser_send_gate import (
     BrowserCancelUnconfirmed, BrowserSendCancelled, BrowserSendGate,
 )
@@ -1645,12 +1646,12 @@ class MeshCentralCliCommandPort:
         if cancel_before_send and cancelled is not None and cancelled():
             return _cancelled_outcome(phase), None
         gate = BrowserSendGate(argv, password, wire_cancel_probe) if cancel_before_send else None
-        process = self._popen_factory(
-            gate.argv if gate is not None else argv,
+        process = WatchedClient(self._popen_factory(
+            gate.argv if gate is not None else with_marks(argv, node_ref, pid_token),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-        )
+        ), phase)
         phase(phases.SPAWN)
         chunks: list[bytes] = []
         recorded_pid: int | None = None
@@ -1788,6 +1789,9 @@ class MeshCentralCliCommandPort:
                     if heartbeat_seen:
                         phase(phases.HELPER_HEARTBEAT)
                 stall_at = last_byte_at + LINE_STALL_WAIT_SECONDS
+                if answer_complete(chunks, envelope_tag):
+                    process.let_go()  # everything is here; the client's exit is not part of the answer
+                    break
         except BrowserSendCancelled:
             return _cancelled_outcome(phase), None
         except BrowserCancelUnconfirmed:
