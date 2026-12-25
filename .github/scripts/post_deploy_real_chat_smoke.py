@@ -11,12 +11,10 @@ that check: one free-grade chat turn on the route the product itself serves.
                    signs in as the production QA account first, exactly like
                    the engine lane
     --lane engine  POST /api/orchestration behind the existing production QA
-                   session - the lane the browser composer tries first (#4469)
-                   and the one that is answered by the Engine
+                   session. No gate asks for it any more: the lane is being
+                   closed, and it answers 409 once it is
     --lane stream  POST /api/chat/stream behind the same QA session - the lane
-                   that stays when the two above become one. No gate asks for it
-                   yet; it is here so the engine lane can be closed without
-                   losing its proof
+                   that stays, and the one the Engine deploy gate asks
 
 No model is named, read or checked. The transport, its bounds and the
 error-code sanitising come from the existing long-context canary, so this step
@@ -290,8 +288,9 @@ def engine_lane(opener, *, base_url=None) -> tuple[int, Any]:
 def streamed_turn(stream: dict) -> tuple[int, dict]:
     """One streamed turn in the shape ``decide`` reads.
 
-    Only a stream that reached its own end mark counts as an answer. The text stays in
-    the reader: a received answer is represented by a mark, never by its words.
+    Only a stream that reached its own end mark counts as an answer, and only when that
+    mark does not also say the turn was cut, failed or is still running. The text stays
+    in the reader: a received answer is represented by a mark, never by its words.
     """
     payload: dict[str, Any] = {}
     if stream["conversation_id"]:
@@ -300,15 +299,19 @@ def streamed_turn(stream: dict) -> tuple[int, dict]:
         payload["error"] = {"code": stream["error_code"]}
     elif stream["status"] == 200 and not stream["done"]:
         payload["error"] = {"code": "stream_ended_without_done"}
+    elif stream.get("unfinished_code"):
+        payload["error"] = {"code": stream["unfinished_code"]}
     elif stream["answer_chars"]:
         payload["answer"] = "received"
     return stream["status"], payload
 
 
-def stream_lane(opener) -> tuple[int, Any]:
-    sign_in(opener)
+def stream_lane(opener, *, base_url=None) -> tuple[int, Any]:
+    sign_in(opener, base_url=base_url)
+    target = {"origin": base_url} if base_url else {}
     try:
-        return streamed_turn(bounded_stream_call(opener, STREAM, payload=turn_payload()))
+        return streamed_turn(
+            bounded_stream_call(opener, STREAM, payload=turn_payload(), **target))
     except CanaryError:
         print("REAL_CHAT_FAILURE_STAGE=stream")
         raise

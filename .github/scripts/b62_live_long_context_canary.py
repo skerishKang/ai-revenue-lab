@@ -9,6 +9,7 @@ or mutate admin model/tier authorization. A model HOLD is a BLOCK, not PASS.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import http.cookiejar
 import json
 import os
@@ -118,13 +119,35 @@ def _session_cookie(origin: str, value: str) -> http.cookiejar.Cookie:
     )
 
 
-def parse_stream(lines) -> dict:
-    """Bounded SSE reader for the composer route contract (delta/done/error)."""
+def unfinished_code(done_frame: dict) -> str | None:
+    """Why a ``done`` frame is not the end of the work, or None when it is.
+
+    The composer route also says ``done`` for a turn that was cut short, that
+    failed, or whose PC work is still running. None of those is a finished answer.
+    """
+    status = done_frame.get("turn_status")
+    if done_frame.get("pc_pending") is True or status == "in_progress":
+        return "turn_still_running"
+    if done_frame.get("answer_incomplete") is True or status == "incomplete":
+        return "answer_cut_short"
+    if status == "failed":
+        return "turn_failed"
+    return None
+
+
+def parse_stream(lines, on_delta=None) -> dict:
+    """Bounded SSE reader for the composer route contract (delta/done/error).
+
+    ``answer_chars`` counts visible characters only: blank text is not an answer.
+    ``on_delta`` hands each piece to a caller that needs the words; the returned
+    record never carries them.
+    """
     delta_events = 0
     answer_chars = 0
     done = False
     conversation_id = None
     stream_error = None
+    unfinished = None
     event_name = ""
     total_bytes = 0
     for count, line in enumerate(lines, 1):
@@ -149,15 +172,19 @@ def parse_stream(lines) -> dict:
             delta = payload.get("delta")
             if isinstance(delta, str) and delta:
                 delta_events += 1
-                answer_chars += len(delta)
+                answer_chars += len("".join(delta.split()))
+                if on_delta is not None:
+                    on_delta(delta)
         elif event_name == "done":
             done = True
+            unfinished = unfinished_code(payload)
+        elif event_name == "error":
+            stream_error = error_code(payload)
+        if event_name in ("done", "error"):
+            # A failed turn is saved too, so its id is kept for the cleanup.
             candidate = payload.get("conversation_id")
             if isinstance(candidate, str) and _ID.fullmatch(candidate):
                 conversation_id = candidate
-            break
-        elif event_name == "error":
-            stream_error = error_code(payload)
             break
     return {
         "delta_events": delta_events,
@@ -165,11 +192,14 @@ def parse_stream(lines) -> dict:
         "done": done,
         "conversation_id": conversation_id,
         "error_code": stream_error,
+        "unfinished_code": unfinished,
     }
 
 
-def bounded_stream_call(opener, path: str, *, payload, timeout=CHAT_TIMEOUT_SECONDS) -> dict:
+def bounded_stream_call(opener, path: str, *, payload, timeout=CHAT_TIMEOUT_SECONDS,
+                        origin=None, cookie=None, on_delta=None) -> dict:
     assert path.startswith("/") and not path.startswith("//")
+    target = ORIGIN if origin is None else origin
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(data) > QA_BYTES_CAP:
         raise CanaryError("client_qa_transport_guard")
@@ -178,11 +208,13 @@ def bounded_stream_call(opener, path: str, *, payload, timeout=CHAT_TIMEOUT_SECO
         "Content-Type": "application/json",
         "User-Agent": "PADIEM-B62-owner-stream-canary/1.0",
         "Cache-Control": "no-store",
-        "Origin": ORIGIN,
-        "Referer": ORIGIN + "/",
+        "Origin": target,
+        "Referer": target + "/",
         **_staged_version_header(),
     }
-    req = Request(ORIGIN + path, method="POST", data=data, headers=headers)
+    if cookie:
+        headers["Cookie"] = f"padiem_session={cookie}"
+    req = Request(target + path, method="POST", data=data, headers=headers)
     try:
         response = opener.open(req, timeout=timeout)
     except HTTPError as err:
@@ -198,11 +230,17 @@ def bounded_stream_call(opener, path: str, *, payload, timeout=CHAT_TIMEOUT_SECO
             "done": False,
             "conversation_id": None,
             "error_code": error_code(parsed) if isinstance(parsed, dict) else "no_safe_error_code",
+            "unfinished_code": None,
         }
     except (TimeoutError, URLError, OSError) as exc:
         raise CanaryError("http_transport_unavailable") from exc
-    with response:
-        parsed = parse_stream(response)
+    try:
+        with response:
+            parsed = parse_stream(response, on_delta)
+    except (OSError, http.client.HTTPException) as exc:
+        # The turn was accepted and then the connection broke. That is not the
+        # "nothing answered" case a caller may ask again about, so it has its own name.
+        raise CanaryError("stream_interrupted") from exc
     parsed["status"] = response.status
     return parsed
 
@@ -369,6 +407,9 @@ def self_test() -> int:
         b'event: error\ndata: {"error":{"code":"empty_upstream_answer","message":"x"}}\n\n'
     ))
     assert empty["error_code"] == "empty_upstream_answer" and empty["done"] is False
+    assert parsed["unfinished_code"] is None
+    assert unfinished_code({"done": True, "pc_pending": True}) == "turn_still_running"
+    assert unfinished_code({"done": True, "answer_incomplete": True}) == "answer_cut_short"
     print("B62_LONG_CONTEXT_CANARY_SOURCE=PASS")
     return 0
 
