@@ -16,6 +16,8 @@ from typing import Any
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
+from .pc_display_name import pc_display_label
+
 _ID6_CHARS = 6
 _MAX_LINKS = 20
 
@@ -56,9 +58,11 @@ def _link_targets(links: Any) -> list[dict[str, Any]]:
             continue
         seen.add(device_id)
         label = link.get("label")
+        alias = link.get("alias")
         targets.append({
             "device_id": device_id,
             "label": label.strip() if isinstance(label, str) and label.strip() else None,
+            "alias": alias.strip() if isinstance(alias, str) and alias.strip() else None,
             "id6": device_id6(device_id),
         })
         if len(targets) >= _MAX_LINKS:
@@ -96,6 +100,17 @@ async def _owner_targets(request: Any, owner_id: str) -> list[dict[str, Any]]:
     return _link_targets(links)
 
 
+def _device_arg_matches(item: dict[str, Any], wanted: str) -> bool:
+    """Whether the device argument names this PC: alias, machine name, shown shape or id6."""
+    if item["id6"] and item["id6"] == wanted:
+        return True
+    shown = pc_display_label(item.get("label"), item.get("alias"))
+    for candidate in (item.get("label"), item.get("alias"), shown):
+        if isinstance(candidate, str) and candidate and candidate == wanted:
+            return True
+    return False
+
+
 async def resolve_target_device(request: Any, *, owner_id: str, principal: Any,
                                 device_arg: Any) -> dict[str, Any]:
     """``device`` 인자를 소유자의 연결 PC 하나로 풀어 쓴다.
@@ -109,12 +124,12 @@ async def resolve_target_device(request: Any, *, owner_id: str, principal: Any,
         raise McpDeviceRefusal("device_not_linked", "대상 PC를 확인할 수 없습니다.")
     wanted = device_arg.strip()
     targets = await _owner_targets(request, owner_id)
-    matches = [item for item in targets
-               if item["id6"] == wanted
-               or (item["label"] is not None and item["label"] == wanted)]
-    if len(matches) != 1:
-        code = "device_ambiguous" if len(matches) > 1 else "device_not_linked"
-        raise McpDeviceRefusal(code, "요청한 PC를 이 계정의 연결 PC로 확인할 수 없습니다.")
+    matches = [item for item in targets if _device_arg_matches(item, wanted)]
+    if len(matches) > 1:
+        raise McpDeviceRefusal("device_ambiguous", _with_candidates(
+            "같은 이름의 PC가 여러 대라 어느 PC인지 정할 수 없습니다.", matches))
+    if not matches:
+        raise McpDeviceRefusal("device_not_linked", "요청한 PC를 이 계정의 연결 PC로 확인할 수 없습니다.")
     target = matches[0]
     if not _in_token_scope(principal, targets, target):
         raise McpDeviceRefusal("device_not_in_token_scope",
@@ -200,7 +215,7 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
         log_display_judgement(device_id=item["device_id"], load=load, row=row, now=now, display=online)
         devices.append({
             "device_id": item["device_id"],
-            "name": item["label"],
+            "name": pc_display_label(item.get("label"), item.get("alias")),
             "id6": item["id6"],
             "online": online,
             **({"helper_away": True} if away else {}),
@@ -212,7 +227,10 @@ def _with_candidates(lead: str, rows: list[dict[str, Any]]) -> str:
     """A refusal sentence that names the PCs the caller may pass as device."""
     if not rows:
         return f"{lead} 이 계정에 연결된 PC가 없습니다."
-    names = ", ".join(f"{item['label'] or item['id6']}(id6 {item['id6']})" for item in rows[:_MAX_LINKS])
+    names = ", ".join(
+        f"{pc_display_label(item.get('label'), item.get('alias')) or item['id6']}(id6 {item['id6']})"
+        for item in rows[:_MAX_LINKS]
+    )
     return f"{lead} device 인자에 고를 PC의 이름이나 id6를 넣어 주세요: {names}"
 
 
@@ -259,7 +277,7 @@ def offline_default_refusal(default: dict[str, Any]) -> McpDeviceRefusal:
     """The refusal for a default PC that was replaced and is switched off."""
     from .pc_helper_away import HELPER_AWAY_TEXT
 
-    named = f"기본 PC({default.get('label') or default.get('id6')}, id6 {default.get('id6')})"
+    named = f"기본 PC({pc_display_label(default.get('label'), default.get('alias')) or default.get('id6')}, id6 {default.get('id6')})"
     lead = f"{named}: {HELPER_AWAY_TEXT}" if default.get("helper_away") else f"{named}가 꺼져 있습니다."
     return McpDeviceRefusal(
         "device_offline",

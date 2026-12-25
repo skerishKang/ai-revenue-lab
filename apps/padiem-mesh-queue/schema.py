@@ -123,6 +123,8 @@ QUEUE_MIGRATIONS = (
     # older databases keep serving PCs until the ledger applies it.
     "167_pc_device_link_kind.sql",
     "170_oracle_mesh_content_is_image.sql",
+    # PC 연결의 별명 칸. 추가 전용(NULL 허용)이라 기존 행은 그대로 남는다.
+    "186_pc_device_link_alias.sql",
 )
 
 QUEUE_TABLES = (
@@ -170,6 +172,7 @@ REQUIRED_COLUMNS = {
     "pc_device_links": (
         "link_id", "state", "roots_json", "paused_at", "superseded_at", "superseded_by",
         "auto_helper_update", "helper_update_dismissed_version", "device_keys_disabled",
+        "alias",
     ),
     "mesh_device_drives": ("device_id", "drives_json", "received_at"),
     "pc_helper_rollout": ("singleton", "revision", "plan_json", "updated_at"),

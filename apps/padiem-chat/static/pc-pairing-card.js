@@ -390,7 +390,8 @@
     const row = element("li", "pc-pairing-link");
     // The mesh node identity stays off the screen: the owner names the PC, and
     // the name is what a chat request addresses.
-    const name = element("span", "pc-pairing-name", link.label || t.unnamed);
+    const name = element("span", "pc-pairing-name",
+      window.PadiemPcConnectionDisplay?.name?.(link) || link.label || t.unnamed);
     name.title = name.textContent;
     // The second line is rendered by the post-card detail module, keeping this
     // card within its reviewed size cap without changing its name/menu contract.
@@ -439,7 +440,7 @@
     editor.hidden = true;
     const nameField = element("input", "pc-pairing-name-input");
     nameField.type = "text";
-    nameField.value = link.label || "";
+    nameField.value = link.alias || "";
     nameField.maxLength = 128;
     nameField.placeholder = t.namePlaceholder;
     nameField.setAttribute("aria-label", t.name);
@@ -463,7 +464,7 @@
       nameField.focus();
     });
     nameCancel.addEventListener("click", () => {
-      nameField.value = link.label || "";
+      nameField.value = link.alias || "";
       editor.hidden = true;
     });
     nameSave.addEventListener("click", async () => {

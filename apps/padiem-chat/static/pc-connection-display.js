@@ -116,6 +116,22 @@
     return "none";
   }
 
+  // How one PC is named on screen: "별명 (원래 이름)" with an alias, just the
+  // machine name without one. The one place this shape is built — the PC list,
+  // the pairing card, the connector PC list and the command result header all
+  // call it. Neither name present answers null so the caller shows its own
+  // unnamed wording.
+  function name(link) {
+    if (!link || typeof link !== "object") return null;
+    const clean = (value) => (typeof value === "string" && value.trim()
+      ? value.trim().replace(/\s+/g, " ") : null);
+    const machine = clean(link.label);
+    const alias = clean(link.alias);
+    if (!alias) return machine;
+    if (!machine) return alias;
+    return alias + " (" + machine + ")";
+  }
+
   window.PadiemPcConnectionDisplay = Object.freeze({
     STATES,
     of,
@@ -124,5 +140,6 @@
     aggregate,
     offlineReason,
     sharedOfflineReason,
+    name,
   });
 })();

@@ -34,6 +34,22 @@ def _clean(value: Any) -> str | None:
     return text or None
 
 
+def pc_display_label(label: Any, alias: Any) -> str | None:
+    """How one PC is named on screen: alias first, the machine name in brackets.
+
+    The one place this shape is built. With an alias it is "별명 (원래 이름)";
+    with no alias it is just the machine name. Neither present answers None so
+    the caller shows its own unnamed wording.
+    """
+    machine = _clean(label)
+    nickname = _clean(alias)
+    if nickname is None:
+        return machine
+    if machine is None:
+        return nickname
+    return f"{nickname} ({machine})"
+
+
 def command_header_title(name: Any) -> str:
     """The first line of a command result message for the PC called ``name``."""
     cleaned = _clean(name)
@@ -84,7 +100,7 @@ async def pc_display_name(
             continue
         if link.get("mesh_node_id") != device_id:
             continue
-        return _clean(link.get("label"))
+        return pc_display_label(link.get("label"), link.get("alias"))
     return None
 
 

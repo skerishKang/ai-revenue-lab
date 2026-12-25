@@ -115,8 +115,10 @@ def test_the_owner_names_a_linked_pc_and_another_account_cannot() -> None:
 
     named, blank, stolen, own = RUN(perform())
     assert named.status_code == 200, named.text
-    assert named.json()["link"]["label"] == "K_lipvoice"
-    assert blank.status_code == 400
+    assert named.json()["link"]["alias"] == "K_lipvoice"
+    # An empty value clears the alias instead of refusing the request.
+    assert blank.status_code == 200, blank.text
+    assert blank.json()["link"]["alias"] is None
     # Another account's link is a permission answer, and it names nothing about
     # the row behind it.
     assert stolen.status_code == 403, stolen.text
@@ -124,7 +126,7 @@ def test_the_owner_names_a_linked_pc_and_another_account_cannot() -> None:
     assert own.status_code == 200, own.text
     # The name reaches the directory read the dispatch lane uses.
     listed = RUN(store.links_for_owner(user_id=pairing.OWNER))
-    assert [link["label"] for link in listed] == ["K_lipvoice"]
+    assert [link["alias"] for link in listed] == [None]
 
 
 # -- 3. a paired PC is a device this account owns --------------------------
@@ -208,19 +210,20 @@ def test_a_claim_names_the_link_after_the_machine_and_an_alias_keeps_it() -> Non
     renamed = RUN(store.set_link_label(
         user_id=pairing.OWNER, link_id=link["link_id"], label="컴2", now=pairing._now(),
     ))
-    assert renamed["label"] == "K_lipvoice · 컴2"
+    # The machine name stays in label; the owner's word is the alias.
+    assert renamed["label"] == "K_lipvoice"
+    assert renamed["alias"] == "컴2"
 
     other = _linked(store, owner=pairing.OWNER, node=NODE_B, label=None)
     RUN(store.set_link_label(
         user_id=pairing.OWNER, link_id=other["link_id"],
-        label="Padiem-Command-Center · 컴1", now=pairing._now(),
+        label="컴1", now=pairing._now(),
     ))
     links = RUN(store.links_for_owner(user_id=pairing.OWNER))
     assert link_named_in("컴2의 C 드라이브 최상위 목록", links) == NODE_A
     assert link_named_in("k_lipvoice 최상위", links) == NODE_A
     assert link_named_in("  K_LIPVOICE  목록", links) == NODE_A
     assert link_named_in("컴1의 C 드라이브 목록", links) == NODE_B
-    assert link_named_in("padiem-command-center 목록", links) == NODE_B
     # A second machine's name in the same request decides nothing.
     assert link_named_in("컴1과 컴2 비교", links) is None
 

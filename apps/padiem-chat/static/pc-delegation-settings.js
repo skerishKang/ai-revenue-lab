@@ -51,7 +51,8 @@
       return;
     }
     for (const link of links) {
-      const option = element("option", "", link.label || copy("pc-delegation-pc"));
+      const option = element("option", "",
+        window.PadiemPcConnectionDisplay?.name?.(link) || link.label || copy("pc-delegation-pc"));
       option.value = link.mesh_node_id;
       nodes.device.append(option);
     }

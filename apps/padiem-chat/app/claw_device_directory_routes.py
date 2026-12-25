@@ -41,6 +41,7 @@ from .pc_work_context import (
     resolve_pc_mesh_target,
 )
 from .swallowed_failure_log import log_swallowed_failure
+from .pc_display_name import pc_display_label
 from .worker_config import (
     LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME,
     binding_value,
@@ -531,6 +532,7 @@ async def _read_device_directory(
                     continue
                 known.add(node_ref)
                 label = link.get("label")
+                alias = link.get("alias")
                 receipt = None
                 presence_store = getattr(
                     request.app.state, "mesh_device_presence_store", None,
@@ -548,7 +550,7 @@ async def _read_device_directory(
                 phone_link = link.get("device_kind") == "phone"
                 safe.append({
                     "deviceId": node_ref,
-                    "deviceName": label if isinstance(label, str) and label else None,
+                    "deviceName": pc_display_label(label, alias),
                     "platform": "android" if phone_link else None,
                     "state": "CONNECTED" if online else "ACTION_REQUIRED",
                     "usable": online, "revoked": False, "expired": False,

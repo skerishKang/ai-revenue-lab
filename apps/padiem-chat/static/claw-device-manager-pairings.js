@@ -28,7 +28,8 @@
         ? link.drives : [];
       devices.push({
         deviceId: id,
-        deviceName: typeof link.label === "string" && link.label ? link.label : null,
+        deviceName: window.PadiemPcConnectionDisplay?.name?.(link)
+          ?? (typeof link.label === "string" && link.label ? link.label : null),
         platform: phone ? "휴대폰" : "PC",
         state: state,
         connectionState: state,

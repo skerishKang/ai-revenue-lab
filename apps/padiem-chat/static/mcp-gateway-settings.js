@@ -88,11 +88,14 @@
     nodes.device.replaceChildren();
     if (!links.length) nodes.device.append(element("option", "", copy("mcp-settings-no-pc")));
     for (const link of links) {
-      const option = element("option", "", link.label || link.mesh_node_id);
+      const option = element("option", "", pcName(link));
       option.value = link.mesh_node_id;
       nodes.device.append(option);
     }
     if (links.some((link) => link.mesh_node_id === selected)) nodes.device.value = selected;
+  }
+  function pcName(link) {
+    return window.PadiemPcConnectionDisplay?.name?.(link) || link.label || link.mesh_node_id;
   }
   function paintPcLinks() {
     const list = nodes.pclinks;
@@ -106,7 +109,7 @@
     }
     for (const link of activeLinks()) {
       const item = element("li", "mcp-settings-card"), detail = element("div", "mcp-settings-detail");
-      detail.append(element("strong", "", link.label || link.mesh_node_id));
+      detail.append(element("strong", "", pcName(link)));
       const online = element("span", "mcp-settings-status",
         copy(link.online === true ? "pc-links-online" : "pc-links-offline"));
       /* #7366: the chip carries its state so the CSS can draw the same state

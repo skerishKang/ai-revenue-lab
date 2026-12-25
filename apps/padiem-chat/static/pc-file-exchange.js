@@ -456,7 +456,8 @@
       return;
     }
     offerChoices(links.map((link) => ({
-      label: link.label || copy("pc-exchange-my-pc"), value: link.link_id,
+      label: window.PadiemPcConnectionDisplay?.name?.(link) || link.label || copy("pc-exchange-my-pc"),
+      value: link.link_id,
     })), (choice) => {
       state.linkId = choice.value;
       if (retry) {

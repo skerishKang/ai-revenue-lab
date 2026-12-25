@@ -655,6 +655,7 @@ def _public_link(row: dict[str, Any]) -> dict[str, Any]:
         "link_id": row["link_id"],
         "mesh_node_id": row["mesh_node_id"],
         "label": row.get("label"),
+        "alias": row.get("alias"),
         "device_kind": _device_kind(row.get("device_kind")),
         # A paused link still exists and keeps its folder grants, so the listing
         # names the state the owner is actually looking at. The execution reads
@@ -1691,21 +1692,25 @@ class D1PcPairingStore:
         decide from. Ownership is settled by the row exactly as pause settles
         it, so another account's link is refused without saying whether it
         exists.
+
+        The name the owner types is the PC's alias. The machine name the PC
+        reported stays in `label` and is never overwritten here; an empty value
+        clears the alias.
         """
         owner = _user_id(user_id)
         if not isinstance(link_id, str) or _LINK_ID_RE.fullmatch(link_id) is None:
             raise PcPairingError("link id invalid")
         current = await self._first(
-            "SELECT label FROM pc_device_links WHERE link_id=?", link_id,
+            "SELECT alias FROM pc_device_links WHERE link_id=?", link_id,
         )
-        named = canonical_label(
-            current.get("label") if isinstance(current, dict) else None, label,
-        )
-        if named is None:
-            raise PcPairingError("link label invalid")
-        named = _label(named)
-        if named is None:
-            raise PcPairingError("link label invalid")
+        # An empty value clears the alias. Any other value is checked by the
+        # same rule the label has always used (length, control characters).
+        if isinstance(label, str) and not label.strip():
+            named = None
+        else:
+            named = _label(label)
+            if named is None:
+                raise PcPairingError("link label invalid")
         moment = _stamp(now)
         row = await self._first(
             "SELECT user_id, state FROM pc_device_links WHERE link_id=?", link_id,
@@ -1717,12 +1722,12 @@ class D1PcPairingStore:
         if row.get("state") == _STATE_REVOKED:
             raise PcPairingError("link not active")
         await self._run(
-            "UPDATE pc_device_links SET label=?, updated_at=? "
+            "UPDATE pc_device_links SET alias=?, updated_at=? "
             "WHERE user_id=? AND link_id=? AND state!='revoked'",
             named, moment, owner, link_id,
         )
         stored = await self._read_link(owner, link_id)
-        if stored is None or stored.get("label") != named:
+        if stored is None or stored.get("alias") != named:
             raise PcPairingError("pairing link not stored")
         return _public_link(stored)
 
@@ -1737,7 +1742,7 @@ class D1PcPairingStore:
         """
         owner = _user_id(user_id)
         rows = await self._all(
-            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, device_kind, "
+            "SELECT link_id, user_id, mesh_node_id, label, alias, state, roots_json, device_kind, "
             "created_at, updated_at, paused_at FROM pc_device_links WHERE user_id=? "
             "AND state='active' AND paused_at IS NULL ORDER BY created_at DESC LIMIT 100",
             owner,
@@ -2002,7 +2007,7 @@ class D1PcPairingStore:
 
     async def _read_link(self, user_id: str, link_id: str) -> dict[str, Any] | None:
         row = await self._first(
-            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, device_kind, "
+            "SELECT link_id, user_id, mesh_node_id, label, alias, state, roots_json, device_kind, "
             "pairing_code_id, created_at, updated_at, revoked_at, paused_at, "
             "superseded_at, superseded_by "
             "FROM pc_device_links WHERE user_id=? AND link_id=?",
@@ -2016,7 +2021,7 @@ class D1PcPairingStore:
     async def list_links(self, *, user_id: str) -> list[dict[str, Any]]:
         owner = _user_id(user_id)
         rows = await self._all(
-            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, device_kind, "
+            "SELECT link_id, user_id, mesh_node_id, label, alias, state, roots_json, device_kind, "
             "created_at, updated_at, paused_at, superseded_at "
             "FROM pc_device_links WHERE user_id=? "
             "AND (state!='revoked' OR superseded_at IS NOT NULL) "
@@ -2035,7 +2040,7 @@ class D1PcPairingStore:
         owner = _user_id(user_id)
         node = _mesh_node_id(mesh_node_id)
         row = await self._first(
-            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, "
+            "SELECT link_id, user_id, mesh_node_id, label, alias, state, roots_json, "
             "created_at, updated_at, paused_at FROM pc_device_links "
             "WHERE user_id=? AND mesh_node_id=? AND state='active' "
             "AND paused_at IS NULL",
@@ -2072,7 +2077,7 @@ class D1PcPairingStore:
         rewrite the folders of a link the owner deliberately stopped.
         """
         row = await self._first(
-            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, "
+            "SELECT link_id, user_id, mesh_node_id, label, alias, state, roots_json, "
             "created_at, updated_at, paused_at FROM pc_device_links "
             "WHERE user_id=? AND mesh_node_id=? AND state='active'",
             owner, node,
@@ -2418,6 +2423,10 @@ def link_named_in(text: Any, links: Any) -> str | None:
         if not isinstance(node, str) or not node:
             continue
         if any(token in haystack for token in name_tokens(link.get("label"))):
+            if node not in matched:
+                matched.append(node)
+            continue
+        if any(token in haystack for token in name_tokens(link.get("alias"))):
             if node not in matched:
                 matched.append(node)
     return matched[0] if len(matched) == 1 else None

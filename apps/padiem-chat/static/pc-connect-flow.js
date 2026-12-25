@@ -839,7 +839,8 @@
     v.empty.hidden = true;
     for (const link of shown) {
       const row = element("li", "pc-pairing-link");
-      const name = element("span", "pc-pairing-name", link.label || t.unnamed);
+      const name = element("span", "pc-pairing-name",
+        window.PadiemPcConnectionDisplay?.name?.(link) || link.label || t.unnamed);
       name.title = name.textContent;
       const badge = element("span", "pc-pairing-state", rowStateLabel(link));
       badge.dataset.state = typeof link.connection_state === "string"
