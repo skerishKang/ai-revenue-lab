@@ -359,6 +359,7 @@ function Invoke-UpdateRun {
         try { Update-SelfScript } catch { Write-UpdateLog 'self' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name) }
         try {
             Invoke-HelperUpdate
+            Start-StoppedHelper
             Write-UpdateLog 'run' 'finished' 'none'
         } catch {
             Write-UpdateLog 'run' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
@@ -781,12 +782,40 @@ function Initialize-Repair($status,$m,$sid,$drifted) {
 function Get-RepairTarget($status,$m,$choice) {
     # The version this device is offered (managed PC: target, others: stable), unless automatic updates are off:
     # then only the version written in the install record is fetched again, never a newer one.
-    if ($choice.auto -eq $true -or (Update-Permitted $choice $m.version)) { return $m }
-    if (-not (Get-VersionParts $status.version)) { throw 'drift_version_unknown' }
+    # Neither is a release older than the recorded one ever installed: a repair then brings the recorded version back.
+    $known = [bool](Get-VersionParts $status.version)
+    $older = $known -and (Compare-Version $m.version $status.version) -lt 0
+    if (-not $older -and (Update-Permitted $choice $m.version)) { return $m }
+    if (-not $known) { throw 'drift_version_unknown' }
     if ($status.version -ceq $m.version) { return $m }
     if ($m.parser_sha256 -or $status.parser_sha256) { return Get-PairedRepairTarget $status $m }
     $url = 'https://downloads.padiem.net/pc-helper/' + $status.version + '/padiem-user-helper.exe'
     return [PSCustomObject]@{version=[string]$status.version;sha256=(Get-OfficialSha $url);download_url=$url;min_supported_version=$m.min_supported_version}
+}
+function Set-UpToDate($status,$m) {
+    # Nothing to install. A run that ends here says so, and drops an offer that is no longer one.
+    $status.PSObject.Properties.Remove('update_available_version')
+    # Retain a failed candidate receipt while that release is held or paused.
+    $result = if ($status.update_target_sha256 -ne $m.sha256 -and
+        $status.update_result -in @('hash_mismatch','signature_mismatch','download_failed','rollback')) { $status.update_result } else { 'current' }
+    Set-Result $status $result
+}
+function Test-HelperUserLoggedOn($sid) {
+    # Windows makes this key in the user's own hive when a desktop session starts, and it is gone after the logoff.
+    # It is about the helper's own account: somebody else at the console is not a reason to start this helper.
+    return (Test-Path -LiteralPath ('Registry::HKEY_USERS\' + $sid.Value + '\Volatile Environment'))
+}
+function Start-StoppedHelper {
+    # The helper's task starts at logon and has no restart of its own, so a helper that ended stayed away until the next
+    # logon. A run that ended well starts it once. Not started: a task somebody disabled, a helper that is running, an
+    # open transaction, and a program that is not the recorded one.
+    try {
+        $task = Get-HelperTask
+        if ([string]$task.State -in @('Running','Disabled') -or -not (Test-HelperUserLoggedOn (Get-TaskSid $task))) { return }
+        if ((Test-Path -LiteralPath $script:Journal) -or @(Get-HelperProcesses).Count -ne 0) { return }
+        [void](Read-UpdateStatus)
+        Start-OriginalHelper
+    } catch { Write-UpdateLog 'restart' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name) }
 }
 function Invoke-HelperUpdate {
     $task = Get-HelperTask
@@ -819,6 +848,8 @@ function Invoke-HelperUpdate {
             if ($actual -eq $j.old.sha256 -and -not (Test-Path -LiteralPath $script:Backup)) {
                 # The old bytes survived or a rollback finished before its receipt.
                 if ($status.sha256 -ne $j.old.sha256) { Set-Result $j.old 'rollback' }
+                elseif ($status.update_result -eq 'rollback') { Set-Result $status 'rollback' }
+                else { Set-Result $status 'deferred' }
                 Remove-Item -LiteralPath $script:Journal -Force
                 Enable-OriginalHelper
                 if ((Get-CimInstance Win32_ComputerSystem).UserName) { Start-OriginalHelper }
@@ -835,6 +866,10 @@ function Invoke-HelperUpdate {
             }
             return
         }
+        # The owner's choice is read before anything can end this run, for a paired release too: it is kept in the SYSTEM
+        # folder, so a run before logon knows an opt-out, and the record says what this PC goes by.
+        $choice = Read-UpdatePreference $sid
+        $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
         $script:Step = 'manifest'
         try { $m = Get-Manifest $status.device_id } catch { Set-Result $status 'manifest_rejected'; return }
         $offered = $m
@@ -847,8 +882,6 @@ function Invoke-HelperUpdate {
             Invoke-PairedUpdate $m $status $sid $drain $ready
             return
         }
-        $choice = Read-UpdatePreference $sid
-        $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
         $oldRecord = $status
         if ($repair) {
             $m = Initialize-Repair $status $m $sid $drifted
@@ -856,23 +889,13 @@ function Invoke-HelperUpdate {
         }
         if (-not $repair -and $status.sha256 -eq $m.sha256) {
             if ($status.version -ne $m.version) { $status | Add-Member -NotePropertyName version -NotePropertyValue $m.version -Force }
-            $status.PSObject.Properties.Remove('update_available_version')
-            # Retain a failed candidate receipt while that release is held or paused.
-            $result = if ($status.update_target_sha256 -ne $m.sha256 -and
-                $status.update_result -in @('hash_mismatch','signature_mismatch','download_failed','rollback')) { $status.update_result } else { 'current' }
-            Set-Result $status $result
+            Set-UpToDate $status $m
             return
         }
         # Existing installs acquire a release label when their exact digest
         # matches the manifest. Never infer an upgrade from an unknown digest.
         if (-not $repair -and -not $status.version) { Set-Result $status 'deferred'; return }
-        if (-not $repair -and (Compare-Version $m.version $status.version) -le 0) {
-            if ($status.PSObject.Properties['update_available_version']) {
-                $status.PSObject.Properties.Remove('update_available_version')
-                Set-Result $status 'current'
-            }
-            return
-        }
+        if (-not $repair -and (Compare-Version $m.version $status.version) -le 0) { Set-UpToDate $status $m; return }
         if ((Compare-Version $m.version $m.min_supported_version) -lt 0) { Set-Result $status 'manifest_rejected'; return }
         if (-not $repair -and -not (Update-Permitted $choice $m.version)) {
             $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
@@ -880,7 +903,7 @@ function Invoke-HelperUpdate {
             return
         }
         $status.PSObject.Properties.Remove('update_available_version')
-        if (-not $repair -and $status.update_target_sha256 -eq $m.sha256 -and $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')) { return }
+        if (-not $repair -and $status.update_target_sha256 -eq $m.sha256 -and $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')) { Set-Result $status $status.update_result; return }
         $script:TargetSha = $m.sha256
         $status | Add-Member -NotePropertyName update_target_sha256 -NotePropertyValue $m.sha256 -Force
         if ($repair -and $Force) {

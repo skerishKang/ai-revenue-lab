@@ -212,6 +212,24 @@ def test_a_pc_with_automatic_updates_off_is_only_set_back_to_its_recorded_versio
     assert status["update_result"] == "drift_repaired" and status["drift_old_sha256"] == sha(DEV)
 
 
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("auto", [False, True])
+def test_a_repair_never_installs_a_release_older_than_the_recorded_one(box, auto, force):
+    box.prepare(recorded=OFF3, version="0.3.0-rc3", parser=PAR3, bundle=MAN3)
+    out = box.run(auto=auto, force=force, paired=True, manifest_version="0.3.0-rc2", parser_version="0.3.0-rc3")
+    assert out["RESULT"] == "ok", out["_raw"]
+    assert not any("0.3.0-rc2" in url for url in out["URLS"].split(","))
+    assert _bundle_on_disk(box) == (OFF3, PAR3, MAN3)
+    assert (box.status()["version"], box.status()["update_result"]) == ("0.3.0-rc3", "drift_repaired")
+
+
+def test_an_older_offer_is_refused_when_the_recorded_release_cannot_be_proven(box):
+    box.prepare(recorded=OFF3, version="0.3.0-rc3")                    # no release manifest hash on record
+    out = box.run(paired=True, manifest_version="0.3.0-rc2")
+    assert out["RESULT"] == "error:drift_repair_unavailable" and out["URLS"] == ""
+    assert box.exe() == DEV and not (box.root / "journal.json").exists()
+
+
 def test_automatic_updates_off_and_the_offered_version_is_the_recorded_one_uses_the_offer(box):
     box.prepare()
     out = box.run(auto=False, manifest_version="0.3.0-rc2", manifest_text=OFF2, served=OFF2)

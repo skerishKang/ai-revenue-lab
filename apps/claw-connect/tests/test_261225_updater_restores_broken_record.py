@@ -166,7 +166,7 @@ def test_a_good_record_is_used_as_it_is(pc):
             **{key: pc.offer[key] for key in ("sha256", "parser_sha256", "release_manifest_sha256")}}
     pc.record(json.dumps(good, ensure_ascii=False))
     assert pc.run() == "ok", pc.done.stdout + pc.done.stderr
-    assert pc.read() == {**good, "update_result": "current"}
+    assert pc.read() == {**good, "auto_update": False, "update_result": "current"}
     assert not [line for line in pc.log() if "step=record" in line]
 
 

@@ -167,7 +167,7 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         $j=[PSCustomObject]@{next=$status}
         $current=Test-PairedInstalled $j
     }
-    if($current) { Set-Result $status 'current'; return }
+    if($current) { Set-UpToDate $status $m; return }
     if(-not $repair -and $status.version -and (Compare-Version $m.version $status.version) -lt 0){
         Set-Result $status 'deferred'; return
     }
@@ -178,7 +178,11 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         return
     }
     if(-not $repair -and $status.update_target_sha256 -ceq $m.sha256 -and
-       $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')){return}
+       $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')){
+        # The same release is not tried again, and the run says which result still stands.
+        Set-Result $status $status.update_result; return
+    }
+    $status.PSObject.Properties.Remove('update_available_version')
     $status | Add-Member -NotePropertyName update_target_sha256 -NotePropertyValue $m.sha256 -Force
     if($repair -and $Force){
         foreach($f in @($script:Candidate,$script:ParserCandidate,$script:ManifestCandidate,$script:Backup,$script:ParserBackup,$script:ManifestBackup)){
@@ -231,6 +235,13 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
            $fresh.parser_sha256 -cne $offered.parser_sha256 -or
            $fresh.release_manifest_sha256 -cne $offered.release_manifest_sha256){
             Set-Result $status 'deferred'; return
+        }
+        # The owner may have turned automatic updates off while this run waited for the helper.
+        $choice=Read-UpdatePreference $sid
+        $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
+        if(-not $repair -and -not(Update-Permitted $choice $m.version)){
+            $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
+            Set-Result $status 'available'; return
         }
         Disable-OriginalHelper
         try {
