@@ -49,6 +49,12 @@ from test_9124_helper_commands import (  # noqa: E402,F401  (make_loop is the fi
 SECRET = b"e" * 64
 
 
+@pytest.fixture(autouse=True)
+def _short_door_hold(monkeypatch):
+    """A helper that ends does not wait out a 20s held take request."""
+    monkeypatch.setattr(helper, "HELD_TAKE", 1)
+
+
 def _run(coro):
     return asyncio.run(asyncio.wait_for(coro, timeout=90))
 
