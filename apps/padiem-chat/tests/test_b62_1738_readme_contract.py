@@ -36,7 +36,9 @@ def test_readme_matches_streaming_and_completed_transport_boundary() -> None:
     paths = {(request["method"], request["url"]) for request in surface["requests"]}
     assert ("POST", "/api/chat/stream") in paths
     assert ("POST", "/api/chat") in paths
-    assert ("GET", "/api/orchestration/status") in paths
+    # 보내기가 닫힌 작업 길에 먼저 묻지 않고 바로 /api/chat/stream으로 간다.
+    assert ("GET", "/api/orchestration/status") not in paths
+    assert ("POST", "/api/orchestration") not in paths
 
 
 def test_readme_matches_theme_and_locale_url_authority() -> None:

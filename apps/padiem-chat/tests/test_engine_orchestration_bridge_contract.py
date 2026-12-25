@@ -329,26 +329,27 @@ def test_browser_transport_never_calls_engine_internal_routes_directly() -> None
     # 실제로 나가는 요청으로 확인한다: 브라우저는 Chat 서버의 공개 경로만
     # 호출하고, 재개·취소는 POST 본문을 그대로 신는다.
     surface = observe()["request_surface"]
+    observed_paths = {(request["method"], request["url"]) for request in surface["requests"]}
+    # 보내기는 작업 길 상태 조회·시도를 거치지 않고 채팅 스트림으로 직행한다.
+    # 재개·취소 경로는 그대로 남아 있고, 완료 JSON 경로도 함께 확인한다.
+    assert ("POST", "/api/chat/stream") in observed_paths
+    assert ("POST", "/api/chat") in observed_paths
+    assert ("GET", "/api/orchestration/status") not in observed_paths
+    assert ("POST", "/api/orchestration") not in observed_paths
     required = {
-        ("GET", "/api/orchestration/status"),
-        ("POST", "/api/orchestration"),
         ("POST", "/api/orchestration/resume"),
         ("POST", "/api/orchestration/cancel"),
     }
-    assert required <= {(request["method"], request["url"]) for request in surface["requests"]}
+    assert required <= observed_paths
 
     by_key = {(request["method"], request["url"]): request for request in surface["requests"]}
-    status = by_key[("GET", "/api/orchestration/status")]
-    assert status["accept"] == "application/json"
-    assert status["cache"] == "no-store"
-    stream = by_key[("POST", "/api/orchestration")]
-    assert stream["accept"] == "application/x-ndjson"
+    stream = by_key[("POST", "/api/chat/stream")]
+    assert stream["accept"] == "text/event-stream"
     assert stream["contentType"] == "application/json"
-    # NDJSON 요청 본문은 호출자가 준 payload 그대로다(stream:1 같은 군더더기 없음).
-    assert json.loads(stream["body"]) == {
-        "messages": [{"role": "user", "content": "질문"}],
-        "tier": "plus",
-    }
+    body = json.loads(stream["body"])
+    assert body["messages"] == [{"role": "user", "content": "질문"}]
+    assert body["tier"] == "plus"
+    assert "stream" not in body
     for path in ("/api/orchestration/resume", "/api/orchestration/cancel"):
         request = by_key[("POST", path)]
         assert request["accept"] == "application/json"

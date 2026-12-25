@@ -170,21 +170,25 @@ async def _reject(request, uid, workspace, store, limits):
 
 async def _list(request, uid, workspace, store, limits):
     if request.query_params.get("view") == "preferences":
-        enabled = await store.auto_reference_enabled(uid)
-        if enabled is None:
+        state = await store.reference_state(uid)
+        if state is None:
             raise SkillError("skill_not_found", 404)
-        return reply({"ok": True, "auto_reference_enabled": enabled})
+        return reply({"ok": True, **state})
     if "query" in request.query_params:
-        enabled = await store.auto_reference_enabled(uid)
-        if enabled is False:
+        state = await store.reference_state(uid)
+        enabled = bool(state and state["auto_reference_enabled"])
+        has_saved = bool(state and state["has_saved_skills"])
+        if not enabled:
             return reply({"ok": True, "mode": "none", "matches": [],
-                          "selected": None, "skills": [], "next_cursor": None})
+                          "selected": None, "skills": [], "next_cursor": None,
+                          "auto_reference_enabled": False, "has_saved_skills": has_saved})
         from .account_skill_search import search_enabled_skills
 
         found = await search_enabled_skills(
             store, uid, request.query_params.get("query", ""), limits=limits,
         )
-        return reply({"ok": True, **found, "skills": found["matches"], "next_cursor": None})
+        return reply({"ok": True, **found, "skills": found["matches"], "next_cursor": None,
+                      "auto_reference_enabled": True, "has_saved_skills": has_saved})
     raw = request.query_params.get("limit")
     page_size = MAX_OUTPUT_LIST if raw is None else int(raw)
     if page_size < 1:
@@ -323,7 +327,9 @@ async def _update_preferences(request, uid, workspace, store, limits):
         raise SkillError("invalid_skill_payload")
     if not await store.set_auto_reference_enabled(uid, data["auto_reference_enabled"]):
         raise SkillError("skill_not_found", 404)
-    return reply({"ok": True, "auto_reference_enabled": data["auto_reference_enabled"]})
+    state = await store.reference_state(uid)
+    return reply({"ok": True, "auto_reference_enabled": data["auto_reference_enabled"],
+                  "has_saved_skills": bool(state and state["has_saved_skills"])})
 
 
 async def skill_list(request):

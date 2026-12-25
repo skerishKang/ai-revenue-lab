@@ -437,8 +437,9 @@ _SAVE_NOTICE_VIEW_SCENARIO = r"""
   };
 """
 SCENARIOS["save_notice_on_stream_done"] = _SAVE_NOTICE_VIEW_SCENARIO
-SCENARIOS["save_notice_on_orchestration_json"] = _SAVE_NOTICE_VIEW_SCENARIO
-SCENARIOS["save_notice_absent_on_orchestration_json"] = _SAVE_NOTICE_VIEW_SCENARIO
+# 작업 길 JSON 합성 경로가 사라져 두 시나리오도 직행 스트림 done 프레임으로 검사한다.
+SCENARIOS["save_notice_on_chat_stream_done_variant"] = _SAVE_NOTICE_VIEW_SCENARIO
+SCENARIOS["save_notice_absent_on_chat_stream_done_variant"] = _SAVE_NOTICE_VIEW_SCENARIO
 
 #: 시나리오별 SSE 프레임. 시험이 "무엇을 넣었을 때"를 정한다.
 FRAMES = {
@@ -519,19 +520,19 @@ FRAMES = {
             "save_notice": SAVE_NOTICE_TEXT,
         }, ensure_ascii=False)},
     ],
-}
-
-#: 오케스트레이션 JSON 응답 시나리오의 응답 본문.
-ORCHESTRATION_JSON = {
-    "save_notice_on_orchestration_json": {
-        "answer": "오케스트레이션 답변",
-        "conversation_id": "conv-orchestration",
-        "save_notice": SAVE_NOTICE_TEXT,
-    },
-    "save_notice_absent_on_orchestration_json": {
-        "answer": "오케스트레이션 답변",
-        "conversation_id": "conv-orchestration",
-    },
+    "save_notice_on_chat_stream_done_variant": [
+        {"event": "delta", "data": json.dumps({"delta": "스트림 답변"}, ensure_ascii=False)},
+        {"event": "done", "data": json.dumps({
+            "done": True, "conversation_id": "conv-stream-variant",
+            "save_notice": SAVE_NOTICE_TEXT,
+        }, ensure_ascii=False)},
+    ],
+    "save_notice_absent_on_chat_stream_done_variant": [
+        {"event": "delta", "data": json.dumps({"delta": "스트림 답변"}, ensure_ascii=False)},
+        {"event": "done", "data": json.dumps({
+            "done": True, "conversation_id": "conv-stream-variant",
+        }, ensure_ascii=False)},
+    ],
 }
 
 #: 시나리오별 응답 content-type. 완료형 경로는 JSON이다.
@@ -795,20 +796,6 @@ async function fakeFetch(url, opts) {
   const record = { path: String(url), method, body };
   fetchCalls.push(record);
   requests.push(record);
-  if (ORCHESTRATION_JSON && String(url) === "/api/orchestration/status") {
-    return {
-      ok: true, status: 200,
-      headers: { get: () => "application/json" },
-      json: async () => ({ orchestration_ready: true, authenticated: true }),
-    };
-  }
-  if (ORCHESTRATION_JSON && String(url) === "/api/orchestration") {
-    return {
-      ok: true, status: 200,
-      headers: { get: () => "application/json" },
-      json: async () => ORCHESTRATION_JSON,
-    };
-  }
   if (String(url) === "/api/pc/cancel") {
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   }
@@ -970,7 +957,7 @@ def run_streaming_scenario(name: str) -> dict:
         completed = subprocess.run(
             [node, str(harness), str(STATIC), name,
              json.dumps(frames, ensure_ascii=False), content_type,
-             json.dumps(ORCHESTRATION_JSON.get(name), ensure_ascii=False)],
+             "null"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
         )
     assert completed.returncode == 0, completed.stderr

@@ -11,15 +11,16 @@ const TRANSPORT_JS = fs.readFileSync(
   "utf8",
 );
 
-function makeNdjsonResponse(lines) {
-  const encoded = new TextEncoder().encode(lines.map((item) => JSON.stringify(item)).join("\n") + "\n");
+function makeSseResponse(events) {
+  const encoded = new TextEncoder().encode(
+    events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(""));
   let consumed = false;
   return {
     ok: true,
     status: 200,
     headers: {
       get(name) {
-        if (String(name).toLowerCase() === "content-type") return "application/x-ndjson";
+        if (String(name).toLowerCase() === "content-type") return "text/event-stream";
         return null;
       },
     },
@@ -39,7 +40,7 @@ function makeNdjsonResponse(lines) {
   };
 }
 
-test("#7459: NDJSON orchestration_pause triggers pause handler instead of falling through to error", async () => {
+test("#7459: orchestration_pause stream frame triggers pause handler instead of falling through to error", async () => {
   const pausePayload = {
     events: [
       {
@@ -61,10 +62,11 @@ test("#7459: NDJSON orchestration_pause triggers pause handler instead of fallin
     answer: null,
   };
 
-  const ndjsonResponse = makeNdjsonResponse([
-    { type: "meta", stream: true },
-    { type: "progress", kind: "tool_started", sequence: 1, label: "PC 작업 중" },
-    { type: "orchestration_pause", orchestration: pausePayload },
+  // 보내기가 /api/chat/stream 직행으로 바뀌어 일시정지 프레임도 SSE로 온다.
+  const streamResponse = makeSseResponse([
+    ["meta", { type: "meta", stream: true }],
+    ["progress", { type: "progress", kind: "tool_started", sequence: 1, label: "PC 작업 중" }],
+    ["orchestration_pause", { type: "orchestration_pause", orchestration: pausePayload }],
   ]);
 
   const context = {
@@ -75,16 +77,8 @@ test("#7459: NDJSON orchestration_pause triggers pause handler instead of fallin
     setTimeout,
     clearTimeout,
     fetch: async (url) => {
-      if (url === "/api/orchestration/status") {
-        return {
-          ok: true,
-          status: 200,
-          headers: { get: () => "application/json" },
-          json: async () => ({ orchestration_ready: true, authenticated: true }),
-        };
-      }
-      if (url === "/api/orchestration") {
-        return ndjsonResponse;
+      if (url === "/api/chat/stream") {
+        return streamResponse;
       }
       throw new Error("unexpected url: " + url);
     },
@@ -99,8 +93,8 @@ test("#7459: NDJSON orchestration_pause triggers pause handler instead of fallin
   });
 
   const requestBody = { messages: [{ role: "user", content: "파일 수정해줘" }], tier: "max" };
-  const response = await transport.requestOrchestrationStream(requestBody, undefined);
-  assert.equal(response, ndjsonResponse);
+  const response = await transport.requestStreaming(requestBody, undefined);
+  assert.equal(response, streamResponse);
 
   const seenFrames = [];
   await assert.rejects(

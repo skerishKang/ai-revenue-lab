@@ -34,15 +34,11 @@ function article() {
   };
 }
 
-function harness(answers, { ready = true } = {}) {
+function harness(answers) {
   state.reset();
-  transport.invalidateOrchestrationReady();
   const posts = [];
   const failures = [];
   globalThis.fetch = async (url, options = {}) => {
-    if (String(url).endsWith("/api/orchestration/status")) {
-      return reply(200, "application/json", JSON.stringify({ orchestration_ready: ready, authenticated: ready }));
-    }
     posts.push({ url: String(url), body: JSON.parse(options.body) });
     return answers.shift()();
   };
@@ -62,25 +58,24 @@ function harness(answers, { ready = true } = {}) {
   return { api, deps, posts, failures };
 }
 
-const failedLine = () => reply(200, "application/x-ndjson",
-  JSON.stringify({ type: "error", code: "model_first_failed", conversation_id: SAVED }) + "\n");
 const failedJson = () => reply(502, "application/json",
   JSON.stringify({ ok: false, error: { code: "provider_error", message: "x" }, conversation_id: SAVED }));
 const failedSse = () => reply(200, "text/event-stream",
   "event: error\ndata: " + JSON.stringify({ error: { code: "provider_error" }, conversation_id: SAVED }) + "\n\n");
 
+// 작업 길 선요청이 없어져 모든 보내기가 채팅 스트림 직행이다.
+// 작업 길 전용 스트림/거절 경우는 채팅 길 경우와 같은 응답 모양이라 여기서는
+// 직행 스트림 오류·시작 전 거절·첨부 완성 거절 세 경우로 검사한다.
 const CASES = {
-  "작업 길 스트림 오류": { answer: failedLine },
-  "작업 길 시작 전 거절": { answer: failedJson },
-  "채팅 길 스트림 오류": { answer: failedSse, ready: false },
-  "채팅 길 시작 전 거절": { answer: failedJson, ready: false },
+  "채팅 길 스트림 오류": { answer: failedSse },
+  "채팅 길 시작 전 거절": { answer: failedJson },
   "첨부 완성 답 거절": { answer: failedJson, attachment: [{ type: "file", name: "a.txt", text: "a" }] },
 };
 
 for (const product of ["chat", "claw"]) {
-  for (const [name, { answer, ready, attachment = null }] of Object.entries(CASES)) {
+  for (const [name, { answer, attachment = null }] of Object.entries(CASES)) {
     test(product + " · " + name + ": 다시 시도와 다음 질문이 실패를 남긴 대화로 간다", async () => {
-      const run = harness([answer, answer], { ready });
+      const run = harness([answer, answer]);
       const context = { product, project: null, conversationId: null };
       const send = () => run.api.requestAnswer(
         [{ role: "user", content: "질문" }], "auto", attachment, context, product === "claw", true);

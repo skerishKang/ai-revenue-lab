@@ -1,8 +1,6 @@
-// A guest session is already known on the page: the orchestration status
-// answer can never be ready without authenticated === true, so every turn of
-// a guest must not pay a serial status probe before the answer request. The
-// probe still runs for a signed-in session and when no session state is known.
-// Owner decision 2026-11-05: the Chat fallback now refuses that guest with
+// 보내기가 작업 길 상태를 묻지 않고 /api/chat/stream으로 직행한다.
+// 게스트·알 수 없는 세션·로그인 세션 모두 상태 조회 없이 한 번만 보낸다.
+// Owner decision 2026-11-05: the Chat fallback refuses a guest with
 // 401 login_required instead of reaching an anonymous Free answer.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -22,6 +20,12 @@ function jsonResponse(body, status = 200) {
   };
 }
 
+function sseResponse() {
+  return new Response("event: done\ndata: {\"done\":true}\n\n", {
+    status: 200, headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
 function installFetch(handler) {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
@@ -33,6 +37,8 @@ function installFetch(handler) {
 
 const statusCalls = (calls) =>
   calls.filter((call) => call.url.endsWith("/api/orchestration/status")).length;
+const streamCalls = (calls) =>
+  calls.filter((call) => call.url.endsWith("/api/chat/stream")).length;
 
 function setSession(auth) {
   globalThis.PadiemProductCapabilities = {
@@ -40,8 +46,7 @@ function setSession(auth) {
   };
 }
 
-test("a signed-out guest does not pay the orchestration status probe per turn", async () => {
-  transport.invalidateOrchestrationReady();
+test("a signed-out guest sends once without an orchestration status probe", async () => {
   const calls = installFetch((url) => url.endsWith("/api/chat/stream")
     ? jsonResponse({ error: { code: "login_required", message: "AI 대화를 사용하려면 로그인이 필요합니다." } }, 401)
     : jsonResponse({ orchestration_ready: false, authenticated: false }));
@@ -52,29 +57,27 @@ test("a signed-out guest does not pay the orchestration status probe per turn", 
     return true;
   });
   assert.equal(statusCalls(calls), 0);
-  assert.equal(calls.filter((call) => call.url.endsWith("/api/chat/stream")).length, 1);
+  assert.equal(streamCalls(calls), 1);
   delete globalThis.PadiemProductCapabilities;
 });
 
-test("the probe still runs when no session state is known", async () => {
-  transport.invalidateOrchestrationReady();
-  const calls = installFetch((url) => url.endsWith("/api/orchestration/status")
-    ? jsonResponse({ orchestration_ready: true, authenticated: true })
-    : jsonResponse({ ok: true, answer: "응답" }));
+test("an unknown session sends directly without an orchestration status probe", async () => {
+  const calls = installFetch((url) => url.endsWith("/api/chat/stream")
+    ? sseResponse()
+    : jsonResponse({ error: { code: "unexpected", message: "x" } }, 500));
   delete globalThis.PadiemProductCapabilities;
   await transport.requestStreaming(PAYLOAD, null);
-  assert.equal(statusCalls(calls), 1, "an unknown session keeps asking the endpoint");
-  transport.invalidateOrchestrationReady();
-  assert.equal(statusCalls(calls), 1);
+  assert.equal(statusCalls(calls), 0, "no session still asks only chat stream");
+  assert.equal(streamCalls(calls), 1);
 });
 
-test("the probe still runs for a signed-in session", async () => {
-  transport.invalidateOrchestrationReady();
-  const calls = installFetch((url) => url.endsWith("/api/orchestration/status")
-    ? jsonResponse({ orchestration_ready: true, authenticated: true })
-    : jsonResponse({ ok: true, answer: "응답" }));
+test("a signed-in session also sends directly without an orchestration status probe", async () => {
+  const calls = installFetch((url) => url.endsWith("/api/chat/stream")
+    ? sseResponse()
+    : jsonResponse({ error: { code: "unexpected", message: "x" } }, 500));
   setSession({ loaded: true, ready: true, authenticated: true, sessionState: "signed_in" });
   await transport.requestStreaming(PAYLOAD, null);
-  assert.equal(statusCalls(calls), 1, "a signed-in session keeps asking the endpoint");
+  assert.equal(statusCalls(calls), 0, "signed-in session does not probe status");
+  assert.equal(streamCalls(calls), 1);
   delete globalThis.PadiemProductCapabilities;
 });

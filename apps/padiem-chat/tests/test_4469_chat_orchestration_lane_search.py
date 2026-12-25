@@ -270,8 +270,9 @@ def test_the_browser_forwards_the_grounded_evidence_into_the_stream() -> None:
     transport with a JSON completion and reads the done frame it produces.
     """
     # #7186 R2: 예전에는 synthetic done 프레임의 필드 대입 문자열을 찾았다.
-    # 이제는 완료 JSON 응답이 실제로 만든 SSE를 읽어 done 프레임 내용을 본다.
-    completed = observe()["synthetic_done"]
+    # 보내기 길이 /api/chat/stream 직행으로 바뀌어 synthetic 완료 래핑은 사라졌다.
+    # 이제는 실제 스트림 done 프레임에 실린 필드가 브라우저까지 그대로 오는지 본다.
+    completed = observe()["stream_done"]
     assert completed["contentType"].startswith("text/event-stream")
     frames = {frame["event"]: frame["data"] for frame in completed["frames"]}
     done = frames["done"]
@@ -402,7 +403,7 @@ def test_public_grounding_metadata_is_closed_and_does_not_expose_extra_keys():
     assert public_chat_result({"metadata": {"web_grounding_error": "private"}}) == {}
 
 
-def test_grounding_notice_crosses_synthetic_sse_and_renders_once_above_answer():
+def test_grounding_notice_crosses_chat_stream_and_renders_once_above_answer():
     app = app_source()
     conv = conversation_module_source()  # #7216 R5 step 5a
     stream = streaming_module_source()  # #7216 R5 step 5b
@@ -412,8 +413,8 @@ def test_grounding_notice_crosses_synthetic_sse_and_renders_once_above_answer():
     # B7 19차: the renderAnswer forwarder is gone from app.js; the next shipped
     # statement after renderWebGroundingNotice is the bounded-refusal copy const.
     render = notice_source[notice_source.index("  function renderWebGroundingNotice("):notice_source.index("\n  }", notice_source.index("  function renderWebGroundingNotice(")) + 4]
-    synthetic = transport[transport.index("  function syntheticSseResponse("):transport.index("  async function tryOrchestration(")]
-    script = render + synthetic + r"""
+    # syntheticSseResponse가 사라져 실제 /api/chat/stream의 done 프레임으로 같은 계약을 본다.
+    script = "global.window = globalThis;\n" + render + transport + r"""
 (async () => {
   const assert = require('node:assert/strict');
   const notice = '웹 검색을 사용할 수 없어 근거 없이 답변합니다';
@@ -421,9 +422,23 @@ def test_grounding_notice_crosses_synthetic_sse_and_renders_once_above_answer():
   global.uiT = key => key === 'web-grounding-unavailable-notice' ? notice : '웹 근거를 찾지 못해 근거 없이 답변합니다';
   // B7 (12차, core 등록부): notice text resolves through coreModule().uiT.
   global.deps = { uiT: global.uiT };
-  const response = syntheticSseResponse({answer:'answer',notice,metadata});
-  const text = await response.text();
-  const done = JSON.parse(text.split('event: done\n'+'data: ')[1].trim());
+  const payload = JSON.stringify({done:true, answer:'answer', notice, metadata});
+  let requested = null;
+  global.fetch = async (url, options) => {
+    requested = {url, method: options && options.method, accept: options && options.headers && options.headers.Accept};
+    return new Response(`event: done\ndata: ${payload}\n\n`, {
+      status: 200, headers: {'content-type':'text/event-stream'},
+    });
+  };
+  const response = await PadiemChatTransport.requestStreaming({messages:[]}, null);
+  assert.equal(requested.url, '/api/chat/stream');
+  assert.equal(requested.method, 'POST');
+  assert.equal(requested.accept, 'text/event-stream');
+  let done = null;
+  await PadiemChatTransport.readSseEvents(response, async (frame) => {
+    if (frame.event === 'done') done = JSON.parse(frame.data);
+    return false;
+  });
   assert.equal(done.notice,notice);
   assert.deepEqual(done.metadata,metadata);
   const answer = {textContent:'answer'};
