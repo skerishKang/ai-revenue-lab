@@ -34,6 +34,7 @@ from .connector_account_shadow import mode_connector_read, note_pc_scope_check
 from .connector_account_subject import (
     account_key_mode_enabled, pc_scope_tenant_only_enabled, shadow_context_enabled,
 )
+from .connector_token_account import granted_account
 from .control_plane_identity import IdentityBridgeError
 from .pc_helper_away import HELPER_AWAY_TEXT, helper_is_away
 from .pc_scope_cache import KIND_CONNECTOR_SCOPE, cached_connector_scope
@@ -334,6 +335,9 @@ async def resolve_pc_connector_scope(
     the window explicitly; a revocation made in another service can be observed
     up to the window late, never forever.
     """
+    granted = _connector_token_scope(owner_id, workspace_id)
+    if granted is not None:
+        return granted
     state = getattr(getattr(request, "app", None), "state", None)
     authority = getattr(state, "control_plane_identity_authority", None)
     # The window only exists for a canonically composed identity (authority and
@@ -355,6 +359,23 @@ async def resolve_pc_connector_scope(
             request, owner_id=owner_id, workspace_id=workspace_id,
             selected_device_id=selected_device_id, execution_device_id=execution_device_id,
         ),
+    )
+
+
+def _connector_token_scope(owner_id: str, workspace_id: str) -> PcConnectorScope | None:
+    """The scope of a request a connector token proved, or None for a login.
+
+    The authority checked both product links and the one tenant in that proof, so
+    the login cross-check has nothing left to compare. It is never cached.
+    """
+    account = granted_account(owner_id=owner_id)
+    if account is None:
+        return None
+    if account.tenant_id != workspace_id:
+        return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
+    return PcConnectorScope(
+        status=_PC_SCOPE_READY, account_ref=account.account_ref,
+        workspace_ref=account.workspace_ref, session_id=account.session_id,
     )
 
 
@@ -534,6 +555,9 @@ async def _resolve_connector_scope_crosscheck(
     cross-check comparison is still journalled. Any failure is the same
     owner-unavailable refusal.
     """
+    granted = _connector_token_scope(owner_id, workspace_id)
+    if granted is not None:
+        return granted
     state = getattr(getattr(request, "app", None), "state", None)
     authority = getattr(state, "control_plane_identity_authority", None)
     from padiem_control_plane.b54_identity_bridge import (

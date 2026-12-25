@@ -1608,7 +1608,7 @@ jobs:
             --percent "${STAGED_TRAFFIC_PERCENT}" \
             --settle-seconds "${STAGED_SETTLE_SECONDS}" \
             --smoke "python3 ../../.github/scripts/post_deploy_real_chat_smoke.py --lane chat" \
-            --smoke "python3 ../../.github/scripts/post_deploy_signed_in_smoke.py"
+            --smoke "python3 ../../.github/scripts/post_deploy_signed_in_smoke.py --chat-route stream"
           echo "B62_PRODUCTION_CODE_DEPLOY=SUCCESS"
           echo "PRODUCTION_MUTATION=1"
 
@@ -1853,7 +1853,7 @@ jobs:
           QA_SMOKE_PASSWORD: ${{ secrets.QA_SMOKE_PASSWORD }}
         run: |
           set -euo pipefail
-          python3 .github/scripts/post_deploy_signed_in_smoke.py
+          python3 .github/scripts/post_deploy_signed_in_smoke.py --chat-route stream
 
   rollback-production-code:
     needs: [source-contract, cloudflare-readonly]

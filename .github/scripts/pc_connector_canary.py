@@ -49,8 +49,8 @@ What is measured:
                 (``pairing_state_unrecognized``), never a SKIP.
 
 ``--chat-route stream`` asks the same turn on ``POST /api/chat/stream``, the lane that
-stays when the two become one. The schedule does not pass it yet, so today's hourly
-measurement is unchanged; the verdict on either lane is the same durable read.
+stays when the two become one. The schedule passes it; the verdict on either lane is
+the same durable read.
 
 Only the pre-existing QA identity is used (`QA_MANUAL_USERNAME` /
 `QA_MANUAL_PASSWORD` — the same names the post-deploy chat smoke signs in with),
