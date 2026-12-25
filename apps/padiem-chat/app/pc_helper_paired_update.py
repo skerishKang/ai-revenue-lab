@@ -218,36 +218,38 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
             $oldSignature.SignerCertificate.Thumbprint -ne $newSignature.SignerCertificate.Thumbprint)){
             Set-Result $status 'signature_mismatch'; return
         }
-        if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
-            # #8961: a helper that will not drain holds the image, so a paired release never arrives
-            # and the run says nothing. Give the same handoff the single-file path uses: end this
-            # exact path's processes (task stop, stop request, grace, force, confirm) and only a
-            # helper that will not end defers - saying so in the journal instead of silently.
-            Write-UpdateLog 'helper' 'idle_wait_timeout' 'none' $null @{processes=@(Get-HelperProcesses).Count}
-            $idle=$false
-            try { $idle=Stop-HelperForReplace } catch { $idle=$false }
-            if(-not $idle -and $Force){
-                # #9311: the forced stop ends the helper's children too (see Stop-HelperTree).
-                $idle=Stop-HelperTree
-            }
-            if(-not $idle){ Set-Result $status 'deferred'; return }
-        }
-        try { $fresh=Get-Manifest $status.device_id }
-        catch { Set-Result $status 'deferred'; return }
-        if($fresh.sha256 -cne $offered.sha256 -or
-           $fresh.parser_sha256 -cne $offered.parser_sha256 -or
-           $fresh.release_manifest_sha256 -cne $offered.release_manifest_sha256){
-            Set-Result $status 'deferred'; return
-        }
-        # The owner may have turned automatic updates off while this run waited for the helper.
-        $choice=Read-UpdatePreference $sid
-        $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
-        if(-not $repair -and -not(Update-Permitted $choice $m.version)){
-            $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
-            Set-Result $status 'available'; return
-        }
+        # Off before the helper is asked to leave: its task would bring it back within a minute, in the middle of this.
+        # Switching the task off leaves a running helper alone.
         Disable-OriginalHelper
         try {
+            if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
+                # #8961: a helper that will not drain holds the image, so a paired release never arrives
+                # and the run says nothing. Give the same handoff the single-file path uses: end this
+                # exact path's processes (task stop, stop request, grace, force, confirm) and only a
+                # helper that will not end defers - saying so in the journal instead of silently.
+                Write-UpdateLog 'helper' 'idle_wait_timeout' 'none' $null @{processes=@(Get-HelperProcesses).Count}
+                $idle=$false
+                try { $idle=Stop-HelperForReplace } catch { $idle=$false }
+                if(-not $idle -and $Force){
+                    # #9311: the forced stop ends the helper's children too (see Stop-HelperTree).
+                    $idle=Stop-HelperTree
+                }
+                if(-not $idle){ Set-Result $status 'deferred'; return }
+            }
+            try { $fresh=Get-Manifest $status.device_id }
+            catch { Set-Result $status 'deferred'; return }
+            if($fresh.sha256 -cne $offered.sha256 -or
+               $fresh.parser_sha256 -cne $offered.parser_sha256 -or
+               $fresh.release_manifest_sha256 -cne $offered.release_manifest_sha256){
+                Set-Result $status 'deferred'; return
+            }
+            # The owner may have turned automatic updates off while this run waited for the helper.
+            $choice=Read-UpdatePreference $sid
+            $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
+            if(-not $repair -and -not(Update-Permitted $choice $m.version)){
+                $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
+                Set-Result $status 'available'; return
+            }
             if(@(Get-HelperProcesses).Count -ne 0){Set-Result $status 'deferred';return}
             $next=$status | ConvertTo-Json -Depth 8 | ConvertFrom-Json
             $next.sha256=$m.sha256

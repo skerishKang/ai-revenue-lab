@@ -1,16 +1,15 @@
 """The helper's task now asks every minute. What that means for the updater, and for a PC installed before.
 
-The updater is not changed here (its body is being changed elsewhere). Two things are shown about it as it is:
+Three things are shown about the updater:
 
 * its own steps, run with a scheduler and a helper that behave as measured (a task that is switched off starts
   nothing; one that is on starts the helper when the minute comes and none is running; a helper started while an
-  update is asked for leaves at once). The updater switches the task off before it changes any file, so the minute
-  never comes in the middle of that. It can come in the short stretch before, while the updater asks the server
-  once more: then that run says "deferred", nothing is changed, and the next run does the update.
+  update is asked for leaves at once). The updater switches the task off before it asks the helper to leave, so the
+  minute never comes in the middle of an update, also not while the updater asks the server once more.
 * the updater also starts a helper that had stopped, and switches the task on again after a replacement that was cut
   off: with the minute coming at any point of that, one helper is started and never a second one.
-* what the updater needs so that a PC installed before this gets the same task (FOR_INSTALLED_PCS): tried here on
-  a real task of a temporary name, made the way the earlier installer made it.
+* the task of a PC installed before this gets the same shape (Add-HelperComeBack): tried here on a real task of a
+  temporary name, made the way the earlier installer made it. An update goes on when that cannot be done.
 """
 from __future__ import annotations
 
@@ -31,35 +30,11 @@ from install_sandbox import sandboxed_updater
 from real_pc_trial import SECONDS, temporary, windows_only
 
 REPO = Path(__file__).resolve().parents[3]
-UPDATER = runpy.run_path(str(REPO / "apps/padiem-chat/app/pc_helper_update.py"))["helper_update_script"]()
+_UPDATER = runpy.run_path(str(REPO / "apps/padiem-chat/app/pc_helper_update.py"))
+UPDATER = _UPDATER["helper_update_script"]()
+#: The same statements as they are written, indented: a function with blocks inside can be taken out of it whole.
+UPDATER_SOURCE = _UPDATER["_compose_paired_updater"]()
 OLD, NEW = b"old helper bytes", b"new helper bytes"
-
-#: For the updater, when its body is next changed. It uses the updater's own names and one more, $script:AgentService:
-#: the name of the service every install registers and every removal takes away. Call it once in a run, after
-#: Get-HelperTask has taken the task for the helper's: Add-HelperComeBack returns $true when it changed the task.
-FOR_INSTALLED_PCS = r'''
-function Add-HelperComeBack {
-    # A helper task made by an earlier installer starts the helper only at logon, and some stop it after three days.
-    # Give it the trigger that asks every minute and the two settings that make that safe: a second helper is never
-    # started beside a running one, and a running one is never stopped for its age. Nothing else of the task changes.
-    # An earlier removal program leaves the helper's task behind. On a PC the product was removed from, the task
-    # is not given the trigger: it would bring the helper back every minute for someone who removed the product.
-    if (-not (Get-Service -Name $script:AgentService -ErrorAction SilentlyContinue)) { return $false }
-    $task = Get-HelperTask
-    $again = @($task.Triggers | Where-Object { $_.Repetition -and $_.Repetition.Interval -eq 'PT1M' })
-    if ($again.Count -ne 0 -and [string]$task.Settings.MultipleInstances -eq 'IgnoreNew' -and
-        [string]$task.Settings.ExecutionTimeLimit -eq 'PT0S') { return $false }
-    $settings = $task.Settings
-    $settings.MultipleInstances = 'IgnoreNew'
-    $settings.ExecutionTimeLimit = 'PT0S'
-    $triggers = @($task.Triggers)
-    if ($again.Count -eq 0) {
-        $triggers += New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval ([TimeSpan]::FromMinutes(1))
-    }
-    Set-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder -Trigger $triggers -Settings $settings | Out-Null
-    return $true
-}
-'''
 
 _DRIVER = r'''
 param([string]$Source,[string]$TestRoot,[string]$Case)
@@ -122,8 +97,8 @@ function New-UpdateEvent {
     return $event
 }
 function Get-Manifest($deviceId) {
-    # Once the helper has been asked to leave, the updater asks the server once more: the task is still on then.
-    if ($script:asked -and $Case -like 'before_*') { The-Minute-Comes ($Case -eq 'before_and_still_leaving') }
+    # Once the helper has been asked to leave, the updater asks the server once more.
+    if ($script:asked -and $Case -eq 'while_it_asks_again') { The-Minute-Comes $true }
     [PSCustomObject]@{version='0.3.0-rc5'; sha256=$script:targetSha; min_supported_version='0.3.0-rc1';
         download_url='https://downloads.padiem.net/pc-helper/0.3.0-rc5/padiem-user-helper.exe'}
 }
@@ -149,6 +124,7 @@ if ($Case -like 'cut_off_*') {
     $new = @{status='installed'; sha256=$script:targetSha; version='0.3.0-rc5'; device_id='fixture'; parser_sha256=('b' * 64); release_manifest_sha256=('c' * 64)}
     [IO.File]::WriteAllText($script:Journal, (@{paired=$true; old=$old; next=$new; acl='acl'} | ConvertTo-Json -Compress -Depth 8))
 }
+if ($Case -eq 'the_task_cannot_be_changed') { function Get-Service { throw 'refused' } }
 if ($Case -like '*_before_the_run') { The-Minute-Comes $false }
 try { Invoke-UpdateRun; 'RESULT=ok' } catch { 'RESULT=error:' + $_.Exception.Message }
 if ($Case -like '*_after_the_run') { The-Minute-Comes $false }
@@ -180,31 +156,21 @@ def _update(tmp_path: Path, case: str) -> dict:
 
 
 @windows_only
-@pytest.mark.parametrize("case", ["no_minute", "during_the_change", "before_and_already_gone"])
+@pytest.mark.parametrize("case", ["no_minute", "while_it_asks_again", "during_the_change", "the_task_cannot_be_changed"])
 def test_the_update_is_done_whenever_the_minute_comes(tmp_path, case):
     out = _update(tmp_path, case)
     assert out["EXE_SHA"] == hashlib.sha256(NEW).hexdigest()
     assert out["status"]["update_result"] == "success" and out["status"]["version"] == "0.3.0-rc5"
     seen = out["SEEN"].split(",")
-    # Off before the file is changed, on after it, and one start by the updater itself.
+    # Off before the helper is asked to leave, on after the file is changed, and one start by the updater itself.
     assert seen.count("start") == 1 and seen.index("off") < seen.index("on") < seen.index("start")
     assert out["ON"] == "True" and out["HELPERS"] == "1" and out["JOURNAL_LEFT"] == "False"
-    if case == "during_the_change":
+    if case in ("while_it_asks_again", "during_the_change"):
         assert seen.index("off") < seen.index("minute:nothing") < seen.index("on")
-    if case == "before_and_already_gone":
-        assert "minute:started_and_left" in seen, seen
-        assert seen.index("minute:started_and_left") < seen.index("off")
-
-
-@windows_only
-def test_a_helper_still_leaving_when_the_updater_looks_puts_that_run_off_and_changes_nothing(tmp_path):
-    out = _update(tmp_path, "before_and_still_leaving")
-    assert out["EXE_SHA"] == hashlib.sha256(OLD).hexdigest() and out["JOURNAL_LEFT"] == "False"
-    assert out["status"]["update_result"] == "deferred" and out["status"]["version"] == "0.3.0-rc2"
-    seen = out["SEEN"].split(",")
-    assert seen.index("minute:started_and_left") < seen.index("off") < seen.index("on")
-    # The task is on again, so the helper comes back at the next minute. The updater does the update on its next run.
-    assert out["ON"] == "True" and "stop" not in seen
+    assert not any("started" in one for one in seen), seen
+    # The step that gives an earlier installer's task its minute is tried once, before anything else, and stops nothing.
+    log = (tmp_path / "work" / "updater.log").read_text(encoding="utf-8")
+    assert log.count("step=task result=come_back_failed") == int(case == "the_task_cannot_be_changed")
 
 
 @windows_only
@@ -228,7 +194,7 @@ def test_the_updater_and_the_minute_together_start_one_helper_not_two(tmp_path, 
 
 
 def test_the_helper_leaves_at_once_when_an_update_is_asked_for():
-    """The other half of the two tests above, held by the helper itself (test_261225_helper_stays_up.py)."""
+    """The other half of the tests above, held by the helper itself (test_261225_helper_stays_up.py)."""
     service = (REPO / "apps/claw-connect/claw_connect/user_helper_service.py").read_text(encoding="utf-8")
     main = service[service.index("def _run("):]
     assert re.search(r"if\s+(?:\w+\.)?update_requested\(\)\s*:", main), "the helper no longer looks for an update when it starts"
@@ -238,9 +204,11 @@ def test_the_helper_leaves_at_once_when_an_update_is_asked_for():
 def test_a_task_made_by_an_earlier_installer_is_given_the_same_shape_and_nothing_else_changes(tmp_path):
     name, exe = temporary(), Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe")
     user = os.environ.get("USERDOMAIN", ".") + "\\" + os.environ["USERNAME"]
-    get_task = re.search(r"(?ms)^function Get-HelperTask\b.*?^}", UPDATER).group(0)
+    functions = "\n".join(re.search(r"(?ms)^function " + wanted + r"\b.*?^}", UPDATER_SOURCE).group(0)
+                          for wanted in ("Get-HelperTask", "Add-HelperComeBack"))
+    assert "\n$script:AgentService = 'Mesh Agent'\n" in UPDATER
     script = tmp_path / "scenario.ps1"
-    script.write_text(gate.gate_for(name) + "$ErrorActionPreference = 'Stop'\n" + get_task + FOR_INSTALLED_PCS + f"""
+    script.write_text(gate.gate_for(name) + "$ErrorActionPreference = 'Stop'\n" + functions + f"""
 $script:HelperTask = '{name}'; $script:TaskFolder = '\\'; $script:Exe = '{exe}'
 function Said {{
   $task = Get-HelperTask

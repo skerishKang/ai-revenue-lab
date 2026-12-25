@@ -299,10 +299,11 @@ def test_a_release_is_installed_whole_and_the_record_says_what_the_pc_goes_by(pc
 def test_turned_off_while_the_run_waited_the_release_is_not_installed(pc):
     pc.offers(NEXT, served=True)
     # On when the run began and when it fetched; off by the time the helper had gone quiet.
-    record = pc.run(choices=[ON, ON, OFF], task="Ready", process=False)
+    record = pc.run(choices=[ON, ON, OFF], task="Ready", process=False, replacing=True)
     assert len(pc.said("URL")) == 3 and pc.files() == _hashes(pc.installed)
-    # The helper had ended for the replacement that did not come. Its task was never switched off, and it is started again.
-    assert pc.said("DISABLED") == pc.said("ENABLED") == [] and pc.said("STARTED") == [TASK]
+    # The helper had ended for the replacement that did not come. Its task, off while the run waited, is on again, and it
+    # is started again.
+    assert pc.said("DISABLED") == ["Ready"] and pc.said("ENABLED") == ["Disabled"] and pc.said("STARTED") == [TASK]
     assert (record["update_result"], record["update_available_version"], record["auto_update"], record["version"]) == (
         "available", NEXT, False, VERSION)
     assert [path.name for path in pc.updater.iterdir() if path.name.startswith("candidate")] == []

@@ -158,7 +158,8 @@ def _scenario(tmp_path: Path, body: str, *mine: str) -> list[str]:
     """The command that runs a scenario behind the gate, with the updater's own functions for the helper's task."""
     script = tmp_path / ("scenario-" + uuid.uuid4().hex + ".ps1")
     script.write_text(gate.gate_for(*mine) + "$ErrorActionPreference = 'Stop'\n" + _one(UPDATER, "Get-HelperTask") + "\n"
-                      + _one(UPDATER, "Disable-OriginalHelper") + "\n" + _one(UPDATER, "Enable-OriginalHelper") + "\n" + SAY + body,
+                      + "$script:Root = $PSScriptRoot\n" + "\n".join(_one(UPDATER_SOURCE, name) for name in (
+                          "Get-OffMark", "Disable-OriginalHelper", "Enable-OriginalHelper")) + "\n" + SAY + body,
                       encoding="utf-8-sig")
     return [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
 
@@ -355,7 +356,8 @@ function Wait-Running([string] $Exe) {
 
 def _updater_starts(exe: Path) -> str:
     """How the updater starts a helper that had stopped, as it stands in the updater, looking for the stand-in's file."""
-    functions = [_one(UPDATER_SOURCE, name) for name in ("Get-HelperProcesses", "Start-OriginalHelper", "Start-StoppedHelper")]
+    functions = [_one(UPDATER_SOURCE, name) for name in ("Get-HelperProcesses", "Start-OriginalHelper", "Start-StoppedHelper",
+                                                         "Add-HelperComeBack")]
     return "\n".join(functions).replace("padiem-user-helper.exe", exe.name) + r"""
 function Write-UpdateLog($step, $code) { Write-Output ('log=' + $step + ':' + $code) | Out-Host }
 function Get-UpdateFailureCode($failure) { 'unexpected' }
@@ -376,7 +378,7 @@ class TheMinute:
     def __init__(self, folder: Path):
         copy = _stand_ins(folder)
         self.stop = folder / "stop"
-        body, names = _minute_scenario(self.stop, copy(), copy())
+        body, names = _minute_scenario(self.stop, copy(), copy(), copy())
         self.running = subprocess.Popen(_scenario(folder, body, *names), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         text=True, encoding="utf-8", errors="replace")
 
@@ -391,15 +393,33 @@ class TheMinute:
             self.running.communicate(timeout=SECONDS)
 
 
-def _minute_scenario(stop: Path, ends: Path, stays: Path) -> tuple[str, tuple[str, str, str]]:
-    """Three real tasks. The first is as the install file makes it: its helper ends with an error and is started again.
+def _earlier_task(name: str, exe: Path, arguments: str) -> str:
+    """The helper's task as an earlier installer made it (at logon only), with its helper just started; then the updater's
+    own step gives it the minute. The service it looks for is one every Windows has, and it is only looked for."""
+    return f"""
+$action = New-ScheduledTaskAction -Execute '{exe}' -Argument '{arguments}'
+$principal = New-ScheduledTaskPrincipal -UserId '{_user()}' -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName '{name}' -TaskPath '\\' -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User '{_user()}') -Principal $principal -Settings $settings | Out-Null
+Start-ScheduledTask -TaskName '{name}' -TaskPath '\\'
+$earlierSeen = Wait-Start '{name}' $null ((Now) + 30)
+As-Updater '{name}' '{exe}'
+$script:AgentService = 'EventLog'
+Write-Output ('given_the_minute=' + (Add-HelperComeBack))
+$earlierMinute = (Now) + {PERIOD_SECONDS}
+"""
+
+
+def _minute_scenario(stop: Path, ends: Path, stays: Path, earlier: Path) -> tuple[str, tuple[str, ...]]:
+    """Five real tasks. The first is as the install file makes it: its helper ends with an error and is started again.
     The second is made the same way, by a clock that is {EARLIER} seconds behind, so its minute comes early in the wait:
     the updater has it switched off then, as before it changes the files, and nothing starts; switched on again, its
     next minute brings the helper back. The third is started by the updater, which starts a helper that had stopped,
     and goes on running: neither the updater looking again, nor a start that was already on its way when the helper
-    came, nor the minute makes a second one beside it.
+    came, nor the minute makes a second one beside it. The last two are as an earlier installer made them, and the
+    updater gives them the minute: the helper that had ended is started again, and the one that runs goes on alone.
     """
-    back, off, one = temporary(), temporary(), temporary()
+    back, off, one, old, busy = (temporary() for _ in range(5))
     return (RUNNING + _updater_starts(stays) + f"""
 # Counted on a clock of this script's own: the times the scheduler writes down are not always the PC's.
 $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -444,6 +464,10 @@ try {{
   Start-ScheduledTask -TaskName '{one}' -TaskPath '\\'
   Write-Output ('beside_it=' + ((Running '{stays}') - 1))
 
+{_earlier_task(busy, earlier, "stay")}
+  Write-Output ('still_runs=' + (Wait-Running '{earlier}'))
+{_earlier_task(old, ends, "ends")}
+
   # The one wait. The minute of the task that is off comes first; then the first task's, and the third's.
   Write-Output ('while_off=' + [bool] (Wait-Start '{off}' $offSeen ($offMinute + {MARGIN_SECONDS})))
   As-Updater '{off}' '{ends}'
@@ -453,13 +477,15 @@ try {{
   Write-Output ('ended_with=' + (Get-ScheduledTaskInfo -TaskName '{back}' -TaskPath '\\').LastTaskResult)
   Write-Output ('after_on=' + [bool] (Wait-Start '{off}' $offSeen ($offMinute + {WAIT_SECONDS})))
   Write-Output ('its_own_minute=' + [int] ((Now) - $offMinute))
-  while ((Now) -lt $oneMinute + {MARGIN_SECONDS}) {{ Start-Sleep -Milliseconds 250 }}
+  Write-Output ('earlier_came_back=' + [bool] (Wait-Start '{old}' $earlierSeen ($earlierMinute + {WAIT_SECONDS - PERIOD_SECONDS})))
+  while ((Now) -lt [Math]::Max($oneMinute, $earlierMinute) + {MARGIN_SECONDS}) {{ Start-Sleep -Milliseconds 250 }}
   Write-Output ('beside_it_after_the_minute=' + ((Running '{stays}') - 1))
+  Write-Output ('beside_the_earlier_one=' + ((Running '{earlier}') - 1))
 }} finally {{
-  Remove-Own '{back}'; Remove-Own '{off}'; Remove-Own '{one}'
-  Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension('{stays}')) -ErrorAction SilentlyContinue | Stop-Process -Force
+  Remove-Own '{back}'; Remove-Own '{off}'; Remove-Own '{one}'; Remove-Own '{old}'; Remove-Own '{busy}'
+  Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension('{stays}')), ([IO.Path]::GetFileNameWithoutExtension('{earlier}')) -ErrorAction SilentlyContinue | Stop-Process -Force
 }}
-"""), (back, off, one)
+"""), (back, off, one, old, busy)
 
 
 @windows_only
@@ -482,6 +508,9 @@ def test_what_one_minute_brings_back_and_what_it_leaves_alone(started_early):
     assert [line for line in said if line.startswith("log=")] == ["log=restart:started"], said
     assert facts["updater_started"] == "True", said
     assert facts["beside_it"] == facts["beside_it_after_the_minute"] == "0", said
+    # A PC installed before this: the task was changed while its helper ran, and nothing about that helper changed.
+    assert said.count("given_the_minute=True") == 2 and facts["still_runs"] == facts["earlier_came_back"] == "True", said
+    assert facts["beside_the_earlier_one"] == "0", said
 
 
 def _begin_the_minute(folder: Path) -> TheMinute | None:
