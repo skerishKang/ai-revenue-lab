@@ -554,7 +554,7 @@ async def _finish_what_follows(history_store, dispatch, *, outcome, summary, out
 async def follow_stored_result(history_store: Any, *, user_id: str, dispatch_id: str, tool_call_ref: Any) -> None:
     """A helper heard that its result is stored: do what follows it, when nobody did."""
     dispatch = await history_store.get_oracle_mesh_dispatch_for_owner(user_id=user_id, dispatch_id=dispatch_id)
-    if (not isinstance(dispatch, dict) or dispatch.get("kind") != "command"
+    if (not isinstance(dispatch, dict) or dispatch.get("kind") not in ("command", "read")
             or dispatch.get("state") not in ("done", "failed") or dispatch.get("termination") == "cancelled"):
         return
     run = await history_store.get_claw_run(user_id, dispatch["run_id"])

@@ -639,6 +639,7 @@ class Settings:
     # today's cross-check. On returns the single tenant check's answer while
     # the cross-check comparison is still journalled.
     pc_scope_tenant_only_enabled: bool = False
+    connector_token_account_enabled: bool = False  # PC tools: a verified connector token proves the account
     # Set only when a Worker deployment fell back to mock (see
     # MOCK_REASON_*). None for every deliberate mock app, so the mock max
     # grade stays available to test doubles and local runs.
@@ -720,6 +721,7 @@ class Settings:
         connector_account_shadow_enabled: object = None,
         connector_account_key_enabled: object = None,
         pc_scope_tenant_only_enabled: object = None,
+        connector_token_account_enabled: object = None,
     ) -> "Settings":
         (mode, local, shell_enabled, shell_user_enabled, session_enabled,
          chat_session_enabled) = _values_runtime_flags(
@@ -907,6 +909,8 @@ class Settings:
                 _strict_bool(pc_scope_tenant_only_enabled, name="PADIEM_CHAT_PC_SCOPE_TENANT_ONLY_ENABLED")
                 if pc_scope_tenant_only_enabled is not None else False
             ),
+            connector_token_account_enabled=connector_token_account_enabled is not None and _strict_bool(
+                connector_token_account_enabled, name="PADIEM_CHAT_CONNECTOR_TOKEN_ACCOUNT_ENABLED"),
         )
 
     @classmethod
@@ -990,4 +994,5 @@ feedback_daily_limit=os.getenv("PADIEM_CHAT_FEEDBACK_DAILY_LIMIT", "10"),
             connector_account_shadow_enabled=os.getenv("PADIEM_CHAT_CONNECTOR_ACCOUNT_SHADOW_ENABLED"),
             connector_account_key_enabled=os.getenv("PADIEM_CHAT_CONNECTOR_ACCOUNT_KEY_ENABLED"),
             pc_scope_tenant_only_enabled=os.getenv("PADIEM_CHAT_PC_SCOPE_TENANT_ONLY_ENABLED"),
+            connector_token_account_enabled=os.getenv("PADIEM_CHAT_CONNECTOR_TOKEN_ACCOUNT_ENABLED"),
         )

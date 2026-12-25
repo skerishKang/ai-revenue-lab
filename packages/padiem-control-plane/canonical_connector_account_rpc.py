@@ -31,6 +31,7 @@ from identity_connector_ticket import ALLOWED_PRODUCT_ID
 from padiem_control_plane.connector_enrollment_owner_policy import (
     REVIEWED_CONNECTOR_ENROLLMENT_LOGIN_PRODUCTS,
 )
+from padiem_control_plane.b54_identity_bridge import B54_PRODUCT_ID
 from padiem_control_plane.contracts import ControlPlaneContractError
 from padiem_control_plane.tenants import TenantMembershipRole, TenantMembershipState
 
@@ -46,7 +47,17 @@ CONNECTOR_ACCOUNT_KEY_READ_METHODS: frozenset[str] = frozenset({
     "resolve_connector_context_for_subject",
 })
 
+#: The one read keyed by the Chat product user instead of the account number. It
+#: answers an account number, so both HTTPS ingresses demand a replay-guarded
+#: signed request id for it, as they do for the account-keyed writes.
+CONNECTOR_ACCOUNT_LOOKUP_METHODS: frozenset[str] = frozenset({
+    "resolve_connector_account_for_product_user",
+})
+
 _ACCOUNT_KEYS = frozenset({"product_id", "canonical_subject_id"})
+_PRODUCT_USER_KEYS = frozenset({"product_user_id"})
+# The PC lane has always required both logins of one member to name one account.
+_LOOKUP_PRODUCTS = (ALLOWED_PRODUCT_ID, B54_PRODUCT_ID)
 _ACCOUNT_DEVICE_KEYS = _ACCOUNT_KEYS | {"device_id"}
 # The same reviewed products the session-keyed reads accept: PC registration
 # reads take either login product, connector context is the Chat product only.
@@ -242,6 +253,57 @@ class CanonicalIdentityAccountConnectorRPC:
                 # Only the judged account's own number can appear here: it is
                 # the number the authority just verified, never a second one.
                 "owner_subject_id": account.subject_id,
+            }}
+        except ControlPlaneContractError as exc:
+            return _refused(exc)
+
+    async def resolve_connector_account_for_product_user(self, payload: dict) -> dict:
+        """The account and PC scope behind one Chat product user, without a session.
+
+        The caller is a server that has just verified the member's own connector
+        token. It names the product user only; the products are fixed here. Each
+        product's link is read forward, the account is judged exactly as the
+        owner-scope read judges it, and both products must name the same account
+        and the same user. Nothing is written: no session is created, extended or
+        revived, so a logout stays a logout.
+        """
+        try:
+            now = datetime.now(timezone.utc)
+            if not self._connector_account_key_rpc_enabled():
+                raise ControlPlaneContractError(
+                    CONNECTOR_ACCOUNT_KEY_RPC_DISABLED,
+                    "account-keyed connector RPC is disabled",
+                )
+            user = _closed(payload, _PRODUCT_USER_KEYS, "connector account lookup")["product_user_id"]
+            judged = []
+            for product in _LOOKUP_PRODUCTS:
+                subject = self._store.resolve_canonical_subject_for_product_user(
+                    product_id=product, product_user_id=user,
+                )
+                _wire, account = self._judged_connector_account(
+                    {"product_id": product, "canonical_subject_id": subject},
+                    _ACCOUNT_KEYS, "connector account lookup",
+                    reviewed_products=_ENROLLMENT_PRODUCTS, require_owner=True,
+                    enrollment_gated=True, now=now,
+                )
+                if self._store.resolve_product_user_for_subject(
+                    product_id=product, canonical_subject_id=subject,
+                ) != user:
+                    raise ControlPlaneContractError(
+                        "canonical_membership_denied",
+                        "account link does not name this product user",
+                    )
+                judged.append(account)
+            chat, claw = judged
+            if (chat.subject_id, chat.tenant_id) != (claw.subject_id, claw.tenant_id):
+                raise ControlPlaneContractError(
+                    "canonical_membership_denied",
+                    "product links do not name one account",
+                )
+            scope = self._connector_scope_for_account(chat, now)
+            return {"ok": True, "account": {
+                "canonical_subject_id": chat.subject_id, "tenant_id": chat.tenant_id,
+                "account_ref": scope.account_ref, "workspace_ref": scope.workspace_ref,
             }}
         except ControlPlaneContractError as exc:
             return _refused(exc)

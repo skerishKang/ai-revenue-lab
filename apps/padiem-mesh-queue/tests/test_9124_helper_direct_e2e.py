@@ -88,10 +88,11 @@ class Bridge:
         return self._send(self.loop.door, "https://chat.invalid", "192.0.2.9", path, headers, body)
 
 
-def test_two_commands_for_one_managed_pc_run_side_by_side_and_both_results_land(make_loop, tmp_path):
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_two_commands_for_one_managed_pc_run_side_by_side_and_both_results_land(make_loop, tmp_path, results):
     async def run():
         aloop = asyncio.get_running_loop()
-        loop = make_loop()
+        loop = make_loop(results=results)
         private = await loop.enrolled()
         key = DeviceKey(node=NODE, seed=private.private_bytes_raw())
         bridge = Bridge(loop, aloop)
@@ -132,12 +133,15 @@ def test_two_commands_for_one_managed_pc_run_side_by_side_and_both_results_land(
                     "SELECT COUNT(*) FROM queue_helper_report_inbox WHERE dispatch_id IN (?,?) "
                     "AND final_json IS NOT NULL", (first, second)).fetchone()
                 return rows[0] == 2
-            await until(finals, "both finals in the inbox")
-            assert not side_by_side.broken
+
+            def ended():
+                return all(loop.dispatch(job)[0] == "done" for job in (first, second))
             executor = loop.executor(aloop)
+            await until(ended if loop.by_chat else finals, "both results stored, or both finals in the inbox")
+            assert not side_by_side.broken
             for _ in range(2):
                 report = await asyncio.to_thread(executor.run_once)
-                assert report["ok"] is True, report
+                assert report is None if loop.by_chat else report["ok"] is True, report
             assert [loop.dispatch(job)[:2] for job in (first, second)] == [("done", "exited")] * 2
             assert sum(OUTPUT.decode("utf-8").strip() in message for message in loop.messages()) == 2
             # Each job's final, sent again, hears it may let go; the helper ends both.
@@ -172,10 +176,11 @@ def test_the_helper_speaks_the_browser_steps_in_the_servers_own_words():
     assert korean.isascii()
 
 
-def test_a_browser_step_is_run_by_the_helper_with_the_servers_exact_bytes_and_lands_once(make_loop, tmp_path):
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_a_browser_step_is_run_by_the_helper_with_the_servers_exact_bytes_and_lands_once(make_loop, tmp_path, results):
     async def run():
         aloop = asyncio.get_running_loop()
-        loop = make_loop(cancel_poll=True, browser=True)
+        loop = make_loop(cancel_poll=True, browser=True, results=results)
         private = await loop.enrolled()
         key = DeviceKey(node=NODE, seed=private.private_bytes_raw())
         bridge = Bridge(loop, aloop)
@@ -236,13 +241,15 @@ def test_a_browser_step_is_run_by_the_helper_with_the_servers_exact_bytes_and_la
                 return loop.queue_db.execute(
                     "SELECT COUNT(*) FROM queue_helper_report_inbox WHERE dispatch_id=? "
                     "AND final_json IS NOT NULL", (dispatch_id,)).fetchone()[0] == 1
-            await until(final_in_inbox, "the step's final in the inbox")
+            await until((lambda: loop.dispatch(dispatch_id)[0] == "done") if loop.by_chat else final_in_inbox,
+                        "the step's result stored, or its final in the inbox")
+            await until(lambda: calls[-1:] == ["close"], "the step's own end")
             # The helper wrote the server's text to the step's input, not one byte different.
             assert received.read_bytes() == _step("browser_act").encode("ascii")
             assert calls[:1] == ["launch"] and calls[-2:] == ["release", "close"]
             executor = loop.executor(aloop)
             report = await asyncio.to_thread(executor.run_once)
-            assert report["ok"] is True, report
+            assert report is None if loop.by_chat else report["ok"] is True, report
             assert loop.dispatch(dispatch_id)[:2] == ("done", "exited")
             owned = await loop.chat.state.history_store.get_oracle_mesh_dispatch_for_owner(
                 user_id=OWNER, dispatch_id=dispatch_id)
