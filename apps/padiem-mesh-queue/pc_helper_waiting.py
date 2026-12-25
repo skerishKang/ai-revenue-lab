@@ -77,6 +77,10 @@ class WaitingHelpers:
             waiting.ask_now = True
             waiting.woken.set()
 
+    def wake_all(self) -> None:
+        for waiting in self._by_link.values():
+            waiting.woken.set()
+
     def wake(self, link_id: str) -> None:
         waiting = self._by_link.get(link_id)
         if waiting is not None:

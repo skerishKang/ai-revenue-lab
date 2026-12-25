@@ -238,8 +238,9 @@ class PcHelperJobStore:
         self.screens = SeenScreens()
         self.desktop_texts = None
         #: Step six: a job the helper runs itself never holds the PC's console, so its take marks
-        #: the console released and another command for the same PC may run beside it. Set only
-        #: while the helper commands switch is on; off, the one-command-per-console rule stands.
+        #: the console released and another command for the same PC may run beside it, and it does
+        #: not wait for a command the executor has on that console. Set only while the helper
+        #: commands switch is on; off, the one-command-per-console rule stands.
         self.release_console = False
         #: The helpers held at this door until a job is assigned to their PC.
         self.waiting = WaitingHelpers()
@@ -482,11 +483,14 @@ class PcHelperJobStore:
                     self, dispatch_id=dispatch_id, link_id=link_id):
                 continue
             digest = attempt_nonce_sha256(dispatch_id, attempt, link_id)
+            # #105: a browser step keeps the console line, one step per PC at a time.
+            no_console = self.release_console and row["user_mode"] == 1
             # The claim and the row change together or not at all.
             connection.execute("SAVEPOINT queue_helper_take")
             try:
                 lease = await self.history.claim_for_helper_link(
-                    dispatch_id=dispatch_id, nonce_sha256=digest, link_id=link_id)
+                    dispatch_id=dispatch_id, nonce_sha256=digest, link_id=link_id,
+                    beside_console=no_console)
                 kept = lease is not None
                 if kept:
                     written = await self.db.prepare(
@@ -500,8 +504,7 @@ class PcHelperJobStore:
                     # Only for the one who has the claim: a typed text is there to be taken once.
                     work = await desktop_work(self, dispatch_id)
                     kept = work is not None
-                # #105: a browser step keeps the console line, one step per PC at a time.
-                if kept and self.release_console and row["user_mode"] == 1:
+                if kept and no_console:
                     await self.db.prepare(
                         "UPDATE queue_background_dispatch SET console_released=1, "
                         "console_released_at=COALESCE(console_released_at, ?) WHERE dispatch_id=?"
