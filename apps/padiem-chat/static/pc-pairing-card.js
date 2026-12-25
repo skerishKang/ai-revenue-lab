@@ -439,7 +439,7 @@
     editor.hidden = true;
     const nameField = element("input", "pc-pairing-name-input");
     nameField.type = "text";
-    nameField.value = link.label || "";
+    nameField.value = window.PadiemPcConnectionDisplay.aliasOf(link.label);
     nameField.maxLength = 128;
     nameField.placeholder = t.namePlaceholder;
     nameField.setAttribute("aria-label", t.name);
@@ -463,7 +463,7 @@
       nameField.focus();
     });
     nameCancel.addEventListener("click", () => {
-      nameField.value = link.label || "";
+      nameField.value = window.PadiemPcConnectionDisplay.aliasOf(link.label);
       editor.hidden = true;
     });
     nameSave.addEventListener("click", async () => {
@@ -824,7 +824,7 @@
         return pairing && typeof pairing.code === "string" ? pairing : null;
       },
       async renameLink(link, name) {
-        if (typeof name !== "string" || !name.trim()) {
+        if (typeof name !== "string") {
           say(false, t.refused);
           return false;
         }
