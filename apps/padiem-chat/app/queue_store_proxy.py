@@ -647,6 +647,7 @@ def _expect_output_offset(receipt, end):
 #: names go there. PC tables stay behind the statement guard on that store.
 _CONVERSATION_ROW_HELPERS = frozenset({
     "_all", "_first", "_run", "_put_full_message", "_history_message_limit",
+    "_chat_stream_turn",
 })
 
 

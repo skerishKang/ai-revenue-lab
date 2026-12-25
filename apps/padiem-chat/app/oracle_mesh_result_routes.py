@@ -253,23 +253,18 @@ async def _pc_natural_question(history_store: Any, dispatch: dict[str, Any], run
     if not isinstance(run_row, dict) or run_row.get("action") != "pc_command":
         return None
     reader = getattr(history_store, "_chat_stream_turn", None)
-    if callable(reader):
-        try:
-            turn = await reader(dispatch["user_id"], dispatch["run_id"])
-        except Exception as exc:
-            log_swallowed_failure(
-                _RESULT_LOG, event="oracle_mesh_result_routes",
-                stage="natural_question", exc=exc,
-            )
-            return None
-        if isinstance(turn, dict) and isinstance(turn.get("content"), str):
-            return turn["content"]
+    if not callable(reader):
         return None
-    title = run_row.get("title")
-    if isinstance(title, str):
-        for prefix in ("Chat: ", "Claw: "):
-            if title.startswith(prefix):
-                return title[len(prefix):]
+    try:
+        turn = await reader(dispatch["user_id"], dispatch["run_id"])
+    except Exception as exc:
+        log_swallowed_failure(
+            _RESULT_LOG, event="oracle_mesh_result_routes",
+            stage="natural_question", exc=exc,
+        )
+        return None
+    if isinstance(turn, dict) and isinstance(turn.get("content"), str):
+        return turn["content"]
     return None
 
 
