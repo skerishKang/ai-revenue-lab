@@ -287,6 +287,18 @@ async def test_nobody_becomes_the_member_whose_cookie_was_planted(browser):
 
 
 @pytest.mark.parametrize("local", [True, False])
+async def test_a_leftover_cookie_in_the_other_scope_does_not_lock_the_browser_out(browser, local):
+    """다른 범위에 낡은 쿠키 하나만 남은 브라우저: 거절하는 답이 지우고, 지워지기 전에 로그인해도 하나만 남는다."""
+    b = browser(local=local)
+    await b.chat_cookie(OTHER, ended=True, domain="." + PARENT)
+    assert (await b.ask())[:2] == (401, None) and b.held() == []
+    await b.chat_cookie(OTHER, ended=True, domain="." + PARENT)
+    _, back = await b.login(MEMBER)
+    assert back.status_code == 302 and (await b.ask())[:2] == (200, MEMBER)
+    assert [domain for domain, _ in b.held()] == [HOST]
+
+
+@pytest.mark.parametrize("local", [True, False])
 async def test_a_live_chat_cookie_is_kept_when_only_the_other_login_is_bad(browser, local):
     b = browser(local=local)
     await b.chat_cookie(MEMBER)
