@@ -144,6 +144,32 @@ def test_how_a_powershell_is_handed_its_script_is_read_the_way_powershell_reads_
     assert guard.handed(["pwsh", "-NoLogo", "x.ps1"], "pwsh") == ("file", 2)
 
 
+def test_what_counts_as_a_change_is_found_the_same_way_in_a_long_text_and_a_short_one():
+    changing = ("Stop-ScheduledTask x", "unregister-scheduledtask", "Register-ScheduledTask", "Set-ScheduledTask -TaskName x",
+                "schtasks /Query", "schtasks.exe", "New-Object -ComObject Schedule.Service", "sc.exe stop x", "net stop x",
+                "net1.exe   start y", "NET\tSTOP x", "Restart-Service 'a'", "New-Service", "Suspend-Service", "Remove-Service")
+    reading = ("Get-ScheduledTask", "New-ScheduledTaskAction", "xStop-ScheduledTask", "Stop-ScheduledTasks", "myschtasks", "disc.exe",
+               "internet stop", "dotnet stop", "net use", "Get-Service", "Start-ServiceX", "a-Service", "")
+    for text in changing:
+        assert guard.changes(text) and guard.changes("x" * (1 << 20) + "\n" + text + "\n" + "y" * (1 << 20)), text
+    for text in reading:
+        assert not guard.changes(text) and not guard.changes("x" * (1 << 20) + "\n" + text + "\n" + "y" * (1 << 20)), text
+
+
+def test_a_script_of_many_megabytes_is_looked_at_without_delay(tmp_path):
+    """A command the PC tools send can carry a whole file. Looking at it must take no time worth the name."""
+    import time
+    (tmp_path / "part.ps1").write_text("Stop-ScheduledTask -TaskName '" + temporary() + "'\n", encoding="utf-8")
+    payload = "A" * (1 << 23)
+    lines = "$body = '" + payload + "'\n" + payload + ".cs\n. '" + str(tmp_path / "part.ps1") + "'\n"
+    started = time.monotonic()
+    looked_at = guard.checked_input(lines)
+    assert time.monotonic() - started < SECONDS
+    assert looked_at.startswith(gate.gate_line()) and looked_at.endswith(lines)
+    plain = "$body = '" + payload + "'\n"
+    assert guard.checked_input(plain) is plain
+
+
 def test_the_task_and_service_tools_are_held_to_a_tests_own_names(made_up_real):
     own = temporary()
     for words in (["schtasks", "/Change", "/TN", "\\Padiem\\" + made_up_real, "/DISABLE"],
@@ -227,6 +253,8 @@ def test_a_program_of_the_installed_helper_is_not_started(made_up_place):
     program = made_up_place / "padiem-user-helper.exe"
     with pytest.raises(guard.RealPcChangeRefused, match="installed helper"):
         subprocess.run([str(program), "--version"], capture_output=True, timeout=SECONDS)
+    with pytest.raises(guard.RealPcChangeRefused, match="installed helper"):
+        subprocess.run('"' + str(program) + '" --version', capture_output=True, timeout=SECONDS)
     with pytest.raises(guard.RealPcChangeRefused, match="installed helper"):
         subprocess.run(["powershell.exe", "-NoProfile", "-File", str(made_up_place / "update.ps1")], capture_output=True,
                        timeout=SECONDS)

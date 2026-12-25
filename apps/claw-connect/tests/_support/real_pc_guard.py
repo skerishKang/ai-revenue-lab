@@ -29,13 +29,24 @@ from real_pc_gate import (GATE, MARK, REFUSED, SERVICE_COMMANDS, TASK_COMMANDS, 
 REAL_TASKS = ("PadiemUserSessionHelper", "PadiemUserHelperUpdater", "PadiemPcSelfHeal")
 REAL_SERVICES = ("Mesh Agent",)
 #: Where the helper and its updater are installed. A test may read there; it starts and writes nothing there.
-REAL_PLACES = tuple(Path(os.environ.get("ProgramData", "C:\\ProgramData"), name) for name in ("Padiem", "PadiemHelperUpdater"))
+REAL_PLACES = tuple(dict.fromkeys(
+    Path(root, name)
+    for root in (os.environ.get("ProgramData") or "C:\\ProgramData", os.environ.get("SystemDrive", "C:") + "\\ProgramData")
+    for name in ("Padiem", "PadiemHelperUpdater")))
 
 _CHANGES = re.compile(
     r"(?i)\b(?:" + "|".join(TASK_COMMANDS + SERVICE_COMMANDS) + r")\b|\bschtasks\b|Schedule\.Service"
     r"|\bsc\.exe\b|\bnet1?(?:\.exe)?\s+(?:stop|start|pause|continue)\b")
+#: A part of every text _CHANGES can match, and how far before that part such a match may begin. A script can be
+#: many megabytes of something else (a PC tool's command carries a whole file): the parts are found by plain
+#: search, and the pattern reads only the places where one is.
+_PARTS = (("scheduledtask", sorted({len(name) - len("ScheduledTask") for name in TASK_COMMANDS})),
+          ("-service", sorted({len(name) - len("-Service") for name in SERVICE_COMMANDS})),
+          ("schtasks", [0]), ("schedule.service", [0]), ("sc.exe", [0]), ("net", [0]))
+_IN_A_NAME = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_-")
 _TOOLS = re.compile(r"(?i)\bschtasks\b|\bsc\.exe\b")
-_NAMED_FILE = re.compile(r"""['"]([^'"\r\n]+?\.(?:ps1|psm1|cs))['"]|([^\s'"|;&(){}=,]+\.(?:ps1|psm1|cs))(?![\w.])""", re.I)
+_SCRIPT_ENDING = re.compile(r"\.(?:ps1|psm1|cs)(?![\w.])", re.I)
+_NAME_ENDS_AT = frozenset(" \t\r\n'\"|;&(){}=,")
 _CHANGING_WORDS = ("start", "stop", "pause", "continue", "delete", "create", "config", "failure", "sdset", "control")
 #: How PowerShell is handed its script (the shortest spelling it takes, the full one), and the options that take
 #: a value, which is therefore not the script.
@@ -54,21 +65,49 @@ def stand_in_names(text: str) -> str:
     return text
 
 
+def changes(text: str) -> bool:
+    """Whether a text holds a command that changes tasks or services."""
+    lowered = text.lower()
+    for part, before in _PARTS:
+        at = lowered.find(part)
+        while at >= 0:
+            # Read in the lowered text: lowering can change the length of a text, and a place in one is not
+            # the same place in the other.
+            if any(_CHANGES.match(lowered, at - back) for back in before if back <= at):
+                return True
+            at = lowered.find(part, at + 1)
+    return False
+
+
 def named_real(text: str) -> list[str]:
     """The real tasks and services a text names in full."""
-    return [name for name in REAL_TASKS + REAL_SERVICES
-            if re.search(r"(?i)(?<![A-Za-z0-9_-])" + re.escape(name) + r"(?![A-Za-z0-9_-])", text)]
+    lowered = text.lower()
+    named = []
+    for name in REAL_TASKS + REAL_SERVICES:
+        at = lowered.find(name.lower())
+        while at >= 0:
+            end = at + len(name)
+            if lowered[max(at - 1, 0):at] not in _IN_A_NAME or not at:
+                if lowered[end:end + 1] not in _IN_A_NAME or end == len(lowered):
+                    named.append(name)
+                    break
+            at = lowered.find(name.lower(), at + 1)
+    return named
 
 
-def check_text(text: str, *, gated: bool = True) -> None:
-    """Refuse a PowerShell text that changes tasks or services and names a real one, or lacks the gate."""
-    if not _CHANGES.search(text):
-        return
+def check_text(text: str, *, gated: bool = True) -> bool:
+    """Refuse a PowerShell text that changes tasks or services and names a real one, or lacks the gate.
+
+    True for a text that changes them and was not refused, False for one that changes nothing.
+    """
+    if not changes(text):
+        return False
     named = named_real(text)
     if named:
         raise RealPcChangeRefused(REFUSED + ": the script changes tasks or services and names " + ", ".join(named))
     if gated and MARK not in text:
         raise RealPcChangeRefused(REFUSED + ": the script changes tasks or services without the test gate")
+    return True
 
 
 def check_program(text: str) -> None:
@@ -134,14 +173,34 @@ def _read(path: Path) -> str:
     return data.decode("utf-8-sig", "replace")
 
 
+def _names_of_files(text: str) -> list[str]:
+    """Every word of a script that ends like a script or a program source: between quotes, or up to a space.
+
+    Found from the ending backwards, one step for each letter of the name: a script may hold megabytes that
+    are no names at all, and those are passed over at once.
+    """
+    names = []
+    for ending in _SCRIPT_ENDING.finditer(text):
+        end = ending.end()
+        quote = text[end:end + 1]
+        first = text.rfind("\n", 0, end) + 1
+        start = text.rfind(quote, first, ending.start()) + 1 if quote in ("'", '"') else 0
+        if not start:
+            start = ending.start()
+            while start > first and text[start - 1] not in _NAME_ENDS_AT:
+                start -= 1
+        names.append(text[start:end])
+    return names
+
+
 def _named_files(text: str, folders: list[Path]) -> tuple[str, str]:
     """The scripts and program sources a script names and that are there: (script text, program text)."""
     scripts, programs, seen = [], [], set()
-    for quoted, bare in _NAMED_FILE.findall(text):
-        name = (quoted or bare).replace("$PSScriptRoot", str(folders[0]))
+    for found in _names_of_files(text):
+        name = found.replace("$PSScriptRoot", str(folders[0]))
         for folder in folders:
             path = Path(folder, name)
-            if path not in seen and path.is_file():
+            if path not in seen and os.path.isfile(path):
                 seen.add(path)
                 (programs if path.suffix.lower() == ".cs" else scripts).append(_read(path))
                 break
@@ -150,7 +209,7 @@ def _named_files(text: str, folders: list[Path]) -> tuple[str, str]:
 
 def _whole(text: str, folders: list[Path]) -> tuple[str, str]:
     scripts, programs = _named_files(text, folders)
-    return text + "\n" + scripts, programs
+    return (text + "\n" + scripts if scripts else text), programs
 
 
 def handed(words: list[str], shell: str = "powershell") -> tuple[str, int]:
@@ -184,13 +243,13 @@ def _powershell(words: list[str], shell: str, cwd: str | None) -> list[str]:
         script = base / words[at]
         if in_real_place(script):
             raise RealPcChangeRefused(REFUSED + ": a script of the installed helper")
-        own = _read(script) if script.is_file() else ""
+        own = _read(script) if os.path.isfile(script) else ""
         texts, programs = [own], []
         for given in words[at + 1:]:
             path = base / given
-            if path.suffix.lower() in (".ps1", ".psm1") and path.is_file():
+            if path.suffix.lower() in (".ps1", ".psm1") and os.path.isfile(path):
                 texts.append(_read(path))
-            if path.suffix.lower() == ".cs" and path.is_file():
+            if path.suffix.lower() == ".cs" and os.path.isfile(path):
                 programs.append(_read(path))
         named_scripts, named_programs = _named_files(own, [script.parent, base])
         check_text("\n".join(texts) + "\n" + named_scripts)
@@ -201,9 +260,9 @@ def _powershell(words: list[str], shell: str, cwd: str | None) -> list[str]:
     else:
         text = base64.b64decode(words[at]).decode("utf-16-le", "replace")
     whole, programs = _whole(text, [base])
-    check_text(whole, gated=False)
+    changing = check_text(whole, gated=False)
     check_program(programs)
-    if not _CHANGES.search(whole) or MARK in text:
+    if not changing or MARK in text:
         return words
     if kind == "command":
         return words[:at] + [gate_line() + text]
@@ -214,7 +273,10 @@ def checked(args, cwd=None):
     """What a test may start in place of ``args``: the same, or the same behind the gate. Raises for the rest."""
     if isinstance(args, (str, bytes, os.PathLike)):
         text = os.fsdecode(args)
-        if _CHANGES.search(text) and (named_real(text) or not TEST_NAME.search(text)):
+        first = text[1:].split('"')[0] if text.startswith('"') else text.split(" ")[0]
+        if in_real_place(first) and Path(first).parent != Path():
+            raise RealPcChangeRefused(REFUSED + ": a program of the installed helper")
+        if changes(text) and (named_real(text) or not TEST_NAME.search(text)):
             raise RealPcChangeRefused(REFUSED + ": a command line that changes tasks or services")
         return args
     words = [os.fsdecode(word) for word in args]
@@ -238,10 +300,10 @@ def checked(args, cwd=None):
         return args if changed == words else changed
     if program == "csc":
         sources = [Path(where or ".", word) for word in words[1:] if word.lower().endswith(".cs")]
-        check_program("\n".join(_read(path) for path in sources if path.is_file()))
+        check_program("\n".join(_read(path) for path in sources if os.path.isfile(path)))
         return args
     joined = " ".join(words)
-    if _CHANGES.search(joined) and (named_real(joined) or (program in _SHELLS and not TEST_NAME.search(joined))):
+    if changes(joined) and (named_real(joined) or (program in _SHELLS and not TEST_NAME.search(joined))):
         raise RealPcChangeRefused(REFUSED + ": a command line that changes tasks or services")
     return args
 
@@ -250,9 +312,9 @@ def checked_input(given, cwd=None):
     """The lines a test writes to a PowerShell that reads its script from its standard input: the same, or behind the gate."""
     text = bytes(given).decode("utf-8", "replace") if isinstance(given, (bytes, bytearray, memoryview)) else str(given)
     whole, programs = _whole(text, [Path(os.fsdecode(cwd) if cwd else ".")])
-    check_text(whole, gated=False)
+    changing = check_text(whole, gated=False)
     check_program(programs)
-    if not _CHANGES.search(whole) or MARK in text:
+    if not changing or MARK in text:
         return given
     line = gate_line() + "\n"
     return line.encode("utf-8") + bytes(given) if isinstance(given, (bytes, bytearray, memoryview)) else line + given
@@ -277,7 +339,7 @@ def _watch(event: str, args: tuple) -> None:
     if event not in _WATCHED:
         return
     if event == "open":
-        touched = args[:1] if _writes(*args[1:3]) else ()
+        touched = args[:1] if _writes(*(tuple(args[1:3]) + (None, None))[:2]) else ()
     elif event in _CHANGES_A_PATH:
         touched = args
     elif event in _CHANGES_ITS_TARGET:
@@ -340,5 +402,5 @@ def install() -> None:
 
 
 __all__ = ["GATE", "MARK", "REAL_PLACES", "REAL_SERVICES", "REAL_TASKS", "REFUSED", "RealPcChangeRefused", "TEST_NAME",
-           "check_program", "check_text", "checked", "checked_input", "gate_for", "gate_line", "handed", "in_real_place",
+           "changes", "check_program", "check_text", "checked", "checked_input", "gate_for", "gate_line", "handed", "in_real_place",
            "install", "named_real", "stand_in_names", "throwaway_runner"]

@@ -252,5 +252,5 @@ def test_the_names_the_guard_refuses_are_the_ones_the_product_uses():
     for name in guard.REAL_TASKS + guard.REAL_SERVICES:
         assert not gate.TEST_NAME.fullmatch(name)
     assert gate.TEST_NAME.fullmatch(HELPER_TASK) and gate.TEST_NAME.fullmatch(UPDATE_TASK)
-    assert [place.name for place in guard.REAL_PLACES] == ["Padiem", "PadiemHelperUpdater"]
+    assert {place.name for place in guard.REAL_PLACES} == {"Padiem", "PadiemHelperUpdater"}
     assert re.search(r"Join-Path \$script:ProgramData 'PadiemHelperUpdater'", updater)
