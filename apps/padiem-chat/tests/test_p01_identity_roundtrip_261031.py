@@ -291,7 +291,10 @@ async def _exercise(scenario):
         from app.config import Settings
         from app.control_plane_identity_worker import CloudflareControlPlaneIdentityAuthority
         from app.local_service_bridge import HttpRpcBinding
-        from app import local_cpython
+        from app import local_cpython, orchestration_routes
+
+        # 작업 길의 몸통을 HTTP로 부른다. 자식 프로세스라 공용 도구 대신 여기서 문을 연다.
+        orchestration_routes.hand_over_every_start = orchestration_routes.api_orchestration
 
         class History:
             async def append_exchange(self, user_id, *args, **kwargs):
