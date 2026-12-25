@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
-from _support.update_routes_fixture import setup, DEVICE
+from _support.update_routes_fixture import RAN, setup, staged, DEVICE
 from app import pc_helper_update_routes as routes, pc_file_exchange_routes as files
 from app import oracle_mesh_dispatch as dispatch, oracle_mesh_read_return_routes as mesh
 
@@ -15,18 +15,22 @@ def test_owner_fixed_control_without_b62(setup, monkeypatch, payload):
     req.payload = payload
     history = NS(get_claw_run=AsyncMock(return_value={'run_id': 'run', 'workspace_id': 'workspace', 'conversation_id': 'conversation'}),
                  get_local_task_correlation=AsyncMock(return_value=None),
-                 create_oracle_mesh_dispatch=AsyncMock(return_value={'dispatch_id': 'd', 'state': 'queued', 'expires_at': 'later'}))
+                 create_oracle_mesh_dispatch=AsyncMock(return_value=staged()),
+                 get_oracle_mesh_dispatch_for_owner=AsyncMock(return_value=RAN))
     req.app.state.history_store = history
     req.app.state.control_plane_identity_authority = NS(resolve_connector_owner_scope=AsyncMock(return_value={'account_ref': 'account', 'workspace_ref': 'workspace'}))
     monkeypatch.setattr(files, '_owner', AsyncMock(return_value=(NS(session_id='s', tenant_id='tenant'), 'alice', 'workspace')))
-    monkeypatch.setattr(files, '_staged', AsyncMock(side_effect=lambda result, **kw: result))
     monkeypatch.setattr(mesh, 'dispatch_oracle_mesh_command_intent', dispatch.dispatch_oracle_mesh_command_intent)
     monkeypatch.setattr(dispatch, '_channel_source', lambda r: NS(execution_mode=dispatch.EXECUTION_MODE_MESH))
     monkeypatch.setattr(dispatch, 'validate_established_scope', AsyncMock(return_value='unavailable'))
     response = asyncio.run(routes.change_update(req))
     assert response.status_code == 200, response.body
     assert history.create_oracle_mesh_dispatch.await_count == 1
-    assert history.create_oracle_mesh_dispatch.await_args.kwargs['user_mode'] is True
+    sent = history.create_oracle_mesh_dispatch.await_args.kwargs
+    assert sent['user_mode'] is True
+    # The row carries the JSON a user-mode command travels in, not the script text itself.
+    expected = {'version': '0.4.0'} if payload['action'] == 'update' else {'auto': payload['enabled']}
+    assert sent['command_text'] == routes.control_command(**expected)
 
 
 @pytest.mark.parametrize('case', ['foreign', 'shared', 'invalid', 'revoked'])
@@ -37,6 +41,7 @@ def test_route_denies_invalid_or_revoked_owner(setup, monkeypatch, case):
         req.user = 'bob'
     elif case == 'shared':
         store.owners = ['alice', 'bob']
+        req.payload = {'action': 'auto', 'enabled': False}
     elif case == 'invalid':
         req.payload['command'] = 'whoami'
     else:
@@ -63,6 +68,9 @@ def test_route_denies_invalid_or_revoked_owner(setup, monkeypatch, case):
 @pytest.mark.parametrize('change', [
     {'command': 'whoami'},
     {'command': routes.control_command(auto=True) + ';whoami'},
+    {'command': routes._control_text(auto=True)},
+    {'command': routes._material('whoami')},
+    {'command': routes._material(routes._control_text(auto=True) + ';whoami')},
     {'wire': {'run_id': 'run', 'device_id': DEVICE, 'confirmed': False}},
     {'files_target': {'node_ref': 'node//other', 'device_id': 'node//other'}},
     {'user_mode': False}, {'update_control_capability': 'true'},
