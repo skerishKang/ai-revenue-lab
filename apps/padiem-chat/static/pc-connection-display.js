@@ -51,6 +51,16 @@
     }),
   });
 
+  // The server's `offline_reason` word for a PC whose own helper stopped asking for work. It cannot
+  // tell the three causes apart, so the sentence names all of them. A PC without the word (the old
+  // connection path) keeps the plain state label.
+  const OFFLINE_REASON = Object.freeze({
+    helper_away: Object.freeze({
+      ko: "PC가 꺼져 있거나, 로그인하지 않았거나, 연결 프로그램이 멈춰 있어요.",
+      en: "The PC may be off, not signed in, or the connector may have stopped.",
+    }),
+  });
+
   function language() {
     const shared = window.__padiemLocale;
     const current = shared && typeof shared.getCurrent === "function"
@@ -70,6 +80,21 @@
       colorToken: entry.color,
       tone: entry.tone,
     });
+  }
+
+  function offlineReason(link) {
+    if (!link || link.connection_state !== "offline") return "";
+    const entry = Object.prototype.hasOwnProperty.call(OFFLINE_REASON, link.offline_reason)
+      ? OFFLINE_REASON[link.offline_reason] : null;
+    return entry ? entry[language()] : "";
+  }
+
+  // One line for all of the account's PCs: only when every offline PC gives the same reason.
+  function sharedOfflineReason(links) {
+    const offline = (Array.isArray(links) ? links : [])
+      .filter((link) => link && link.connection_state === "offline");
+    const reasons = new Set(offline.map(offlineReason));
+    return reasons.size === 1 ? [...reasons][0] : "";
   }
 
   function aggregate(links) {
@@ -92,5 +117,7 @@
     label: (state) => of(state).label,
     color: (state) => of(state).color,
     aggregate,
+    offlineReason,
+    sharedOfflineReason,
   });
 })();

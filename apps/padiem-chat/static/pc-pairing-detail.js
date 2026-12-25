@@ -36,7 +36,8 @@
 
   function text(link) {
     const t = locale();
-    const parts = [];
+    const reason = window.PadiemPcConnectionDisplay?.offlineReason?.(link);
+    const parts = reason ? [reason] : [];
     if (link.drivesStatus === "ready") {
       const drives = Array.isArray(link.drives) ? link.drives : [];
       if (!drives.length) {

@@ -36,6 +36,7 @@ from .connector_account_subject import (
 )
 from .connector_token_account import granted_account
 from .control_plane_identity import IdentityBridgeError
+from .pc_helper_away import HELPER_AWAY_TEXT, helper_is_away
 from .pc_scope_cache import KIND_CONNECTOR_SCOPE, cached_connector_scope
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -152,6 +153,8 @@ class PcWorkContext:
     saved_selection_status: str = SAVED_SELECTION_NONE
     selection_offline: bool = False
     selection_auto_switched: bool = False
+    #: The offline selection is a direct-path PC whose helper fell silent (words only).
+    offline_helper_away: bool = False
 
     @property
     def verified(self) -> bool:
@@ -1166,6 +1169,9 @@ async def resolve_pc_work_context(
         selected_device_id=selected_device_id,
         execution_device_id=execution_device_id,
     )
+    if context.selection_offline and await helper_is_away(
+            getattr(getattr(request, "app", None), "state", None), context.selected_device_id):
+        context = replace(context, offline_helper_away=True)
     if cache_key is not None:
         cache = getattr(request, "_padiem_pc_work_context_reads", None)
         if cache is None:
@@ -1205,6 +1211,12 @@ def _broker_lines(context: PcWorkContext) -> list[str]:
 
 
 def _execution_lines(context: PcWorkContext) -> list[str]:
+    if context.offline_helper_away:
+        return [
+            f"선택한 PC가 응답하지 않습니다. 사용자에게 이렇게 알리세요: \"{HELPER_AWAY_TEXT}\" "
+            "PC 작업을 실행하지 마세요. 연결을 확인하거나 연결된 PC를 선택하도록 안내하세요. "
+            "이를 계정의 접근 권한 문제로 설명하지 마세요."
+        ]
     if context.selection_offline:
         return [
             "선택한 PC가 꺼져 있거나 연결이 끊겨 있습니다. PC 작업을 실행하지 마세요. "
