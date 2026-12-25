@@ -79,10 +79,10 @@ def test_admin_table_displays_versions_and_guest_does_not_request_it():
                         "…xample", "0.3.0-rc1 (aaaaaaaaaaaa) · 업데이트 완료",
                         "2026-02-16T00:43:44.000Z", "2026. 11. 21. 10:02", "자동 갱신 제외 · SYSTEM 권한 없음"]
                     assert rows.nth(1).locator("td").all_inner_texts() == [
-                        "…ersion", "0.3.0-rc2", "정보 없음", "2026. 11. 21. 10:02", "미확인"]
+                        "…ersion", "0.3.0-rc2", "확인 안 됨", "2026. 11. 21. 10:02", "미확인"]
                     assert "C:\\Private" not in page.locator("#opsPcVersionsBody").inner_text()
                     assert rows.last.locator("td").all_inner_texts() == [
-                        "…nknown", "보고 없음", "보고 없음", "보고 없음", "미확인"]
+                        "…nknown", "정보 없음", "정보 없음", "정보 없음", "미확인"]
                     assert page.locator("#opsPcVersionsHeading").inner_text() == "PC 버전 현황"
                     assert "도우미 버전 / 빌드" in page.locator("table[aria-labelledby='opsPcVersionsHeading'] thead").inner_text()
                     page.click("#opsPcVersionsReload")

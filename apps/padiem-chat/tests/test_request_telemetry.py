@@ -34,6 +34,9 @@ from app.request_telemetry import (
     refusal_code_from_body,
     resolve_route_template,
 )
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 ARTIFACT_ROUTE_TEMPLATE = "/api/claw/manual-intake/artifact/{document_id}"
 EXPECTED_EVENT_KEYS = {

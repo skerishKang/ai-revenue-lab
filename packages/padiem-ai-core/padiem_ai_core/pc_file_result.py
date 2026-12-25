@@ -192,6 +192,8 @@ class HelperOutcome:
     stream_stderr: bytes | None = None
     content_is_image: bool | None = None
     shape: ReadShape | None = None
+    #: What was seen, for a screen step only: its body is the picture.
+    note: str = ""
 
 
 def helper_outcome(kind: str, status: str, exit_code: int | None, stdout: bytes, stderr: bytes) -> HelperOutcome | None:

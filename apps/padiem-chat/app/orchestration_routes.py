@@ -85,6 +85,7 @@ from .pc_correlation import run_hash
 from .usage_gate import UsageGate
 from .swallowed_failure_log import log_swallowed_failure
 from .turn_save_recovery import finish_save
+from .work_lane_handover import hand_over_every_start
 
 from .journal_host import ensure_journal_visible
 
@@ -2169,7 +2170,7 @@ def install_orchestration_routes(
     app.state.model_first_enabled = model_first_enabled
     routes = [
         Route("/api/orchestration/status", orchestration_status, methods=["GET"]),
-        Route("/api/orchestration", api_orchestration, methods=["POST"]),
+        Route("/api/orchestration", hand_over_every_start, methods=["POST"]),
         Route("/api/orchestration/resume", api_orchestration_resume, methods=["POST"]),
         Route("/api/orchestration/cancel", api_orchestration_cancel, methods=["POST"]),
     ]

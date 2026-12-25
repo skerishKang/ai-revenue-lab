@@ -7,6 +7,7 @@ import json
 import os
 import re
 
+from padiem_ai_core.pc_session_result import session_transport_failure  # noqa: F401 - the one place for it
 from padiem_ai_core.pc_shell_input import valid_shell_input_text
 from padiem_ai_core.pc_tool_limits import SHELL_INPUT_MAX_CHARS_MEMBER
 
@@ -204,21 +205,3 @@ def background_session_error(dispatch) -> str | None:
         except SessionRequestRefused:
             return "pc_session_bad_request"
     return None
-
-
-def session_transport_failure(material: dict, *, handed_over: bool = False) -> str:
-    """The error code for a transport failure, split by whether it was sent.
-
-    ``handed_over`` means the request reached the PC helper before the reply was
-    lost, so the command may already have run: retrying a push could repeat it.
-    Before hand-off nothing ran, and a retry is safe (#28).
-    """
-    if material.get("shell") == "session":
-        try:
-            # This is the completed frame, whose input now has text_b64.
-            operation = json.loads(base64.b64decode(material.get("command", ""), validate=True))
-            if isinstance(operation, dict) and operation.get("op") == "input":
-                return "pc_session_input_uncertain"
-        except (ValueError, TypeError):
-            pass
-    return "user_session_outcome_uncertain" if handed_over else "user_session_unavailable"

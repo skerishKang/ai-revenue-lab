@@ -76,6 +76,9 @@ from padiem_control_plane.b54_identity_bridge import (
     TrustedB54ServerAuthEvidence,
     bridge_trusted_b54_server_auth,
 )
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 OWNER = "usr_" + "5" * 32
 SUBJECT_ID = "sub-padiem-owner-5574"

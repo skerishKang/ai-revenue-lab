@@ -47,6 +47,9 @@ REGISTRATION_ERRORS = frozenset({
     "updater_running", "excluded_computer", "missing_fixed_source", "invalid_install_record",
     "installed_digest_mismatch", "task_registration_failed", "task_registration_timeout",
     "task_process_start_failed", "version_unavailable"})
+_FAILED_ERROR = re.compile(r"[a-z_]{1,60}")
+#: Words an older server does not take. They must not cost the rest of the report.
+_MAY_BE_REFUSED = ("share_candidates", "update_failed_error", "install_record_broken")
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 _LOWER_SHA256 = re.compile(r"[0-9a-f]{64}")
 _RELEASE = re.compile(r"[0-9][0-9A-Za-z._-]{0,63}")
@@ -143,6 +146,8 @@ def recorded(record: dict | None) -> dict[str, Any]:
         step, error = record.get("update_failed_step"), record.get("update_registration_error")
         if result == "run_failed" and isinstance(step, str) and step in FAILED_STEPS:
             said["update_failed_step"] = step
+        if result == "run_failed" and _matches(_FAILED_ERROR, record.get("update_failed_error")):
+            said["update_failed_error"] = record["update_failed_error"]
         if result == "registration_failed" and isinstance(error, str) and error in REGISTRATION_ERRORS:
             said["update_registration_error"] = error
         drift = ("drift_old_sha256", "drift_new_sha256")
@@ -174,6 +179,19 @@ class Places:
         return tuple(found)
 
 
+def _record_state(path: Path) -> dict[str, Any]:
+    """The install record's fields; for a file that was read but tells no installation, only that."""
+    try:
+        text = path.read_bytes()
+    except OSError:
+        return {}  # not there, or held by its writer: nothing is known
+    try:
+        value = json.loads(text.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        value = None
+    return recorded(value if type(value) is dict else None) or {"install_record_broken": True}
+
+
 def own_state(places: Places) -> dict[str, Any]:
     """Everything this helper can say about itself, in the server's readiness shape."""
     state: dict[str, Any] = {
@@ -181,7 +199,7 @@ def own_state(places: Places) -> dict[str, Any]:
         "pipe_open": True, "interactive_session": True, "helper_build": None,
         "install_dir_present": there(places.install),
         "task_present": task_there(_HELPER_TASK, windows=places.windows),
-        **recorded(_json_file(places.record)),
+        **_record_state(places.record),
     }
     updater, source = task_there(_UPDATER_TASK, windows=places.windows), there(places.updater)
     if updater is not None:
@@ -274,9 +292,9 @@ class StatusReport:
         if "helper_sha256" not in state and not asked:
             return  # the record is being replaced right now; the next take looks again
         word = self._send({"helper": state})
-        if word == _REFUSED and "share_candidates" in state:
-            # One share the server does not take must not cost the rest.
-            word = self._send({"helper": {name: value for name, value in state.items() if name != "share_candidates"}})
+        if word == _REFUSED and any(name in state for name in _MAY_BE_REFUSED):
+            # One share or word the server does not take must not cost the rest.
+            word = self._send({"helper": {name: value for name, value in state.items() if name not in _MAY_BE_REFUSED}})
         if word != _LATER:
             self._told = marks
 

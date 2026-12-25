@@ -524,11 +524,11 @@ def test_a_sort_of_result_it_does_not_know_goes_to_the_executor_without_a_wait(m
 
     async def run():
         loop, key = await _start(make_loop)
-        monkeypatch.setattr(store, "final_kind", lambda row: {"kind": "desktop"})
+        monkeypatch.setattr(store, "final_kind", lambda row: {"kind": "later"})
         dispatch_id = await _job(loop, key)
         answers, *_ = await loop.run_job(key, dispatch_id)
         assert answers[-1].json()["released"] is False and _receipts(loop) == []
-        assert (await loop.commands.next_final())["kind"] == "desktop"
+        assert (await loop.commands.next_final())["kind"] == "later"
         await loop.client.aclose()
 
     _run(run())
