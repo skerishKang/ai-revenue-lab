@@ -318,6 +318,7 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     # #9124: the same rules for one whole file.
     ("apps/padiem-mesh-queue/tests/test_261224_helper_whole_file.py", "pc_file_op_wire"),
     ("apps/padiem-mesh-queue/tests/test_261224_helper_whole_file_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261225_helper_direct_console_line.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261224_helper_whole_file.py", "pc_file_op_wire"),
     # #9124: the same rules for a part of a document and the searches inside files.
     ("apps/padiem-mesh-queue/tests/test_261224_helper_document_e2e.py", "pc_file_op_wire"),
