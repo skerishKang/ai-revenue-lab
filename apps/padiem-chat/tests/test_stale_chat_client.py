@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 from _support import pc_http_boundary as h
+from _support.work_lane_body import work_lane_body  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 
 @pytest.mark.asyncio
