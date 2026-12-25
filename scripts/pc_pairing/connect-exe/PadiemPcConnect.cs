@@ -229,6 +229,7 @@ namespace Padiem.Connect
         const string InstalledExeName = "PadiemPcConnect.exe";
         const string UserHelperTaskName = "PadiemUserSessionHelper";
         const string UserHelperTaskFolder = "\\Padiem\\";
+        const string HelperUpdaterTaskName = "PadiemUserHelperUpdater";
         const string UserHelperFileName = "padiem-user-helper.exe";
         const string UserHelperSecretName = "helper.secret";
         const string UserHelperStatusName = "helper-status.json";
@@ -926,9 +927,11 @@ namespace Padiem.Connect
             // instance, then any process still running this exact file. True
             // when none is left and the task record no longer says "running" -
             // a start that Windows still counts as a second instance would be
-            // ignored.
+            // ignored. The task is switched off first: it would bring the helper
+            // back within a minute, in the middle of the install.
             if (!string.IsNullOrEmpty(taskPath))
             {
+                SwitchUserHelperTask(taskPath, false);
                 RunSchtasks("/End /TN \"" + taskPath + "\"");
             }
             string name = Path.GetFileNameWithoutExtension(helperExe);
@@ -959,7 +962,29 @@ namespace Padiem.Connect
                 }
                 Thread.Sleep(250);
             }
+            SwitchUserHelperTask(taskPath, true);
             return false;
+        }
+
+        static void SwitchUserHelperTask(string taskPath, bool on)
+        {
+            // A PC without the task has nothing to switch.
+            if (string.IsNullOrEmpty(taskPath)) { return; }
+            RunSchtasks("/Change /TN \"" + taskPath + "\" " + (on ? "/ENABLE" : "/DISABLE"));
+        }
+
+        internal static void RemoveUserHelper(string helperExe, string helperTask, string updaterTask)
+        {
+            // The helper and its updater are this product's too, and neither may
+            // outlive it: the helper's task would start the helper again within a
+            // minute, and the updater would go on updating a PC the product was
+            // removed from. The updater's task goes first, so it cannot start in
+            // the middle and switch the helper on again. A PC that has neither
+            // task has nothing to remove.
+            RunSchtasks("/End /TN \"" + updaterTask + "\"");
+            RunSchtasks("/Delete /TN \"" + updaterTask + "\" /F");
+            StopUserHelper(helperExe, helperTask);
+            RunSchtasks("/Delete /TN \"" + helperTask + "\" /F");
         }
 
         internal static bool QuarantineForeignContent(string stateDir, HelperAccounts accounts,
@@ -1624,7 +1649,7 @@ namespace Padiem.Connect
             kit.Say("사용자 세션 도우미 설치를 멈춘 이유: " + reason);
         }
 
-        static string UserHelperTaskXml(string helperExe, string secretPath,
+        internal static string UserHelperTaskXml(string helperExe, string secretPath,
             string deviceId, string user)
         {
             string arguments = "--device-id \"" + deviceId
@@ -1633,7 +1658,12 @@ namespace Padiem.Connect
                 + "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
                 + "  <RegistrationInfo><Description>PADIEM user-session helper (#7108). One request per process.</Description></RegistrationInfo>\r\n"
                 + "  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>"
-                + XmlEscape(user) + "</UserId></LogonTrigger></Triggers>\r\n"
+                + XmlEscape(user) + "</UserId></LogonTrigger>"
+                // Windows does not start a program again because it ended with an error, so
+                // the task also asks every minute: IgnoreNew leaves a running helper alone.
+                + "<TimeTrigger><Enabled>true</Enabled><StartBoundary>"
+                + DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)
+                + "</StartBoundary><Repetition><Interval>PT1M</Interval></Repetition></TimeTrigger></Triggers>\r\n"
                 + "  <Principals><Principal id=\"Author\"><UserId>" + XmlEscape(user)
                 + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n"
                 + "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"
@@ -2187,6 +2217,8 @@ namespace Padiem.Connect
                 if (!kit.RegisterTask(Path.Combine(directory, UserHelperFileName),
                         Path.Combine(directory, UserHelperSecretName), deviceId, user))
                 {
+                    // The folder is good; only the new task could not be made. The earlier one goes on.
+                    SwitchUserHelperTask(taskPath, true);
                     return "task_registration_failed";
                 }
                 return "";
@@ -2309,6 +2341,14 @@ namespace Padiem.Connect
 
         static int Uninstall()
         {
+            // The helper first: whatever happens to the rest of the removal, it
+            // does not come back at the next minute or the next logon.
+            try
+            {
+                RemoveUserHelper(UserHelperPath(), UserHelperTaskFolder + UserHelperTaskName,
+                    UserHelperTaskFolder + HelperUpdaterTaskName);
+            }
+            catch (Exception) { }
             string folder = Path.GetDirectoryName(DurableAgentPath());
             string agent = DurableAgentPath();
             if (!File.Exists(agent))
@@ -2338,7 +2378,7 @@ namespace Padiem.Connect
                 }
             }
             // #8193: the SYSTEM watcher is this product's task too; the removal
-            // path takes it away with the agent and the helper updater.
+            // path takes it away with the agent, the helper and the helper updater.
             try { UnregisterSelfHealWatcher(); } catch (Exception) { }
             DeleteUninstallRegistration();
             // This executable itself lives in the folder it must remove. Delete

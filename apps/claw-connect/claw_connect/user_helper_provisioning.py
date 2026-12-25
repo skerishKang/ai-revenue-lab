@@ -734,6 +734,7 @@ def provision_user_helper(
         )
         if not _register_task(
                 launch=launch, user=user or _current_user(), run=runner, powershell=shell):
+            _run_powershell(registration.enable_script(), runner, shell)
             return done(
                 STATUS_NOT_INSTALLED, "task_registration_failed",
                 secret_created=secret_created,
