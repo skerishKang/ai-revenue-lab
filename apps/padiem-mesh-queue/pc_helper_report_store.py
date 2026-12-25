@@ -44,9 +44,10 @@ from app.oracle_mesh_helper_report import (
 )
 
 from padiem_ai_core.pc_detached_page import PART_PREFIX, valid_page_request
-from pc_helper_one_trip import stop_state
 from pc_helper_sessions import SESSION_ROW
 from pc_helper_source_files import COLUMNS, brings_a_file, nobody_waits
+
+from pc_helper_one_trip import stop_state
 
 HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
 JOB_BYTES = 64 * 1024 * 1024  # tier-limit-keep: 4 disk guard on one job's reported output; past it the console carries the job as before
