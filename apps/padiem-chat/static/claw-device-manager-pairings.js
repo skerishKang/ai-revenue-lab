@@ -32,6 +32,7 @@
         platform: phone ? "휴대폰" : "PC",
         state: state,
         connectionState: state,
+        offlineReason: api?.offlineReason?.(link) || "",
         online: state === "ready" || state === "preparing",
         usable: state === "ready",
         revoked: false,

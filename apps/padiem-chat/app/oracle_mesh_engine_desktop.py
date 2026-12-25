@@ -356,7 +356,7 @@ async def oracle_chat_engine_pc_drive_call(request: Request) -> JSONResponse:
     # B62 caller, then resolve the shared B54 connector session independently.
     # A B62 session identifies the Chat turn; it is not connector authority.
     uid, session, owner_error = await _engine_pc_files_owner(
-        request, product="chat", subject_id=payload["subject_id"],
+        request, product="chat", subject_id=payload["subject_id"], run_id=payload["run_id"],
     )
     if owner_error is not None:
         return owner_error

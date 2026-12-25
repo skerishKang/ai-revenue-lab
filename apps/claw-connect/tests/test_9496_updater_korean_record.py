@@ -20,6 +20,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
 
 BACKSLASH = chr(92)
@@ -73,7 +76,7 @@ def codepoints(text: str) -> str:
 class Box:
     def __init__(self, tmp_path):
         self.root = tmp_path
-        (tmp_path / "source.ps1").write_bytes(MARK + UPDATER["helper_update_script"]().encode("utf-8"))
+        (tmp_path / "source.ps1").write_bytes(MARK + sandboxed_updater(UPDATER["helper_update_script"]()).encode("utf-8"))
         (tmp_path / "driver.ps1").write_text(_DRIVER, encoding="ascii")
 
     def run(self, case, *, status=None, journal=None):

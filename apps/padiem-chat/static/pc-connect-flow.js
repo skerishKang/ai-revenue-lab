@@ -831,6 +831,9 @@
         : String(link.state === "active" && link.online !== true ? "offline" : (link.state || ""));
       row.append(name, badge);
       v.list.append(row);
+      // Its own line under the row: the same small text the Connectors card shows below a name.
+      const reason = connectionDisplay()?.offlineReason?.(link);
+      if (reason) v.list.append(element("li", "pc-pairing-detail", reason));
     }
   }
 

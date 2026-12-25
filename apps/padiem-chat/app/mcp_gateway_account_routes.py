@@ -9,7 +9,9 @@ from starlette.responses import JSONResponse
 
 from .auth_routes import current_user_id
 from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
-from .connector_token_account import forget_connector_token, remember_verified_connector_token
+from .connector_token_account import (
+    connector_token_account_enabled, forget_connector_token, remember_verified_connector_token,
+)
 from .mcp_connector_address import configured_connector, request_connector
 from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, request_resource, served_path
 from .same_origin_guard import expected_browser_origin
@@ -152,6 +154,14 @@ async def _json(request):
     return value
 
 
+async def _works_after_logout(request, owner):
+    """Whether a web logout leaves this member an AI connection that still works."""
+    for token in await _store(request).live_tokens(user_id=owner):
+        if await _paired_device(request, owner, token["device_id"]):
+            return True
+    return False
+
+
 async def mcp_tokens_get(request):
     owner = current_user_id(request)
     if not owner:
@@ -161,6 +171,8 @@ async def mcp_tokens_get(request):
         connector = configured_connector(request)
         if connector is not None:
             body["recommended_endpoint"] = connector.resource
+        if connector_token_account_enabled(request.app.state):
+            body["works_after_logout"] = await _works_after_logout(request, owner)
         return _response(body)
     except Exception as exc:
         log_swallowed_failure(

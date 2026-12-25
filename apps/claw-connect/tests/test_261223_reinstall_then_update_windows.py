@@ -51,6 +51,7 @@ from test_261222_install_keeps_newer_helper_windows import (  # noqa: F401  (fix
     stand,
 )
 from test_8961_paired_force_end import _DRIVER, UPDATER
+from install_sandbox import sandboxed_updater  # (the lockdown tests put _support on the path)
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32", reason="Windows PowerShell and the .NET Framework compiler",
@@ -109,7 +110,7 @@ def _update(tmp_path: Path, folder: Path, offers: list[dict]) -> list[str]:
     (root / "plan.json").write_text(json.dumps({"folder": str(folder), "offers": offers}, ensure_ascii=False),
                                     encoding="utf-8")
     source, driver = tmp_path / "update.ps1", tmp_path / "updates.ps1"
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(_STAND_INS + _UPDATES, encoding="utf-8")
     done = subprocess.run(
         [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
