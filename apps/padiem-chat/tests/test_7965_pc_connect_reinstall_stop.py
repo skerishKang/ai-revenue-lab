@@ -29,12 +29,13 @@ from _support.reinstall_selfheal_sidebar_source import (
 )
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from install_sandbox import sandboxed_program  # (the tests' conftest puts the shared test parts on the path)
 
 REPO = Path(__file__).resolve().parents[3]
 PROGRAM_SOURCE = REPO / "scripts" / "pc_pairing" / "connect-exe" / "PadiemPcConnect.cs"
@@ -151,7 +152,10 @@ def harness(tmp_path_factory) -> Path:
     if sys.platform != "win32" or not COMPILER.is_file():
         pytest.skip("the .NET Framework compiler the build uses is not on this machine")
     work = tmp_path_factory.mktemp("harness")
-    shutil.copyfile(PROGRAM_SOURCE, work / "PadiemPcConnect.cs")
+    # The program as a test may build it: it ends itself before it starts a program outside the test's own folder,
+    # so not even a slip here can stop or remove somebody's own agent (apps/claw-connect/tests/_support).
+    (work / "PadiemPcConnect.cs").write_text(
+        sandboxed_program(PROGRAM_SOURCE.read_text(encoding="utf-8-sig")), encoding="utf-8")
     (work / "ReinstallHarness.cs").write_text(_HARNESS, encoding="utf-8")
     done = _run([
         COMPILER, "/nologo", "/noconfig", "/target:exe", "/platform:anycpu",

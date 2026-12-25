@@ -23,6 +23,16 @@ import time
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+# No test may change a real scheduled task, service or install folder of the PC it runs on: what a test starts and
+# what it writes is looked at first (apps/claw-connect/tests/_support/real_pc_guard.py).
+_real_pc_guard = str(_REPO_ROOT / "apps" / "claw-connect" / "tests" / "_support")
+if _real_pc_guard not in sys.path:
+    sys.path.append(_real_pc_guard)
+
+import real_pc_guard  # noqa: E402
+
+real_pc_guard.install()
+
 # Keep the full default basetemp below 20 characters: the deepest test
 # suffix is 239 characters and Windows still enforces the 259-character limit.
 def _temp_root() -> Path:

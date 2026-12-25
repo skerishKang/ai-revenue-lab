@@ -20,6 +20,16 @@ for _p in (
     if _p not in _sys.path:
         _sys.path.insert(0, _p)
 
+# No test may change a real scheduled task, service or install folder of the PC it runs on: what a test starts and
+# what it writes is looked at first (apps/claw-connect/tests/_support/real_pc_guard.py).
+_real_pc_guard = str(_repo_root / "apps" / "claw-connect" / "tests" / "_support")
+if _real_pc_guard not in _sys.path:
+    _sys.path.append(_real_pc_guard)
+
+import real_pc_guard  # noqa: E402
+
+real_pc_guard.install()
+
 import importlib
 import json
 import os

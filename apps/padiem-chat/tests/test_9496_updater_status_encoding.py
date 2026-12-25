@@ -25,6 +25,7 @@ from app.pc_helper_registration import (
     SOURCE_SHA256, parse_receipt, parse_refresh_detail, registration_command,
 )
 from app.pc_helper_update import helper_update_script
+from install_sandbox import sandboxed_updater  # (the tests' conftest puts the shared test parts on the path)
 
 POWERSHELL_5 = shutil.which("powershell.exe") if sys.platform == "win32" else None
 pytestmark = pytest.mark.skipif(not POWERSHELL_5, reason="Windows PowerShell 5.1 is needed")
@@ -68,8 +69,13 @@ def _codepoints(text: str) -> str:
     return ",".join("%04X" % ord(char) for char in text)
 
 
+def _source() -> str:
+    """The updater as a test may run it: its places beside the script and its tasks under stand-in names."""
+    return sandboxed_updater(helper_update_script())
+
+
 def _run(tmp_path: Path, payload: bytes, driver: str = _DRIVER) -> str:
-    (tmp_path / "source.ps1").write_bytes(b"\xef\xbb\xbf" + helper_update_script().encode("utf-8"))
+    (tmp_path / "source.ps1").write_bytes(b"\xef\xbb\xbf" + _source().encode("utf-8"))
     (tmp_path / "driver.ps1").write_text(driver, encoding="ascii")
     status = tmp_path / "helper-status.json"
     status.write_bytes(payload)
@@ -81,7 +87,7 @@ def _run(tmp_path: Path, payload: bytes, driver: str = _DRIVER) -> str:
 
 
 def _throw_line(word: str) -> int:
-    lines = helper_update_script().splitlines()
+    lines = _source().splitlines()
     return next(number for number, text in enumerate(lines, 1) if "throw ($name + '_" + word + "')" in text)
 
 

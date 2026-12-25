@@ -622,7 +622,7 @@ def _this_process_session_id() -> int:
         return -1
 
 
-def test_real_registered_task_arguments_drive_the_pipe_name(tmp_path):
+def test_real_registered_task_arguments_drive_the_pipe_name(tmp_path, throwaway_runner_folders):
     """A real SYSTEM client reads task XML and passes the default OS peer check."""
     _require_system_task_ci()
     # #7564: the client's real OS check compares the pipe server's session with

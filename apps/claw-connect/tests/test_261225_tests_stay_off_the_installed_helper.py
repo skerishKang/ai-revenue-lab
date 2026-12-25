@@ -16,7 +16,7 @@ import pytest
 
 import test_261222_install_keeps_newer_helper_windows as program
 import test_7564_install_lockdown_windows as lockdown
-from install_sandbox import REFUSED, REFUSED_EXIT, sandboxed_program, sandboxed_updater
+from install_sandbox import REFUSED, REFUSED_EXIT, sandboxed_block, sandboxed_program, sandboxed_updater
 from test_7564_install_lockdown_windows import stand  # noqa: F401  (a fixture, used by name)
 
 TESTS = Path(__file__).resolve().parent
@@ -85,7 +85,8 @@ def test_a_test_program_given_a_folder_outside_its_own_run_changes_nothing_there
 def test_the_script_block_given_a_folder_outside_its_test_does_nothing(tmp_path, stand):  # noqa: F811
     wrapper = lockdown.WRAPPER.read_text(encoding="utf-8-sig")
     block = tmp_path / "helper-block.ps1"
-    block.write_text(wrapper[wrapper.index(lockdown.BLOCK_START):wrapper.index(lockdown.BLOCK_END)], encoding="utf-8-sig")
+    block.write_text(sandboxed_block(wrapper[wrapper.index(lockdown.BLOCK_START):wrapper.index(lockdown.BLOCK_END)]),
+                     encoding="utf-8-sig")
     run, outside = tmp_path / "run", tmp_path / "elsewhere"
     run.mkdir()
     outside.mkdir()
