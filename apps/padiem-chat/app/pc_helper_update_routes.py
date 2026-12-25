@@ -1,6 +1,8 @@
 """Owner-only controls for the installed, fixed Windows helper update task."""
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 
 from datetime import datetime, timezone
@@ -10,7 +12,7 @@ from starlette.routing import Route
 
 from .auth_routes import current_user_id
 from .pc_device_pairing_routes import _body, _now
-from .pc_helper_evidence import ensure_helper_report, is_look
+from .pc_helper_evidence import HELPER_WAIT_SECONDS, ensure_helper_report, is_look
 from .pc_helper_update_policy import load_update_view, version_parts
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -29,7 +31,11 @@ _PREFIX = (
 _RUN = "schtasks.exe /Run /TN '\\Padiem\\PadiemUserHelperUpdater';if($LASTEXITCODE -ne 0){throw 'update_task_start_failed'}"
 
 
-def control_command(*, auto=None, version=None):
+#: What the presser is told once the PC ran the command, and while its answer is still on the way.
+APPLIED, WORKING = "applied", "working"
+
+
+def _control_text(*, auto=None, version=None):
     if type(auto) is bool and version is None:
         return _PREFIX + "Remove-ItemProperty -Path $p -Name ManualVersion -ErrorAction SilentlyContinue;" + f"New-ItemProperty -Path $p -Name AutoUpdate -Value {int(auto)} -PropertyType DWord -Force|Out-Null;" + _RUN
     if auto is None and version_parts(version) is not None:
@@ -37,13 +43,33 @@ def control_command(*, auto=None, version=None):
     raise ValueError("invalid helper update control")
 
 
+def _material(text):
+    """The one shape a user-mode command travels in: both paths read this JSON and refuse bare script text."""
+    from .mcp_gateway_shell import build_pc_shell_user_material
+
+    return build_pc_shell_user_material({"shell": "powershell", "command": text})
+
+
+def control_command(*, auto=None, version=None):
+    return _material(_control_text(auto=auto, version=version))
+
+
 def is_control_command(command):
+    """Exactly one of the commands ``control_command`` builds, byte for byte, envelope included."""
+    if not isinstance(command, str):
+        return False
     if command in (control_command(auto=True), control_command(auto=False)):
         return True
+    try:
+        text = json.loads(command)["command"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return False
     prefix = _PREFIX + "New-ItemProperty -Path $p -Name ManualVersion -Value '"
     suffix = "' -PropertyType String -Force|Out-Null;" + _RUN
-    return (isinstance(command, str) and command.startswith(prefix) and command.endswith(suffix)
-            and version_parts(command[len(prefix):-len(suffix)]) is not None)
+    if not isinstance(text, str) or not text.startswith(prefix) or not text.endswith(suffix):
+        return False
+    version = text[len(prefix):-len(suffix)]
+    return version_parts(version) is not None and command == control_command(version=version)
 
 
 async def command_update_denial(state, *, device_id, command, user_mode, helper_update_control, now):
@@ -94,11 +120,49 @@ async def _view(request, row, *, wait=False, ask=False):
         now = max(now, _now())
     update = await load_update_view(state, device_id=device, now=now)
     auto = row["auto_helper_update"] == 1
+    scope = await state.pc_device_pairing_store.device_scope(device_id=device)
+    shared = isinstance(scope, dict) and len(scope.get("account_refs") or ()) > 1
     return {"link_id": row["link_id"], "label": row.get("label"), "online": presence["online"],
-            "auto_update": auto, **update,
+            "auto_update": auto, "shared": shared, **update,
             "dismissed": row.get("helper_update_dismissed_version") == update["latest_version"],
             "notice": presence["online"] and not auto and update["update_available"]
                        and row.get("helper_update_dismissed_version") != update["latest_version"]}
+
+
+async def _outcome(request, *, uid, staged):
+    """APPLIED once the PC's own result says the command ran and ended well, else None.
+
+    Read until the row ends or its time is over: a PC that never took the command, one that refused
+    it and one whose command failed are the same to the presser - nothing was changed there.
+    """
+    from .pc_file_exchange_routes import RESULT_POLL_SECONDS
+
+    reader = request.app.state.history_store.get_oracle_mesh_dispatch_for_owner
+    until = datetime.fromisoformat(staged["expires_at"].replace("Z", "+00:00"))
+    while True:
+        over = datetime.now(timezone.utc) >= until
+        try:
+            row = await reader(user_id=uid, dispatch_id=staged["dispatch_id"])
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="pc_helper_update_routes", stage="read_outcome", exc=exc)
+            row = {}  # not readable right now says nothing about the PC: look again
+        if not isinstance(row, dict) or row.get("state") in ("done", "failed"):
+            ran = isinstance(row, dict) and row["state"] == "done" and row.get("exit_code") == 0
+            return APPLIED if ran else None
+        if over:
+            return None
+        await asyncio.sleep(RESULT_POLL_SECONDS)
+
+
+async def _follow(request, *, uid, link_id, auto, staged):
+    """The server's own setting follows the PC's: it is written only after the PC took it."""
+    outcome = await _outcome(request, uid=uid, staged=staged)
+    if outcome is None:
+        return failure("pc_update_not_run", 502)
+    if auto is not None and not await request.app.state.pc_device_pairing_store.set_helper_update_preference(
+            user_id=uid, link_id=link_id, auto=auto):
+        return failure("pc_link_not_found", 404)
+    return response({"ok": True, "state": outcome})
 
 
 async def list_updates(request):
@@ -119,6 +183,7 @@ async def change_update(request):
     from .pc_file_exchange_routes import _owner, _dispatch_target, _stage_run, _staged
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
     from .oracle_mesh_dispatch import _UPDATE_CONTROL_CAPABILITY
+    from .pc_resume import finish_even_if_left
 
     uid = current_user_id(request)
     if not uid:
@@ -150,11 +215,14 @@ async def change_update(request):
             return failure("pc_update_offline", 409)
         if action == "update" and not view["update_available"]:
             return failure("pc_update_not_available", 409)
-        # A shared node cannot have two competing updater preferences. It is
-        # managed only by the single current owner of the local helper.
+        # Any account with an active link to this PC may ask for the update its updater offers. The
+        # automatic setting is one per PC, so a shared PC cannot have two accounts deciding it.
         scope = await store.device_scope(device_id=row["mesh_node_id"])
-        if not isinstance(scope, dict) or scope.get("account_refs") != [uid]:
+        accounts = scope.get("account_refs") if isinstance(scope, dict) else None
+        if not isinstance(accounts, list) or uid not in accounts:
             return failure("pc_update_owner_required", 403)
+        if action == "auto" and accounts != [uid]:
+            return failure("pc_update_shared", 403)
         owner = await _owner(request)
         if isinstance(owner, JSONResponse):
             return owner
@@ -173,10 +241,18 @@ async def change_update(request):
             trusted_owner=owner, files_target=target, user_mode=True, helper_update_control=True,
             update_control_capability=_UPDATE_CONTROL_CAPABILITY,
         )
-        if result.status_code == 200 and action == "auto":
-            if not await store.set_helper_update_preference(user_id=uid, link_id=row["link_id"], auto=body["enabled"]):
-                return failure("pc_link_not_found", 404)
-        return await _staged(result, run=run)
+        answer = await _staged(result, run=run)
+        staged = json.loads(answer.body)
+        if answer.status_code != 200 or not staged.get("dispatch_id"):
+            return answer if answer.status_code != 200 else failure("pc_update_unavailable", 503)
+        # Queued is not done. The presser waits a moment for the PC's own answer; past that the
+        # follower goes on by itself, so a slow PC's setting still reaches the server.
+        try:
+            return await asyncio.wait_for(finish_even_if_left(_follow(
+                request, uid=uid, link_id=row["link_id"], staged=staged,
+                auto=body["enabled"] if action == "auto" else None)), HELPER_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            return response({"ok": True, "state": WORKING})
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_helper_update_routes", stage="change_update", exc=exc)
