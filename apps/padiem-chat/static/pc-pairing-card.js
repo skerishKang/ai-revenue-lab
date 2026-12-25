@@ -386,6 +386,15 @@
     };
   }
 
+  // #10485: a link's label is the machine name the PC claimed itself with and
+  // the owner's alias joined by " · ". The rename field edits only the alias;
+  // an empty field clears it and the machine name stays.
+  const NAME_SEPARATOR = " · ";
+  function aliasOf(label) {
+    const at = typeof label === "string" ? label.indexOf(NAME_SEPARATOR) : -1;
+    return at === -1 ? "" : label.slice(at + NAME_SEPARATOR.length).trim();
+  }
+
   function linkRow(link, t, actions, closeMenus) {
     const row = element("li", "pc-pairing-link");
     // The mesh node identity stays off the screen: the owner names the PC, and
@@ -439,7 +448,7 @@
     editor.hidden = true;
     const nameField = element("input", "pc-pairing-name-input");
     nameField.type = "text";
-    nameField.value = link.label || "";
+    nameField.value = aliasOf(link.label);
     nameField.maxLength = 128;
     nameField.placeholder = t.namePlaceholder;
     nameField.setAttribute("aria-label", t.name);
@@ -463,7 +472,7 @@
       nameField.focus();
     });
     nameCancel.addEventListener("click", () => {
-      nameField.value = link.label || "";
+      nameField.value = aliasOf(link.label);
       editor.hidden = true;
     });
     nameSave.addEventListener("click", async () => {
@@ -824,7 +833,7 @@
         return pairing && typeof pairing.code === "string" ? pairing : null;
       },
       async renameLink(link, name) {
-        if (typeof name !== "string" || !name.trim()) {
+        if (typeof name !== "string") {
           say(false, t.refused);
           return false;
         }

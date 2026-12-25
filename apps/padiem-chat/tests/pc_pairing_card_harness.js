@@ -241,6 +241,17 @@ const OFFLINE_LINK = {
   roots: [],
 };
 
+// #10485: a label carries the machine name and the owner's alias.
+const ALIAS_LINK = {
+  link_id: "pclink_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  mesh_node_id: "node/meshdomain/mesh-pc-13",
+  label: "작업실-9 · 출장용",
+  state: "active",
+  online: true,
+  last_seen_at: "2026-11-02T08:30:00Z",
+  roots: [],
+};
+
 // #6694 (C): the older record of a computer that was re-paired under a new
 // node. It stays in the server's list; the card shows the one live line.
 const REPLACED_LINK = {
@@ -517,7 +528,8 @@ async function main() {
 
   // -- the list: two PCs, one row menu each, and what stays off the screen ---
   const listed = makeDom({
-    "GET *": { status: 200, body: { ok: true, links: [LINK, PAUSED_LINK, OFFLINE_LINK, REPLACED_LINK], codes: [] } },
+    "GET *": { status: 200, body: { ok: true,
+      links: [LINK, PAUSED_LINK, OFFLINE_LINK, REPLACED_LINK, ALIAS_LINK], codes: [] } },
     [`DELETE /api/pc/pairings/${LINK.link_id}`]: { status: 200, body: { ok: true, revoked: true } },
     [`POST /api/pc/pairings/${LINK.link_id}/pause`]: { status: 200,
       body: { ok: true, link: { ...LINK, paused: true } } },
@@ -525,6 +537,8 @@ async function main() {
       body: { ok: true, link: { ...PAUSED_LINK, paused: false, paused_at: null } } },
     [`POST /api/pc/pairings/${LINK.link_id}/label`]: { status: 200, body: { ok: true,
       link: { ...LINK, label: "직장 PC" } } },
+    [`POST /api/pc/pairings/${ALIAS_LINK.link_id}/label`]: { status: 200, body: { ok: true,
+      link: { ...ALIAS_LINK, label: "작업실-9" } } },
     [`POST /api/pc/pairings/install-file`]: { status: 200, text: scriptText },
     [`POST /api/pc/pairings/install-exe`]: { status: 200, bytes: programBytes },
   });
@@ -579,6 +593,8 @@ async function main() {
   activeRow.ids().find((n) => (n.className || "") === "pc-pairing-menu-rename").click();
   check("rename opens the inline editor",
     activeRow.ids().find((n) => (n.className || "") === "pc-pairing-rename-editor").hidden === false);
+  check("a PC with no alias opens the rename field empty",
+    nameField.value === "", JSON.stringify(nameField.value));
   nameField.value = "직장 PC";
   nameSave.click();
   await settle();
@@ -586,6 +602,25 @@ async function main() {
     listed.calls.some((call) => call.method === "POST"
       && call.url === "/api/pc/pairings/" + LINK.link_id + "/label"
       && JSON.parse(call.body).label === "직장 PC"),
+    JSON.stringify(listed.calls));
+
+  const aliasRow = shown.ids().find((n) => (n.className || "") === "pc-pairing-link"
+    && n.allText().includes("작업실-9"));
+  const aliasField = aliasRow.ids().find((n) => (n.className || "") === "pc-pairing-name-input");
+  check("the rename field holds only the alias, never the machine name",
+    aliasField.value === "출장용", JSON.stringify(aliasField.value));
+  aliasField.value = "다른이름";
+  aliasRow.ids().find((n) => n.matchesClass("pc-pairing-name-cancel")).click();
+  check("cancel puts the alias field back to the alias it opened with",
+    aliasField.value === "출장용", JSON.stringify(aliasField.value));
+  aliasRow.ids().find((n) => (n.className || "") === "pc-pairing-menu-rename").click();
+  aliasField.value = "";
+  aliasRow.ids().find((n) => n.matchesClass("pc-pairing-name-save")).click();
+  await settle();
+  check("saving an empty rename field posts an empty alias",
+    listed.calls.some((call) => call.method === "POST"
+      && call.url === "/api/pc/pairings/" + ALIAS_LINK.link_id + "/label"
+      && JSON.parse(call.body).label === ""),
     JSON.stringify(listed.calls));
 
   const pauseButton = shown.ids().find((n) => (n.className || "") === "pc-pairing-menu-pause");

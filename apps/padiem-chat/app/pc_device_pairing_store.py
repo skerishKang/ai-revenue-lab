@@ -1698,9 +1698,14 @@ class D1PcPairingStore:
         current = await self._first(
             "SELECT label FROM pc_device_links WHERE link_id=?", link_id,
         )
-        named = canonical_label(
-            current.get("label") if isinstance(current, dict) else None, label,
-        )
+        existing = current.get("label") if isinstance(current, dict) else None
+        # #10485: an empty name field clears the alias and keeps the machine
+        # name the PC claimed itself with. A name that has only one part cannot
+        # say whether it is the machine's or the owner's, so it stays as it is.
+        if isinstance(label, str) and not label.strip():
+            named = alias_cleared_label(existing)
+        else:
+            named = canonical_label(existing, label)
         if named is None:
             raise PcPairingError("link label invalid")
         named = _label(named)
@@ -2364,6 +2369,21 @@ def name_tokens(value: Any) -> list[str]:
     return tokens
 
 
+def alias_cleared_label(existing: Any) -> str | None:
+    """The stored form of a link's names after its alias was emptied.
+
+    Only the owner's alias goes: the machine name the PC claimed itself with
+    keeps its first position. A label with a single part is both or neither,
+    so clearing leaves it exactly as it was rather than guessing.
+    """
+    if not isinstance(existing, str) or not existing.strip():
+        return None
+    parts = [part for part in existing.split(_NAME_SEPARATOR) if part.strip()]
+    if len(parts) < 2:
+        return _label(existing)
+    return _label(parts[0])
+
+
 def canonical_label(existing: Any, submitted: Any) -> str | None:
     """The one stored form of a link's names, from what it had and what came in.
 
@@ -2440,6 +2460,7 @@ __all__ = [
     "drive_root",
     "drives_from_agent_name",
     "install_token_from_agent_name",
+    "alias_cleared_label",
     "canonical_label",
     "label_machine_key",
     "link_named_in",

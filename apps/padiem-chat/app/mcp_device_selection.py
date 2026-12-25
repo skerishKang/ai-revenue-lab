@@ -16,6 +16,8 @@ from typing import Any
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
+from .pc_device_pairing_store import name_tokens
+
 _ID6_CHARS = 6
 _MAX_LINKS = 20
 
@@ -96,25 +98,42 @@ async def _owner_targets(request: Any, owner_id: str) -> list[dict[str, Any]]:
     return _link_targets(links)
 
 
+def _label_matches(label: Any, wanted: str) -> bool:
+    """True when the request names this label, whole or by one of its names.
+
+    A label carries the machine name and the owner's alias (#10485). Both choose
+    the PC, and case and spacing are the speaker's: `name_tokens` is the one
+    rule for that. The whole label keeps matching exactly as it did.
+    """
+    if not isinstance(label, str) or not label.strip():
+        return False
+    if " ".join(label.casefold().split()) == wanted:
+        return True
+    return wanted in name_tokens(label)
+
+
 async def resolve_target_device(request: Any, *, owner_id: str, principal: Any,
                                 device_arg: Any) -> dict[str, Any]:
     """``device`` 인자를 소유자의 연결 PC 하나로 풀어 쓴다.
 
-    pc_devices가 준 끝 6자 식별자나 표시 이름으로 받는다. 소유자의 연결 PC가
-    아니면 ``device_not_linked``, 토큰 범위 밖이면
-    ``device_not_in_token_scope``, 두 기기가 같은 끝 6자(또는 같은 이름)를
-    가지면 ``device_ambiguous``로 거절한다.
+    pc_devices가 준 끝 6자 식별자나 표시 이름, 이름의 한 부분(원래 이름 또는
+    별명)으로 받는다. 소유자의 연결 PC가 아니면 ``device_not_linked``, 토큰
+    범위 밖이면 ``device_not_in_token_scope``, 두 기기가 같은 끝 6자(또는 같은
+    이름)를 가지면 ``device_ambiguous``로 거절한다.
     """
     if not isinstance(device_arg, str) or not device_arg.strip():
         raise McpDeviceRefusal("device_not_linked", "대상 PC를 확인할 수 없습니다.")
-    wanted = device_arg.strip()
+    wanted = " ".join(device_arg.casefold().split())
     targets = await _owner_targets(request, owner_id)
     matches = [item for item in targets
-               if item["id6"] == wanted
-               or (item["label"] is not None and item["label"] == wanted)]
-    if len(matches) != 1:
-        code = "device_ambiguous" if len(matches) > 1 else "device_not_linked"
-        raise McpDeviceRefusal(code, "요청한 PC를 이 계정의 연결 PC로 확인할 수 없습니다.")
+               if item["id6"] == device_arg.strip()
+               or _label_matches(item["label"], wanted)]
+    if len(matches) > 1:
+        raise McpDeviceRefusal("device_ambiguous", _with_candidates(
+            "이 이름과 맞는 PC가 여러 대입니다. 아무 데서도 실행하지 않았습니다.", matches))
+    if not matches:
+        raise McpDeviceRefusal("device_not_linked",
+                               "요청한 PC를 이 계정의 연결 PC로 확인할 수 없습니다.")
     target = matches[0]
     if not _in_token_scope(principal, targets, target):
         raise McpDeviceRefusal("device_not_in_token_scope",
