@@ -29,10 +29,13 @@ HELPER_UPDATE_RESULTS = frozenset({"current", "pending", "success", "hash_mismat
                                    # #9293: a recorded hash that was not the installed file was repaired / repair stopped after repeats.
                                    "drift_repaired", "drift_repair_limited",
                                    # #8961: the run stopped at a named stage (replace, restart, ...) and said so in the
-                                   # install record; the stage word itself stays local to the PC.
+                                   # install record (HELPER_FAILED_STEPS and is_failed_error below).
                                    "run_failed"})
-#: #8961: the stage a ``run_failed`` run stopped at, in the updater's own fixed words. Nothing else travels.
+#: #8961: the stage a ``run_failed`` run stopped at, in the updater's own fixed words.
 HELPER_FAILED_STEPS = frozenset({"run", "status", "manifest", "download", "hash", "replace"})
+#: Why it stopped: one lowercase word, the only shape the updater writes (any other message becomes
+#: ``unexpected`` on the PC). It is not a closed list, so an updater newer than the server is still heard.
+_FAILED_ERROR = re.compile(r"[a-z_]{1,60}")
 #: Who observed the PC, when it was not the executor. The server writes it; no reporter may.
 REPORTED_BY_HELPER = "helper"
 REGISTRATION_ERRORS = frozenset({"updater_running", "excluded_computer", "missing_fixed_source",
@@ -57,7 +60,10 @@ HELPER_READY_OPTIONAL_KEYS = frozenset({"helper_sha256", "helper_version", "mesh
                                       # #9124: the PC observed the SYSTEM job runner's installed bundle. Only
                                       # `True` is sent; anything else, or no key, means "not observed" (unsupported).
                                       "system_helper_present",
-                                      "update_failed_step", "reported_by"})
+                                      "update_failed_step", "update_failed_error",
+                                      # A helper's own word for a record that is there but tells no installation. An
+                                      # outside observer says the same with ``helper_status_present`` and no digest.
+                                      "install_record_broken", "reported_by"})
 #: What only an observer outside the helper can say, or only the server may write.
 _NOT_THE_HELPERS_WORD = frozenset({"mesh_agent_version", "self_heal_task_present", "system_helper_present",
                                    "reported_by"})
@@ -65,6 +71,24 @@ _NOT_THE_HELPERS_WORD = frozenset({"mesh_agent_version", "self_heal_task_present
 
 class HelperReadyError(ValueError):
     """Malformed readiness; messages never contain a reported value."""
+
+
+def is_failed_error(value: Any) -> bool:
+    """Whether this is a reason word an updater can have written."""
+    return isinstance(value, str) and _FAILED_ERROR.fullmatch(value) is not None
+
+
+def install_record_state(state: Any) -> str:
+    """What a report says about the install record, the same word whoever looked at the PC.
+
+    ``installed``, ``broken`` (it is there but tells no installation), ``missing``, or ``unknown``.
+    """
+    state = state if isinstance(state, dict) else {}
+    if state.get("helper_sha256") or state.get("helper_build"):
+        return "installed"
+    if state.get("install_record_broken") is True or state.get("helper_status_present") is True:
+        return "broken"
+    return "missing" if state.get("helper_status_present") is False else "unknown"
 
 
 def share_candidate(value: Any) -> dict[str, Any] | None:
@@ -208,6 +232,14 @@ def validate_helper_ready(value: Any) -> dict[str, Any]:
                 or step not in HELPER_FAILED_STEPS):
             raise HelperReadyError("invalid helper update stage")
         result["update_failed_step"] = step
+    if "update_failed_error" in value:
+        if result.get("update_result") != "run_failed" or not is_failed_error(value["update_failed_error"]):
+            raise HelperReadyError("invalid helper update error")
+        result["update_failed_error"] = value["update_failed_error"]
+    if "install_record_broken" in value:
+        if value["install_record_broken"] is not True or result.get("helper_sha256"):
+            raise HelperReadyError("invalid helper install record")
+        result["install_record_broken"] = True
     if "reported_by" in value:
         if value["reported_by"] != REPORTED_BY_HELPER:
             raise HelperReadyError("invalid helper report source")
@@ -285,6 +317,6 @@ def validate_helper_own_report(value: Any) -> dict[str, Any]:
 
 
 __all__ = ["HELPER_FAILED_STEPS", "HELPER_READY_FLAGS", "HELPER_READY_KEYS", "HELPER_READY_OPTIONAL_KEYS",
-           "HelperReadyError", "REPORTED_BY_HELPER", "share_candidate",
+           "HelperReadyError", "REPORTED_BY_HELPER", "install_record_state", "is_failed_error", "share_candidate",
            "validate_helper_own_report", "validate_helper_ready",
            "validate_mesh_agent_version", "validate_share_candidates"]

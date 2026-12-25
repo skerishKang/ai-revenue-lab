@@ -53,6 +53,7 @@ from .central_model_route_runtime import CentralRouteUnavailable, chat_request_t
 from .conversation_model_options import options_unavailable, prepare_conversation_turn, turn_options_for_request
 from .final_dispatch_guard_wiring import apply_guard_to_client, create_guard_from_request
 from .member_grade_access import selected_admin_denial, selected_grade_denial
+from .connector_turn_save import keep_connector_turn, turn_sources
 from .connector_result_context import connector_result_context_chars, cut_connector_result
 from .tier_identity_client import is_padiem_identity_question
 from .project_files import ProjectFileStore
@@ -313,7 +314,7 @@ async def _connector_tool_lane(
     client: Any, messages: list, skill: Any,
     reference_context: str | None, conversation_id: str | None,
     uid: str | None, store: Any, latest_user: str | None,
-    timing: ChatStreamTiming,
+    timing: ChatStreamTiming, guard: TurnSaveGuard | None = None,
 ):
     """Execute one declared connector READ tool through the Engine, then answer.
 
@@ -439,10 +440,9 @@ async def _connector_tool_lane(
                 event = await anext(follow)
             except StopAsyncIteration:
                 timing.set_outcome("error")
-                yield _public_sse(
-                    "error",
-                    {"error": {"code": "empty_upstream_answer", "message": "AI가 표시할 답변을 만들지 못했습니다. 다시 시도해 주세요."}},
-                )
+                ended = ("malformed_upstream", "AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요.") if answer_parts else (
+                    "empty_upstream_answer", "AI가 표시할 답변을 만들지 못했습니다. 다시 시도해 주세요.")
+                yield _public_sse("error", {"error": {"code": ended[0], "message": ended[1]}})
                 return
             if getattr(event, "delta_thought", None):
                 yield _public_sse("thought", {"text": event.delta_thought})
@@ -476,9 +476,12 @@ async def _connector_tool_lane(
     timing.set_outcome("tool_lane")
     stored_answer = strip_turn_status_footer(answer)
     done_payload: dict[str, Any] = {"done": True, **turn_status_fields(answer)}
-    if uid is not None and store is not None and latest_user:
+    guard = guard or TurnSaveGuard(store, uid, conversation_id, latest_user)
+    if answer_cut_short(event):
+        done_payload.update(await keep_cut_answer(guard, answer))
+    elif uid is not None and store is not None and latest_user:
         try:
-            saved_id = await TurnSaveGuard(store, uid, conversation_id, latest_user).success(stored_answer, retry=True)
+            saved_id = await guard.success(stored_answer, retry=True)
         except Exception as exc:
             saved_id = None
             done_payload.update(answer_not_saved(request, exc, stage="connector_answer"))
@@ -1180,7 +1183,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, card_guide=declared_card_guide(raw))
 
-        guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id, notice_language=request_language(request))  # #9673
+        answer_sources = turn_sources(drive_sources, turn_evidence)
+        guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id, assistant_sources=answer_sources, notice_language=request_language(request))  # #9673
 
         async def body_iterator():
             nonlocal stream, client
@@ -1281,11 +1285,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     done_payload["tool"] = {"id": "web_search", "title": "웹 검색"}
                                 if drive_sources:
                                     done_payload["answer_status"] = "answered_with_evidence"
-                                    done_payload["evidence"] = [
-                                        {"id": f"drive-{i}", "title": src["title"], "url": src["url"],
-                                         "retrieved_at": src["retrieved_at"], "source_type": "google_drive"}
-                                        for i, src in enumerate(drive_sources, 1)
-                                    ]
+                                    done_payload["evidence"] = answer_sources
                                 if answer_cut_short(event):
                                     done_payload.update(await keep_cut_answer(guard, "".join(answer_parts), done_payload.get("evidence")))
                                 elif uid is not None and store is not None and latest_user:
@@ -1338,9 +1338,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             # Engine re-verifies the grant and scopes on its
                             # own execute path; the lane carries only the
                             # closed tool identity and the parsed arguments.
-                            guard.settled = True  # #9673: 커넥터 레인은 자기 결과를 스스로 저장한다
                             await _close_stream(stream)
-                            async for frame in _connector_tool_lane(
+                            async for frame in keep_connector_turn(_connector_tool_lane(
                                 request,
                                 tool_name=selected_tool,
                                 tool_arguments=getattr(tool_call, "arguments", None),
@@ -1352,8 +1351,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 uid=uid,
                                 store=store,
                                 latest_user=latest_user,
-                                timing=timing,
-                            ):
+                                timing=timing, guard=guard,
+                            ), guard=guard, received=answer_parts, public_sse=_public_sse):
                                 yield frame
                             return
                         declared_plan = (

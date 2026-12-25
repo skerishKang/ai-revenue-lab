@@ -253,6 +253,12 @@ class DirectPathWatcher:
         while not self._stop.wait(self._interval):
             self.look()
 
+    def working(self) -> bool:
+        """Whether the direct path is still running somebody's job: one whose end was not told yet."""
+        current = self._current
+        helper = getattr(getattr(current, "_handle", None) or current, "helper", None)
+        return any(not run.told for run in list(getattr(helper, "_runs", {}).values()))
+
     def stop(self) -> None:
         self._stop.set()
         self._thread.join(DEFAULT_TIMEOUT_SECONDS)

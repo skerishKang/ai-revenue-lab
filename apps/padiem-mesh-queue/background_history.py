@@ -23,6 +23,7 @@ from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
+from pc_helper_roundtrip import roundtrip_line
 from pc_helper_sessions import INPUT_ORDER_SQL, WAITING_INPUT_SQL
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
@@ -190,12 +191,12 @@ class QueueHistoryStore(D1HistoryStore):
             await self._wake_helpers()
         return settled
 
-    async def _final_at(self, dispatch_id):
-        """When a helper's own final of this job came in, for the one line about how long it waited."""
+    async def _helper_times(self, dispatch_id):
+        """When the steps of a helper's own job were seen here, for the lines about where its time went."""
         if self.helper_reports is None:
             return None
         try:
-            return await self.helper_reports.unsettled_final(dispatch_id)
+            return await self.helper_reports.unsettled_times(dispatch_id)
         except Exception:
             logging.getLogger(__name__).warning("pc_helper_result=unmeasured")
             return None
@@ -203,7 +204,8 @@ class QueueHistoryStore(D1HistoryStore):
     async def finish_oracle_mesh_dispatch(
         self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None, stored_by=None,
     ):
-        final_at = await self._final_at(dispatch_id)
+        times = await self._helper_times(dispatch_id)
+        final_at = None if times is None else datetime.fromisoformat(times["last_at"].replace("Z", "+00:00"))
         if stored_by == "chat" and self.helper_reports is not None:
             await self.helper_reports.mark_stored(dispatch_id)
         finished = await super().finish_oracle_mesh_dispatch(
@@ -222,9 +224,10 @@ class QueueHistoryStore(D1HistoryStore):
             finished = await finish_open_page(self, dispatch_id, outcome)
         if finished and final_at is not None:
             # How long a finished result waited to be kept, and who kept it. No number of anybody's in it.
+            by, kept_at = "chat" if stored_by == "chat" else "executor", datetime.now(timezone.utc)
             print("pc_helper_result=settled by=%s ms=%d outcome=%s" % (
-                "chat" if stored_by == "chat" else "executor",
-                (datetime.now(timezone.utc) - final_at) / timedelta(milliseconds=1), outcome), flush=True)
+                by, (kept_at - final_at) / timedelta(milliseconds=1), outcome), flush=True)
+            print(roundtrip_line(dispatch_id, times, by=by, outcome=outcome, kept_at=kept_at), flush=True)
         if finished and self.helper_reports is not None:
             try:
                 await self.helper_reports.settled(dispatch_id, by_host=stored_by == "chat")

@@ -20,10 +20,11 @@ helper's attempt holds. This module is the hand-over and nothing else:
 * A document the helper fetched for a part of it (``kind`` "document") is handed to the result route as
   the bytes it is, in the same frame a screenshot uses; the server's parser reads the part there. What
   could not be fetched is the one JSON line the command would have printed.
-* A screen step (``kind`` "desktop") answers with the frame local_agent_helper_desktop_result opens.
-* An answer of an interactive session (``kind`` "session") passes the same check as one over the pipe
-  (``parse_session_helper_outcome``): the job names the operation and, for a status, the one session its
-  owner may see. What does not pass is stored as that check's refusal, never as it came.
+* A screen step (``kind`` "desktop") answers with one frame, opened by the rules the Chat host
+  opens it by (``padiem_ai_core.pc_desktop_result``).
+* An answer of an interactive session (``kind`` "session") passes the same check as one over the pipe, the
+  one the Chat host applies too (``padiem_ai_core.pc_session_result``): the job names the operation and,
+  for a status, the one session its owner may see. What does not pass is stored as a refusal, never as it came.
 * Nothing from the job is logged here; ``submit`` keeps its own bounded phase lines.
 """
 
@@ -32,12 +33,13 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import json
 import re
 import time
 
+from padiem_ai_core.pc_desktop_result import helper_desktop_outcome
 from padiem_ai_core.pc_file_result import helper_outcome
 from padiem_ai_core.pc_result_text import helper_ending
+from padiem_ai_core.pc_session_result import helper_session_outcome
 
 HELPER_FINALS_PATH = "/api/claw/connector/mesh-reads/helper-finals"
 _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
@@ -46,28 +48,6 @@ _JOB_KEYS = frozenset({
     "dispatch_id", "nonce", "node_ref", "status", "exit_code",
     "stdout_b64", "stdout_sha256", "stderr_b64", "stderr_sha256",
 })
-
-
-def _session_named(job) -> bool:
-    asked = job.get("session")
-    return (type(asked) is dict and set(asked) == {"command", "scope"} and isinstance(asked["command"], str)
-            and (asked["scope"] is None or isinstance(asked["scope"], str)))
-
-
-def _session_result(job, stdout, stderr):
-    """One session operation's answer, read by the pipe's own reader from the frame the pipe would carry."""
-    from .local_agent_oracle_mesh_executor import OracleMeshDispatch
-    from .local_agent_user_helper_outcome import parse_session_helper_outcome
-
-    request_id = "req_" + job["dispatch_id"][4:]
-    frame = {"request_id": request_id, "status": job["status"], "exit_code": job["exit_code"],
-             "error_code": stderr.decode("ascii", "replace"), "stdout_b64": base64.b64encode(stdout).decode("ascii")}
-    dispatch = OracleMeshDispatch(
-        dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
-        file_path="command", command_id="", run_id="", kind="command", user_mode=True)
-    return dispatch, parse_session_helper_outcome(
-        json.dumps(frame).encode("ascii"), {"shell": "session", "command": job["session"]["command"]},
-        job["session"]["scope"], request_id)
 
 
 def _stream(job, name):
@@ -93,7 +73,7 @@ def completed_helper_job(executor):
     job = data.get("job") if status == 200 and data.get("ok") is True else None
     kind = job.get("kind") if type(job) is dict else None
     more = {"kind"} if kind in ("read", "document", "desktop") else {"kind", "session"} if kind == "session" else set()
-    if (type(job) is not dict or set(job) != _JOB_KEYS | more or kind == "session" and not _session_named(job)
+    if (type(job) is not dict or set(job) != _JOB_KEYS | more
             or not isinstance(job["dispatch_id"], str) or not _DISPATCH.fullmatch(job["dispatch_id"])
             or not isinstance(job["nonce"], str) or not _HEX.fullmatch(job["nonce"])
             or not isinstance(job["node_ref"], str) or not job["node_ref"]
@@ -106,21 +86,24 @@ def completed_helper_job(executor):
     if stdout is None or stderr is None:
         return None
     if kind == "desktop":
-        from .local_agent_helper_desktop_result import desktop_result
-
-        return desktop_result(job, stdout)
-    if kind == "session":
-        return _session_result(job, stdout, stderr)
-    told = helper_outcome(kind or "command", job["status"], job["exit_code"], stdout, stderr)
+        told = helper_desktop_outcome(job, stdout)
+    elif kind == "session":
+        told = helper_session_outcome(job, job["dispatch_id"], stdout, stderr)
+    else:
+        told = helper_outcome(kind or "command", job["status"], job["exit_code"], stdout, stderr)
+    if told is None:
+        return None
+    a_file = kind in ("read", "document")
     dispatch = OracleMeshDispatch(
         dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
-        file_path="file" if kind else "command", command_id="", run_id="", kind=told.kind,
-        **({} if kind else {"user_mode": True}),
+        file_path="file" if a_file else "command", command_id="", run_id="", kind=told.kind,
+        **({"user_mode": True} if kind in (None, "session") else {}),
     )
     if told.shape is not None and told.shape.phase is not None:
         executor._trace_read(dispatch, told.shape.phase, time.monotonic(), **told.shape.facts)
     outcome = OracleMeshExecutionOutcome(
         termination=told.termination, exit_code=told.exit_code, body=told.body,
         stream_stdout=told.stream_stdout, stream_stderr=told.stream_stderr, content_is_image=told.content_is_image,
+        note=told.note,
     )
     return dispatch, outcome

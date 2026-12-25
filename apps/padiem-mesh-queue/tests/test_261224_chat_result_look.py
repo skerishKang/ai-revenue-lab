@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import collections
-from datetime import datetime, timedelta, timezone
 import json
 import sys
 from pathlib import Path
@@ -18,24 +17,17 @@ import pytest
 from starlette.applications import Starlette
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "claw-connect"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
 from app import pc_helper_result_store as direct  # noqa: E402
 from app.lifespan_hooks import LifespanHooks, lifespan_hooks  # noqa: E402
 from app.queue_store_proxy import QueueUnavailable  # noqa: E402
 import pc_helper_command_store as store  # noqa: E402
 from test_9124_helper_commands import OUTPUT, _run, make_loop  # noqa: E402,F401
 from test_261224_chat_direct_result import (  # noqa: E402
-    STEPS, WORDS, _connector_run, _executor, _inbox, _job, _receipts, _start, _switch, _told)
+    WORDS, _connector_run, _executor, _inbox, _job, _receipts, _start, _switch, _told)
+from queue_result_cuts import CUTS, cut_and_start_again, later as _later, look as _look  # noqa: E402
 
 PAST = "2020-01-01T00:00:00Z"
-
-
-def _later(loop, seconds=61):
-    # A report is stamped by the real clock, which may have run on since this one was set.
-    loop.now = max(loop.now, datetime.now(timezone.utc)) + timedelta(seconds=seconds)
-
-
-async def _look(loop):
-    return await direct._look_once(loop.chat, loop.chat.state.pc_helper_results)
 
 
 async def _left_behind(loop, key, count, *, start=0):
@@ -53,55 +45,19 @@ async def _left_behind(loop, key, count, *, start=0):
 
 # -- the host dies after every step, and the PC is off --------------------------------------------
 @pytest.mark.parametrize("queue_too", [False, True], ids=["chat", "chat_and_queue"])
-@pytest.mark.parametrize("step", ["accept_helper_report", *STEPS, "helper_result_followed"])
+@pytest.mark.parametrize("step", CUTS)
 def test_a_host_that_starts_again_finishes_what_it_left_with_the_pc_off_and_no_executor(make_loop, step, queue_too):
     async def run():
         loop, key = await _start(make_loop)
         run_id, status = await _connector_run(loop)
         dispatch_id = await _job(loop, key, run=run_id)
-        cut, asked, finals = [], [], []
 
-        def dying(real, name):
-            async def call(*given, **named):
-                result = await real(*given, **named)
-                last = name != "accept_helper_report" or isinstance(result.get("result_of"), dict)
-                if name == step and last and not cut:
-                    cut.append(name)
-                    raise asyncio.CancelledError
-                return result
-            return call
+        async def reported():
+            return (await loop.run_job(key, dispatch_id))[0]
 
-        remote = loop.client.call
-
-        async def call(method, **arguments):
-            asked.append(method)
-            return await dying(lambda **named: remote(method, **named), method)(**arguments)
-
-        loop.client.call = call
-        for name in STEPS:
-            if name.startswith(("store_", "append_", "seal_")):
-                setattr(loop.history, name, dying(getattr(loop.history, name), name))
-        try:
-            finals, *_ = await loop.run_job(key, dispatch_id)
-        except (asyncio.CancelledError, RuntimeError):
-            pass                                                # the host died before it could answer
-        assert cut == [step] and not (finals and finals[-1].json().get("released"))
-        _switch(loop, True)
-        if queue_too:
-            loop.commands._offered.clear(), loop.commands._host_read.clear(), loop.commands._handed.clear()
-        _later(loop, 0)
-        pause = await _look(loop)
-        if step != "helper_result_followed":
-            assert 0 < pause <= 60 and _inbox(loop) == 1         # it is left alone for one lease first
-            await loop.queue.state.pc_helper_report_store.prune(force=True)
-            assert _inbox(loop) == 1
-            _later(loop)
-            assert await _look(loop) is None
+        assert await cut_and_start_again(loop, dispatch_id, reported, step, queue_too=queue_too)
         assert loop.dispatch(dispatch_id)[:2] == ("done", "exited") and status() == "completed"
-        assert _receipts(loop) == [(dispatch_id, "result", 1)] and _told(loop) == 1
-        assert _inbox(loop) == 0 and not list(loop.queue.state.pc_helper_report_store.directory.iterdir())
-        asked.clear()
-        assert await _look(loop) is None and asked == ["waiting_helper_results"]
+        assert _told(loop) == 1
         await loop.client.aclose()
 
     _run(run())
@@ -333,7 +289,7 @@ def test_a_sort_of_result_the_host_does_not_know_is_not_handed_to_it(make_loop, 
         loop, key = await _start(make_loop)
         await _left_behind(loop, key, 1)
         _later(loop)
-        monkeypatch.setattr(store, "final_kind", lambda row: {"kind": "desktop"})
+        monkeypatch.setattr(store, "final_kind", lambda row: {"kind": "later"})
         assert await loop.client.call("waiting_helper_results") == {"results": [], "again_in": None}
         await loop.client.aclose()
 

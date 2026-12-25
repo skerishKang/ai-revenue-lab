@@ -1,0 +1,563 @@
+{
+ "dispatch_id": "dsp_55555555555555555555555555555555",
+ "cases": [
+  {
+   "name": "start",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RhcnQiLCAic2Vzc2lvbiI6ICI1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NSIsICJhbGl2ZSI6IHRydWUsICJlbmRlZCI6IG51bGwsICJleGl0X2NvZGUiOiBudWxsLCAib2Zmc2V0IjogMCwgIm5leHRfb2Zmc2V0IjogOSwgImVuZF9vZmZzZXQiOiA5LCAiZHJvcHBlZF9ieXRlcyI6IDAsICJpZGxlX21zIjogMywgImVuZHNfd2l0aF9uZXdsaW5lIjogdHJ1ZSwgImJhY2tlbmQiOiAicGlwZSJ9Cu2VnOq4gCDstpzroKUNCg==",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXJ0IiwgInNoZWxsIjogInBvd2Vyc2hlbGwifQ==",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJzdGFydCIsInNlc3Npb24iOiI1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NSIsImFsaXZlIjp0cnVlLCJlbmRlZCI6bnVsbCwiZXhpdF9jb2RlIjpudWxsLCJvZmZzZXQiOjAsIm5leHRfb2Zmc2V0Ijo5LCJlbmRfb2Zmc2V0Ijo5LCJkcm9wcGVkX2J5dGVzIjowLCJpZGxlX21zIjozLCJlbmRzX3dpdGhfbmV3bGluZSI6dHJ1ZSwiYmFja2VuZCI6InBpcGUifQrtlZzquIAg7Lac66ClDQo=",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "read",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0K7ZWc6riAIOy2nOugpQ0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJyZWFkIiwic2Vzc2lvbiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWxpdmUiOnRydWUsImVuZGVkIjpudWxsLCJleGl0X2NvZGUiOm51bGwsIm9mZnNldCI6MCwibmV4dF9vZmZzZXQiOjksImVuZF9vZmZzZXQiOjksImRyb3BwZWRfYnl0ZXMiOjAsImlkbGVfbXMiOjMsImVuZHNfd2l0aF9uZXdsaW5lIjp0cnVlLCJiYWNrZW5kIjoicGlwZSJ9Cu2VnOq4gCDstpzroKUNCg==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "read raw bytes and a powershell tail",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0K//4AIBtbMzFtIzwgQ0xJWE1MDQo=",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJyZWFkIiwic2Vzc2lvbiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWxpdmUiOnRydWUsImVuZGVkIjpudWxsLCJleGl0X2NvZGUiOm51bGwsIm9mZnNldCI6MCwibmV4dF9vZmZzZXQiOjksImVuZF9vZmZzZXQiOjksImRyb3BwZWRfYnl0ZXMiOjAsImlkbGVfbXMiOjMsImVuZHNfd2l0aF9uZXdsaW5lIjp0cnVlLCJiYWNrZW5kIjoicGlwZSJ9Cv/+ACAbWzMxbSM8IENMSVhNTA0K",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "input",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAiaW5wdXQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJhbGl2ZSI6IHRydWUsICJlbmRlZCI6IG51bGwsICJleGl0X2NvZGUiOiBudWxsLCAib2Zmc2V0IjogMCwgIm5leHRfb2Zmc2V0IjogOSwgImVuZF9vZmZzZXQiOiA5LCAiZHJvcHBlZF9ieXRlcyI6IDAsICJpZGxlX21zIjogMywgImVuZHNfd2l0aF9uZXdsaW5lIjogdHJ1ZSwgImJhY2tlbmQiOiAicGlwZSIsICJwcm9tcHRfa2luZCI6ICJzZWNyZXQiLCAid2FpdGluZ19oaW50IjogImlucHV0IiwgImlucHV0X3N0YXRlIjogIndhaXRpbmdfbGlrZWx5In0K7ZWc6riAIOy2nOugpQ0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogImlucHV0IiwgInNlc3Npb24iOiAiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCAid2FpdF9tcyI6IDB9",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJpbnB1dCIsInNlc3Npb24iOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImFsaXZlIjp0cnVlLCJlbmRlZCI6bnVsbCwiZXhpdF9jb2RlIjpudWxsLCJvZmZzZXQiOjAsIm5leHRfb2Zmc2V0Ijo5LCJlbmRfb2Zmc2V0Ijo5LCJkcm9wcGVkX2J5dGVzIjowLCJpZGxlX21zIjozLCJlbmRzX3dpdGhfbmV3bGluZSI6dHJ1ZSwiYmFja2VuZCI6InBpcGUiLCJwcm9tcHRfa2luZCI6InNlY3JldCIsIndhaXRpbmdfaGludCI6ImlucHV0IiwiaW5wdXRfc3RhdGUiOiJ3YWl0aW5nX2xpa2VseSJ9Cu2VnOq4gCDstpzroKUNCg==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "stop",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RvcCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogZmFsc2UsICJlbmRlZCI6ICJzdG9wcGVkIiwgImV4aXRfY29kZSI6IDEsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0b3AiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJzdG9wIiwic2Vzc2lvbiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWxpdmUiOmZhbHNlLCJlbmRlZCI6InN0b3BwZWQiLCJleGl0X2NvZGUiOjEsIm9mZnNldCI6MCwibmV4dF9vZmZzZXQiOjksImVuZF9vZmZzZXQiOjksImRyb3BwZWRfYnl0ZXMiOjAsImlkbGVfbXMiOjMsImVuZHNfd2l0aF9uZXdsaW5lIjp0cnVlLCJiYWNrZW5kIjoicGlwZSJ9Cg==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "status",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RhdHVzIiwgImxpbWl0IjogNCwgImZlYXR1cmVzIjogWyJwaXBlIiwgImNvbnB0eSIsICJvdGhlciJdLCAic2Vzc2lvbnMiOiBbeyJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJiYWNrZW5kIjogInBpcGUiLCAiZW5kX29mZnNldCI6IDMsICJpZGxlX21zIjogMzIwLCAiaW5wdXRfc3RhdGUiOiAidW5rbm93biJ9XX0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXR1cyJ9",
+    "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJzdGF0dXMiLCJsaW1pdCI6NCwiZmVhdHVyZXMiOlsicGlwZSIsImNvbnB0eSJdLCJzZXNzaW9ucyI6W3sic2Vzc2lvbiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWxpdmUiOnRydWUsImVuZGVkIjpudWxsLCJleGl0X2NvZGUiOm51bGwsImJhY2tlbmQiOiJwaXBlIiwiZW5kX29mZnNldCI6MywiaWRsZV9tcyI6MzIwLCJpbnB1dF9zdGF0ZSI6InVua25vd24ifV19Cg==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "status with another members session",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RhdHVzIiwgImxpbWl0IjogNCwgImZlYXR1cmVzIjogWyJwaXBlIiwgImNvbnB0eSIsICJvdGhlciJdLCAic2Vzc2lvbnMiOiBbeyJzZXNzaW9uIjogImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJiYWNrZW5kIjogInBpcGUiLCAiZW5kX29mZnNldCI6IDMsICJpZGxlX21zIjogMzIwLCAiaW5wdXRfc3RhdGUiOiAidW5rbm93biIsICJub3RlIjogIngifSwgeyJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJiYWNrZW5kIjogInBpcGUiLCAiZW5kX29mZnNldCI6IDMsICJpZGxlX21zIjogMzIwLCAiaW5wdXRfc3RhdGUiOiAidW5rbm93biIsICJleHRyYSI6ICJ5In0sIHsic2Vzc2lvbiI6ICJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsICJhbGl2ZSI6IHRydWUsICJlbmRlZCI6IG51bGwsICJleGl0X2NvZGUiOiBudWxsLCAiYmFja2VuZCI6ICJwaXBlIiwgImVuZF9vZmZzZXQiOiAzLCAiaWRsZV9tcyI6IDMyMCwgImlucHV0X3N0YXRlIjogInVua25vd24ifV0sICJzZWNyZXQiOiAieiJ9CnRhaWw=",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXR1cyJ9",
+    "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJzdGF0dXMiLCJsaW1pdCI6NCwiZmVhdHVyZXMiOlsicGlwZSIsImNvbnB0eSJdLCJzZXNzaW9ucyI6W3sic2Vzc2lvbiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWxpdmUiOnRydWUsImVuZGVkIjpudWxsLCJleGl0X2NvZGUiOm51bGwsImJhY2tlbmQiOiJwaXBlIiwiZW5kX29mZnNldCI6MywiaWRsZV9tcyI6MzIwLCJpbnB1dF9zdGF0ZSI6InVua25vd24ifV19Cg==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "status of a session that is gone",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RhdHVzIiwgImxpbWl0IjogNCwgImZlYXR1cmVzIjogWyJwaXBlIiwgImNvbnB0eSIsICJvdGhlciJdLCAic2Vzc2lvbnMiOiBbeyJzZXNzaW9uIjogImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJiYWNrZW5kIjogInBpcGUiLCAiZW5kX29mZnNldCI6IDMsICJpZGxlX21zIjogMzIwLCAiaW5wdXRfc3RhdGUiOiAidW5rbm93biJ9XX0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXR1cyJ9",
+    "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJzdGF0dXMiLCJsaW1pdCI6NCwiZmVhdHVyZXMiOlsicGlwZSIsImNvbnB0eSJdLCJzZXNzaW9ucyI6W119Cg==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "status without its scope",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RhdHVzIiwgImxpbWl0IjogNCwgImZlYXR1cmVzIjogWyJwaXBlIiwgImNvbnB0eSIsICJvdGhlciJdLCAic2Vzc2lvbnMiOiBbeyJzZXNzaW9uIjogImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJiYWNrZW5kIjogInBpcGUiLCAiZW5kX29mZnNldCI6IDMsICJpZGxlX21zIjogMzIwLCAiaW5wdXRfc3RhdGUiOiAidW5rbm93biJ9XX0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXR1cyJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJzdGF0dXMifQo=",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "status with a broken row",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RhdHVzIiwgImxpbWl0IjogNCwgImZlYXR1cmVzIjogWyJwaXBlIiwgImNvbnB0eSIsICJvdGhlciJdLCAic2Vzc2lvbnMiOiBbeyJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogInllcyIsICJlbmRlZCI6IG51bGwsICJleGl0X2NvZGUiOiBudWxsLCAiYmFja2VuZCI6ICJwaXBlIiwgImVuZF9vZmZzZXQiOiAzLCAiaWRsZV9tcyI6IDMyMCwgImlucHV0X3N0YXRlIjogInVua25vd24ifV19Cg==",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXR1cyJ9",
+    "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJwY19zZXNzaW9uX2JhZF9yZXF1ZXN0In0=",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "status with a foreign header",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RhdHVzIiwgImxpbWl0IjogOSwgImZlYXR1cmVzIjogWyJwaXBlIiwgImNvbnB0eSIsICJvdGhlciJdLCAic2Vzc2lvbnMiOiBbeyJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJiYWNrZW5kIjogInBpcGUiLCAiZW5kX29mZnNldCI6IDMsICJpZGxlX21zIjogMzIwLCAiaW5wdXRfc3RhdGUiOiAidW5rbm93biJ9XX0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXR1cyJ9",
+    "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJwY19zZXNzaW9uX2JhZF9yZXF1ZXN0In0=",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "a refusal of the helper",
+   "status": "ok",
+   "exit_code": 1,
+   "stdout": "eyJ2IjogMSwgIm9rIjogZmFsc2UsICJjb2RlIjogInBjX3Nlc3Npb25fbm90X2ZvdW5kIiwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJhbGl2ZSI6IGZhbHNlLCAiZW5kZWQiOiBudWxsLCAiZXhpdF9jb2RlIjogbnVsbCwgIm9mZnNldCI6IDAsICJuZXh0X29mZnNldCI6IDksICJlbmRfb2Zmc2V0IjogOSwgImRyb3BwZWRfYnl0ZXMiOiAwLCAiaWRsZV9tcyI6IDMsICJlbmRzX3dpdGhfbmV3bGluZSI6IHRydWUsICJiYWNrZW5kIjogInBpcGUifQo=",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 1,
+    "body": "eyJ2IjoxLCJvayI6ZmFsc2UsImNvZGUiOiJwY19zZXNzaW9uX25vdF9mb3VuZCIsIm9wIjoicmVhZCIsInNlc3Npb24iOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImFsaXZlIjpmYWxzZSwiZW5kZWQiOm51bGwsImV4aXRfY29kZSI6bnVsbCwib2Zmc2V0IjowLCJuZXh0X29mZnNldCI6OSwiZW5kX29mZnNldCI6OSwiZHJvcHBlZF9ieXRlcyI6MCwiaWRsZV9tcyI6MywiZW5kc193aXRoX25ld2xpbmUiOnRydWUsImJhY2tlbmQiOiJwaXBlIn0K",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "a start that opened nothing",
+   "status": "ok",
+   "exit_code": 1,
+   "stdout": "eyJ2IjogMSwgIm9rIjogZmFsc2UsICJjb2RlIjogInBjX3Nlc3Npb25fbGltaXQiLCAib3AiOiAic3RhcnQiLCAic2Vzc2lvbiI6IG51bGx9Cg==",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXJ0IiwgInNoZWxsIjogInBvd2Vyc2hlbGwifQ==",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 1,
+    "body": "eyJ2IjoxLCJvayI6ZmFsc2UsImNvZGUiOiJwY19zZXNzaW9uX2xpbWl0Iiwib3AiOiJzdGFydCIsInNlc3Npb24iOm51bGx9Cg==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "extra fields are dropped",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIiwgImFyZ3YiOiAiQzoveCIsICJlbnYiOiB7IkEiOiAiYiJ9fQrtlZzquIAg7Lac66ClDQo=",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "exited",
+    "exit_code": 0,
+    "body": "eyJ2IjoxLCJvayI6dHJ1ZSwiY29kZSI6bnVsbCwib3AiOiJyZWFkIiwic2Vzc2lvbiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiYWxpdmUiOnRydWUsImVuZGVkIjpudWxsLCJleGl0X2NvZGUiOm51bGwsIm9mZnNldCI6MCwibmV4dF9vZmZzZXQiOjksImVuZF9vZmZzZXQiOjksImRyb3BwZWRfYnl0ZXMiOjAsImlkbGVfbXMiOjMsImVuZHNfd2l0aF9uZXdsaW5lIjp0cnVlLCJiYWNrZW5kIjoicGlwZSJ9Cu2VnOq4gCDstpzroKUNCg==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "another session",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0Kc29tZWJvZHkgZWxzZQ==",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "another operation",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RvcCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0K7ZWc6riAIOy2nOugpQ0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "a start that names another session",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAic3RhcnQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJhbGl2ZSI6IHRydWUsICJlbmRlZCI6IG51bGwsICJleGl0X2NvZGUiOiBudWxsLCAib2Zmc2V0IjogMCwgIm5leHRfb2Zmc2V0IjogOSwgImVuZF9vZmZzZXQiOiA5LCAiZHJvcHBlZF9ieXRlcyI6IDAsICJpZGxlX21zIjogMywgImVuZHNfd2l0aF9uZXdsaW5lIjogdHJ1ZSwgImJhY2tlbmQiOiAicGlwZSJ9Cu2VnOq4gCDstpzroKUNCg==",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInN0YXJ0IiwgInNoZWxsIjogInBvd2Vyc2hlbGwifQ==",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "an unknown code",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiAiZWNobyAkcGFzc3dvcmQiLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0K7ZWc6riAIOy2nOugpQ0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "a prompt kind nobody knows",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIiwgInByb21wdF9raW5kIjogIm90aGVyIn0K7ZWc6riAIOy2nOugpQ0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "a negative offset",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAtMSwgIm5leHRfb2Zmc2V0IjogOSwgImVuZF9vZmZzZXQiOiA5LCAiZHJvcHBlZF9ieXRlcyI6IDAsICJpZGxlX21zIjogMywgImVuZHNfd2l0aF9uZXdsaW5lIjogdHJ1ZSwgImJhY2tlbmQiOiAicGlwZSJ9Cu2VnOq4gCDstpzroKUNCg==",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "an exit code that does not fit",
+   "status": "ok",
+   "exit_code": 1,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0K7ZWc6riAIOy2nOugpQ0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "no exit code",
+   "status": "ok",
+   "exit_code": null,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0K7ZWc6riAIOy2nOugpQ0K",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "plain text",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "UFMgQzpcPiBlY2hvIHNlY3JldA==",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "nothing",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "an input that came back as plain text",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "c2VjcmV0IHRleHQ=",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogImlucHV0IiwgInNlc3Npb24iOiAiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCAid2FpdF9tcyI6IDB9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJwY19zZXNzaW9uX2lucHV0X3VuY2VydGFpbiJ9",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "cancelled",
+   "status": "cancelled",
+   "exit_code": null,
+   "stdout": "aGFsZg==",
+   "stderr": "",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "cancelled",
+    "exit_code": null,
+    "body": "",
+    "stream_stdout": "",
+    "stream_stderr": ""
+   }
+  },
+  {
+   "name": "helper timeout",
+   "status": "error",
+   "exit_code": null,
+   "stdout": "",
+   "stderr": "dXNlcl9oZWxwZXJfdGltZW91dA==",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX2hlbHBlcl90aW1lb3V0In0=",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "session unavailable",
+   "status": "error",
+   "exit_code": null,
+   "stdout": "",
+   "stderr": "dXNlcl9zZXNzaW9uX3VuYXZhaWxhYmxl",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "an error with words of its own",
+   "status": "error",
+   "exit_code": null,
+   "stdout": "",
+   "stderr": "67mE67CAIHNjcmlwdCB0ZXh0",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogInJlYWQiLCAic2Vzc2lvbiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "an input whose reply was lost",
+   "status": "error",
+   "exit_code": null,
+   "stdout": "",
+   "stderr": "b3RoZXI=",
+   "session": {
+    "command": "eyJ2IjogMSwgIm9wIjogImlucHV0IiwgInNlc3Npb24iOiAiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCAid2FpdF9tcyI6IDB9",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJwY19zZXNzaW9uX2lucHV0X3VuY2VydGFpbiJ9",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  },
+  {
+   "name": "a command that is no operation",
+   "status": "ok",
+   "exit_code": 0,
+   "stdout": "eyJ2IjogMSwgIm9rIjogdHJ1ZSwgImNvZGUiOiBudWxsLCAib3AiOiAicmVhZCIsICJzZXNzaW9uIjogImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwgImFsaXZlIjogdHJ1ZSwgImVuZGVkIjogbnVsbCwgImV4aXRfY29kZSI6IG51bGwsICJvZmZzZXQiOiAwLCAibmV4dF9vZmZzZXQiOiA5LCAiZW5kX29mZnNldCI6IDksICJkcm9wcGVkX2J5dGVzIjogMCwgImlkbGVfbXMiOiAzLCAiZW5kc193aXRoX25ld2xpbmUiOiB0cnVlLCAiYmFja2VuZCI6ICJwaXBlIn0K7ZWc6riAIOy2nOugpQ0K",
+   "stderr": "",
+   "session": {
+    "command": "bm90IGpzb24=",
+    "scope": null
+   },
+   "want": {
+    "termination": "not_executed",
+    "exit_code": 1,
+    "body": "eyJvayI6ZmFsc2UsImVycm9yX2NvZGUiOiJ1c2VyX3Nlc3Npb25fdW5hdmFpbGFibGUifQ==",
+    "stream_stdout": null,
+    "stream_stderr": null
+   }
+  }
+ ]
+}

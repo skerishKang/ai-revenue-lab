@@ -21,28 +21,42 @@ def _assert_page_response(response, expected=200):
     return response
 
 
+def _is_answer_response(response) -> bool:
+    """답을 싣는 응답인가. 작업 길의 409는 채팅 길로 가라는 뜻이라 다음 응답을 기다린다."""
+    path = urlsplit(response.url).path
+    if response.request.method != "POST" or path not in {"/api/chat", "/api/chat/stream", "/api/orchestration"}:
+        return False
+    return not (path == "/api/orchestration" and response.status == 409)
+
+
+def _wait_for_answer(page, needle: str = "", *, timeout: int = 120_000) -> None:
+    """마지막 답이 끝까지 왔는지 본다. 오류 글이나 "진행 중" 글은 답이 아니다."""
+    state = page.wait_for_function(
+        """() => {
+          const last = [...document.querySelectorAll('#messageList .assistant-message')].at(-1);
+          const state = last?.dataset.lifecycle;
+          return ['completed', 'failed', 'cancelled', 'timed_out', 'approval_paused'].includes(state) ? state : null;
+        }""",
+        timeout=timeout,
+    ).json_value()
+    assert state == "completed", f"answer ended as {state}"
+    text = page.locator("#messageList .assistant-message .assistant-content").last.inner_text()
+    assert text.strip(), "answer is empty"
+    assert needle in text, "answer does not contain the expected text"
+
+
 def _send_question(scenario, base_url: str, prompt: str):
     page = scenario.page
     page.locator("#messageInput").fill(prompt)
-    with page.expect_response(
-        lambda response: response.request.method == "POST"
-        and urlsplit(response.url).path in {
-            "/api/chat", "/api/chat/stream", "/api/orchestration"
-        },
-        timeout=120_000,
-    ) as received:
+    with page.expect_response(_is_answer_response, timeout=120_000) as received:
         page.locator("#sendButton").click()
     response = received.value
     if response.status == 504:
         error = AssertionError("chat turn returned HTTP 504")
         error.status_code = response.status
         raise error
-    assert response.status < 500, f"chat turn returned HTTP {response.status}"
-    page.wait_for_function(
-        "() => [...document.querySelectorAll('#messageList .assistant-message .assistant-content')]"
-        ".some(node => (node.innerText || '').trim().length > 0)",
-        timeout=120_000,
-    )
+    assert response.status == 200, f"chat turn returned HTTP {response.status}"
+    _wait_for_answer(page)
     return response
 
 
@@ -218,25 +232,15 @@ def test_synthetic_document_upload_summary_and_download(live_storage_state, live
         page.locator("#messageInput").fill(
             f"첨부 문서를 요약하고 {marker} 문구를 포함해 주세요. 결과를 저장해 주세요."
         )
-        with page.expect_response(
-            lambda response: response.request.method == "POST"
-            and urlsplit(response.url).path in {
-                "/api/chat", "/api/chat/stream", "/api/orchestration"
-            },
-            timeout=120_000,
-        ) as received:
+        with page.expect_response(_is_answer_response, timeout=120_000) as received:
             page.locator("#sendButton").click()
         response = received.value
         if response.status == 504:
             error = AssertionError("document summary returned HTTP 504")
             error.status_code = response.status
             raise error
-        assert response.status < 500, f"document summary returned HTTP {response.status}"
-        page.wait_for_function(
-            "() => [...document.querySelectorAll('#messageList .assistant-message .assistant-content')]"
-            ".some(node => (node.innerText || '').includes('SCENARIO_SIM_SYNTHETIC_DOC_6724'))",
-            timeout=120_000,
-        )
+        assert response.status == 200, f"document summary returned HTTP {response.status}"
+        _wait_for_answer(page, marker)
         return response
 
     live_scenario.step("summarize-document", "문서에서 필요한 내용을 요약해요.", summarize)

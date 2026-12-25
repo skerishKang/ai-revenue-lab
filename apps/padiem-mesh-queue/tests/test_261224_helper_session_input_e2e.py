@@ -62,9 +62,10 @@ class TypedPc(SessionPc):
         return [line[4:] for line in text.replace("\r\n", "\n").split("\n") if line.startswith("got:")]
 
 
-@pytest.fixture()
-def pc(make_loop, tmp_path, monkeypatch):  # noqa: F811
-    made = TypedPc(make_loop, tmp_path, monkeypatch)
+@pytest.fixture(params=[False, True], ids=["executor", "chat"])
+def pc(request, make_loop, tmp_path, monkeypatch):  # noqa: F811
+    """Whoever stores what the helper answered: the executor, or the Chat host with its switch on."""
+    made = TypedPc(make_loop, tmp_path, monkeypatch, results=request.param)
     yield made
     made.store.shutdown()
 
