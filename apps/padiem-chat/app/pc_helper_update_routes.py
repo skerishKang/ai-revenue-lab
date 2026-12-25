@@ -105,7 +105,23 @@ async def _rows(request, uid):
     return await store.list_helper_update_preferences(user_id=uid)
 
 
-async def _view(request, row, *, wait=False, ask=False):
+async def _accounts(state, device):
+    """The accounts with an active link to this PC."""
+    scope = await state.pc_device_pairing_store.device_scope(device_id=device)
+    accounts = scope.get("account_refs") if isinstance(scope, dict) else None
+    return accounts if isinstance(accounts, list) else []
+
+
+async def _shared(state, device, uid):
+    """Whether somebody else uses this PC too. Only a word on the screen: a press asks again and refuses."""
+    try:
+        return await _accounts(state, device) != [uid]
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_helper_update_routes", stage="shared", exc=exc)
+        return False
+
+
+async def _view(request, row, *, uid, wait=False, ask=False):
     from .pc_device_pairing_routes import _presence_view
 
     state = request.app.state
@@ -120,10 +136,8 @@ async def _view(request, row, *, wait=False, ask=False):
         now = max(now, _now())
     update = await load_update_view(state, device_id=device, now=now)
     auto = row["auto_helper_update"] == 1
-    scope = await state.pc_device_pairing_store.device_scope(device_id=device)
-    shared = isinstance(scope, dict) and len(scope.get("account_refs") or ()) > 1
     return {"link_id": row["link_id"], "label": row.get("label"), "online": presence["online"],
-            "auto_update": auto, "shared": shared, **update,
+            "auto_update": auto, "shared": await _shared(state, device, uid), **update,
             "dismissed": row.get("helper_update_dismissed_version") == update["latest_version"],
             "notice": presence["online"] and not auto and update["update_available"]
                        and row.get("helper_update_dismissed_version") != update["latest_version"]}
@@ -172,7 +186,7 @@ async def list_updates(request):
     try:
         look = is_look(request)
         return response({"ok": True, "devices": [
-            await _view(request, row, ask=look) for row in await _rows(request, uid)]})
+            await _view(request, row, uid=uid, ask=look) for row in await _rows(request, uid)]})
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_helper_update_routes", stage="list_updates", exc=exc)
@@ -203,7 +217,7 @@ async def change_update(request):
             return failure("pc_link_not_found", 404)
         state = request.app.state
         store = state.pc_device_pairing_store
-        view = await _view(request, row, wait=True, ask=True)
+        view = await _view(request, row, uid=uid, wait=True, ask=True)
         if action == "dismiss":
             if not view["update_available"] or body["version"] != view["latest_version"]:
                 return failure("pc_update_not_available", 409)
@@ -217,9 +231,8 @@ async def change_update(request):
             return failure("pc_update_not_available", 409)
         # Any account with an active link to this PC may ask for the update its updater offers. The
         # automatic setting is one per PC, so a shared PC cannot have two accounts deciding it.
-        scope = await store.device_scope(device_id=row["mesh_node_id"])
-        accounts = scope.get("account_refs") if isinstance(scope, dict) else None
-        if not isinstance(accounts, list) or uid not in accounts:
+        accounts = await _accounts(state, row["mesh_node_id"])
+        if uid not in accounts:
             return failure("pc_update_owner_required", 403)
         if action == "auto" and accounts != [uid]:
             return failure("pc_update_shared", 403)

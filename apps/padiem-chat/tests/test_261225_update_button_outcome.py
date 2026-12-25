@@ -80,6 +80,17 @@ def test_every_account_with_a_link_may_update_a_shared_pc_but_not_set_it(setup):
     assert body(asyncio.run(routes.list_updates(req)))["devices"][0]["shared"] is False
 
 
+def test_a_failed_look_at_the_accounts_does_not_hide_the_list(setup, monkeypatch):  # noqa: F811
+    req, store, _ = setup
+
+    async def broken(*, device_id):
+        raise ConnectionError("queue")
+
+    monkeypatch.setattr(store, "device_scope", broken)
+    assert body(asyncio.run(routes.list_updates(req)))["devices"][0]["shared"] is False
+    assert press(req, {"action": "auto", "enabled": False}).status_code == 503 and store.writes == []
+
+
 def test_only_the_exact_envelope_opens_the_exception():
     good = routes.control_command(version="0.4.0")
     assert routes.is_control_command(good)
