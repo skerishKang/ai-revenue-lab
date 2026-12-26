@@ -88,6 +88,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         conversation_options: ConversationTurnOptions | None = None,
+        pc_first_decision: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         resolved_subject_id = self._current_engine_subject.get()
         if resolved_subject_id is None:
@@ -121,6 +122,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
             **({"byok_selection": byok_selection} if byok_selection is not None else {}),
             timeout_seconds=timeout_seconds,
             **({"conversation_options": conversation_options} if conversation_options is not None else {}),
+            **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
         )
 
     async def start(
@@ -143,7 +145,9 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         conversation_options: ConversationTurnOptions | None = None,
+        byok_selection: Mapping[str, str] | None = None,
         on_text: Callable[[str], None] | None = None,
+        pc_first_decision: Mapping[str, Any] | None = None,
     ):
         resolved_subject_id = await self._resolve_engine_subject(user_id)
         if subject_id is not None and subject_id != resolved_subject_id:
@@ -172,7 +176,9 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
                 pc_gateway=pc_gateway,
                 timeout_seconds=timeout_seconds,
                 **({"conversation_options": conversation_options} if conversation_options is not None else {}),
+                **({"byok_selection": byok_selection} if byok_selection is not None else {}),
                 **({"on_text": on_text} if on_text is not None else {}),
+                **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
             )
         finally:
             self._current_engine_subject.reset(token)

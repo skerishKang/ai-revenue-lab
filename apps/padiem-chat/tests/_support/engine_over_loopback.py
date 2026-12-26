@@ -26,7 +26,8 @@ from app import oracle_mesh_read_return_routes as mesh
 from app.d1_sqlite import SqliteD1
 from app.local_engine_transport import LocalEngineHttpTransport
 from app.local_r2 import LocalDiskR2
-from app.orchestration_bridge import B62EngineOrchestrationBridge, D1OrchestrationStateStore
+from app.canonical_orchestration_bridge import CanonicalSubjectB62EngineOrchestrationBridge
+from app.orchestration_bridge import D1OrchestrationStateStore
 from app.task_modes import get_task_mode
 
 ENGINE = Path(__file__).resolve().parents[3] / "padiem-ai-engine"
@@ -154,6 +155,11 @@ def _queue_outputs(root, history):
     return PcOutputStore(root, history_store=Rows())
 
 
+class _Subject:
+    async def resolve_subject_id(self, *, product_user_id):
+        return OWNER
+
+
 class Turn:
     """PC 차례들. ``steps``는 엔진의 모델이 차례로 고르는 단계다."""
 
@@ -242,10 +248,10 @@ class Turn:
 
         reading, pc = asyncio.ensure_future(listen()), asyncio.ensure_future(self._pc())
         origin = "http://127.0.0.1:%d" % port
-        self.chat.state.orchestration_bridge = B62EngineOrchestrationBridge(
+        self.chat.state.orchestration_bridge = CanonicalSubjectB62EngineOrchestrationBridge(
             client=PadiemAiEngineClient(transport=LocalEngineHttpTransport(origin), app_id="padiem-chat",
                                         caller_id="b62-chat", credential="x" * 40),
-            store=D1OrchestrationStateStore(SqliteD1(self.db)))
+            store=D1OrchestrationStateStore(SqliteD1(self.db)), canonical_subject_resolver=_Subject())
         try:
             yield
             async with httpx.AsyncClient() as client:
