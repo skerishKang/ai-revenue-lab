@@ -34,7 +34,7 @@
   /* 1. ··· overflow menu: MOTION + shelf ORDER live here, not in primary chrome. */
   var btn=document.createElement('button');
   btn.type='button';btn.id='libOverflow';
-  btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-label','라이브러리 설정');
+  btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-label','서재 설정');
   btn.textContent='···';
   var menu=document.createElement('div');
   menu.className='lib-overflow-menu';menu.id='libOverflowMenu';

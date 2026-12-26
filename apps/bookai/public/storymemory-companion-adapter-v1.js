@@ -42,7 +42,7 @@ function localBlockedResult(packet){
     ok:true,
     local:true,
     blocked:true,
-    title:'동행 독자',
+    title:'AI 답',
     answer:String(d.copy||'현재 읽은 범위 안에서만 함께 이야기할 수 있어요.'),
     source:'읽기 경계',
     reason:String(d.reason||'HARD_NO_FUTURE'),
@@ -70,7 +70,7 @@ function localFailure(code,retryable,tierLabel){
     ok:false,
     local:true,
     blocked:false,
-    title:'동행 독자',
+    title:'AI 답',
     answer:failureCopy(code,tierLabel),
     source:'StoryMemory',
     error:String(code||'companion_unavailable'),
@@ -133,7 +133,7 @@ async function readStreamResponse(response,bubble,packet,signal){
   if(!doneFrame||doneFrame.ok===false)return localFailure('stream_incomplete',true);
   if(typeof doneFrame.answer!=='string'||!doneFrame.answer.trim())return localFailure('invalid_response');
   return {
-    ok:true,local:false,blocked:false,title:'동행 독자',answer:doneFrame.answer,source:'StoryMemory · 현재 읽은 범위',
+    ok:true,local:false,blocked:false,title:'AI 답',answer:doneFrame.answer,source:'StoryMemory · 현재 읽은 범위',
     context_permission:doneFrame.context_permission||null,runtime:doneFrame.runtime||'padiem-ai-engine',reference_trust:doneFrame.reference_trust||'UNTRUSTED_REFERENCE',evidencePacket:packet,
     spoilerFolds:Array.isArray(doneFrame.spoiler_folds)?doneFrame.spoiler_folds:null,
     outsideBooks:Array.isArray(doneFrame.outside_books)?doneFrame.outside_books:null,
@@ -183,7 +183,7 @@ async function requestCompanion(question,opts){
     return localFailure(code,retryable,limitLabel);
   }
   return {
-    ok:true,local:false,blocked:false,title:'동행 독자',answer:payload.answer,source:'StoryMemory · 현재 읽은 범위',
+    ok:true,local:false,blocked:false,title:'AI 답',answer:payload.answer,source:'StoryMemory · 현재 읽은 범위',
     context_permission:payload.context_permission||null,runtime:payload.runtime||'padiem-ai-engine',reference_trust:payload.reference_trust||'UNTRUSTED_REFERENCE',evidencePacket:packet,
     spoilerFolds:Array.isArray(payload.spoiler_folds)?payload.spoiler_folds:null,
     outsideBooks:Array.isArray(payload.outside_books)?payload.outside_books:null,

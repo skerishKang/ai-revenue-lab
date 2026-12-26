@@ -23,7 +23,7 @@
   <div class="lib-frame"></div>
   <div class="library-orbit orbit-a"></div>
   <div class="library-orbit orbit-b"></div>
-  <div class="collection-stamp"><span>나만의</span><strong>읽기<br>서가</strong><small>2026년부터</small></div>
+  <div class="collection-stamp"><span>나만의</span><strong>읽기<br>서재</strong><small>2026년부터</small></div>
   <div class="world-key-light world-key-light-library" aria-hidden="true"></div><div class="library-vignette"></div><div class="library-light-sweep"></div>
   <div class="library-opening-veil" id="libraryOpeningVeil"></div>
   <div class="book-cinematic" id="bookCinematic" aria-hidden="true">
@@ -85,7 +85,7 @@
         <div class="edition-slip"><span>소장</span><b id="collectionNo">04 / 07</b></div>
         <div class="sel-title-wrap"><div class="sel-title" id="libTitle">성경</div><span class="sel-ghost" id="libGhost">성경</span></div>
         <div class="sel-note" id="libNote">읽기 전 · 첫 장을 여는 순간 이어 읽기 위치가 저장됩니다</div>
-        <div class="sel-progress"><span id="libProgressText">최근 읽음 · 오늘</span><i><b id="libProgressBar"></b></i></div>
+        <div class="sel-progress"><span id="libProgressText">읽기 전</span><i><b id="libProgressBar"></b></i></div>
       </div>
     </div>
     <div class="lib-actions">
@@ -132,7 +132,7 @@
         </div>
         <div class="today-continue-copy">
           <small id="todayContinueMeta">최근 읽은 곳</small>
-          <h2 id="todayContinueTitle">고린도전서 3장</h2>
+          <h2 id="todayContinueTitle">고린도전서 1장</h2>
           <p id="todayContinueNote">읽던 위치와 기억, AI 맥락을 그대로 복원합니다.</p>
           <div class="today-progress"><i><b id="todayContinueProgress"></b></i><span id="todayContinueProgressText">페이지 1</span></div>
         </div>
@@ -229,13 +229,13 @@
     </div>
     <div class="volume-morph-shadow"></div>
   </div>
-  <header class="index-top"><div class="wordmark">북AI</div><div class="crumb">서재 / 성경 / 책 색인</div><button class="back-btn" data-back="library" type="button">← 서가</button></header>
+  <header class="index-top"><div class="wordmark">북AI</div><div class="crumb">서재 / 성경 / 책 색인</div><button class="back-btn" data-back="library" type="button">← 서재</button></header>
   <div class="index-entry-line" aria-hidden="true"><span></span><i></i><span></span></div>
   <main class="index-shell">
     <div class="index-folio">북AI / 서재 기록 / 01</div>
     <div class="index-hero">
-      <div><div class="kicker" style="color:#8d857c">성경 기억 읽기</div><h1>성경</h1><p>성경 전체를 하나의 긴 문서가 아니라 66권의 책으로 탐색합니다. 마지막 읽던 권과 장, 기억한 인물과 장소를 그대로 이어갑니다.</p></div>
-      <div class="resume-card"><div class="resume-seal">03</div><small id="resumeCardTag">추천 본문</small><strong id="resumeReadingLabel">고린도전서 3장</strong><div id="resumeCardMeta" style="font-size:10px;color:#817b72;margin-top:5px">처음 읽는 분을 위한 추천 본문입니다.</div><button id="resume">추천 본문 읽기</button></div>
+      <div><div class="kicker" style="color:#8d857c">성경 기억 읽기</div><h1>성경</h1><p>성경 전체를 하나의 긴 문서재 아니라 66권의 책으로 탐색합니다. 마지막 읽던 권과 장, 기억한 인물과 장소를 그대로 이어갑니다.</p></div>
+      <div class="resume-card"><div class="resume-seal">01</div><small id="resumeCardTag">추천 본문</small><strong id="resumeReadingLabel">고린도전서 1장</strong><div id="resumeCardMeta" style="font-size:10px;color:#817b72;margin-top:5px">처음 읽는 분을 위한 추천 본문입니다.</div><button id="resume">추천 본문 읽기</button></div>
     </div>
     <div class="index-body">
       <div class="testament-tabs"><button class="testament-tab on" data-testament="new">신약</button><button class="testament-tab" data-testament="old">구약</button></div>
@@ -276,7 +276,7 @@
           <div class="chapter-specimen"><span>고른 종이</span><strong id="chapterSpecimenNo">03</strong></div>
           <div class="chapter-nav">
             <button id="prevChapter" type="button" aria-label="이전 장">←</button>
-            <button class="chapter-open" id="openChapter">3장 읽기</button>
+            <button class="chapter-open" id="openChapter">1장 읽기</button>
             <button id="nextChapter" type="button" aria-label="다음 장">→</button>
           </div>
         </div>
@@ -975,7 +975,7 @@ smLibraryScene.addEventListener('click',e=>{
 window.addEventListener('keydown',e=>{if(document.getElementById('library').classList.contains('active')){if(e.key==='ArrowLeft')document.getElementById('prevBook').click();if(e.key==='ArrowRight')document.getElementById('nextBook').click();if(e.key==='Enter')document.getElementById('openBook').click()}});
 /* ===== v2.9.8 Personal Reading Home / Today ===== */
 let __smInitialReaderSetup=false;
-let __smTodayContinueContext='고린도전서 3장';
+let __smTodayContinueContext='고린도전서 1장';
 
 function todayLocalDay(ts=Date.now()){
   const d=new Date(ts);
@@ -1001,7 +1001,7 @@ function allReaderProgressEntries(){
 function bestContinueReading(){
   const entries=allReaderProgressEntries();
   if(entries.length)return entries[0];
-  return {context:__smCurrentReaderLabel||'고린도전서 3장',mode:'page',page:0,scrollRatio:0,updatedAt:0,recommendation:true};
+  return {context:'고린도전서 1장',mode:'page',page:0,scrollRatio:0,updatedAt:0,recommendation:true};
 }
 function progressVisual(p){
   if(p?.mode==='flow'){
@@ -1223,7 +1223,7 @@ document.getElementById('openBook').onclick=()=>{
  setTimeout(reveal,OPEN_TIMING.total);
 };
 document.querySelectorAll('[data-back="library"]').forEach(b=>b.onclick=()=>transitionTo('library'));
-document.getElementById('resume').onclick=()=>{setReaderContext({kind:'bible',book:'성경',volume:'고린도전서',chapter:3,chapterCount:16});transitionTo('reader')};
+document.getElementById('resume').onclick=()=>{setReaderContext({kind:'bible',book:'성경',volume:'고린도전서',chapter:1,chapterCount:16});transitionTo('reader')};
 
 const OLD_TESTAMENT=[
  '창세기','출애굽기','레위기','민수기','신명기','여호수아','사사기','룻기',
@@ -1278,7 +1278,7 @@ function volumeFocusText(v){
  const count=VOLUME_CHAPTERS[v]||16;
  const resumeRow=bibleVolumeResumeRecord(v);
  return resumeRow
-   ?count+'개의 장 · 읽던 위치 '+(Number(resumeRow.bibleChapter)||1)+'장 · 기억과 표시를 그대로 이어 읽습니다.'
+   ?count+'개의 장 · 읽던 위치 '+(storyMemoryBiblePosition(resumeRow).chapter)+'장 · 기억과 표시를 그대로 이어 읽습니다.'
    :count+'개의 장 · 이 권의 장을 종이뭉치로 넘겨보며 원하는 곳에서 독서를 시작합니다.';
 }
 /* #1845 [B] selected-book facts — truthful state only, sourced from the #1706 resume authority */
@@ -1293,7 +1293,7 @@ function renderVolumeFocusFacts(v){
  if(row){
    /* a genuine record exists — the book IS an in-progress book even when the
       record carries no explicit chapter ordinal (locator-only resumes). */
-   const ch=Number(row.bibleChapter);
+   const ch=storyMemoryBiblePosition(row).chapter;
    if(Number.isFinite(ch)&&ch>=1){elResume.textContent=ch+'장';elResume.classList.remove('fact-muted');}
    else {elResume.textContent='기록됨';elResume.classList.remove('fact-muted');}
    elState.textContent=(row.completed||row.isComplete)?'완독한 책':'읽던 책';
@@ -1316,6 +1316,12 @@ function storyMemoryRefreshBibleVolumeResumeMarks(){
 }
 window.storyMemoryRefreshBibleVolumeResumeMarks=storyMemoryRefreshBibleVolumeResumeMarks;
 
+function selectedReadingChapter(volume){
+ const record=bibleVolumeResumeRecord(volume);
+ if(!record)return 1;
+ const chapter=storyMemoryBiblePosition(record).chapter;
+ return chapter<=VOLUME_CHAPTERS[volume]?chapter:1;
+}
 function applyVolumeSelection(v,b,arriving=false){
  selectedVolume=v;
  lastVolumeByTestament[testamentForVolume(v)]=v;
@@ -1326,7 +1332,7 @@ function applyVolumeSelection(v,b,arriving=false){
  const count=VOLUME_CHAPTERS[v]||16;
  document.getElementById('volumeFocusCopy').textContent=volumeFocusText(v);
  renderVolumeFocusFacts(v);
- selectedChapter=v==='고린도전서'?3:1;
+ selectedChapter=selectedReadingChapter(v);
  renderChapters(count);
  if(arriving){
    const carousel=document.getElementById('chapterCarousel');
@@ -1367,7 +1373,6 @@ function renderVolumes(testament=activeTestament,{preserve=true}={}){
 
  const selectedButton=vg.querySelector(`[data-volume="${CSS.escape(target)}"]`);
  selectedVolume=target;
- selectedChapter=target==='고린도전서'?3:1;
  applyVolumeSelection(target,selectedButton,false);
  requestAnimationFrame(()=>{
    selectedButton?.scrollIntoView({behavior:'smooth',inline:'center',block:'nearest'});
@@ -1390,11 +1395,15 @@ for(const [id,direction] of [['volumePrev',-1],['volumeNext',1]]){
 document.getElementById('chapterNumberPick')?.addEventListener('click',()=>{
  window.BookAI7573NavigationV1?.openGrid({
   volume:selectedVolume,chapter:selectedChapter,count:chapterCount,
-  onSelect:(n)=>{window.__smRingCancelSnap?.();selectChapter(n);}
+  onSelect:n=>{
+    window.__smRingCancelSnap?.();
+    selectChapter(n);
+    openChapterMorph();
+  }
  });
 });
 let chapterCount=16;
-let selectedChapter=3;
+let selectedChapter=1;
 const CHAPTER_PREVIEW=[
   '분열보다 먼저, 공동체를 바라봅니다.',
   '성령과 지혜에 대한 이야기가 이어집니다.',
@@ -1636,6 +1645,13 @@ document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
   /* Native modal dialogs own Escape, before reader navigation or auth sheets. */
   if(document.querySelector('dialog[open]'))return;
+  const search=document.querySelector('#bibleSearchPanel[open]');
+  if(search&&!document.querySelector('.memory-open,.ai-open,.auth-gate-open')){
+    e.preventDefault();
+    search.open=false;
+    search.querySelector('summary').focus();
+    return;
+  }
   if(document.body.classList.contains('auth-gate-open')){
     closeAuthGate();
     return;
@@ -1667,6 +1683,9 @@ function exitReaderContext(){
   transitionTo(__smCurrentReaderKind==='bible'?'index':'library');
 }
 document.getElementById('backToChapters').onclick=exitReaderContext;
+document.getElementById('bibleSearchPanel').addEventListener('toggle',event=>{
+  if(event.currentTarget.open)document.getElementById('bibleSearchInput').focus({preventScroll:true});
+});
 document.getElementById('focusToggle').onclick=()=>{
   document.body.classList.toggle('focus-reading');
   document.getElementById('focusToggle').textContent=document.body.classList.contains('focus-reading')?'집중 해제':'집중';
@@ -3660,7 +3679,11 @@ function deleteUserMemory(id){
 function renderUserMemoryList(){
   const host=document.getElementById('userMemoryList');
   if(!host)return;
-  const items=__smUserMemories.filter(x=>x.context===__smCurrentReaderLabel).slice(-12).reverse();
+  const notes=storyMemoryPassageMarks().filter(mark=>mark.kind==='memo').map(mark=>({
+    ...mark,body:mark.note,title:'구절 메모',quote:mark.text,passage:true
+  }));
+  const items=__smUserMemories.concat(notes).filter(x=>x.context===__smCurrentReaderLabel)
+    .sort((a,b)=>Number(b.createdAt)-Number(a.createdAt)).slice(0,12);
   if(!items.length){
     host.innerHTML='<div class="annotation-empty">아직 저장한 메모가 없습니다.</div>';
     return;
@@ -3679,8 +3702,14 @@ function renderUserMemoryList(){
     main.type='button';
     main.className='user-memory-main';
     const title=m.title || (m.kind==='ai'?'AI 답변':'내 메모');
-    main.innerHTML=`<b><i></i>${escapeHtml(memoryKindLabel(m.kind))} · ${escapeHtml(title)}</b><p>${escapeHtml(m.body)}</p><small>${escapeHtml(m.source||m.context)}</small>`;
+    main.innerHTML=`<b><i></i>${escapeHtml(memoryKindLabel(m.kind))} · ${escapeHtml(title)}</b><p>${escapeHtml(m.body)}</p><small>${escapeHtml(storyMemoryReadableReference(m.source||m.context))}</small>`;
     renderEntityTags(main,[m.title,m.body,m.quote,m.question].join(' '));
+    if(m.passage){
+      main.onclick=()=>storyMemoryOpenMark(m);
+      row.append(main);
+      host.append(row);
+      return;
+    }
     main.onclick=()=>jumpToUserMemory(m);
 
     const actions=document.createElement('div');
@@ -4571,8 +4600,8 @@ function setReaderContext(ctx={}){
   const readerBack=document.getElementById('backToChapters');
   if(readerBack){
     const bibleBack=kind==='bible';
-    readerBack.textContent=bibleBack?'← 장 선택':'← 서가';
-    readerBack.setAttribute('aria-label',bibleBack?'장 선택으로 돌아가기':'서가로 돌아가기');
+    readerBack.textContent=bibleBack?'← 장 선택':'← 서재';
+    readerBack.setAttribute('aria-label',bibleBack?'장 선택으로 돌아가기':'서재로 돌아가기');
   }
   readerPageIndex=0;
 
@@ -5833,10 +5862,20 @@ function __smV320VerseLabel(verses=[]){
   const consecutive=nums.every((n,i)=>i===0||n===nums[i-1]+1);
   return consecutive?`${nums[0]}–${nums[nums.length-1]}`:nums.join(',');
 }
+function storyMemoryReadableReference(text){
+  return String(text||'').replace(/\b([A-Z0-9]{3})\s+(?=\d+:\d+)/g,(raw,code)=>{
+    const names=window.storyMemoryBibleUsfmCodes||{};
+    const name=Object.keys(names).find(key=>names[key]===code);
+    return name?name+' ':raw;
+  });
+}
 function storyMemoryFormatSourceRef(ref){
   const check=storyMemoryValidateSourceRef(ref);if(!check.ok)return 'SOURCE INVALID';
   if(ref.kind==='bible'){
-    const book=ref.book||ref.title;const verse=__smV320VerseLabel(ref.verses);
+    const code=ref.book||ref.title;
+    const names=window.storyMemoryBibleUsfmCodes||{};
+    const book=Object.keys(names).find(key=>names[key]===code)||code;
+    const verse=__smV320VerseLabel(ref.verses);
     return `${book} ${ref.chapter}${verse?':'+verse:''}`+(ref.page!=null?` · 페이지 ${ref.page}`:'');
   }
   if(ref.kind==='comic')return `${ref.title||ref.contentId} · p.${ref.page}`+(ref.panel!=null?` · panel ${ref.panel}`:'');
@@ -6260,7 +6299,7 @@ function storyMemorySourceNoteMarkup({range,lang,isStaticBible,hasKo}){
     +'<details class="sm-source-detail">'
     +'<summary><span class="sm-source-short">'+escapeHtml(short)+'</span>'
     +'<span class="sm-source-more">출처 자세히</span></summary>'
-    +'<div class="sm-source-full"><b>번역본 · 출처</b>'+escapeHtml(range)+' · '+escapeHtml(lang)+'</div>'
+    +'<div class="sm-source-full"><b>번역본 · 출처</b>'+escapeHtml(storyMemoryReadableReference(range))+' · '+escapeHtml(lang)+'</div>'
     +'</details></div>';
 }
 function storyMemoryBuildDynamicReaderPages(bundle,{targetChars,pageMaxPassages}={}){
@@ -7346,7 +7385,15 @@ showScreen=function(id){
   if(id==='reader')__smReaderSessionOpened=true;
   const result=__smV328ShowScreenForIndexResume(id);
   if(id==='index'){
-    storyMemorySyncBibleIndexResume();
+    const resume=storyMemorySyncBibleIndexResume();
+    const volume=resume?storyMemoryBiblePosition(resume.record).volume:selectedVolume;
+    if(volume&&VOLUME_CHAPTERS[volume]){
+      if(volume!==selectedVolume){
+        lastVolumeByTestament[testamentForVolume(volume)]=volume;
+        renderVolumes(testamentForVolume(volume),{preserve:true});
+      }
+      applyVolumeSelection(volume,document.querySelector(`[data-volume="${CSS.escape(volume)}"]`));
+    }
     if(typeof storyMemoryRefreshBibleVolumeResumeMarks==='function')storyMemoryRefreshBibleVolumeResumeMarks();
   }
   return result;
@@ -7396,7 +7443,9 @@ function storyMemoryRecordTimestamp(record={}){
 function storyMemoryRelativeReadTime(timestamp){
   const ts=Number(timestamp)||0;if(!ts)return '기록 없음';
   const diff=Math.max(0,Date.now()-ts),day=86400000;
-  if(diff<day){const h=Math.floor(diff/3600000);return h<1?'방금 전':`${h}시간 전`;}
+  if(diff<60000)return '방금 전';
+  if(diff<3600000)return `${Math.floor(diff/60000)}분 전`;
+  if(diff<day)return `${Math.floor(diff/3600000)}시간 전`;
   const d=Math.floor(diff/day);if(d===1)return '어제';if(d<30)return `${d}일 전`;
   const date=new Date(ts);return `${date.getFullYear()}.${String(date.getMonth()+1).padStart(2,'0')}.${String(date.getDate()).padStart(2,'0')}`;
 }
@@ -7450,7 +7499,7 @@ function storyMemoryEnsureLibraryStateControls(){
   if(document.getElementById('libraryOrderControl'))return;
   const host=document.getElementById('library');if(!host)return;
   const wrap=document.createElement('div');wrap.className='library-order-control';wrap.id='libraryOrderControl';
-  wrap.innerHTML='<small>읽기 상태</small><button type="button" class="library-order-toggle" id="libraryOrderToggle" aria-pressed="false">정렬 · <b>서가순</b></button><span class="library-reading-summary" id="libraryReadingSummary"></span>';
+  wrap.innerHTML='<small>읽기 상태</small><button type="button" class="library-order-toggle" id="libraryOrderToggle" aria-pressed="false">정렬 · <b>서재순</b></button><span class="library-reading-summary" id="libraryReadingSummary"></span>';
   host.append(wrap);
   wrap.querySelector('#libraryOrderToggle').onclick=()=>storyMemoryApplyLibraryOrder(__smLibraryOrderMode==='recent'?'shelf':'recent');
   storyMemorySyncLibraryOrderControl();
@@ -7657,7 +7706,7 @@ function storyMemoryReadingActivityTimeline({limit=12}={}){
   const events=[];
   storyMemoryExactReadingTimeline({limit:20}).forEach(x=>events.push({id:'reading:'+x.title,kind:'reading',timestamp:x.updatedAt,title:x.title,label:x.state==='complete'?'완독 위치':'최근 Reading',preview:x.preview||x.position,meta:[x.unit,x.position,x.locator].filter(Boolean).join(' · '),presentation:x.presentation,record:x.presentation?.record||null}));
   (__smUserMemories||[]).forEach(m=>{const ts=storyMemoryActivityTimestamp(m);if(!ts)return;events.push({id:m.id,kind:'memory',subkind:m.kind||'note',timestamp:ts,title:m.kind==='ai'?(m.title||'AI 기억'):(m.title||'기억 메모'),label:m.kind==='ai'?'AI 기억':'기억',preview:m.body||m.quote||'',meta:[storyMemoryActivityUnitLabel(m),storyMemoryActivityPositionLabel(m)].filter(Boolean).join(' · '),record:m});});
-  (__smAnnotations||[]).forEach(a=>{const ts=storyMemoryActivityTimestamp(a);if(!ts)return;events.push({id:a.id,kind:'annotation',subkind:a.type,timestamp:ts,title:annotationTypeLabel(a.type),label:'ANNOTATION',preview:a.text||'',meta:[storyMemoryActivityUnitLabel(a),storyMemoryActivityPositionLabel(a)].filter(Boolean).join(' · '),record:a});});
+  storyMemoryAllMarks().forEach(a=>{const ts=storyMemoryActivityTimestamp(a);if(!ts)return;events.push({id:a.id,kind:'annotation',subkind:a.type,timestamp:ts,title:annotationTypeLabel(a.type),label:'ANNOTATION',preview:a.text||'',meta:[storyMemoryActivityUnitLabel(a),storyMemoryActivityPositionLabel(a)].filter(Boolean).join(' · '),record:a});});
   (__smActivityEvents||[]).filter(x=>x.kind==='ai_context').forEach(a=>{const ts=storyMemoryActivityTimestamp(a);if(!ts)return;events.push({id:a.id,kind:'ai_context',timestamp:ts,title:a.question||'선택문으로 AI 질문',label:'AI CONTEXT',preview:a.quote||'',meta:[storyMemoryActivityUnitLabel(a),storyMemoryActivityPositionLabel(a)].filter(Boolean).join(' · '),record:a});});
   return events.sort((a,b)=>b.timestamp-a.timestamp||String(b.id).localeCompare(String(a.id))).slice(0,Math.max(1,Number(limit)||12));
 }
@@ -7876,7 +7925,9 @@ function storyMemoryRenderReadingJournal(){
     summary.querySelector('button').onclick=storyMemoryJournalClear;
   }
   if(!items.length){
-    host.innerHTML='<div class="sm-journal-empty">조건에 맞는 독서 활동이 없습니다.<br>책·활동 종류·검색어를 바꿔보세요.</div>';
+    host.innerHTML=all.length
+      ?'<div class="sm-journal-empty">조건에 맞는 독서 활동이 없습니다.<br>책·활동 종류·검색어를 바꿔보세요.</div>'
+      :'<div class="sm-journal-empty">아직 읽은 기록이 없습니다. 책을 열면 여기에 모입니다.</div>';
     return items;
   }
   groups.forEach(group=>{
@@ -8057,6 +8108,16 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
     chip.className='v2-chapter-chip';
     chip.addEventListener('click',function(){(window.storyMemoryChapterChipClickV1||exitReaderContext)();});
     head.insertBefore(chip,head.firstChild);
+    const library=document.createElement('button');
+    library.id='readerLibrary';
+    library.type='button';
+    library.textContent='서재';
+    library.onclick=()=>{
+      saveReaderProgress();
+      closeSheets();
+      showScreen('library');
+    };
+    head.insertBefore(library,chip);
   }
   function updateChip(){
     var chip=document.getElementById('v2ChapterChip');
@@ -8064,7 +8125,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
     if(!chip)return;
     var vol=(document.getElementById('readerVolumeTitle')||{}).textContent||'';
     var ch=(document.getElementById('readerChapterTitle')||{}).textContent||'';
-    chip.textContent=(vol.trim()+' ▾').trim();
+    chip.textContent=[vol.trim(),ch.trim(),'▾'].filter(Boolean).join(' ');
     var inReader=document.getElementById('reader')&&document.getElementById('reader').classList.contains('active');
     chip.style.display=inReader?'':'none';
   }
@@ -8161,7 +8222,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
     var fs=i.querySelector('.volume-focus small');
     if(fs&&fs.textContent.trim()!=='선택한 책') fs.textContent='선택한 책';
     var cr=i.querySelector('.crumb');
-    if(cr) cr.textContent='서가 / 성경';
+    if(cr) cr.textContent='서재 / 성경';
     var vm=i.querySelector('.volume-morph-cover small');
     if(vm){var on=i.querySelector('.testament-tab.on'); vm.textContent=(on&&on.dataset.testament==='old')?'구약':'신약';}
   }

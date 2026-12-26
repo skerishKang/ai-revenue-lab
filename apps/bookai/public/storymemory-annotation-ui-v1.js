@@ -135,6 +135,7 @@ function applyItem(it){
   }
 }
 function syncAnnotationPanel(){
+  if(window.__smAnnotationLayerV1&&typeof renderUserMemoryList==='function')renderUserMemoryList();
   var host=document.getElementById('annotationMemoryList');
   var source=document.querySelector('#readerPageBody [data-source-locator]');
   if(!host||!source)return;
