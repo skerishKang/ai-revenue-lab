@@ -220,7 +220,8 @@ class CachedIdentityAuthority:
                 self._entries[key] = (entry[0], entry[1], entry[2], number)
 
     async def _get_or_load(self, key: str, user_ref: str, loader,
-                           ttl: float | None = None, ref_of=None) -> Any:
+                           ttl: float | None = None, ref_of=None,
+                           asked: dict[str, str] | None = None) -> Any:
         methods = {'authsession': 'resolve_current_auth_session', 'authsess': 'resolve_auth_session',
                    'ownerscope': 'resolve_connector_owner_scope', 'productuser': 'resolve_product_user_for_subject'}
         prefix, _, rest = key.partition(':')
@@ -242,7 +243,7 @@ class CachedIdentityAuthority:
                 self._entries.pop(key, None)
             else:
                 record('wrapper', method, True)
-                cache_hit(method, product)
+                cache_hit(method, product, asked)
                 return entry[1]
         record('wrapper', method, False)
         self._entries.pop(key, None)
@@ -263,7 +264,7 @@ class CachedIdentityAuthority:
 
             task.add_done_callback(_finished)
         else:
-            with joined(method, product):
+            with joined(method, product, asked):
                 return await asyncio.shield(task)
         return await asyncio.shield(task)
 
@@ -295,7 +296,9 @@ class CachedIdentityAuthority:
             )
 
         from .connector_account_subject import remember_connector_session
-        return remember_connector_session(await self._get_or_load(key, product_user_id, loader))
+        return remember_connector_session(await self._get_or_load(
+            key, product_user_id, loader,
+            asked={"product_id": product_id, "product_user_id": product_user_id}))
 
     async def resolve_product_user_for_subject(
         self, *, product_id: str, canonical_subject_id: str,
@@ -317,6 +320,7 @@ class CachedIdentityAuthority:
         uid = await self._get_or_load(
             key, "", loader, ttl=_PRODUCT_USER_TTL_SECONDS,
             ref_of=lambda value: value if isinstance(value, str) else None,
+            asked={"product_id": product_id, "canonical_subject_id": canonical_subject_id},
         )
         if not isinstance(uid, str) or not uid:
             # An answer whose uid cannot key an invalidation is not kept.
@@ -340,7 +344,7 @@ class CachedIdentityAuthority:
             return await self._inner.resolve_auth_session(session_id=session_id)
 
         session = await self._get_or_load(
-            key, "", loader, ttl=_auth_session_ttl_seconds(),
+            key, "", loader, ttl=_auth_session_ttl_seconds(), asked={"session_id": session_id},
         )
         if session is None:
             self._entries.pop(key, None)
@@ -354,7 +358,8 @@ class CachedIdentityAuthority:
         async def loader() -> Any:
             return await self._inner.resolve_connector_owner_scope(session_id=session_id)
 
-        scope = await self._get_or_load(key, "", loader, ttl=_owner_scope_ttl_seconds())
+        scope = await self._get_or_load(
+            key, "", loader, ttl=_owner_scope_ttl_seconds(), asked={"session_id": session_id})
         # The scope answers with the account the session belongs to, so a
         # user-level invalidation can find and drop this entry later.
         if isinstance(scope, dict):
