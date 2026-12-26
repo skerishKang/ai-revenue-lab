@@ -67,14 +67,14 @@ def ended_in_error(timing: Any, ending: str) -> None:
 class ChatStreamTiming:
     """요청 하나의 첫 바이트 구간 시계. 남길 수 있는 것은 시간과 정해진 말뿐이다."""
 
-    __slots__ = ("_marks", "_started", "_emitted", "_outcome", "_endings")
+    __slots__ = ("_marks", "_started", "_emitted", "_outcome", "_ending")
 
     def __init__(self) -> None:
         self._started = perf_counter()
         self._marks: dict[str, float] = {"entry": self._started}
         self._emitted = False
         self._outcome = "completed"
-        self._endings: dict[str, str] = {}
+        self._ending = ""
 
     def mark(self, name: str) -> None:
         self._marks[name] = perf_counter()
@@ -86,15 +86,14 @@ class ChatStreamTiming:
         if value in {"completed", "error", "tool_lane", "cancelled"}:
             self._outcome = value
 
-    def note_ending(self, ending: str, *, field: str = "ended_by") -> None:
-        """``ended_by``는 오류로 끝난 갈래, ``extra_round``는 답을 다 준 뒤 덧붙이려다 멈춘 갈래다."""
-        if ending in ENDINGS and field in ("ended_by", "extra_round"):
-            self._endings[field] = ending
+    def note_ending(self, ending: str) -> None:
+        """오류로 끝난 갈래를 적는다."""
+        if ending in ENDINGS:
+            self._ending = ending
 
     def endings(self) -> dict[str, str]:
         """기록에 실을 것. 오류로 끝나지 않은 차례에는 ``ended_by``가 없다."""
-        return {name: value for name, value in self._endings.items()
-                if name != "ended_by" or self._outcome == "error"}
+        return {"ended_by": self._ending} if self._ending and self._outcome == "error" else {}
 
     def elapsed_ms(self) -> float:
         """이 요청에 지금까지 쓴 시간. PC 결과를 기다릴 남은 시간을 잰다."""

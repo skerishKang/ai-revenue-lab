@@ -78,7 +78,7 @@
   function resetBody(message) {
     const tr = node("tr");
     const td = node("td", message, "placeholder");
-    td.colSpan = 14;
+    td.colSpan = 13;
     tr.append(td);
     $("metricsBody").replaceChildren(tr);
   }
@@ -127,7 +127,6 @@
       tr.append(cell(features.web_search_ok, "col-opt"));
       tr.append(cell(features.web_search_failed, "col-opt"));
       tr.append(cell(features.web_search_zero, "col-opt"));
-      tr.append(cell(features.auto_continuation, "col-opt"));
       tr.append(cell(features.claw_run, "col-opt"));
       tr.append(cell(features.pc_no_response, "col-opt"));
       tr.append(node("td", utilsCell(features), "col-opt"));
