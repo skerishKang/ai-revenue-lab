@@ -1,5 +1,9 @@
 /* StoryMemory B61 #1337 R7 — behavior-preserving private UI extraction.
    PRIVATE SOURCE. Not for public GitHub publication. */
+/* #10538: 기억을 보여 주는 화면의 표시 문자열만 정규화한다(저장 값 불변). */
+function memoryUiDisplayText(text){
+  try{return typeof storyMemoryDisplayText==='function'?storyMemoryDisplayText(text):text}catch(_){return text}
+}
 function renderGlobalRelationship(host,q=''){
   const entities=globalEntityNames()
     .filter(x=>!q || x.toLowerCase().includes(q) || globalEntityContextEvidence(x).some(c=>c.context.toLowerCase().includes(q)))
@@ -21,7 +25,7 @@ function renderGlobalRelationship(host,q=''){
   head.className='global-relationship-head';
   const contextEvidence=globalEntityContextEvidence(__smGlobalFocusEntity);
   head.innerHTML=`
-    <div><b>전체 관계</b><h4>${escapeHtml(__smGlobalFocusEntity)}</h4></div>
+    <div><b>전체 관계</b><h4>${escapeHtml(memoryUiDisplayText(__smGlobalFocusEntity))}</h4></div>
     <small>${contextEvidence.length}개의 읽기에서 형성된 개인 기억 관계</small>`;
   shell.append(head);
 
@@ -96,7 +100,7 @@ function renderGlobalRelationship(host,q=''){
     if(c.note)pieces.push(`메모 ${c.note}`);
     if(c.ai)pieces.push(`AI ${c.ai}`);
     if(c.annotation)pieces.push(`표시 ${c.annotation}`);
-    b.innerHTML=`<div><b>${escapeHtml(c.context)}</b><span>${escapeHtml(pieces.join(' · '))}</span></div><i>${total}</i>`;
+    b.innerHTML=`<div><b>${escapeHtml(memoryUiDisplayText(c.context))}</b><span>${escapeHtml(memoryUiDisplayText(pieces.join(' · ')))}</span></div><i>${total}</i>`;
     b.onclick=()=>openStoredMemoryContext(c.context,()=>{
       const item=document.querySelector(`.system-memory[data-memory-key="${CSS.escape(__smGlobalFocusEntity)}"]`);
       if(item){renderMemoryFocus(__smGlobalFocusEntity)}
@@ -115,14 +119,14 @@ function buildRecallQueue(){
     items.push({
       id:'memory:'+m.id,
       kind:m.kind==='ai'?'ai':'note',
-      context:m.context,
+      context:memoryUiDisplayText(m.context),
       title:m.kind==='ai'?'AI 기억':'내 메모',
       prompt:m.quote
         ?'이 문장과 연결해 무엇을 기억했나요?'
         :'이 읽기에서 남긴 생각을 떠올려보세요.',
-      cue:m.quote||m.title||'저장한 기억',
-      answer:m.body,
-      source:m.source||m.context,
+      cue:memoryUiDisplayText(m.quote||m.title||'저장한 기억'),
+      answer:memoryUiDisplayText(m.body),
+      source:memoryUiDisplayText(m.source||m.context),
       page:Number(m.page||0),
       jump:()=>jumpToUserMemory(m)
     });
@@ -132,12 +136,12 @@ function buildRecallQueue(){
     items.push({
       id:'annotation:'+a.id,
       kind:'annotation',
-      context:a.context,
+      context:memoryUiDisplayText(a.context),
       title:annotationTypeLabel(a.type),
       prompt:'왜 이 문장을 표시했는지 떠올려보세요.',
-      cue:a.text.slice(0,72),
-      answer:a.text,
-      source:a.source||a.context,
+      cue:memoryUiDisplayText(a.text).slice(0,72),
+      answer:memoryUiDisplayText(a.text),
+      source:memoryUiDisplayText(a.source||a.context),
       page:Number(a.page||0),
       jump:()=>storyMemoryOpenMark(a)
     });
@@ -220,16 +224,16 @@ function renderRecallView(host){
   const card=document.createElement('section');
   card.className='memory-recall-card';
   card.innerHTML=`
-    <div class="memory-recall-kind"><span>${escapeHtml(item.title)} · ${escapeHtml(item.context)}</span><span>${escapeHtml(recallDueLabel(item))}</span></div>
+    <div class="memory-recall-kind"><span>${escapeHtml(memoryUiDisplayText(item.title))} · ${escapeHtml(memoryUiDisplayText(item.context))}</span><span>${escapeHtml(recallDueLabel(item))}</span></div>
     <div class="memory-recall-question">
-      <h5>${escapeHtml(item.prompt)}</h5>
-      <p>${escapeHtml(item.cue)}</p>
-      <span class="recall-context">${escapeHtml(item.context)}</span>
+      <h5>${escapeHtml(memoryUiDisplayText(item.prompt))}</h5>
+      <p>${escapeHtml(memoryUiDisplayText(item.cue))}</p>
+      <span class="recall-context">${escapeHtml(memoryUiDisplayText(item.context))}</span>
     </div>
     <div class="memory-recall-reveal">
       <b>저장된 기억 확인</b>
-      <blockquote>${escapeHtml(item.answer)}</blockquote>
-      <small>${escapeHtml(item.source)}</small>
+      <blockquote>${escapeHtml(memoryUiDisplayText(item.answer))}</blockquote>
+      <small>${escapeHtml(memoryUiDisplayText(item.source))}</small>
     </div>
     <div class="memory-recall-actions">
       <button type="button" class="reveal">기억 확인</button>
@@ -345,7 +349,7 @@ function renderGlobalMemoryOverview(){
         ?(c.progress.mode==='flow'?`흐름 · ${Math.round((c.progress.scrollRatio||0)*100)}%`:`페이지 ${(Number(c.progress.page||0)+1)}`)
         :'읽기 기록 없음';
       main.innerHTML=`
-        <div><strong>${escapeHtml(c.context)}</strong><small>${escapeHtml(progressLabel)}</small></div>
+        <div><strong>${escapeHtml(memoryUiDisplayText(c.context))}</strong><small>${escapeHtml(progressLabel)}</small></div>
         <div class="global-context-counts"><i title="내 메모">${myCount}</i><i title="AI 질문">${aiCount}</i><i title="표시">${c.annotations.length}</i></div>`;
       main.onclick=()=>{
         main.setAttribute('aria-expanded',String(card.classList.toggle('active')));
@@ -361,7 +365,8 @@ function renderGlobalMemoryOverview(){
         entries.forEach(e=>{
           const b=document.createElement('button');
           b.type='button';
-          b.innerHTML=`<b>${escapeHtml(e.kind)}</b> · ${escapeHtml(e.text.slice(0,80))}${e.text.length>80?'…':''}<small>${escapeHtml(e.source)}</small>`;
+          const shownText=memoryUiDisplayText(e.text);
+          b.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(e.kind))}</b> · ${escapeHtml(shownText.slice(0,80))}${shownText.length>80?'…':''}<small>${escapeHtml(memoryUiDisplayText(e.source))}</small>`;
           b.onclick=ev=>{ev.stopPropagation();e.jump()};
           preview.append(b);
         });
@@ -426,7 +431,7 @@ function renderRelationshipView(key,host){
   evidence.className='memory-relation-evidence';
   if(relations.length){
     const top=relations[0];
-    evidence.innerHTML=`<b>가장 강한 연결</b><p>${escapeHtml(key)} ↔ ${escapeHtml(top.key)} · ${top.evidence.length?escapeHtml(top.evidence.join(' · ')):'현재 읽은 범위의 공동 등장'}</p>`;
+    evidence.innerHTML=`<b>가장 강한 연결</b><p>${escapeHtml(memoryUiDisplayText(key))} ↔ ${escapeHtml(memoryUiDisplayText(top.key))} · ${top.evidence.length?escapeHtml(memoryUiDisplayText(top.evidence.join(' · '))):'현재 읽은 범위의 공동 등장'}</p>`;
   }else{
     evidence.innerHTML='<b>관계 근거 없음</b><p>현재 읽은 범위에서는 다른 기억과의 직접 연결을 찾지 못했습니다.</p>';
   }
@@ -497,7 +502,7 @@ function renderMemoryFocus(key){
         btn.type='button';
         btn.className='memory-timeline-event';
         btn.style.setProperty('--event-accent',e.accent||'#ba7c59');
-        btn.innerHTML=`<b>${escapeHtml(e.label)}</b><span>${escapeHtml(e.text)}</span><small>${escapeHtml(e.source)}</small>`;
+        btn.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(e.label))}</b><span>${escapeHtml(memoryUiDisplayText(e.text))}</span><small>${escapeHtml(memoryUiDisplayText(e.source))}</small>`;
         btn.onclick=()=>jumpTo흐름Event(e,key);
         timeline.append(btn);
       });

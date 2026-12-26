@@ -1047,7 +1047,17 @@ function todayMemoryItems(){
       accent:annotationColor(a.type),
       jump:()=>storyMemoryOpenMark(a)
     }));
-  return [...memories,...annotations].sort((a,b)=>b.time-a.time);
+  /* #10538: 새 표시 층(형광펜·밑줄·구절 메모)도 오늘 화면에서 같은 길로 연다. */
+  const passageMarks=storyMemoryPassageMarks().map(a=>({
+    kind:annotationTypeLabel(a.type),
+    title:a.kind==='memo'?'구절 메모':annotationTypeLabel(a.type),
+    body:a.kind==='memo'?(a.note||a.text):a.text,
+    context:a.context,
+    time:Number(a.createdAt||a.updatedAt||0),
+    accent:annotationColor(a.type),
+    jump:()=>storyMemoryOpenMark(a)
+  }));
+  return [...memories,...annotations,...passageMarks].sort((a,b)=>b.time-a.time);
 }
 function recentReadingThread(){
   const progress=allReaderProgressEntries();
@@ -1936,23 +1946,25 @@ function globalMemoryStats(){
   return {contexts,memories,ai};
 }
 function memorySearchTextForUser(m){
-  return [m.context,m.title,m.body,m.quote,m.question,m.source].join(' ').toLowerCase();
+  const values=[m.context,m.title,m.body,m.quote,m.question,m.source];
+  return values.concat(values.map(storyMemoryDisplayText)).join(' ').toLowerCase();
 }
 function memorySearchTextForAnnotation(a){
-  return [a.context,a.text,a.source,annotationTypeLabel(a.type)].join(' ').toLowerCase();
+  const values=[a.context,a.text,a.source,annotationTypeLabel(a.type)];
+  return values.concat(values.map(storyMemoryDisplayText)).join(' ').toLowerCase();
 }
 function contextPreviewEntries(context){
   const entries=[
     ...__smUserMemories.filter(m=>m.context===context).map(m=>({
       kind:m.kind==='ai'?'AI 기억':'내 메모',
-      text:m.body,
-      source:m.source||m.context,
+      text:storyMemoryDisplayText(m.body),
+      source:storyMemoryDisplayText(m.source||m.context),
       jump:()=>jumpToUserMemory(m)
     })),
     ...storyMemoryAllMarks().filter(a=>a.context===context).map(a=>({
       kind:annotationTypeLabel(a.type),
-      text:a.text,
-      source:a.source,
+      text:storyMemoryDisplayText(a.text),
+      source:storyMemoryDisplayText(a.source||a.context),
       jump:()=>storyMemoryOpenMark(a)
     }))
   ];
@@ -3712,8 +3724,8 @@ function renderUserMemoryList(){
     const main=document.createElement('button');
     main.type='button';
     main.className='user-memory-main';
-    const title=m.title || (m.kind==='ai'?'AI 답변':'내 메모');
-    main.innerHTML=`<b><i></i>${escapeHtml(memoryKindLabel(m.kind))} · ${escapeHtml(title)}</b><p>${escapeHtml(m.body)}</p><small>${escapeHtml(storyMemoryReadableReference(m.source||m.context))}</small>`;
+    const title=storyMemoryDisplayText(m.title || (m.kind==='ai'?'AI 답변':'내 메모'));
+    main.innerHTML=`<b><i></i>${escapeHtml(memoryKindLabel(m.kind))} · ${escapeHtml(title)}</b><p>${escapeHtml(storyMemoryDisplayText(m.body))}</p><small>${escapeHtml(storyMemoryReadableReference(m.source||m.context))}</small>`;
     renderEntityTags(main,[m.title,m.body,m.quote,m.question].join(' '));
     if(m.passage){
       main.onclick=()=>storyMemoryOpenMark(m);
@@ -3757,9 +3769,9 @@ function openMemoryNoteComposer({record=null,quote='',meta=null,body=''}={}){
   if(record){
     __smNoteDraft={...record};
     titleEl.textContent=record.kind==='ai'?'AI 기억 편집':'기억 메모 편집';
-    quoteEl.textContent=record.quote?'“'+record.quote+'”':'';
+    quoteEl.textContent=record.quote?'“'+storyMemoryDisplayText(record.quote)+'”':'';
     quoteEl.classList.toggle('show',!!record.quote);
-    sourceEl.textContent=record.source||record.context;
+    sourceEl.textContent=storyMemoryDisplayText(record.source||record.context);
     input.value=record.body||'';
   }else{
     const base=meta||currentSourceMeta();
@@ -3771,9 +3783,9 @@ function openMemoryNoteComposer({record=null,quote='',meta=null,body=''}={}){
       quote:(quote||'').trim()
     };
     titleEl.textContent=quote?'선택 문장 메모':'새 기억 메모';
-    quoteEl.textContent=quote?'“'+quote+'”':'';
+    quoteEl.textContent=quote?'“'+storyMemoryDisplayText(quote)+'”':'';
     quoteEl.classList.toggle('show',!!quote);
-    sourceEl.textContent=__smNoteDraft.source;
+    sourceEl.textContent=storyMemoryDisplayText(__smNoteDraft.source);
     input.value=body||'';
   }
 
@@ -3828,12 +3840,43 @@ function openStoredMemoryContext(context,onReady){
   setTimeout(()=>onReady?.(),120);
 }
 
+function storyMemoryContentForSavedRecord(record={}){
+  let content=null;
+  try{content=storyMemoryResolveContent(record.contentId)||storyMemoryResolveContent(record.contentTitle)||storyMemoryResolveContent(record.context)||null}catch(_){}
+  if(content)return content;
+  const context=String(record.context||record.label||'');
+  const m=context.match(/^(.+?)\s+(\d+)장$/);
+  if(m&&VOLUME_CHAPTERS[m[1]])return storyMemoryResolveContent('성경');
+  return null;
+}
+function storyMemoryOpenSavedRecord(record,{onRendered=null,onReady=null}={}){
+  if(!record)return null;
+  const content=storyMemoryContentForSavedRecord(record);
+  if(!content)return null;
+  const rec={...record,contentId:record.contentId||content.id,contentTitle:record.contentTitle||content.title};
+  if(content.kind==='bible'){
+    const context=String(rec.context||rec.label||'');
+    const m=context.match(/^(.+?)\s+(\d+)장$/);
+    if(m){if(!rec.bibleVolume)rec.bibleVolume=m[1];if(!rec.bibleChapter)rec.bibleChapter=Number(m[2]);}
+    try{
+      const pos=storyMemoryBiblePosition(rec);
+      if(pos.volume&&!rec.bibleVolume)rec.bibleVolume=pos.volume;
+      if(pos.chapter&&!rec.bibleChapter)rec.bibleChapter=pos.chapter;
+    }catch(_){}
+  }
+  return storyMemoryOpenExactResume({content,record:rec},{onRendered,onReady});
+}
 function jumpToUserMemory(m){
   if(m.context!==__smCurrentReaderLabel){
+    /* #10538: 다른 장의 기억도 그 기억의 쪽을 목표로 연다. */
+    const exact=storyMemoryOpenSavedRecord(m,{onRendered:()=>{if(m.quote)pulseTextQuote(m.quote)}});
+    if(exact)return exact;
     openStoredMemoryContext(m.context,()=>jumpToUserMemory(m));
     return;
   }
-  const page=Math.max(0,Math.min(READER_PAGES.length-1,Number(m.page||0)));
+  let page=Math.max(0,Math.min(READER_PAGES.length-1,Number(m.page||0)));
+  const located=storyMemoryLocateExactPage(m,__smDynamicReaderState?.pagePassages||[]);
+  if(located>=0)page=located;
 
   if(readerViewMode==='flow'){
     document.querySelector(`[data-flow-page="${page}"]`)?.scrollIntoView({behavior:'smooth',block:'start'});
@@ -3845,16 +3888,33 @@ function jumpToUserMemory(m){
   }
   if(__smReaderCompactMode())setTimeout(()=>closeSheets(),220);
 }
-function pulseTextQuote(quote){
-  const needle=(quote||'').slice(0,30);
-  if(!needle)return;
-  const targets=[...document.querySelectorAll('#readerPageBody .verse,#readerPageBody .reader-page-note')];
-  const target=targets.find(x=>(x.textContent||'').includes(needle));
-  if(!target)return;
-  target.scrollIntoView({behavior:'smooth',block:'center'});
+/* #10538: 쪽이 바뀐 뒤 표시가 그려질 때까지 잠깐 기다렸다가 그 표시를 강조한다. */
+function storyMemoryPulseTarget(target){
+  if(!target)return false;
+  try{target.scrollIntoView({behavior:'smooth',block:'center'})}catch(_){}
   target.classList.remove('memory-target-pulse');
+  void target.offsetWidth;
   requestAnimationFrame(()=>target.classList.add('memory-target-pulse'));
   setTimeout(()=>target.classList.remove('memory-target-pulse'),1250);
+  return true;
+}
+function storyMemoryPulseWhenReady(find,timeout=5000){
+  const started=Date.now();
+  const attempt=()=>{
+    let target=null;
+    try{target=typeof find==='function'?find():null}catch(_){target=null}
+    if(target){storyMemoryPulseTarget(target);return}
+    if(Date.now()-started<timeout)setTimeout(attempt,60);
+  };
+  attempt();
+}
+function pulseTextQuote(quote){
+  const needle=String(quote||'').slice(0,30);
+  if(!needle)return;
+  storyMemoryPulseWhenReady(()=>{
+    const targets=[...document.querySelectorAll('#readerPageBody .verse,#readerPageBody .reader-page-note')];
+    return targets.find(x=>(x.textContent||'').includes(needle))||null;
+  });
 }
 
 document.getElementById('cancelMemoryNote').onclick=closeMemoryNoteComposer;
@@ -4000,7 +4060,7 @@ function renderAnnotationMemoryList(){
    b.type='button';
    b.className='annotation-memory-entry';
    b.style.setProperty('--annotation-accent',annotationColor(a.type));
-   b.innerHTML=`<b>${escapeHtml(annotationTypeLabel(a.type))}</b><span>${escapeHtml(a.text)}</span><small>${escapeHtml(a.source)}</small>`;
+   b.innerHTML=`<b>${escapeHtml(annotationTypeLabel(a.type))}</b><span>${escapeHtml(storyMemoryDisplayText(a.text))}</span><small>${escapeHtml(storyMemoryDisplayText(a.source))}</small>`;
    b.onclick=()=>jumpToAnnotation(a);
 
    const actions=document.createElement('div');
@@ -4068,7 +4128,7 @@ function setSelectionContext(text=savedText,meta=savedSelectionMeta){
  selectedContextMeta=selectedContextText?{...(meta||currentSourceMeta()),quote:selectedContextText}:null;
  if(selectedContextText){
    selectionChipText.textContent='“'+selectedContextText.slice(0,92)+(selectedContextText.length>92?'…':'')+'”';
-   selectionChipMeta.textContent=selectedContextMeta.source;
+   selectionChipMeta.textContent=storyMemoryDisplayText(selectedContextMeta.source);
    selectionChip.classList.add('show');
  }else{
    selectionChip.classList.remove('show');
@@ -4508,7 +4568,7 @@ function appendUserMessage(text,packet=null){
  const t=document.getElementById('chatThread');
  const d=document.createElement('div');d.className='msg user';
  if(packet?.quote){
-   d.innerHTML=`<span>${escapeHtml(text)}</span><small class="msg-source-packet"><q>${escapeHtml(packet.quote.slice(0,120))}${packet.quote.length>120?'…':''}</q>${escapeHtml(packet.source||__smCurrentReaderLabel)}</small>`;
+   d.innerHTML=`<span>${escapeHtml(text)}</span><small class="msg-source-packet"><q>${escapeHtml(packet.quote.slice(0,120))}${packet.quote.length>120?'…':''}</q>${escapeHtml(storyMemoryDisplayText(packet.source||__smCurrentReaderLabel))}</small>`;
  }else d.textContent=text;
  t.append(d);t.scrollTop=t.scrollHeight;
 }
@@ -4531,10 +4591,10 @@ function appendAIMessage(title,body,source='현재 본문 · DB 우선',meta={})
    const wk=rc&&rc.current_work_key||'bible-web';
    firstRead=bible&&window.storyMemoryGetReadingModeV1?.(wk)==='first_read';
  }catch(_){}
- const edition=bible?'개역한글(1961)':String(source||'');
- const heading=live?'':`<h3>${escapeHtml(title)}</h3>`;
+ const edition=bible?'개역한글(1961)':storyMemoryDisplayText(source||'');
+ const heading=live?'':`<h3>${escapeHtml(storyMemoryDisplayText(title))}</h3>`;
  const preamble=live?'<div class="answer-contract"></div>':`<div class="verified">${escapeHtml(__smRouteLabel(route))}</div><div class="answer-contract"><span class="route-badge route-${escapeHtml(routeClass)}" title="${escapeHtml(route)}">${escapeHtml(__smRouteBadgeKo[route]||route)}</span>${spoiler}</div>`;
- d.innerHTML=`${preamble}${heading}<div class="md-body">${storyMemoryRenderCompanionMarkdownV1(body)}</div><div class="source">출처 · ${escapeHtml(edition)}${firstRead?'<span class="companion-read-limit">읽은 곳까지만 답합니다</span>':''}</div><button type="button" class="save-ai-memory" aria-label="이 답변을 기억에 저장">＋ 기억에 저장</button>`;
+ d.innerHTML=`${preamble}${heading}<div class="md-body">${storyMemoryRenderCompanionMarkdownV1(storyMemoryDisplayText(body))}</div><div class="source">출처 · ${escapeHtml(edition)}${firstRead?'<span class="companion-read-limit">읽은 곳까지만 답합니다</span>':''}</div><button type="button" class="save-ai-memory" aria-label="이 답변을 기억에 저장">＋ 기억에 저장</button>`;
  const save=d.querySelector('.save-ai-memory');
  save.onclick=()=>saveAIResponseToMemory({title,body,source,question:meta.question||'',packet:meta.packet||null,route},save);
  if(meta.needsDisambiguation&&Array.isArray(meta.candidates)){
@@ -4786,33 +4846,38 @@ function wireMemoryItems(){
 }
 function jumpToAnnotation(a){
  if(a.context!==__smCurrentReaderLabel){
+   /* #10538: 다른 장의 표시도 마지막으로 보던 쪽이 아니라 그 표시가 있는 쪽을 연다. */
+   const exact=storyMemoryOpenSavedRecord(a,{onRendered:()=>pulseAnnotation(a)});
+   if(exact)return exact;
    openStoredMemoryContext(a.context,()=>jumpToAnnotation(a));
    return;
  }
+ let page=Math.max(0,Math.min(READER_PAGES.length-1,Number(a.page)||0));
+ const located=storyMemoryLocateExactPage(a,__smDynamicReaderState?.pagePassages||[]);
+ if(located>=0)page=located;
  if(readerViewMode==='flow'){
-   document.querySelector(`[data-flow-page="${a.page}"]`)?.scrollIntoView({behavior:'smooth',block:'start'});
+   document.querySelector(`[data-flow-page="${page}"]`)?.scrollIntoView({behavior:'smooth',block:'start'});
    setTimeout(()=>pulseAnnotation(a),360);
  }else{
-   readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,a.page));
+   readerPageIndex=page;
    renderReaderPage(0);
    setTimeout(()=>pulseAnnotation(a),130);
  }
  if(__smReaderCompactMode())setTimeout(()=>closeSheets(),220);
 }
 function pulseAnnotation(a){
- const marked=document.querySelector(`[data-annotation-id="${CSS.escape(a.id)}"]`);
- if(marked){
-   marked.scrollIntoView({behavior:'smooth',block:'center'});
-   marked.classList.add('memory-target-pulse');
-   setTimeout(()=>marked.classList.remove('memory-target-pulse'),1250);
-   return;
- }
- const target=[...document.querySelectorAll('#readerPageBody .verse')].find(v=>(v.textContent||'').includes(a.text.slice(0,28)));
- if(target){
-   target.scrollIntoView({behavior:'smooth',block:'center'});
-   target.classList.add('memory-target-pulse');
-   setTimeout(()=>target.classList.remove('memory-target-pulse'),1250);
- }
+ const id=String(a?.id||'');
+ const raw=String(a?.quote||a?.text||'');
+ const needle=(raw.includes(' · ')?raw.split(' · ').slice(1).join(' · '):raw).slice(0,28);
+ storyMemoryPulseWhenReady(()=>{
+   if(id){
+     const marked=document.querySelector(`[data-smal-id="${CSS.escape(id)}"],[data-annotation-id="${CSS.escape(id)}"]`);
+     if(marked)return marked;
+   }
+   if(!needle)return null;
+   const targets=[...document.querySelectorAll('#readerPageBody .verse,#readerPageBody [data-source-locator],#readerPageBody .reader-page-note')];
+   return targets.find(v=>(v.textContent||'').includes(needle))||null;
+ });
 }
 function wrapTextOccurrence(root,text,cls,id){
  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
@@ -5873,12 +5938,32 @@ function __smV320VerseLabel(verses=[]){
   const consecutive=nums.every((n,i)=>i===0||n===nums[i-1]+1);
   return consecutive?`${nums[0]}–${nums[nums.length-1]}`:nums.join(',');
 }
-function storyMemoryReadableReference(text){
-  return String(text||'').replace(/\b([A-Z0-9]{3})\s+(?=\d+:\d+)/g,(raw,code)=>{
-    const names=window.storyMemoryBibleUsfmCodes||{};
-    const name=Object.keys(names).find(key=>names[key]===code);
-    return name?name+' ':raw;
+/* #10538: 화면에 보여 줄 때만 정규화한다. 저장된 기억·동기화 레코드는 그대로 둔다. */
+function storyMemoryDisplayText(text){
+  let out=String(text==null?'':text);
+  if(!out)return out;
+  let names={};
+  try{names=window.storyMemoryBibleUsfmCodes||STORYMEMORY_BIBLE_USFM_CODES||{}}catch(_){names={}}
+  const nameFor=code=>{
+    const wanted=String(code||'').toUpperCase();
+    return Object.keys(names).find(key=>names[key]===wanted)||'';
+  };
+  /* 성경 위치 표기: bible:web:1CO:13:5 → 고린도전서 13:5 */
+  out=out.replace(/\bbible:[a-z0-9-]+:([0-9A-Z]{3}):(\d+)(?::(\d+[a-z]?))?/gi,(raw,code,chapter,verse)=>{
+    const name=nameFor(code);
+    return name?`${name} ${Number(chapter)}${verse?':'+verse:''}`:raw;
   });
+  /* 세 글자 책 부호: 1CO 1:17 / 1CO 1 → 고린도전서 1:17 / 고린도전서 1 */
+  out=out.replace(/(^|[^A-Za-z0-9])([0-9]?[A-Z]{2,3})(\s*)(\d+(?::\d+[a-z]?(?:[-–]\d+)?)?)/g,(raw,pre,code,space,ref)=>{
+    const name=nameFor(code);
+    return name?`${pre}${name} ${ref}`:raw;
+  });
+  /* 옛 브랜드 이름은 표시할 때만 바꾼다. */
+  out=out.replace(/StoryMemory/g,'북AI');
+  return out;
+}
+function storyMemoryReadableReference(text){
+  return storyMemoryDisplayText(text);
 }
 function storyMemoryFormatSourceRef(ref){
   const check=storyMemoryValidateSourceRef(ref);if(!check.ok)return 'SOURCE INVALID';
@@ -7074,9 +7159,74 @@ setReaderContext=function(ctx={}){
   return __smV326SetReaderContextForResume(next);
 };
 
+/* #10538: 기억·표시를 눌러 연 경우에는 그 기록의 위치를 명시적 목표로 삼는다.
+   같은 장의 '마지막으로 보던 쪽' 복원이 명시적 목표를 덮어쓰지 않게 바인딩 뒤에 적용한다. */
+let __smExplicitOpenTarget=null;
+let __smExplicitOpenTargetSeq=0;
+function storyMemoryLocateExactPage(record,groups=__smDynamicReaderState?.pagePassages||[]){
+  if(!record||!Array.isArray(groups)||!groups.length)return -1;
+  const wantedId=record.sourcePassageId==null?'':String(record.sourcePassageId);
+  const wantedLoc=String(record.canonicalLocator||record.locator||record.canonical_locator||'');
+  const wantedSeq=Number(record.sourceSequence);
+  if(wantedId){
+    for(let i=0;i<groups.length;i++)if((groups[i]||[]).some(p=>String(p?.id||'')===wantedId))return i;
+  }
+  if(wantedLoc){
+    for(let i=0;i<groups.length;i++)if((groups[i]||[]).some(p=>{
+      const values=[storyMemoryPassageCanonicalLocator?.(p),p?.canonicalLocator,p?.sourceRef?.id,p?.sourceRef?.location,p?.id];
+      return values.some(v=>v&&String(v)===wantedLoc);
+    }))return i;
+  }
+  if(Number.isFinite(wantedSeq)&&wantedSeq>0){
+    for(let i=0;i<groups.length;i++)if((groups[i]||[]).some(p=>Number(p?.sequence)===wantedSeq))return i;
+  }
+  return -1;
+}
+function storyMemoryExplicitTargetMatches(target,ctx={},content=null){
+  if(!target||!content)return false;
+  const record=target.record||{};
+  if(target.contentId&&content.id&&target.contentId!==content.id)return false;
+  if(content.kind==='bible'){
+    let pos={volume:'',chapter:0};
+    try{pos=storyMemoryBiblePosition(record)}catch(_){}
+    const volume=String(pos.volume||target.bibleVolume||'').trim();
+    const chapter=Number(pos.chapter||target.bibleChapter||0)||0;
+    if(volume&&String(ctx.volume||'').trim()!==volume)return false;
+    if(chapter&&Number(ctx.chapter||0)!==chapter)return false;
+    return true;
+  }
+  const wantUnit=Math.max(1,Number(record.unitOrdinal||target.unitOrdinal||1)||1);
+  const ctxUnit=Math.max(1,Number(ctx.unitOrdinal)||1);
+  return wantUnit===ctxUnit;
+}
+function storyMemoryCreateExplicitTarget(record,content,extra={}){
+  if(!record||!content)return null;
+  const rec={...record,contentId:record.contentId||content.id,contentTitle:record.contentTitle||content.title};
+  if(content.kind==='bible'){
+    try{
+      const pos=storyMemoryBiblePosition(rec);
+      if(pos.volume)rec.bibleVolume=rec.bibleVolume||pos.volume;
+      if(pos.chapter)rec.bibleChapter=rec.bibleChapter||pos.chapter;
+    }catch(_){}
+  }
+  return {seq:++__smExplicitOpenTargetSeq,record:rec,contentId:content.id,mode:extra.mode||rec.mode||null,onRendered:typeof extra.onRendered==='function'?extra.onRendered:null,appliedByBind:false};
+}
+function storyMemoryArmExplicitTarget(record,content,extra={}){
+  const target=storyMemoryCreateExplicitTarget(record,content,extra);
+  if(target)__smExplicitOpenTarget=target;
+  return target;
+}
+function storyMemoryFireExplicitTargetRendered(target,page){
+  if(!target||typeof target.onRendered!=='function')return;
+  const cb=target.onRendered;
+  target.onRendered=null;
+  try{cb(page)}catch(_){}
+}
+
 const __smV326BindReaderContextForResume=storyMemoryBindReaderContext;
 storyMemoryBindReaderContext=async function(ctx={},options={}){
   const content=storyMemoryReaderContentForContext(ctx);
+  const pendingAtStart=__smExplicitOpenTarget;
   const resumeVolume=(content?.kind==='bible')?(String(ctx.volume||'').trim()||null):null;
   const masterBefore=storyMemoryInferResumeRecord(content,resumeVolume);
   let unitBefore=null;
@@ -7084,6 +7234,20 @@ storyMemoryBindReaderContext=async function(ctx={},options={}){
   __smExactResumeBinding=true;
   let result;
   try{result=await __smV326BindReaderContextForResume(ctx,options)}finally{__smExactResumeBinding=false}
+  const pending=__smExplicitOpenTarget;
+  if(pending&&pending===pendingAtStart&&storyMemoryExplicitTargetMatches(pending,ctx,content)){
+    __smExplicitOpenTarget=null;
+    if(!result?.applied||!storyMemoryIsAuthoritativeReaderMode())return result;
+    const foundPage=storyMemoryLocateExactPage(pending.record,__smDynamicReaderState.pagePassages||[]);
+    const fallbackPage=Math.max(0,Math.min(READER_PAGES.length-1,Number(pending.record.page)||0));
+    const targetPage=foundPage>=0?foundPage:fallbackPage;
+    pending.appliedByBind=true;
+    readerPageIndex=targetPage;
+    readerViewMode=(pending.mode||pending.record.mode)==='flow'?'flow':'page';
+    applyReaderViewMode(readerViewMode,{restore:false});
+    setTimeout(()=>storyMemoryFireExplicitTargetRendered(pending,readerPageIndex),100);
+    return {...result,resumeApplied:false,resumeMatch:foundPage>=0?'explicit-target':'explicit-page',explicitTarget:true,explicitPage:targetPage,resumePage:targetPage,resumeSourcePassageId:pending.record.sourcePassageId||null,resumeCanonicalLocator:pending.record.canonicalLocator||pending.record.locator||null};
+  }
   if(!result?.applied||!storyMemoryIsAuthoritativeReaderMode())return result;
   const currentUnit=Math.max(1,Number(__smDynamicReaderState.unitOrdinal)||1);
   const masterMatches=masterBefore&&Math.max(1,Number(masterBefore.unitOrdinal)||1)===currentUnit;
@@ -7240,7 +7404,7 @@ function storyMemoryResumeForContext(context){
     return needle===r.context||needle===x.content?.title||needle===x.content?.collectionTitle||needle===x.title||needle===x.collection;
   })||null;
 }
-async function storyMemoryOpenExactResume(input,{onReady=null}={}){
+async function storyMemoryOpenExactResume(input,{onReady=null,onRendered=null}={}){
   const presentation=input?.record?input:(input?.content&&input?.record?storyMemoryResumePresentation(input.content,input.record):null);
   const record=presentation?.record||input?.record||input;
   const content=presentation?.content||storyMemoryResolveContent(record?.contentId)||storyMemoryResolveContent(record?.contentTitle)||null;
@@ -7249,6 +7413,8 @@ async function storyMemoryOpenExactResume(input,{onReady=null}={}){
     storyMemoryShowPendingBook();
     return {applied:false,reason:'CONTENT_EMPTY'};
   }
+  /* #10538: 이 기록이 가리키는 쪽을 명시적 목표로 고정한다. */
+  const target=storyMemoryArmExplicitTarget(record,content,{mode:record.mode,onRendered});
   if(content.kind==='bible'){
     /* #7573: master record 는 장 번호 없이 canonicalLocator 만 갖을 수 있으므로
        bible:web:1CO:3:7 에서 권과 장을 읽어 저장 위치로 바로 간다. */
@@ -7263,10 +7429,17 @@ async function storyMemoryOpenExactResume(input,{onReady=null}={}){
   applyMemoryScope?.('current');
   // Remote bind applies exact canonical restore asynchronously. Prototype fallback still restores semantic page.
   if(!record.authoritative||!__smRemoteReady){
+    const wantedMode=record.mode==='flow'?'flow':'page';
+    readerViewMode=wantedMode;
     readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,Number(record.page)||0));
-    if(readerViewMode==='flow')applyReaderViewMode('flow',{restore:true});
+    if(wantedMode==='flow')applyReaderViewMode('flow',{restore:false});
     else renderReaderPage?.(0);
+    if(target&&typeof target.onRendered==='function')setTimeout(()=>{
+      if(target.appliedByBind)return;
+      storyMemoryFireExplicitTargetRendered(target,readerPageIndex);
+    },700);
   }
+  if(target)setTimeout(()=>{if(__smExplicitOpenTarget===target)__smExplicitOpenTarget=null},8000);
   setTimeout(()=>onReady?.(),140);
   return {applied:true,contentId:content.id,unitOrdinal:record.unitOrdinal||1,canonicalLocator:record.canonicalLocator||null};
 }
@@ -7501,11 +7674,9 @@ function storyMemorySyncLibraryOrderControl(){
   const btn=document.getElementById('libraryOrderToggle');
   if(btn){
     btn.dataset.mode=__smLibraryOrderMode;
-    const sortText=__smLibraryOrderMode==='recent'?'정렬 · <b>최근순</b>':'<b>기본</b>';
-    const stateText=__smLibraryOrderMode==='recent'?' · 최근순':' · 기본';
-    btn.innerHTML=btn.closest('#libOverflowMenu')
-      ?'<span class="sm-menu-label">책장 순서</span><span class="sm-menu-state">'+stateText+'</span>'
-      :(__smLibraryOrderMode==='recent'?sortText:'책장 순서 · <b>기본</b>');
+    /* #10538: 메뉴 상태 글자는 점 없이 '기본'/'최근순'만 쓴다. */
+    const stateText=__smLibraryOrderMode==='recent'?'최근순':'기본';
+    btn.innerHTML='<span class="sm-menu-label">책장 순서</span> <span class="sm-menu-state">'+stateText+'</span>';
     btn.setAttribute('aria-pressed',__smLibraryOrderMode==='recent'?'true':'false');
   }
   const sum=storyMemoryLibraryReadingSummary(),label=document.getElementById('libraryReadingSummary');
@@ -7515,7 +7686,7 @@ function storyMemoryEnsureLibraryStateControls(){
   if(document.getElementById('libraryOrderControl'))return;
   const host=document.getElementById('library');if(!host)return;
   const wrap=document.createElement('div');wrap.className='library-order-control';wrap.id='libraryOrderControl';
-  wrap.innerHTML='<small>읽기 상태</small><button type="button" class="library-order-toggle" id="libraryOrderToggle" aria-pressed="false">책장 순서 · <b>기본</b></button><span class="library-reading-summary" id="libraryReadingSummary"></span>';
+  wrap.innerHTML='<small>읽기 상태</small><button type="button" class="library-order-toggle" id="libraryOrderToggle" aria-pressed="false"><span class="sm-menu-label">책장 순서</span> <span class="sm-menu-state">기본</span></button><span class="library-reading-summary" id="libraryReadingSummary"></span>';
   host.append(wrap);
   wrap.querySelector('#libraryOrderToggle').onclick=()=>storyMemoryApplyLibraryOrder(__smLibraryOrderMode==='recent'?'shelf':'recent');
   storyMemorySyncLibraryOrderControl();
@@ -7529,11 +7700,16 @@ function storyMemoryRenderShelfReadingStates(){
     rig.querySelector('.book-reading-state')?.remove();
     const badge=document.createElement('div');badge.className='book-reading-state';badge.dataset.state=s.state;
     badge.title=s.presentation?`${s.presentation.unit} · ${s.presentation.position} · ${s.relative}`:'아직 읽기 시작 전';
-    const bibleNew=book.motif==='bible'&&s.state==='new';
-    badge.innerHTML=`<div class="brs-top"><b>${bibleNew?'새로 시작':s.state==='new'?'새':Math.round(s.pct)+'%'}</b><small>${bibleNew?'':s.stateLabel}</small></div><i><em style="width:${s.pct}%"></em></i>`;
+    const bible=book.motif==='bible';
+    const bibleLabel=s.state==='complete'?'완료':s.state==='new'?'새로 시작':'읽는 중';
+    /* #10538: 성경은 차례로 읽는 책이 아니므로 숫자·진도 막대 없이 상태 글자만 보인다.
+       완료 기준(pct===100)과 다른 책의 숫자 표시는 그대로 둔다. */
+    badge.innerHTML=bible
+      ?`<div class="brs-top"><b>${bibleLabel}</b><small></small></div>`
+      :`<div class="brs-top"><b>${s.state==='new'?'새':Math.round(s.pct)+'%'}</b><small>${s.stateLabel}</small></div><i><em style="width:${s.pct}%"></em></i>`;
     rig.append(badge);out.push({title:book.title,state:s.state,pct:s.pct,updatedAt:s.updatedAt});
   });
-  document.querySelectorAll('#markers .marker').forEach((marker,i)=>{const s=storyMemoryBookReadingState(BOOKS[i]);marker.dataset.readingState=s.state;marker.title=s.presentation?`${BOOKS[i].title} · ${Math.round(s.pct)}% · ${s.relative}`:`${BOOKS[i].title} · 시작 전`;});
+  document.querySelectorAll('#markers .marker').forEach((marker,i)=>{const s=storyMemoryBookReadingState(BOOKS[i]);const bible=BOOKS[i]?.motif==='bible';const label=bible?(s.state==='complete'?'완료':s.state==='new'?'새로 시작':'읽는 중'):Math.round(s.pct)+'%';marker.dataset.readingState=s.state;marker.title=s.presentation?`${BOOKS[i].title} · ${label} · ${s.relative}`:`${BOOKS[i].title} · 시작 전`;});
   storyMemorySyncLibraryOrderControl();
   return out;
 }
@@ -7543,13 +7719,17 @@ storyMemorySyncLibraryContinueCard=function(){
   const book=BOOKS?.[selected],state=book?storyMemoryBookReadingState(book):null;
   if(state?.presentation){
     const text=document.getElementById('libProgressText');
+    const isBible=book?.motif==='bible';
+    const progressWrap=text?.closest('.sel-progress');
+    if(progressWrap)progressWrap.classList.toggle('sm-bible-progress',isBible);
     if(text){
       const parts=[
         state.presentation.record.authoritative?'정확한 위치':'최근 읽음',
         storyMemoryResumeLocatorLabel(state.presentation.record),
         state.relative
       ].filter(part=>part && part!=='SEMANTIC POSITION');
-      text.textContent=parts.join(' · ');
+      /* #10538: 성경 카드의 진도 표시는 숫자 없이 상태만 보여 준다. */
+      text.textContent=isBible?(state.state==='complete'?'완료':'읽는 중'):parts.join(' · ');
     }
   }
   return result;
@@ -7609,9 +7789,12 @@ function storyMemoryRenderExactReadingTimeline(){
   if(!items.length){host.innerHTML='<div class="today-empty">최근 읽기 기록이 아직 없습니다.</div>';return items;}
   items.forEach(item=>{
     const b=document.createElement('button');b.type='button';b.className='today-thread-card sm-exact-thread';
-    b.style.setProperty('--sm-progress',`${Math.max(0,Math.min(100,item.pct))}%`);
-    const where=[item.unit,item.position,item.locator].filter(Boolean).join(' · ');
-    b.innerHTML=`<div class="sm-thread-main"><div class="sm-thread-kicker"><b>${Math.round(item.pct)}%</b><span>${escapeHtml(item.relative)}</span><span>기억 ${item.memoryCount}</span></div><strong>${escapeHtml(item.title)}</strong><span class="sm-thread-preview">${escapeHtml(item.preview||where||'정확한 읽기 위치가 저장되어 있습니다.')}</span><small class="sm-thread-meta"><span>${escapeHtml(where)}</span><span>${item.state==='complete'?'완독':'읽는 중'}</span></small></div><b class="sm-thread-arrow">→</b>`;
+    const bible=item.presentation?.content?.kind==='bible';
+    if(bible)b.style.setProperty('--sm-progress','0%');
+    else b.style.setProperty('--sm-progress',`${Math.max(0,Math.min(100,item.pct))}%`);
+    const where=storyMemoryDisplayText([item.unit,item.position,item.locator].filter(Boolean).join(' · '));
+    const kicker=bible?(item.state==='complete'?'완료':'읽는 중'):`${Math.round(item.pct)}%`;
+    b.innerHTML=`<div class="sm-thread-main"><div class="sm-thread-kicker"><b>${escapeHtml(kicker)}</b><span>${escapeHtml(item.relative)}</span><span>기억 ${item.memoryCount}</span></div><strong>${escapeHtml(storyMemoryDisplayText(item.title))}</strong><span class="sm-thread-preview">${escapeHtml(storyMemoryDisplayText(item.preview||where||'정확한 읽기 위치가 저장되어 있습니다.'))}</span><small class="sm-thread-meta"><span>${escapeHtml(where)}</span><span>${item.state==='complete'?'완독':'읽는 중'}</span></small></div><b class="sm-thread-arrow">→</b>`;
     b.onclick=()=>storyMemoryOpenExactResume(item.presentation);
     host.append(b);
   });
@@ -7711,12 +7894,12 @@ const __smV330AppendUserMessage=appendUserMessage;
 appendUserMessage=function(text,packet=null){if(packet?.quote)storyMemoryRecordAiContext(text,packet);return __smV330AppendUserMessage(text,packet)};
 
 function storyMemoryActivityUnitLabel(record={}){
-  const pair=storyMemoryActivityResumeRecord(record);if(!pair)return record.context||'읽기 기록';
-  try{return storyMemoryResumeUnitLabel(pair.content,pair.record)}catch(_){return record.context||pair.content?.title||'읽기'}
+  const pair=storyMemoryActivityResumeRecord(record);if(!pair)return storyMemoryDisplayText(record.context||'읽기 기록');
+  try{return storyMemoryDisplayText(storyMemoryResumeUnitLabel(pair.content,pair.record))}catch(_){return storyMemoryDisplayText(record.context||pair.content?.title||'읽기')}
 }
 function storyMemoryActivityPositionLabel(record={}){
-  const pair=storyMemoryActivityResumeRecord(record);if(!pair)return record.source||`페이지 ${Math.max(1,Number(record.page||0)+1)}`;
-  try{return [storyMemoryResumePositionLabel(pair.content,pair.record),storyMemoryResumeLocatorLabel(pair.record)].filter(Boolean).join(' · ')}catch(_){return record.source||''}
+  const pair=storyMemoryActivityResumeRecord(record);if(!pair)return storyMemoryDisplayText(record.source||`페이지 ${Math.max(1,Number(record.page||0)+1)}`);
+  try{return storyMemoryDisplayText([storyMemoryResumePositionLabel(pair.content,pair.record),storyMemoryResumeLocatorLabel(pair.record)].filter(Boolean).join(' · '))}catch(_){return storyMemoryDisplayText(record.source||'')}
 }
 function storyMemoryReadingActivityTimeline({limit=12}={}){
   const events=[];
@@ -7730,9 +7913,8 @@ async function storyMemoryOpenActivity(item){
   if(item?.kind==='reading'&&item.presentation)return storyMemoryOpenExactResume(item.presentation);
   const r=item?.record||{};const pair=storyMemoryActivityResumeRecord(r);
   if(pair&&storyMemoryActivityHasCanonical(r)){
-    const result=await storyMemoryOpenExactResume(pair);
-    setTimeout(()=>{if(item.kind==='annotation')pulseAnnotation?.(r);else if(r.quote||item.preview)pulseTextQuote?.(r.quote||item.preview)},420);
-    return result;
+    const onRendered=()=>{if(item.kind==='annotation')pulseAnnotation?.(r);else if(r.quote||item.preview)pulseTextQuote?.(r.quote||item.preview)};
+    return storyMemoryOpenExactResume(pair,{onRendered});
   }
   if(item?.kind==='annotation')return jumpToAnnotation?.(r);
   if(item?.kind==='memory')return jumpToUserMemory?.(r);
@@ -7746,7 +7928,7 @@ function storyMemoryRenderActivityTimeline(){
   const host=document.getElementById('todayThreadList');if(!host)return [];
   const items=storyMemoryReadingActivityTimeline({limit:12});host.innerHTML='';host.classList.add('sm-activity-timeline');
   if(!items.length){host.innerHTML='<div class="today-empty">아직 읽기 활동이 없습니다.</div>';return items;}
-  items.forEach(item=>{const b=document.createElement('button');b.type='button';b.className='sm-activity-card';b.dataset.kind=item.kind;const rel=storyMemoryRelativeReadTime(item.timestamp);b.innerHTML=`<span class="sm-activity-icon">${escapeHtml(storyMemoryActivityIcon(item))}</span><span class="sm-activity-main"><span class="sm-activity-kicker"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(rel)}</span></span><strong>${escapeHtml(item.title)}</strong><span class="sm-activity-preview">${escapeHtml(item.preview||item.meta||'저장된 독서 활동')}</span><small class="sm-activity-meta">${escapeHtml(item.meta||'')}</small></span><b class="sm-activity-arrow">→</b>`;b.onclick=()=>storyMemoryOpenActivity(item);host.append(b);});
+  items.forEach(item=>{const b=document.createElement('button');b.type='button';b.className='sm-activity-card';b.dataset.kind=item.kind;const rel=storyMemoryRelativeReadTime(item.timestamp);const D=storyMemoryDisplayText;b.innerHTML=`<span class="sm-activity-icon">${escapeHtml(storyMemoryActivityIcon(item))}</span><span class="sm-activity-main"><span class="sm-activity-kicker"><b>${escapeHtml(D(item.label))}</b><span>${escapeHtml(rel)}</span></span><strong>${escapeHtml(D(item.title))}</strong><span class="sm-activity-preview">${escapeHtml(D(item.preview||item.meta||'저장된 독서 활동'))}</span><small class="sm-activity-meta">${escapeHtml(D(item.meta||''))}</small></span><b class="sm-activity-arrow">→</b>`;b.onclick=()=>storyMemoryOpenActivity(item);host.append(b);});
   return items;
 }
 // v3.3.0 Today wrapper resolves this global function at render time.
@@ -7803,12 +7985,13 @@ function storyMemoryActivityBookTitle(item){
 }
 function storyMemoryJournalSearchText(item){
   const r=item?.record||{};
-  return [
+  const values=[
     item?.title,item?.label,item?.preview,item?.meta,
     storyMemoryActivityBookTitle(item),
     r.context,r.contentTitle,r.canonicalLocator,r.sourcePreview,
     r.quote,r.body,r.text,r.question
-  ].filter(Boolean).join(' ').replace(/\s+/g,' ').trim().toLocaleLowerCase('ko-KR');
+  ].filter(Boolean);
+  return values.concat(values.map(storyMemoryDisplayText)).join(' ').replace(/\s+/g,' ').trim().toLocaleLowerCase('ko-KR');
 }
 function storyMemoryJournalAllEvents(){
   return storyMemoryReadingActivityTimeline({limit:200});
@@ -7917,8 +8100,9 @@ function storyMemoryRenderJournalControls(allEvents){
 function storyMemoryRenderJournalActivityCard(item){
   const b=document.createElement('button');b.type='button';b.className='sm-activity-card';b.dataset.kind=item.kind;
   const rel=storyMemoryRelativeReadTime(item.timestamp);
-  const book=storyMemoryActivityBookTitle(item);
-  b.innerHTML=`<span class="sm-activity-icon">${escapeHtml(storyMemoryActivityIcon(item))}</span><span class="sm-activity-main"><span class="sm-activity-kicker"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(rel)}</span><span>${escapeHtml(book)}</span></span><strong>${escapeHtml(item.title)}</strong><span class="sm-activity-preview">${escapeHtml(item.preview||item.meta||'저장된 독서 활동')}</span><small class="sm-activity-meta">${escapeHtml(item.meta||'')}</small></span><b class="sm-activity-arrow">→</b>`;
+  const book=storyMemoryDisplayText(storyMemoryActivityBookTitle(item));
+  const D=storyMemoryDisplayText;
+  b.innerHTML=`<span class="sm-activity-icon">${escapeHtml(storyMemoryActivityIcon(item))}</span><span class="sm-activity-main"><span class="sm-activity-kicker"><b>${escapeHtml(D(item.label))}</b><span>${escapeHtml(rel)}</span><span>${escapeHtml(book)}</span></span><strong>${escapeHtml(D(item.title))}</strong><span class="sm-activity-preview">${escapeHtml(D(item.preview||item.meta||'저장된 독서 활동'))}</span><small class="sm-activity-meta">${escapeHtml(D(item.meta||''))}</small></span><b class="sm-activity-arrow">→</b>`;
   b.onclick=()=>storyMemoryOpenActivity(item);
   return b;
 }

@@ -144,6 +144,7 @@ function renderTodayHome(){
   const memoryTotal=__smUserMemories.length+storyMemoryAllMarks().length;
   const recallBtn=document.getElementById('todayRecallBtn');
   const allMemoryBtn=document.getElementById('todayAllMemoryBtn');
+  const D=text=>{try{return typeof storyMemoryDisplayText==='function'?storyMemoryDisplayText(text):text}catch(_){return text}};
   if(memoryTotal===0){
     recallPreview.innerHTML='<strong>아직 기억이 없습니다. 읽다가 표시하거나 메모를 남기면 여기에 모입니다.</strong>';
     document.getElementById('todayRecallCopy').textContent='';
@@ -156,7 +157,8 @@ function renderTodayHome(){
     allMemoryBtn.hidden=false;
     if(due.length){
       const item=due[0];
-      recallPreview.innerHTML=`<b>다음 기억 · ${escapeHtml(item.title)}</b><strong>${escapeHtml(item.cue||item.prompt)}</strong><small>${escapeHtml(item.context)}</small>`;
+      /* #10538: 오늘 화면의 복습 미리보기도 표시할 때만 부호·옛 이름을 바꾼다. */
+      recallPreview.innerHTML=`<b>다음 기억 · ${escapeHtml(D(item.title))}</b><strong>${escapeHtml(D(item.cue||item.prompt))}</strong><small>${escapeHtml(D(item.context))}</small>`;
       document.getElementById('todayRecallCopy').textContent=`지금 떠올릴 기억 ${due.length}개가 있습니다. 먼저 기억하고, 그 다음 원문을 확인합니다.`;
     }else{
       recallPreview.innerHTML='<b>복습 완료</b><strong>오늘의 복습을 마쳤습니다.</strong><small>새 기억이 쌓이면 복습 목록이 다시 만들어집니다.</small>';
@@ -175,7 +177,7 @@ function renderTodayHome(){
       const b=document.createElement('button');
       b.type='button';b.className='today-memory-row';
       b.style.setProperty('--today-accent',m.accent);
-      b.innerHTML=`<i></i><div><b>${escapeHtml(m.title)}</b><span>${escapeHtml(m.body)}</span></div><small>${escapeHtml(m.kind)}</small>`;
+      b.innerHTML=`<i></i><div><b>${escapeHtml(D(m.title))}</b><span>${escapeHtml(D(m.body))}</span></div><small>${escapeHtml(D(m.kind))}</small>`;
       b.onclick=m.jump;
       list.append(b);
     });
@@ -191,7 +193,7 @@ function renderTodayHome(){
       const vis=progressVisual(r.progress||{});
       const b=document.createElement('button');
       b.type='button';b.className='today-thread-card';
-      b.innerHTML=`<div><strong>${escapeHtml(r.context)}</strong><span>${escapeHtml(vis.label)} · 기억 ${__smUserMemories.filter(m=>m.context===r.context).length}</span></div><b>→</b>`;
+      b.innerHTML=`<div><strong>${escapeHtml(D(r.context))}</strong><span>${escapeHtml(D(vis.label))} · 기억 ${__smUserMemories.filter(m=>m.context===r.context).length}</span></div><b>→</b>`;
       b.onclick=()=>openStoredMemoryContext(r.context);
       thread.append(b);
     });

@@ -94,7 +94,12 @@ test('a·b 문구: 문서재·서재순 0개, 문서가·책장 순서 유지',{
     const btn=document.getElementById('libraryOrderToggle');
     return btn?btn.textContent.replace(/\s+/g,' ').trim():'';
   });
-  assert.equal(order,'책장 순서 · 기본','기대값: 책장 순서 · 기본');
+  const orderParts=await p.evaluate(()=>({
+    label:document.querySelector('#libraryOrderToggle .sm-menu-label')?.textContent.trim(),
+    state:document.querySelector('#libraryOrderToggle .sm-menu-state')?.textContent.trim()
+  }));
+  assert.equal(order,'책장 순서 기본','기대값: #10538 책장 순서 상태 글자는 점 없이 기본');
+  assert.deepEqual(orderParts,{label:'책장 순서',state:'기본'},'기대값: #10538 이름·상태 분리');
   assert.ok(menu!==undefined);
 });
 
