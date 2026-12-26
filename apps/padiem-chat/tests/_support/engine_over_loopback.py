@@ -142,6 +142,7 @@ class Turn:
         stores.setup_auth(monkeypatch)
         self.steps, self.chosen, self.edge_file = steps, chosen, tmp_path / "edge"
         self.edge_file.write_text(EDGE, encoding="utf-8")
+        self.edge_file.chmod(0o600)
         self.db = stores.new_connection()
         self.store, inner = stores.wrapped_store(self.db)
         inner.full_context_bucket = LocalDiskR2(tmp_path / "originals")
@@ -202,7 +203,7 @@ class Turn:
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, limit=2 ** 22,
             env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": os.pathsep.join(map(str, (
                 ENGINE, apps / "korean-ai-code-agent" / "src", apps.parent / "packages" / "padiem-ai-core",
-                apps.parent / "packages" / "padiem-control-plane")))})
+                apps.parent / "packages" / "padiem-control-plane", Path(uvicorn.__file__).parents[1])))})
         engine.stdin.write(json.dumps({
             "steps": self.steps, "chat": chat, "edge_file": str(self.edge_file), "proof": PROOF}).encode() + b"\n")
         await engine.stdin.drain()
