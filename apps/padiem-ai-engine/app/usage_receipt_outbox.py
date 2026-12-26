@@ -26,6 +26,7 @@ from typing import Any
 
 from app.control_plane_trust_client import CloudflareControlPlaneTrustClient, ControlPlaneTrustClientError
 from app.execution_admission import ExecutionAdmissionError
+from app.local_admission_binding import DEFAULT_KEEPWARM_SECONDS
 from app.swallowed_failure_log import log_swallowed_failure
 from app.tenant_auth import UsageReceipt, send_usage_event
 
@@ -36,8 +37,9 @@ _OWNER = "p01-usage-receipt"
 _TABLE = "padiem_engine_idempotency"
 #: The column is required. Nothing deletes a receipt because of its age.
 _KEPT_FOR = timedelta(days=365)
-_BATCH = 50
-RETRY_SECONDS = (1.0, 5.0, 30.0, 300.0)
+#: Nobody waits for a receipt, so it is asked again at the pace this host already calls the authority.
+#: Another question's receipt asks at once.
+ASK_AGAIN_AFTER = DEFAULT_KEEPWARM_SECONDS
 #: The authority read the receipt and will never take it. Anything else is asked again.
 _REFUSED_FOR_GOOD = frozenset({
     "usage_event_conflict", "invalid_engine_usage_event", "invalid_engine_admission_authority",
@@ -93,36 +95,29 @@ class UsageReceiptOutbox:
         return await self._database.prepare(sql).bind(*params).run()
 
     async def _deliver(self) -> None:
-        more, failures = self._more, 0
+        more = self._more
         assert more is not None
         while True:
             more.clear()
             try:
-                sent = await self._send_waiting()
+                await self._send_waiting()
+                sent = True
             except Exception as exc:
                 log_swallowed_failure(LOG, event="usage_receipt_outbox", stage="send", exc=exc)
                 sent = False
-            if sent:
-                failures = 0
-                if not more.is_set():
-                    return
-                continue
-            delay = RETRY_SECONDS[min(failures, len(RETRY_SECONDS) - 1)]
-            failures += 1
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(more.wait(), delay)
+            if sent and not more.is_set():
+                return
+            if not sent:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(more.wait(), ASK_AGAIN_AFTER)
 
-    async def _send_waiting(self) -> bool:
+    async def _send_waiting(self) -> None:
         """Send every waiting receipt, oldest first. An unreachable authority ends it by raising."""
-        while True:
-            found = await self._database.prepare(
-                f"SELECT idempotency_key,result_json FROM {_TABLE} WHERE app_id=? AND state='reserved' "
-                "ORDER BY created_at LIMIT ?").bind(_OWNER, _BATCH).all()
-            rows = found["results"]
-            for row in rows:
-                await self._send_one(row["idempotency_key"], json.loads(row["result_json"]))
-            if len(rows) < _BATCH:
-                return True
+        found = await self._database.prepare(
+            f"SELECT idempotency_key,result_json FROM {_TABLE} WHERE app_id=? AND state='reserved' "
+            "ORDER BY created_at").bind(_OWNER).all()
+        for row in found["results"]:
+            await self._send_one(row["idempotency_key"], json.loads(row["result_json"]))
 
     async def _send_one(self, key: str, event: Mapping[str, Any]) -> None:
         try:
@@ -138,4 +133,4 @@ class UsageReceiptOutbox:
         await self._run(f"DELETE FROM {_TABLE} WHERE app_id=? AND idempotency_key=?", _OWNER, key)
 
 
-__all__ = ["BINDING_NAME", "RETRY_SECONDS", "UsageReceiptOutbox"]
+__all__ = ["ASK_AGAIN_AFTER", "BINDING_NAME", "UsageReceiptOutbox"]

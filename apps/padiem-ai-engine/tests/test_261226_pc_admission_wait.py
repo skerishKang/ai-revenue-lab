@@ -175,7 +175,7 @@ async def test_the_same_question_sent_twice_at_once_runs_and_counts_once(tmp_pat
 
 @pytest.mark.parametrize("ending", ["503", "cut", "lost"])
 async def test_a_receipt_that_got_no_answer_is_sent_again_and_counted_once(tmp_path, monkeypatch, ending):
-    monkeypatch.setattr(outbox_module, "RETRY_SECONDS", (0.05,))
+    monkeypatch.setattr(outbox_module, "ASK_AGAIN_AFTER", 0.05)
     async with Authority() as authority:
         authority.ends["record_usage"] = [ending, ending]
         engine = Engine(authority, tmp_path / "engine.db")
