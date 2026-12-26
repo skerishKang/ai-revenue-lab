@@ -42,6 +42,14 @@ Pages 배포는 프로젝트 변수·비밀을 바꾸지 않습니다.
 
 AI 질문은 `public/_worker.js` → `POST https://chat.padiem.net/api/bookai/ask` → 컴2 Chat 등급 판정·하루 한도 → B14 등급 경로로 갑니다. 서명은 기록 API·키 로그인과 같은 `BOOKAI_COM2_SYNC_SECRET` HMAC 규격이며 서명 글자에 경로(`/api/bookai/ask`)가 들어갑니다. 북AI 코드에는 고정 모델 이름이 없고 모델 순서는 B14 registry가 정합니다. 로그인 사용자는 PADIEM 계정 등급(Free/Plus/Pro/Max/관리자)을 따르고, AI 고객 키 세션은 매 요청 키 폐기 여부를 확인하며 한도가 없습니다. 로그인하지 않은 손님은 Free와 같습니다. 하루 한도에 닿으면 AI 질문 판에 `오늘 AI 질문을 다 썼어요` 안내와 Chat과 같은 등급 이름이 표시됩니다. `<thought>` 제거와 읽기 범위의 근거 검증은 계속 북AI Worker가 합니다.
 
+## 배포용 정적 파일 만들기
+
+저장소 루트에서 `node apps/bookai/scripts/build-shell.cjs`를 실행합니다. 기본 산출물은 `apps/bookai/dist`이며 이미 존재하는 경로에는 쓰지 않습니다. 다른 새 출력 폴더를 명령의 마지막 인수로 지정할 수도 있습니다. 이 명령은 배포하지 않습니다.
+
+- 빌드에서는 `CF_PAGES_COMMIT_SHA` 또는 체크아웃의 `git rev-parse HEAD`를 사용합니다. 원본 `public/version.json`은 미빌드 상태를 `null`로 두고 산출물에만 실제 커밋을 기록합니다.
+- 실행 파일 이름에는 내용 지문을 붙이고 먼저 받습니다. 스타일은 기존 자리와 순서에 그대로 넣습니다. 별도 주소가 필요한 스타일은 원래 참조를 유지합니다.
+- 배포 담당자가 빌드 명령과 산출물 경로를 적용해야 합니다. 원본 `public`을 그대로 게시하면 파일 이름과 빌드 번호가 갱신되지 않습니다. 첫 문서와 버전 응답은 항상 재검증하고 내용 지문이 붙은 자산에만 장기 캐시를 적용합니다.
+
 ## 검증
 
 `tests/bookai-reader-sync.browser.cjs`는 실제 읽기 화면에서 다음을 검증합니다.

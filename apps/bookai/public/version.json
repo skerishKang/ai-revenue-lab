@@ -1,6 +1,6 @@
 {
   "version": "3.5.1",
-  "build": "72f05a7",
+  "build": null,
   "runtime_contract": "storymemory-universal-source-runtime-1.0",
   "deployment": "cloudflare-pages:bookai",
   "release": "BookAI 3.5.0 — 팩 표면 제거 이후 현재 상태 기준 매니페스트"

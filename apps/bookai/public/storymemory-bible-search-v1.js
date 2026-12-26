@@ -215,7 +215,10 @@ async function loadBibleBlocks(onProgress,signal,options){
     searchController=new AbortController();submit.disabled=true;input.disabled=true;cancelButton.hidden=false;retryButton.hidden=true;
     try{
       var blocks=null;
-      if(preloadedBlocksPromise){try{blocks=await preloadedBlocksPromise;}catch(_){blocks=null;}}
+      if(preloadedBlocksPromise){
+        try{blocks=await preloadedBlocksPromise;}catch(_){blocks=null;}
+        if(searchController.signal.aborted)throw new DOMException('Search cancelled','AbortError');
+      }
       if(!blocks||!blocks.length)blocks=await loadBibleBlocks(function(done,total){setStatus('성경 검색 색인을 불러오는 중이에요 ('+done+' / '+total+' 묶음)')},searchController.signal);
       cancelButton.hidden=true;
       setStatus('성경 본문 '+blocks.length.toLocaleString()+'개 구절에서 검색하고 있어요.');
@@ -276,13 +279,18 @@ async function loadBibleBlocks(onProgress,signal,options){
     return {kind:'timeout',id:setTimeout(fn,wait)};
   }
   function readerPassageReady(){
-    try{return !!document.querySelector('#readerPageBody .sm-source-passage');}catch(_){return false;}
+    const reader=document.getElementById('reader');
+    if(reader&&!reader.classList.contains('active'))return false;
+    return isBibleReader()&&!!document.querySelector('#readerPageBody .sm-source-passage');
   }
   function schedulePrefetchAfterRender(){
     if(prefetchScheduled||preloadedBlocksPromise)return;
     prefetchScheduled=true;
     setTimeout(function(){
-      if(prefetchSkipped()){prefetchScheduled=false;return;}
+      if(prefetchSkipped()||!readerPassageReady()){
+        prefetchScheduled=false;
+        return;
+      }
       scheduleIdle(function(){startIndexPrefetch();},3000);
     },PREFETCH_DELAY_MS);
   }
@@ -299,7 +307,8 @@ async function loadBibleBlocks(onProgress,signal,options){
         if(prefetchSkipped())return;
         schedulePrefetchAfterRender();
       });
-      prefetchObserver.observe(document,{childList:true,subtree:true});
+      const reader=document.getElementById('reader');
+      prefetchObserver.observe(reader||document,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
     }catch(error){warnPrefetch('prefetch arm failed',error);}
   }
   async function buildPrefetchedIndex(blocks){
@@ -313,7 +322,12 @@ async function loadBibleBlocks(onProgress,signal,options){
           var end=Math.min(blocks.length,cursor+PREFETCH_INDEX_BATCH);
           api.indexBlocksRange(blocks,postings,cursor,end);
           cursor=end;
-          if(cursor<blocks.length){scheduleIdle(step,2000);return;}
+          if(cursor<blocks.length){
+            // 실제 질문을 기다리는 중에는 유휴 시간 대신 다음 작업에서 같은 크기의 묶음을 처리한다.
+            if(searchController&&!searchController.signal.aborted)setTimeout(step,0);
+            else scheduleIdle(step,2000);
+            return;
+          }
           api.primeLexicalIndex(blocks,postings);
           resolve(true);
         }catch(error){warnPrefetch('index prefetch failed',error);resolve(false);}
@@ -323,7 +337,8 @@ async function loadBibleBlocks(onProgress,signal,options){
   }
   function startIndexPrefetch(){
     try{
-      if(preloadedBlocksPromise||prefetchSkipped())return;
+      prefetchScheduled=false;
+      if(preloadedBlocksPromise||prefetchSkipped()||!readerPassageReady())return;
       var run=(async function(){
         var blocks=await loadBibleBlocks(null,null,{lanes:1});
         await buildPrefetchedIndex(blocks);
@@ -450,6 +465,19 @@ retryButton.addEventListener('click',function(){retryButton.hidden=true;form.req
     var originalSetReaderContext=setReaderContext;
     setReaderContext=function(){var result=originalSetReaderContext.apply(this,arguments);syncPanelVisibility();armIndexPrefetch();return result};
   }
+  // 초기 본문 렌더와 실제 독서 화면 진입은 서로 다른 시점이다.
+  const reader=document.getElementById('reader');
+  if(reader&&typeof MutationObserver==='function'){
+    const onScreen=new MutationObserver(()=>{
+      if(reader.classList.contains('active'))armIndexPrefetch();
+    });
+    onScreen.observe(reader,{attributes:true,attributeFilter:['class']});
+  }
+  panel.addEventListener('toggle',()=>{
+    if(panel.open&&readerPassageReady()&&!prefetchSkipped()&&!preloadedBlocksPromise){
+      getIndexManifest().catch(error=>warnPrefetch('manifest unavailable',error));
+    }
+  });
   syncPanelVisibility();
   armIndexPrefetch();
   window.storyMemoryBibleSearchV1={parseReference:parser.parseReference,loadBibleBlocks:loadBibleBlocks,openSearchResult:openSearchResult,returnToReadingPosition:returnToReadingPosition,shouldTreatAsReference:shouldTreatAsReference,krvLabelForBlock:krvLabelForBlock,armIndexPrefetch:armIndexPrefetch,loadedIndexBlocks:loadedIndexBlocks,prefetchState:function(){return {scheduled:prefetchScheduled,started:!!preloadedBlocksPromise};}};
