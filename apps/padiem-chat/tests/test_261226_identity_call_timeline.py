@@ -8,19 +8,41 @@ import logging
 
 import httpx
 import pytest
+from starlette.responses import JSONResponse
 
 from _support.pc_tool_lanes import RUN
 from app import identity_call_map as metrics
 from app.chat_stream_timing import ChatStreamTiming
 from app.control_plane_identity_worker import CloudflareControlPlaneIdentityAuthority as Authority
 from app.identity_call_cache import CachedIdentityAuthority
+from app.local_service_bridge import HttpRpcBinding
 from app.pc_correlation import run_hash
-from test_identity_call_map_261226 import (
-    CHAT, CURRENT, DEVICE, EMAIL, ENGINE, OWNER, SESSION, SUBJECT, TOKEN, binding, fields, request,
-)
+from app.request_telemetry import RequestTelemetryMiddleware
 
-MEMBER = "resolve_product_user_for_subject"
+CHAT, ENGINE = "/api/chat/stream", "/internal/chat/engine-pc-files"
+CURRENT, MEMBER = "resolve_current_auth_session", "resolve_product_user_for_subject"
 OTHER_RUN = "chat_pcq_" + "e" * 32
+OWNER, SUBJECT = "usr_" + "a" * 32, "sub_" + "c" * 32
+TOKEN, SESSION, DEVICE = ("fixture-%s-never-log" % name for name in ("token", "session", "device"))
+EMAIL = "fixture@private.invalid"
+
+
+def binding(client):
+    return HttpRpcBinding("https://identity.example.test", TOKEN * 2, client=client)
+
+
+async def request(path, work):
+    """운영의 요청 경계를 지나는 요청 하나."""
+    async def endpoint(scope, receive, send):
+        await JSONResponse(await work())(scope, receive, send)
+
+    app = RequestTelemetryMiddleware(endpoint, emitter=lambda _event: None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        return await client.post(path)
+
+
+def fields(line):
+    return dict(word.split("=", 1) for word in line.split()[1:])
 
 
 def timelines(caplog):
