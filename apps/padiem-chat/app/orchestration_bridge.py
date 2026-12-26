@@ -805,6 +805,8 @@ class B62EngineOrchestrationBridge:
             evidence_ref=evidence_ref,
             decided_at=decided_at,
         )
+        if pc_run is not None and outcome == "approved":
+            await pc_run.approved()
         resume_request = dict(snapshot.engine_request)
         resume_request["continuation_ref"] = snapshot.continuation_ref
         resume_request["decision"] = {
@@ -859,6 +861,8 @@ class B62EngineOrchestrationBridge:
                 user_text=snapshot.user_text,
                 conversation_id=snapshot.conversation_id,
             )
+            if pc_run is not None:
+                await pc_run.waits_again()
         answer = public.get("answer") if isinstance(public.get("answer"), str) else None
         return B62OrchestrationResult(
             public, answer, snapshot.user_text, snapshot.conversation_id,

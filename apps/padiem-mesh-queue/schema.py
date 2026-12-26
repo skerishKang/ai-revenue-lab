@@ -123,6 +123,10 @@ QUEUE_MIGRATIONS = (
     # older databases keep serving PCs until the ledger applies it.
     "167_pc_device_link_kind.sql",
     "170_oracle_mesh_content_is_image.sql",
+    # #261226: the typical-duration read walks one owner's commands on one PC
+    # newest first. Additive index only; the queue's own SQL does not depend on
+    # it to answer, so an older database keeps serving until this applies.
+    "187_oracle_mesh_dispatch_device_recent.sql",
 )
 
 QUEUE_TABLES = (

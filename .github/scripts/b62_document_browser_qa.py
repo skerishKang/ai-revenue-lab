@@ -194,11 +194,15 @@ async def _run_view(
                     raise AssertionError("binary turn did not contain only its file reference")
                 if not uploads:
                     raise AssertionError("binary turn arrived before the file upload")
-                # Keep the existing real mock Chat DOCX extraction check: the
-                # harness bridges the synthetic file-lane fixture into its
-                # already-supported inline parser. Product traffic is not altered.
-                payload["attachments"] = [{"type":"document", "name":BINARY_NAME,
-                    "media_type":BINARY_MIME, "base64":base64.b64encode(uploads[-1]).decode()}]
+                if uploads[-1] == DOC_TEXT.encode("utf-8"):
+                    payload["attachments"] = [{"type":"document", "name":DOC_NAME,
+                        "media_type":DOC_MIME, "text":DOC_TEXT}]
+                else:
+                    # Keep the existing real mock Chat DOCX extraction check: the
+                    # harness bridges the synthetic file-lane fixture into its
+                    # already-supported inline parser. Product traffic is not altered.
+                    payload["attachments"] = [{"type":"document", "name":BINARY_NAME,
+                        "media_type":BINARY_MIME, "base64":base64.b64encode(uploads[-1]).decode()}]
                 headers = {**request.headers, "content-type":"application/json"}
                 response = await route.fetch(post_data=json.dumps(payload), headers=headers)
                 await route.fulfill(response=response)
@@ -294,8 +298,8 @@ async def _run_view(
         raise AssertionError(f"wrong document kind shown: {attachment_kind!r}")
     if not attachment_size:
         raise AssertionError("document byte size must be visible")
-    if "참고 자료" not in note or "파일 내용이 저장되지 않습니다" not in note:
-        raise AssertionError(f"document privacy/reference note is unclear: {note!r}")
+    if "다음 질문에도 이 파일을 읽을 수 있습니다" not in note:
+        raise AssertionError(f"document storage note is unclear: {note!r}")
 
     await _assert_no_horizontal_overflow(page, f"{name}-attachment")
     await page.screenshot(path=str(OUT_DIR / f"{name}-document-ready.png"), full_page=True)
@@ -328,10 +332,10 @@ async def _run_view(
     if text_post["path"] != "/api/chat":
         raise AssertionError(f"text document attachment must use completed /api/chat once: {text_post!r}")
     text_payload = text_post["payload"]
-    text_document = text_payload.get("attachments", [None])[0] if isinstance(text_payload, dict) else None
-    expected = {"type": "document", "name": DOC_NAME, "media_type": DOC_MIME, "text": DOC_TEXT}
-    if not isinstance(text_document, dict) or any(text_document.get(k) != v for k, v in expected.items()):
-        raise AssertionError(f"text document payload mismatch: {text_document!r}")
+    text_attachments = text_payload.get("attachments") if isinstance(text_payload, dict) else None
+    expected = [{"type": "file", "file_id": fixture_id}]
+    if text_attachments != expected:
+        raise AssertionError(f"text document payload mismatch: {text_attachments!r}")
 
     # Reset conversation state without coupling document QA to the mobile sidebar viewport.
     await page.locator("#newChatButton").evaluate("(el) => el.click()")
@@ -348,8 +352,8 @@ async def _run_view(
     if (await binary_chip.locator(".attachment-chip-icon").inner_text()).strip() != "DOCX":
         raise AssertionError("binary attachment kind must show DOCX")
     binary_note = (await page.locator("#runtimeNote").inner_text()).strip()
-    if "참고 자료" not in binary_note or "저장되지 않습니다" not in binary_note:
-        raise AssertionError(f"binary document privacy note missing: {binary_note!r}")
+    if "다음 질문에도 이 파일을 읽을 수 있습니다" not in binary_note:
+        raise AssertionError(f"binary document storage note missing: {binary_note!r}")
 
     # #261102: the chip carries the same bounded metadata the pendingMeta() QA
     # hook used to expose — name, kind and byte size — without the file value.
@@ -386,8 +390,8 @@ async def _run_view(
         raise AssertionError("binary reference request missing")
     if binary_request.get("attachments") != [{"type": "file", "file_id": fixture_id}]:
         raise AssertionError("binary request must carry only the file reference")
-    if uploads != [binary_payload]:
-        raise AssertionError("file lane must receive the exact original document once")
+    if uploads != [DOC_TEXT.encode("utf-8"), binary_payload]:
+        raise AssertionError("file lane must receive each original document once")
     for payload in (text_payload, binary_request):
         if any(key in payload for key in ("model", "provider", "route", "business14")):
             raise AssertionError(f"browser payload must not select model/provider routing: {payload!r}")

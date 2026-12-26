@@ -18,7 +18,11 @@ _LOG = logging.getLogger(__name__)
 
 #: 엔진이 아직 일하고 있을 수 있는 오류. 명령이 안 보여도 끝났다고 하지 않는다.
 _ENGINE_MAY_STILL_WORK = frozenset({"upstream_timeout"})
-_OPEN_STATUSES = frozenset({"pending", "running", "waiting_approval"})
+_WORKING_STATUSES = frozenset({"pending", "running"})
+_OPEN_STATUSES = _WORKING_STATUSES | {"waiting_approval"}
+#: 승인이 받아들여지기 전의 상태. 실행 기록의 대기 시간은 승인의 유효 시간보다 짧아서, 아직 쓸 수 있는
+#: 승인의 기록이 먼저 ``timed_out``으로 바뀌어 있을 수 있다. 쓸 수 없는 승인은 여기까지 오지 않는다.
+_BEFORE_APPROVAL = frozenset({"waiting_approval", "timed_out"})
 NO_ANSWER_TEXT = "PC 작업은 끝났지만 답을 정리하지 못했습니다. 이 대화에 남은 PC 결과를 확인해 주세요."
 
 #: 화면이 떠난 뒤에도 돌고 있는 이어 가기. 이벤트 루프는 약한 참조만 가지므로 여기서 붙든다.
@@ -78,6 +82,14 @@ class ResumedPcRun:
         self.agent_plan = plan if isinstance(plan, Mapping) else {}
         self._before = {row["dispatch_id"] for row in (await self._state()).get("dispatches") or ()}
 
+    async def approved(self) -> None:
+        """승인을 받았다. 더는 회원을 기다리지 않고 일하는 중이다. 결과를 묻는 화면이 이 상태를 읽는다."""
+        await self._move(_BEFORE_APPROVAL, "pending")
+
+    async def waits_again(self) -> None:
+        """회원의 승인을 다시 기다린다. 이미 끝난 기록은 고치지 않는다."""
+        await self._move(_WORKING_STATUSES, "waiting_approval")
+
     async def may_retry(self, code: str) -> bool:
         """오류로 끝난 이어 가기를 다시 승인받아도 되는가. PC로 아무것도 안 나간 것이 분명할 때만."""
         if self.run_id is None:
@@ -86,6 +98,8 @@ class ResumedPcRun:
         now = {row["dispatch_id"] for row in state.get("dispatches") or ()}
         self._uncertain = code in _ENGINE_MAY_STILL_WORK or not state
         self.sent = self._uncertain or bool(now - self._before)
+        if not self.sent:
+            await self.waits_again()
         return not self.sent
 
     def answer_unreadable(self) -> None:
@@ -94,15 +108,19 @@ class ResumedPcRun:
 
     async def close(self, status: str) -> None:
         """거절, 취소, 시간 지남. 끝난 기록은 고치지 않는다."""
+        await self._move(_OPEN_STATUSES, status)
+
+    async def _move(self, before: frozenset[str], status: str) -> None:
+        """실행 기록이 ``before`` 가운데 하나일 때만 ``status``로 바꾼다."""
         if self.run_id is None:
             return
         run = await self._run(self.run_id)
-        if run is None or run.get("status") not in _OPEN_STATUSES:
+        if run is None or run.get("status") not in before:
             return
         try:
             await self.store.update_claw_run_status(self.uid, self.run_id, status)
         except Exception as exc:
-            log_swallowed_failure(_LOG, event="pc_resume", stage="close", exc=exc)
+            log_swallowed_failure(_LOG, event="pc_resume", stage="mark_" + status, exc=exc)
 
     async def settle(self, result: Any, *, sources: Any = None) -> Any:
         """엔진의 답을 PC 도구 길과 같은 규칙으로 판정하고 저장한다."""
