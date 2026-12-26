@@ -486,20 +486,24 @@
     return parsed.getFullYear() + "-" + pad(parsed.getMonth() + 1) + "-" + pad(parsed.getDate());
   }
 
+  // 화면 제목은 파일을 찾는 키가 아니다. 읽기와 저장은 원래 id와 이름을 쓴다.
   function savedFileCaptionParts(file) {
     const name = storedName(file);
-    let title = name.replace(/\.txt$/i, "");
+    const platform = /^SNS_(블로그|페이스북|인스타그램)_/.exec(name)?.[1] || "";
+    const stem = name.replace(/\.txt(?=\s*(?:\(\d+\))?$)/i, "");
+    let title = stem.replace(/^(?:축사_|회의_|활동집 - |SNS_(?:블로그|페이스북|인스타그램)_)/, "") || stem;
     const stamp = localDateStamp(file.updated_at || file.created_at)
       || ((name.match(/\d{4}-\d{2}-\d{2}/) || [])[0]);
     // #8778 #8788: the date is already displayed separately; do not repeat
     // a matching _YYYY-MM-DD suffix in the visible title. The file name used
     // for reading and saved on the button title attribute stays unchanged.
-    if (stamp && /^\d{4}-\d{2}-\d{2}$/.test(stamp) && title.endsWith("_" + stamp)) {
-      title = title.slice(0, -stamp.length - 1);
+    if (stamp) {
+      title = title.replace(/_(\d{4}-\d{2}-\d{2})(\s*\(\d+\))?$/,
+        (suffix, date, number) => date === stamp ? (number || "") : suffix) || title;
     }
     const count = Number(file.content_chars);
     const chars = Number.isFinite(count) && count > 0 ? count + "자" : "";
-    return { title, stamp, chars, fullName: name };
+    return { title, platform, stamp, chars, fullName: name };
   }
 
   function savedFileCaption(file) {
@@ -513,6 +517,7 @@
     const parts = savedFileCaptionParts(file);
     const title = el("span", "council-saved-title", parts.title);
     title.setAttribute("title", parts.fullName || parts.title);
+    if (parts.platform) button.appendChild(el("span", "council-saved-platform", parts.platform + " "));
     button.appendChild(title);
     if (parts.stamp || parts.chars) {
       const meta = el("span", "council-saved-meta");
@@ -986,8 +991,23 @@
     setNotice(line, text, tone);
     if (text) line.scrollIntoView?.({ block: "nearest" });
   }
+  // 탭 순서와 보이는 순서를 함께 바꾼다. 입력한 값과 열림 상태는 같은 노드에 둔다.
+  function positionReference(form, reference, actions) {
+    if (typeof window.matchMedia !== "function") return;
+    const phone = window.matchMedia("(max-width: 620px)");
+    function place() {
+      const before = phone.matches ? actions : form.firstElementChild;
+      if (before === reference || reference.nextElementSibling === before) return;
+      const focused = reference.contains(document.activeElement) ? document.activeElement : null;
+      form.insertBefore(reference, before);
+      if (focused) focused.focus({ preventScroll: true });
+    }
+    place();
+    phone.addEventListener("change", place);
+  }
+
   function showSavedName(line, file) {
-    const name = storedName(file).replace(/\.txt$/i, "");
+    const name = savedFileCaptionParts(file).title;
     showInlineNotice(line, "내 기록에 저장했습니다 — " + name, "success");
   }
   function beginGeneration(button) {
@@ -1624,6 +1644,7 @@
       if (open) wrap.classList.add("is-open");
       else wrap.classList.remove("is-open");
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.textContent = open ? "PC 글 참고 닫기" : "PC 글 참고 열기";
     });
     wrap.append(toggle, box);
     const files = [];
@@ -2050,6 +2071,7 @@
       submitBtn.id = "councilSpeechGenerate";
       formActions.append(submitBtn);
       form.appendChild(formActions);
+      positionReference(form, refFieldset, formActions);
       host.appendChild(form);
 
       const notice = noticeLine("councilSpeechNotice");
@@ -2335,6 +2357,8 @@
       pcSection = createPcReferenceSection();
       refFieldset.appendChild(pcSection.box);
       form.appendChild(refFieldset);
+      const eventInfo = el("fieldset", "council-fieldset council-sns-info");
+      eventInfo.appendChild(el("legend", null, "행사 정보"));
       const fields = [
         ["event", "행사명", "text", true, "예: 주민 정원 사업 설명회"],
         ["whenwhere", "날짜·장소", "text", false, "예: 10월 30일 오후 2시, 구청 소회의실"],
@@ -2364,7 +2388,7 @@
           field.addEventListener("input", () => { hint.hidden = !!field.value.trim(); });
           l.appendChild(hint);
         }
-        form.appendChild(l);
+        eventInfo.appendChild(l);
       });
       const toneLabel = el("label", null, "문체 ");
       const toneSel = document.createElement("select");
@@ -2376,7 +2400,8 @@
         toneSel.appendChild(o);
       });
       toneLabel.appendChild(toneSel);
-      form.appendChild(toneLabel);
+      eventInfo.appendChild(toneLabel);
+      form.appendChild(eventInfo);
 
       // 플랫폼 이름은 결과 제목과 다운로드 파일 이름이 함께 읽는다.
       const title = el("h3", null, "블로그 게시글");
@@ -2818,11 +2843,12 @@
       renderPhotoList();
 
       const formActions = el("div", "council-form-actions");
-      const submitBtn = el("button", "council-generate", "생성");
+      const submitBtn = el("button", "council-generate", "초안 생성");
       submitBtn.type = "submit";
       submitBtn.id = "councilSnsGenerate";
       formActions.append(submitBtn);
       form.appendChild(formActions);
+      positionReference(form, refFieldset, formActions);
 
       const notice = noticeLine("councilSnsNotice");
       const previewBox = el("div", "council-sns-preview");
@@ -3246,6 +3272,7 @@
       submitBtn.id = "councilMeetingGenerate";
       formActions.append(submitBtn);
       form.appendChild(formActions);
+      positionReference(form, refFieldset, formActions);
 
       const notice = noticeLine("councilMeetingNotice");
       const panel = resultPanel({
@@ -3388,7 +3415,7 @@
           const text = typeof content === "string" ? content : "";
           const date = (text.match(/(?:^|\n)\s*회의\s*일시\s*[:：]\s*(\d{4}-\d{2}-\d{2})/m) || [])[1] || "";
           meetingMeta[file.id] = {
-            name: storedName(file).replace(/\.txt$/i, ""),
+            name: savedFileCaptionParts(file).title,
             date: date,
           };
         }
@@ -3487,17 +3514,17 @@
           range.appendChild(periodStatus);
           arc.appendChild(range);
           const actionRow = el("div", "council-book-generate-row");
-          const selectedCount = el("span", "council-book-selected-count", "0개 선택됨");
+          const selectedCount = el("span", "council-book-selected-count", "0건 선택됨");
           selectedCount.id = "councilBookSelectedCount";
           selectedCount.setAttribute("role", "status");
-          const selectHint = el("p", "council-book-select-hint", "기록을 1개 이상 골라 주세요.");
+          const selectHint = el("p", "council-book-select-hint", "기록을 1건 이상 골라 주세요.");
           const estimate = el("p", "council-book-estimate", "기록이 많으면 1~3분 걸릴 수 있습니다.");
           actionRow.append(bookBtn, selectedCount, selectHint, estimate);
           arc.appendChild(actionRow);
           const ul = document.createElement("ul");
           const countSelected = () => {
             const count = ul.querySelectorAll(".council-book-check:checked").length;
-            selectedCount.textContent = count + "개 선택됨";
+            selectedCount.textContent = count + "건 선택됨";
             bookBtn.disabled = isBusy() || count === 0;
             selectHint.hidden = count > 0;
           };
@@ -3529,10 +3556,9 @@
             li.appendChild(check);
             const btn = document.createElement("button");
             btn.type = "button";
-            // 좁은 화면에서 이름이 글자 중간에서 끊기지 않도록 이름과 글자 수를 나눈다.
-            // 이름은 한 줄 말줄임, 글자 수는 오른쪽 고정 — 전체 이름은 버튼의
-            // 텍스트와 aria-label 에 그대로 남아 화면 낭독기와 조사관이 읽는다.
-            const meta = meetingMeta[f.id] || { name: storedName(f), date: "" };
+            // 목록 제목은 짧게 보이고 전체 파일 이름은 title에 남긴다.
+            btn.title = storedName(f);
+            const meta = meetingMeta[f.id] || { name: savedFileCaptionParts(f).title, date: "" };
             const nameSpan = el("span", "council-archive-name", meta.name + " ");
             const dateSpan = el("span", "council-archive-count",
                                 meta.date ? "(" + meta.date + ")" : "(일시 없음)");
@@ -3664,7 +3690,13 @@
         arc.appendChild(bookNotes);
         function renderBookChecks(lines, message = "") {
           bookNotesList.replaceChildren();
-          (lines || []).forEach((line) => bookNotesList.appendChild(el("p", null, line)));
+          // 사라진 기록도 옛 활동집에 인용될 수 있다. 확인 글에서만 이름을 줄인다.
+          const sources = new Map(meetingFiles.map((file) => [storedName(file), file]));
+          (lines || []).forEach((line) => {
+            const text = line.replace(/(^|[:：,]\s*|[“「\[])([^:：,\n“「\[]+?\.txt)\b/gi,
+              (_, lead, name) => lead + savedFileCaptionParts(sources.get(name) || { name }).title);
+            bookNotesList.appendChild(el("p", null, text));
+          });
           bookNotes.hidden = !(lines && lines.length);
           factResult.textContent = message;
           factResult.hidden = !message;
@@ -3804,11 +3836,11 @@
           renderBookList(await listProjectFiles(pid));
           // querySelectorAll returns a NodeList, which has no .find.
           const opened = Array.from(arc.querySelectorAll(".council-book-open"))
-            .find((b) => String(b.textContent).indexOf(saved.name) === 0);
+            .find((b) => saved.id != null && b.getAttribute("data-file-id") === String(saved.id));
           if (opened) opened.setAttribute("aria-current", "true");
         });
 
-        const bookSec = el("div", "council-book-list");
+        const bookSec = el("div", "council-book-list council-saved-list");
         arc.appendChild(bookSec);
         function renderBookList(records) {
           const bookFiles = newestSavedFiles(records.filter(isBookFile));
@@ -3819,11 +3851,13 @@
           const bookUl = document.createElement("ul");
           bookFiles.forEach((f) => {
             const li = document.createElement("li");
-            li.className = "council-archive-item";
+            li.className = "council-saved-item";
             const btn = document.createElement("button");
             btn.type = "button";
-            btn.className = "council-book-open";
-            btn.textContent = f.name + " (" + (f.content_chars || 0) + "자)";
+            btn.className = "council-book-open council-saved-open";
+            btn.title = storedName(f);
+            btn.setAttribute("data-file-id", String(f.id));
+            applySavedFileCaption(btn, f);
             btn.addEventListener("click", async () => {
               const content = await fetchProjectFile(pid, f.id).catch(() => null);
               if (typeof content !== "string") {

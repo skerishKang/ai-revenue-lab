@@ -93,7 +93,7 @@ def test_C_generation_button_and_notice_tick_seconds_and_stop():
     assert obs["speech"]["stopped"] == {
         "button": "초안 생성", "notice": "초안이 준비됐습니다",
     }, obs["speech"]
-    for tool, original in (("sns", "생성"), ("meeting", "요약 생성")):
+    for tool, original in (("sns", "초안 생성"), ("meeting", "요약 생성")):
         row = obs[tool]
         assert row["start"]["button"] == "생성 중… 0초", (tool, row)
         assert row["start"]["notice"] == "생성 중… 0초", (tool, row)
@@ -111,11 +111,11 @@ def test_D_saved_dates_use_browser_timezone_asia_seoul_after_utc_15():
     obs = _run("saved_dates", {"TZ": "Asia/Seoul"})
     assert obs["seoulHour"] == 0 and obs["timezoneOffset"] == -540, obs
     assert obs["speechLabels"] == [
-        "축사_작성시각 · 2026-12-20 · 2자",
-        "축사_날짜 검증 · 2026-12-20 · 2자",
-        "축사_날짜 경계 · 2026-12-19 · 2자",
+        "작성시각 · 2026-12-20 · 2자",
+        "날짜 검증 · 2026-12-20 · 2자",
+        "날짜 경계 · 2026-12-19 · 2자",
     ], obs["speechLabels"]
-    assert obs["snsLabels"] == ["SNS_블로그_날짜 검증 · 2026-12-20 · 2자"], obs["snsLabels"]
+    assert obs["snsLabels"] == ["블로그 날짜 검증 · 2026-12-20 · 2자"], obs["snsLabels"]
     assert obs["pageErrors"] == [], obs
 
 
