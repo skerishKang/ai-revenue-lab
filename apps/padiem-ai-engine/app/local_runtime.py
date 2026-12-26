@@ -417,6 +417,10 @@ class _LiveReader:
         except StopAsyncIteration:
             await self._response.aclose()
             return _ReaderResult(done=True, value=None)
+        except httpx.HTTPError:
+            # The same failure whether the connection breaks before the answer or in it.
+            await self._response.aclose()
+            raise LocalRuntimeError("p01_local_b14_unreachable") from None
         return _ReaderResult(done=False, value=chunk)
 
     async def cancel(self) -> None:

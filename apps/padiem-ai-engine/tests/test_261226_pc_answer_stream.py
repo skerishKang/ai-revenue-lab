@@ -85,6 +85,22 @@ def test_only_a_confirmed_read_of_a_turn_that_only_reads_is_offered(change, offe
         ANSWER_SINK.reset(token)
 
 
+def test_every_escape_is_read_like_json_reads_it_wherever_it_is_cut():
+    good = [r"\n", r"\/", r"\"", r"\\", r"\u00e9", r"\uac00", r"\uD83D\uDCC1", r"\ud7ff", r"\ue000", r"a\u0041\ud83d\udcc1b"]
+    for wire in good:
+        for at in range(len(wire) + 1):
+            reader = CompletionReader()
+            opened = reader.feed('{"action":"complete","answer":"가')
+            rest = reader.feed(wire[:at]) + reader.feed(wire[at:]) + reader.feed("나") + reader.feed('"}')
+            assert opened + rest == json.loads('"가' + wire + '나"'), (wire, at)
+    # json itself takes a lone half; no text can carry one, so the answer stops before it.
+    for wire in (r"\x", r"\u12g4", r"\uD83D나", r"\uD83D\n", r"\uD83D\u0041", r"\uDCC1", r"\uDCC1\uD83D"):
+        for at in range(len(wire) + 1):
+            reader = CompletionReader()
+            shown = reader.feed('{"action":"complete","answer":"가') + reader.feed(wire[:at]) + reader.feed(wire[at:])
+            assert shown + reader.feed('나"}') == "가", (wire, at)
+
+
 # -- the whole way ---------------------------------------------------------------------------
 
 

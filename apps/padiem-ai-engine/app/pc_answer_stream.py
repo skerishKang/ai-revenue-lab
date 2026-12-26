@@ -39,6 +39,13 @@ _READ_TOOLS = frozenset({
     "claw.pc.read_file", "claw.pc.read_file_chunk",
 })
 _ANSWER_OPENS = re.compile(r'\{\s*"action"\s*:\s*"complete"\s*,\s*"answer"\s*:\s*"')
+#: One escape of a JSON string: a short one, or \uXXXX, whose pair half is only read with its other half.
+_SHORT_ESCAPE = re.compile(r'\\(["\\/bfnrt])')
+_UNICODE_ESCAPE = re.compile(r"\\u((?![dD][89a-fA-F])[0-9a-fA-F]{4})")
+_PAIR_ESCAPE = re.compile(r"\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})")
+#: What may still become one of them when more has arrived.
+_ESCAPE_BEGINS = re.compile(
+    r"\\(?:u(?:[0-9a-fA-F]{0,3}|[dD][89abAB][0-9a-fA-F]{2}(?:\\(?:u(?:[dD](?:[c-fC-F][0-9a-fA-F]?)?)?)?)?)?)?\Z")
 _ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 #: Beginnings the last step rewrites or removes (plain_user_answer, append_browser_facts).
 _REWRITTEN = ("claw.pc.", "pc_shell_read", "pc_files_", "pc_output_", "[pc-browser-capture:")
@@ -116,10 +123,10 @@ class CompletionReader:
                 at += 1
                 continue
             value, size = _escape(text, at)
-            if size == 0:
-                break
             if value is None:
                 self._closed = True
+                break
+            if size == 0:
                 break
             self._answer += value
             at += size
@@ -140,25 +147,14 @@ class CompletionReader:
 
 def _escape(text: str, at: int) -> tuple[str | None, int]:
     """(character, length) of the escape at ``at``; length 0 = not all here, None = not JSON."""
-    kind = text[at + 1:at + 2]
-    if not kind:
-        return "", 0
-    if kind != "u":
-        return _ESCAPES.get(kind), 2
-    digits = text[at + 2:at + 6]
-    if re.fullmatch(r"[0-9a-fA-F]*", digits) is None:
-        return None, 6
-    if len(digits) != 4:
-        return "", 0
-    code = int(digits, 16)
-    if not 0xD800 <= code <= 0xDFFF:
-        return chr(code), 6
-    second = text[at + 6:at + 12]
-    if len(second) != 6:
-        return "", 0
-    if code > 0xDBFF or re.fullmatch(r"\\u[dD][c-fC-F][0-9a-fA-F]{2}", second) is None:
-        return None, 12
-    return chr(0x10000 + ((code - 0xD800) << 10) + int(second[2:], 16) - 0xDC00), 12
+    if short := _SHORT_ESCAPE.match(text, at):
+        return _ESCAPES[short[1]], len(short[0])
+    if single := _UNICODE_ESCAPE.match(text, at):
+        return chr(int(single[1], 16)), len(single[0])
+    if pair := _PAIR_ESCAPE.match(text, at):
+        high, low = int(pair[1], 16), int(pair[2], 16)
+        return chr(0x10000 + ((high - 0xD800) << 10) + low - 0xDC00), len(pair[0])
+    return ("" if _ESCAPE_BEGINS.match(text, at) else None), 0
 
 
 async def read_step(stream_client: Any, completed_client: Any, request: Any, sink: AnswerSink) -> Any:
