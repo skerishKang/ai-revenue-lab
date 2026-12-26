@@ -115,8 +115,8 @@ from pathlib import Path
 
 _STATIC = Path(__file__).resolve().parents[1] / "static"
 PRODUCT_PAGES = {
-    "chat": ("Chat 관리", "Chat의 등급별 실행 경로는 기존 B14 모델 관리 화면에서 관리합니다."),
-    "claw": ("Claw 관리", "Claw의 등급별 실행 경로는 기존 B14 모델 관리 화면에서 관리합니다."),
+    "chat": ("Chat 관리", "Chat의 등급별 모델 순서는 기존 B14 모델 관리 화면에서 관리합니다."),
+    "claw": ("Claw 관리", "Claw의 등급별 모델 순서는 기존 B14 모델 관리 화면에서 관리합니다."),
     "b66": ("B66 관리", "B66 관리 화면으로 이동합니다. B66 화면의 서버 권한 검사는 그대로 유지됩니다."),
 }
 PRODUCT_NAV_HREFS = (
