@@ -22,6 +22,14 @@ _OPEN_RUN_STATUSES = frozenset({"pending", "running"})
 _OPEN_PC_RUN_ACTIONS = frozenset({
     "pc_drive_query", "pc_files_query", "pc_browser_query", "pc_command",
 })
+#: Runs that may hold several commands in one turn. Their result is not final
+#: while the turn is still going: a failed command can be followed by another
+#: command or by the model's answer.
+MULTI_COMMAND_PC_RUN_ACTIONS = frozenset({
+    "pc_drive_query", "pc_files_query", "pc_browser_query",
+})
+#: The read lanes whose failed command is reported as ``pc_read_failed``.
+_PC_READ_RUN_ACTIONS = frozenset({"pc_files_query", "pc_browser_query"})
 
 
 def _moment(value: Any) -> datetime | None:
@@ -199,9 +207,16 @@ async def fail_open_pc_run(
 
 
 async def settle_open_pc_run(
-    store: Any, *, user_id: str, run_id: str, require_turn_ended: bool = False,
+    store: Any, *, user_id: str, run_id: str, run_row: Any = None,
 ) -> str | None:
     """Decide the one terminal status of an open PC run from its queue evidence.
+
+    A multi-command run closes only after its turn has ended: a failed command
+    may be followed by another command or by the model's answer in the same
+    turn. A single-command ``pc_command`` run and an owner's own ``cancelled``
+    keep closing as soon as their queue evidence is terminal. ``run_row`` lets
+    a caller that already holds the listed row reuse it instead of reading it
+    again.
 
     Returns the new status when this call closed the run; ``None`` keeps it open
     or leaves a store without queue state untouched.
@@ -211,19 +226,26 @@ async def settle_open_pc_run(
     reader = getattr(store, "get_claw_run", None)
     first_reader = getattr(store, "_first", None)
     state_reader = getattr(store, "get_oracle_mesh_run_open_state", None)
-    if not callable(reader) or not callable(first_reader) or not callable(state_reader):
+    if not callable(first_reader) or not callable(state_reader):
         return None
-    try:
-        row = await reader(user_id, run_id)
-    except Exception as exc:
-        log_swallowed_failure(
-            _LOG, event="history_pc_run_state", stage="settle_read_run", exc=exc,
-        )
+    if isinstance(run_row, dict):
+        row = run_row
+    elif callable(reader):
+        try:
+            row = await reader(user_id, run_id)
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="history_pc_run_state", stage="settle_read_run", exc=exc,
+            )
+            return None
+    else:
         return None
     if (not isinstance(row, dict)
             or row.get("status") not in _OPEN_RUN_STATUSES
             or row.get("action") not in _OPEN_PC_RUN_ACTIONS):
         return None
+    action = row.get("action")
+    waits_turn_end = action in MULTI_COMMAND_PC_RUN_ACTIONS
     try:
         state = await state_reader(user_id=user_id, run_id=run_id)
     except Exception as exc:
@@ -238,19 +260,29 @@ async def settle_open_pc_run(
     decision: str | None = None
     summary: str | None = None
     if not rows:
-        if require_turn_ended or not answer_window_ended(row, now=now.timestamp()):
+        if isinstance(run_row, dict):
+            # A listed row with no queue dispatch carries no queue evidence;
+            # the result read path owns the orphan closure for those runs.
+            return None
+        if not answer_window_ended(row, now=now.timestamp()):
             return None
         decision = "failed"
     else:
         ends = [_dispatch_end(item, now) for item in rows]
         if "active" in ends:
             return None
+        turn_ended = bool(state.get("turn_ended"))
         if "failed" in ends:
+            if waits_turn_end and not turn_ended:
+                return None
             decision = "failed"
+            if (action in _PC_READ_RUN_ACTIONS
+                    and any(item.get("state") == "failed" for item in rows)):
+                summary = "pc_read_failed"
         elif "cancelled" in ends:
             decision = "cancelled"
         else:
-            if not bool(state.get("turn_ended")):
+            if not turn_ended:
                 return None
             candidate = row.get("result_summary")
             if isinstance(candidate, str) and candidate:
@@ -270,7 +302,7 @@ async def settle_open_pc_run(
             update = getattr(store, "update_claw_run_status", None)
             if not callable(update):
                 return None
-            changed = await update(user_id, run_id, decision)
+            changed = await update(user_id, run_id, decision, result_summary=summary)
             return decision if changed else None
     except Exception as exc:
         log_swallowed_failure(
@@ -280,4 +312,6 @@ async def settle_open_pc_run(
     return None
 
 
-__all__ = ["fail_open_pc_run", "run_open_state", "settle_open_pc_run"]
+__all__ = [
+    "MULTI_COMMAND_PC_RUN_ACTIONS", "fail_open_pc_run", "run_open_state", "settle_open_pc_run",
+]

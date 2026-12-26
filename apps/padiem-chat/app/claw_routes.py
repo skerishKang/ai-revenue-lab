@@ -2203,6 +2203,7 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     await _reconcile_local_runner_runs(request, uid, runs)
 
     from .history_pc_run_state import settle_open_pc_run
+    from .pc_dispatch_ttl import answer_window_ended
 
     for run in runs:
         if not isinstance(run, dict) or run.get("status") not in ("pending", "running"):
@@ -2210,7 +2211,13 @@ async def claw_runs_history(request: Request) -> JSONResponse:
         run_id = run.get("run_id")
         if not isinstance(run_id, str) or not run_id:
             continue
-        closed = await settle_open_pc_run(history_store, user_id=uid, run_id=run_id)
+        # A run whose answer window is still open is working, not ended: the
+        # queue is not asked about it and the listed row is left as it is.
+        if not answer_window_ended(run):
+            continue
+        closed = await settle_open_pc_run(
+            history_store, user_id=uid, run_id=run_id, run_row=run,
+        )
         if closed is not None:
             run["status"] = closed
 

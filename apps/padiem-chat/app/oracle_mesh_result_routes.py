@@ -16,9 +16,9 @@ from .chat_attachment_pc_result import is_chat_save_part, settle_attachment_resu
 from .auth_routes import current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import (
-    HistoryError, HistoryForbidden, is_multi_command_action,
-    validate_conversation_id,
+    HistoryError, HistoryForbidden, validate_conversation_id,
 )
+from .history_pc_run_state import MULTI_COMMAND_PC_RUN_ACTIONS, settle_open_pc_run
 from .history_errors import HistoryRunTerminal
 from .history_append_reason import (
     APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME,
@@ -447,7 +447,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
     # command's own result beside the others and never seals the run row, so
     # one command's completion is never read as the whole work's completion.
     command_scope = None
-    if is_multi_command_action((run_row or {}).get("action")):
+    if (run_row or {}).get("action") in MULTI_COMMAND_PC_RUN_ACTIONS:
         command_scope = dispatch.get("command_id")
     # #6460 step 3: a model-driven desktop loop stages one dispatch per step.
     # Each step's message is evidence of that step alone, so it never writes
@@ -491,13 +491,6 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
                 command_scope=command_scope,
             )
             appended = stored or appended
-        if command_scope is not None and outcome == "failed":
-            # Seal before acknowledging the queue result: an unavailable Chat
-            # store leaves the dispatch retryable with the same pinned result.
-            await history_store.seal_run_terminal(
-                user_id=dispatch["user_id"], run_id=dispatch["run_id"],
-                summary="pc_read_failed", status="failed",
-            )
     except HistoryForbidden:
         if durable:
             return _error(403, "oracle_mesh_conversation_forbidden")
@@ -564,19 +557,15 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
     )
     if command_scope is not None and receipt.status_code == 200:
         await _after_result(history_store, dispatch, outcome=outcome, summary=summary, output=command_output)
-        from .history_pc_run_state import settle_open_pc_run
-
         await settle_open_pc_run(
             history_store, user_id=dispatch["user_id"], run_id=dispatch["run_id"],
-            require_turn_ended=True,
         )
     return receipt
 
 
 async def _after_result(history_store, dispatch, *, outcome, summary, output) -> None:
     """What follows the end of one command: its connector run, and the attachment save it was part of."""
-    if outcome != "failed":
-        await _close_connector_run(history_store, dispatch, summary)
+    await _close_connector_run(history_store, dispatch, summary, outcome=outcome)
     await settle_attachment_result(history_store, dispatch, outcome=outcome, output=output)
 
 
@@ -591,14 +580,11 @@ async def _finish_what_follows(history_store, dispatch, *, outcome, summary, out
     except Exception as exc:
         log_swallowed_failure(_RESULT_LOG, event="oracle_mesh_result_routes", stage="follow_up_run", exc=exc)
         return
-    if (isinstance(run, dict) and is_multi_command_action(run.get("action"))
+    if (isinstance(run, dict) and run.get("action") in MULTI_COMMAND_PC_RUN_ACTIONS
             and run.get("status") in ("pending", "running")):
         await _after_result(history_store, dispatch, outcome=outcome, summary=summary, output=output)
-        from .history_pc_run_state import settle_open_pc_run
-
         await settle_open_pc_run(
             history_store, user_id=dispatch["user_id"], run_id=dispatch["run_id"],
-            require_turn_ended=True,
         )
 
 
@@ -609,7 +595,7 @@ async def follow_stored_result(history_store: Any, *, user_id: str, dispatch_id:
             or dispatch.get("state") not in ("done", "failed") or dispatch.get("termination") == "cancelled"):
         return
     run = await history_store.get_claw_run(user_id, dispatch["run_id"])
-    if (not isinstance(run, dict) or not is_multi_command_action(run.get("action"))
+    if (not isinstance(run, dict) or run.get("action") not in MULTI_COMMAND_PC_RUN_ACTIONS
             or run.get("status") not in ("pending", "running")):
         return
     conversation_id = validate_conversation_id(run.get("conversation_id"))
@@ -625,10 +611,8 @@ async def follow_stored_result(history_store: Any, *, user_id: str, dispatch_id:
         str(dispatch["termination"]) if code is None else f"{dispatch['termination']}/{code}")
     await _after_result(history_store, {**dispatch, "tool_call_ref": tool_call_ref},
                         outcome=dispatch["state"], summary=summary, output=output)
-    from .history_pc_run_state import settle_open_pc_run
-
     await settle_open_pc_run(
-        history_store, user_id=user_id, run_id=run["run_id"], require_turn_ended=True,
+        history_store, user_id=user_id, run_id=run["run_id"],
     )
 
 
@@ -717,22 +701,24 @@ async def _page_result(history, dispatch, wire, raw, claim, page):
                           appended=False, claim=claim)
 
 
-async def _close_connector_run(history_store, dispatch, summary) -> None:
-    """The command of a connector run ended well, so the run has ended.
+async def _close_connector_run(history_store, dispatch, summary, *, outcome="done") -> None:
+    """The command of a connector run ended, so the run has ended.
 
     This is where the PC's work is known to be over, whether or not the caller
     that started it is still there to read it. The store closes only a run the
     connector gateway staged, and only once every command of it has a terminal
     result — which is why this runs after the dispatch itself is closed. A
-    refusal changes nothing here: the result is stored and acknowledged, and a
-    command still open closes the run when its own result arrives.
+    failed command ends the connector run as failed. A refusal changes nothing
+    here: the result is stored and acknowledged, and a command still open
+    closes the run when its own result arrives.
     """
     seal = getattr(history_store, "seal_connector_run", None)
     if not callable(seal):
         return
     try:
         await seal(user_id=dispatch["user_id"], run_id=dispatch["run_id"],
-                   summary=summary, status="completed")
+                   summary=summary,
+                   status="failed" if outcome == "failed" else "completed")
     except Exception as exc:
         log_swallowed_failure(
             _RESULT_LOG, event="oracle_mesh_result_routes", stage="close_connector_run", exc=exc)

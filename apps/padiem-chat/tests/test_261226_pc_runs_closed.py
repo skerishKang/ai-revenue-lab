@@ -54,15 +54,20 @@ class _Bucket:
     async def put(self, key, payload, **_kwargs):
         self.objects[key] = bytes(payload)
 
+    async def get(self, key):
+        return self.objects.get(key)
+
 
 class _SameStoreDoor:
     """Queue door that answers from the same real D1 store and keeps turn metadata."""
 
-    def __init__(self, inner, connection):
+    def __init__(self, inner, connection, calls=None):
         self._inner = inner
         self._connection = connection
+        self.calls = calls if calls is not None else []
 
     async def call(self, method, **arguments):
+        self.calls.append(method)
         bound = False
         if method == "create_oracle_mesh_dispatch" and "turn_bound" in arguments:
             bound = arguments.pop("turn_bound")
@@ -78,9 +83,9 @@ class _SameStoreDoor:
         return result
 
 
-def _wrapped_store(connection):
+def _wrapped_store(connection, calls=None):
     inner = D1HistoryStore(SqliteD1(connection), full_context_bucket=_Bucket())
-    return QueueForwardingHistoryStore(inner, _SameStoreDoor(inner, connection)), inner
+    return QueueForwardingHistoryStore(inner, _SameStoreDoor(inner, connection, calls)), inner
 
 
 def _connection():
@@ -340,7 +345,7 @@ def test_261226_refusal_before_dispatch_closes_the_run(monkeypatch):
         connection.close()
 
 
-def test_261226_no_reply_closes_and_a_late_result_is_still_an_answer(monkeypatch):
+def test_261226_no_reply_waits_for_the_turn_and_a_late_result_is_still_an_answer(monkeypatch):
     _setup_auth(monkeypatch)
     connection = _connection()
     try:
@@ -356,14 +361,21 @@ def test_261226_no_reply_closes_and_a_late_result_is_still_an_answer(monkeypatch
         )
         first = _pending_body(monkeypatch, store, run_id)
         assert first["status"] == "result_unconfirmed"
-        assert _run_row(connection, run_id)["status"] == "failed"
+        assert _run_row(connection, run_id)["status"] == "pending"
 
         response = _deliver(store, row["dispatch_id"], nonce, "LATE PC OUTPUT\n")
         assert response.status_code == 200, response.body
-        assert _run_row(connection, run_id)["status"] == "failed"
+        assert _run_row(connection, run_id)["status"] == "running"
         assert any("LATE PC OUTPUT" in text for text in _assistant_messages(connection, run_id))
+
+        connection.execute(
+            "UPDATE queue_background_dispatch SET turn_ends_at=? WHERE dispatch_id=?",
+            ("2026-01-01T00:00:00.000Z", row["dispatch_id"]),
+        )
+        _pending_body(monkeypatch, store, run_id)
+        assert _run_row(connection, run_id)["status"] == "completed"
         late = _pending_body(monkeypatch, store, run_id)
-        assert late["status"] == "failed"
+        assert late["status"] == "completed"
         assert "LATE PC OUTPUT" in late.get("answer", "")
     finally:
         connection.close()
@@ -559,6 +571,10 @@ def test_261226_server_restart_closes_orphans_on_owner_reads(monkeypatch):
         )
         expired_run = "chat_pcq_" + "9" * 32
         _stage_run(first_store, expired_run)
+        connection.execute(
+            "UPDATE claw_run_history SET updated_at=? WHERE run_id=?",
+            ("2026-01-01T00:00:00.000Z", expired_run),
+        )
         _stage_dispatch(
             connection, first_store, expired_run,
             expires_at="2026-01-01T00:00:00.000Z",
@@ -644,10 +660,159 @@ def test_261226_two_runs_in_one_conversation_close_independently(monkeypatch):
         response = _deliver(store, done_dispatch["dispatch_id"], done_nonce, "DONE OUTPUT\n")
         assert response.status_code == 200, response.body
         assert _run_row(connection, done_run)["status"] == "completed"
-        _pending_body(monkeypatch, store, failed_run)
+        held = _pending_body(monkeypatch, store, failed_run)
+        assert held["status"] == "result_unconfirmed"
+        assert _run_row(connection, failed_run)["status"] == "pending"
+        connection.execute(
+            "UPDATE queue_background_dispatch SET turn_ends_at=? WHERE dispatch_id=?",
+            ("2026-01-01T00:00:00.000Z", failed_dispatch["dispatch_id"]),
+        )
+        late = _pending_body(monkeypatch, store, failed_run)
+        assert late["status"] == "result_unconfirmed"
         assert _run_row(connection, failed_run)["status"] == "failed"
 
         # The direct owner-read settlement leaves an already closed run alone.
         assert _run(settle_open_pc_run(store, user_id=OWNER, run_id=done_run)) is None
+    finally:
+        connection.close()
+
+
+def test_261226_first_failure_keeps_the_run_open_until_the_answer(monkeypatch):
+    _setup_auth(monkeypatch)
+    connection = _connection()
+    try:
+        calls = []
+        store, _inner = _wrapped_store(connection, calls)
+        run_id = "chat_pcq_" + "d" * 32
+        cid = _stage_run(store, run_id)
+        failed = _stage_dispatch(connection, store, run_id, suffix="fail",
+                                 command="Get-Content missing.txt")
+        failed_nonce = "nonce-fail-first"
+        _claim(store, failed["dispatch_id"], failed_nonce)
+        response = _deliver(store, failed["dispatch_id"], failed_nonce,
+                            "FIRST FAILED BODY\n", termination="exited", exit_code=1)
+        assert response.status_code == 200, response.body
+        assert _run_row(connection, run_id)["status"] == "running"
+        assert any("FIRST FAILED BODY" in text
+                   for text in _assistant_messages(connection, run_id))
+
+        pending = _pending_body(monkeypatch, store, run_id)
+        assert pending["status"] == "running"
+
+        monkeypatch.setattr(claw_routes, "auth_ready", lambda request: True)
+        monkeypatch.setattr(claw_routes, "current_user_id", lambda request: OWNER)
+        calls.clear()
+        request = SimpleNamespace(
+            query_params={"conversation_id": cid},
+            app=SimpleNamespace(state=SimpleNamespace(history_store=store)),
+        )
+        listed = _run(claw_routes.claw_runs_history(request))
+        assert listed.status_code == 200, listed.body
+        runs = {item["run_id"]: item for item in json.loads(listed.body)["runs"]}
+        assert runs[run_id]["status"] == "running"
+        assert _run_row(connection, run_id)["status"] == "running"
+        assert calls == []
+
+        second = _stage_dispatch(connection, store, run_id, suffix="ok",
+                                 command="Get-Content present.txt")
+        second_nonce = "nonce-second-ok"
+        _claim(store, second["dispatch_id"], second_nonce)
+        response = _deliver(store, second["dispatch_id"], second_nonce, "SECOND OUTPUT\n")
+        assert response.status_code == 200, response.body
+        assert _run_row(connection, run_id)["status"] == "running"
+        assert _run_row(connection, run_id)["result_summary"]
+        assert any("SECOND OUTPUT" in text
+                   for text in _assistant_messages(connection, run_id))
+
+        _run(lane._append_lane_answer(
+            SimpleNamespace(), store, uid=OWNER, run_id=run_id,
+            content="두 명령을 모두 확인한 답입니다.", raise_errors=True,
+        ))
+        assert _run_row(connection, run_id)["status"] == "completed"
+        assert any("두 명령을 모두 확인한 답입니다." in text
+                   for text in _assistant_messages(connection, run_id))
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("via_follow", [False, True])
+def test_261226_first_failure_then_success_completes_through_both_result_paths(
+    monkeypatch, via_follow,
+):
+    _setup_auth(monkeypatch)
+    connection = _connection()
+    try:
+        store, _inner = _wrapped_store(connection)
+        run_id = "chat_pcq_" + ("e" if via_follow else "f") * 32
+        _stage_run(store, run_id)
+        failed = _stage_dispatch(connection, store, run_id, suffix="fail",
+                                 command="Get-Content missing.txt")
+        failed_nonce = "nonce-failure"
+        _claim(store, failed["dispatch_id"], failed_nonce)
+        response = _deliver(store, failed["dispatch_id"], failed_nonce,
+                            "FAILED BODY\n", termination="exited", exit_code=1)
+        assert response.status_code == 200, response.body
+        if via_follow:
+            _run(result_routes.follow_stored_result(
+                store, user_id=OWNER, dispatch_id=failed["dispatch_id"],
+                tool_call_ref=f"{run_id}:call:fail",
+            ))
+        assert _run_row(connection, run_id)["status"] == "running"
+
+        pending = _pending_body(monkeypatch, store, run_id)
+        assert pending["status"] == "running"
+
+        second = _stage_dispatch(connection, store, run_id, suffix="ok",
+                                 command="Get-ChildItem -Force")
+        second_nonce = "nonce-success"
+        _claim(store, second["dispatch_id"], second_nonce)
+        response = _deliver(store, second["dispatch_id"], second_nonce, "SUCCESS BODY\n")
+        assert response.status_code == 200, response.body
+        if via_follow:
+            _run(result_routes.follow_stored_result(
+                store, user_id=OWNER, dispatch_id=second["dispatch_id"],
+                tool_call_ref=f"{run_id}:call:ok",
+            ))
+        assert _run_row(connection, run_id)["status"] == "running"
+
+        _run(lane._append_lane_answer(
+            SimpleNamespace(), store, uid=OWNER, run_id=run_id,
+            content="실패한 명령 뒤 다시 확인해 답했습니다.", raise_errors=True,
+        ))
+        assert _run_row(connection, run_id)["status"] == "completed"
+        messages = _assistant_messages(connection, run_id)
+        assert any("FAILED BODY" in text for text in messages)
+        assert any("SUCCESS BODY" in text for text in messages)
+        assert any("실패한 명령 뒤 다시 확인해 답했습니다." in text for text in messages)
+    finally:
+        connection.close()
+
+
+def test_261226_working_run_list_does_not_ask_the_queue(monkeypatch):
+    _setup_auth(monkeypatch)
+    connection = _connection()
+    try:
+        calls = []
+        store, _inner = _wrapped_store(connection, calls)
+        run_id = "chat_pcq_" + "1" * 32
+        _stage_run(store, run_id)
+        row = _stage_dispatch(connection, store, run_id)
+        nonce = "nonce-working-list"
+        _claim(store, row["dispatch_id"], nonce)
+        assert _run_row(connection, run_id)["status"] == "pending"
+
+        monkeypatch.setattr(claw_routes, "auth_ready", lambda request: True)
+        monkeypatch.setattr(claw_routes, "current_user_id", lambda request: OWNER)
+        calls.clear()
+        request = SimpleNamespace(
+            query_params={},
+            app=SimpleNamespace(state=SimpleNamespace(history_store=store)),
+        )
+        response = _run(claw_routes.claw_runs_history(request))
+        assert response.status_code == 200, response.body
+        runs = {item["run_id"]: item for item in json.loads(response.body)["runs"]}
+        assert runs[run_id]["status"] == "pending"
+        assert _run_row(connection, run_id)["status"] == "pending"
+        assert calls == []
     finally:
         connection.close()
