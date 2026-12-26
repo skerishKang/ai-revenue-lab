@@ -1763,7 +1763,7 @@ html[data-style="light"] { --pa-sun-op: .82; }
   /* us/uk 는 카드가 사진 위에 앉도록 밴드를 끌어올린다(01/02 계측). kr/fr 은 0. */
   margin-top: calc(0px - var(--works-lift));
   grid-template-columns: minmax(0, 15.8%) minmax(0, 1fr);
-  grid-template-areas: "head head" "note cards";
+  grid-template-areas: "search search" "head head" "note cards";
   gap: 0 clamp(8px, .8vw, 12px);
   align-items: start;
   padding: clamp(16px, 2.7svh, 28px) clamp(20px, 3.35vw, 48px) 0;
@@ -1986,7 +1986,7 @@ html[data-country="uk"] .council-hero {
 html[data-country="us"] .council-works,
 html[data-country="uk"] .council-works {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "cards";
+  grid-template-areas: "search" "cards";
 }
 /* 생산 카드에는 본문 래퍼가 없다(자식 셀렉터가 살아 있어야 하므로). 그래서 평평한 자식들을
    그리드 영역으로 직접 배치해 정본의 76px 아이콘 + 본문 2단을 같은 모양으로 낸다. */
@@ -2153,7 +2153,7 @@ html.council-in-workspace .council-card.active .council-card-select::after { con
   .council-hero { min-height: clamp(400px, 52.2svh, 470px); }
 }
 @media (max-width: 900px) {
-  .council-works { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "note" "cards"; }
+  .council-works { grid-template-columns: minmax(0, 1fr); grid-template-areas: "search" "head" "note" "cards"; }
   .council-menu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .council-hero-copy { width: 100%; }
   .council-hero .council-title { font-size: clamp(28px, 6.4vw, 42px); }
@@ -2346,12 +2346,10 @@ html.council-in-workspace .council-card.active .council-card-select::after { con
   }
   .council-tool-search-go:hover { color: var(--council-accent); }
   .council-tool-search-status {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 0;
-    z-index: 60;
-    max-width: 300px;
-    margin: 0;
+    grid-area: search;
+    justify-self: start;
+    margin: 0 0 12px;
+    scroll-margin-top: 12px;
     padding: 10px 14px;
     border: 1px solid var(--council-border);
     border-radius: 12px;
@@ -2835,6 +2833,8 @@ html.council-in-workspace .council-card.active { padding: 16px; }
   border-radius: 0;
   background: transparent;
   padding: 9px 2px;
+  scroll-margin-block: 12px;
+  overflow-wrap: anywhere;
   color: var(--text);
   display: flex;
   align-items: center;
@@ -3161,6 +3161,9 @@ html[data-style="minimal"] .council-workspace-bar {
   color: var(--text);
   font-weight: 700;
 }
+.council-date-hint { font-size: 14px; color: var(--muted); }
+.council-book-generate-row button:not([aria-busy="true"]) ~ .council-book-estimate { display: none; }
+.council-book-estimate,
 .council-book-select-hint {
   flex: 1 0 100%;
   margin: 0;
@@ -3597,6 +3600,16 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
        (1280×900 에서 생성 단추가 첫 화면에 남는다). */
     column-gap: 12px;
     row-gap: 6px;
+  }
+  /* 두 칸짜리 양식은 날짜 안내를 항목명 옆에 두어 생성 단추가 밀리지 않게 한다. */
+  .council-form label:has(> .council-date-hint) {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+  .council-form .council-date-hint {
+    grid-area: 1 / 2;
+  }
+  .council-form input[name="whenwhere"] {
+    grid-column: 1 / -1;
   }
   /* 사진 상자는 넓은 화면에서 제목 줄과 안내 줄을 한 줄에 나란히 둔다. */
   html.council-in-workspace .council-card-body > .council-form > .council-photos {
