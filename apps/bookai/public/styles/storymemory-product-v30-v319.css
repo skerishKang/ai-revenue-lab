@@ -119,6 +119,10 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
   padding:12px;
   border-radius:10px;background:#f3ece5;
 }
+#authGateSheet :is(.auth-gate-kicker,#authGateCopy,.auth-gate-state b,.auth-gate-state span,.auth-gate-foot){
+  color:#625348;font-size:12px;line-height:1.5;letter-spacing:.02em;
+}
+#authGateSheet .auth-gate-close{color:#69584e}
 .auth-gate-state>i{
   width:8px;height:8px;border-radius:50%;background:#ad9e91;
   box-shadow:0 0 0 4px rgba(120,100,82,.07);
@@ -244,7 +248,7 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
 
 
 /* ===== v3.0.6 FRONTEND FINAL POLISH · portrait tablet Reader ===== */
-@media (min-width:721px) and (max-width:900px) and (orientation:portrait){
+@media (min-width:721px) and (max-width:768px) and (orientation:portrait){
   body.reader-mode{overflow:hidden}
   .reader-layout{display:block!important;height:100%!important}
   .reader-stage{
@@ -628,6 +632,13 @@ body.reader-mode .skip-reader-link{display:block}
   border:1px solid rgba(55,41,28,.10);border-radius:999px;
   box-shadow:0 8px 22px rgba(46,33,22,.05);color:#756d64;
   transition:opacity .22s ease,transform .22s ease
+}
+.paper-inner .reader-unit-nav{
+  position:relative;
+  inset:auto;
+  transform:none;
+  width:fit-content;
+  margin:0 auto 12px;
 }
 .reader-unit-nav[hidden]{display:none!important}
 .reader-unit-nav button{

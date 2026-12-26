@@ -522,12 +522,12 @@ body.smr-theme-dark .memory-rail .sheet-close:hover { color: #fffdf8 !important;
 @media (max-width: 720px) {
   #library .lib-bottom {
     grid-template-columns: 1fr !important;
-    transform: translateY(40px);
+    transform: translateY(28px);
   }
   #library .sel-progress {
     flex-wrap: wrap;
     row-gap: 5px;
-    margin-right: 168px;
+    margin-right: 0;
   }
   #library #libProgressText {
     flex: 0 0 auto;
@@ -537,7 +537,7 @@ body.smr-theme-dark .memory-rail .sheet-close:hover { color: #fffdf8 !important;
   #library .sel-progress i { width: 64px; }
   #library .sel-note {
     word-break: keep-all;
-    max-width: 148px !important;
+    max-width: 100%;
   }
   #library .library-reading-summary { word-break: keep-all; }
 }

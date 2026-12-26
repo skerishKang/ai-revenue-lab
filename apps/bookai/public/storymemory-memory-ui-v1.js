@@ -128,7 +128,7 @@ function buildRecallQueue(){
     });
   });
 
-  __smAnnotations.forEach(a=>{
+  storyMemoryAllMarks().forEach(a=>{
     items.push({
       id:'annotation:'+a.id,
       kind:'annotation',
@@ -139,7 +139,7 @@ function buildRecallQueue(){
       answer:a.text,
       source:a.source||a.context,
       page:Number(a.page||0),
-      jump:()=>jumpToAnnotation(a)
+      jump:()=>storyMemoryOpenMark(a)
     });
   });
 
@@ -309,23 +309,25 @@ function renderGlobalMemoryOverview(){
   });
   host.append(toggle);
 
-  if(__smGlobalView==='relationship'){
+  if(!memories&&!q){
+    const empty=document.createElement('div');
+    empty.className='annotation-empty';
+    empty.textContent='아직 기억이 없습니다. 읽다가 표시하거나 메모를 남기면 여기에 모입니다.';
+    host.append(empty);
+    return;
+  }
+  if(__smGlobalView==='relationship'&&!q){
     renderGlobalRelationship(host,q);
     return;
   }
-  if(__smGlobalView==='recall'){
-    renderRecallView(host);
-    return;
-  }
+  if(__smGlobalView==='recall'&&!q)renderRecallView(host);
 
   const list=document.createElement('div');
   list.className='global-context-list';
 
   const filtered=contexts.filter(c=>{
-    if(!q)return true;
-    if(c.context.toLowerCase().includes(q))return true;
-    return c.notes.some(m=>memorySearchTextForUser(m).includes(q))
-      || c.annotations.some(a=>memorySearchTextForAnnotation(a).includes(q));
+    if(!c.total)return false;
+    return !q||Boolean(contextPreviewEntries(c.context).length);
   });
 
   if(!filtered.length){
@@ -333,7 +335,7 @@ function renderGlobalMemoryOverview(){
   }else{
     filtered.forEach(c=>{
       const card=document.createElement('div');
-      card.className='global-context-card'+(__smExpandedGlobalContext===c.context?' active':'');
+      card.className='global-context-card active';
       const aiCount=c.notes.filter(m=>m.kind==='ai').length;
       const myCount=c.notes.filter(m=>m.kind!=='ai').length;
 
@@ -346,13 +348,13 @@ function renderGlobalMemoryOverview(){
         <div><strong>${escapeHtml(c.context)}</strong><small>${escapeHtml(progressLabel)}</small></div>
         <div class="global-context-counts"><i title="내 메모">${myCount}</i><i title="AI 질문">${aiCount}</i><i title="표시">${c.annotations.length}</i></div>`;
       main.onclick=()=>{
-        __smExpandedGlobalContext=__smExpandedGlobalContext===c.context?null:c.context;
-        renderGlobalMemoryOverview();
+        main.setAttribute('aria-expanded',String(card.classList.toggle('active')));
       };
 
       const preview=document.createElement('div');
       preview.className='global-context-preview';
-      const entries=contextPreviewEntries(c.context).slice(-5).reverse();
+      main.setAttribute('aria-expanded','true');
+      const entries=contextPreviewEntries(c.context).reverse();
       if(!entries.length){
         preview.innerHTML='<div class="annotation-empty">이 읽기에는 아직 저장된 기억이 없습니다.</div>';
       }else{

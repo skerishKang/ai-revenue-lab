@@ -25,6 +25,7 @@ button{cursor:pointer}
   background:var(--sm-library-bg);
   color:#f7f2ea;
   overflow:hidden;
+  overflow:clip;
 }
 /* #8781: 부팅 덮개에도 같은 배경을 쓰고, 문구는 유지한 채 진행 표시만 추가. */
 .bookai-startup-progress{
@@ -2634,7 +2635,8 @@ body.focus-reading .bookmark-ribbon{
 .paper-seal{
   position:absolute;left:13px;bottom:13px;width:22px;height:22px;border-radius:50%;
   border:1px solid rgba(142,98,66,.14);display:grid;place-items:center;
-  color:#a78369;font:400 6px var(--serif);letter-spacing:.04em;opacity:.48
+  color:#a78369;font:400 6px/1 var(--serif);letter-spacing:.04em;opacity:.48;
+  white-space:nowrap;box-sizing:border-box
 }
 .chapter-stack.on .paper-seal{
   opacity:.72;border-color:rgba(166,97,63,.20)
@@ -6122,7 +6124,7 @@ body.smr-theme-dark{
   display:block;margin-inline:-5px;padding-inline:0;font-size:13px;letter-spacing:-.03em;line-height:1.23;
   white-space:nowrap;overflow-wrap:normal;word-break:keep-all;
 }
-#index .volume.volume-long-name b{font-size:11px;letter-spacing:-.1em}
+#index .volume.volume-long-name b{font-size:12px;letter-spacing:-.1em;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
 #index .volume small{
   margin-inline:-5px;padding-inline:0;font-size:13px;line-height:1.35;letter-spacing:-.05em;color:#f4eada;
   white-space:nowrap;overflow-wrap:normal;word-break:keep-all;
@@ -6170,7 +6172,7 @@ body.smr-theme-dark{
 #index .chapter-specimen strong{font-size:13px}
 #index .chapter-stack .folio-tab{top:6px;right:5px;border-radius:4px;writing-mode:vertical-rl}
 #index .chapter-track{translate:0 9px}
-#index .chapter-carousel .chapter-nav{bottom:-5px}
+#index .chapter-carousel .chapter-nav{bottom:6px}
 @media(max-width:720px){
   #index .volume{flex-basis:74px;min-width:74px}
   #index .volume-grid{width:250px;max-width:100%;margin-inline:auto}
@@ -6178,7 +6180,7 @@ body.smr-theme-dark{
   #index .sm-chapter-title-controls{gap:7px}
   #index #chapterNumberPick{padding:0 9px;font-size:12px}
   #index .chapter-stack .folio-tab{left:5px;right:auto}
-  #index .chapter-carousel .chapter-nav{bottom:-5px}
+  #index .chapter-carousel .chapter-nav{bottom:6px}
 }
 /* 장 번호 단추는 카드 상단 오른쪽에 두어 책장 선택 영역을 밀지 않는다. */
 #index .chapter-area{position:relative}
@@ -6191,4 +6193,24 @@ body.smr-theme-dark{
 #index .chapter-title .sm-chapter-title-controls{pointer-events:auto}
 #index .chapter-dots{left:18px;right:150px;justify-content:flex-start;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 #index .chapter-dots::-webkit-scrollbar{display:none}
+#index :is(.back-btn,#openChapter,#resume,.testament-tab,.chapter-nav button){
+  font-size:12px;min-height:44px;min-width:44px;
+}
+/* 도장 낙관 글자(.paper-seal)는 읽는 글자가 아니라 장식이라 12px 규칙에서 뺀다. */
+#index :is(.chapter-stack .folio-tab,.volume-focus small,.volume-focus-fact span,#resumeCardMeta){font-size:12px}
+#index .chapter-specimen{pointer-events:none}
+@media(min-width:721px){
+  #index .chapter-dots{top:2px;gap:0;align-items:center}
+  #index .chapter-dot{
+    display:grid;place-items:center;flex:0 0 44px;height:44px;
+    background:transparent;touch-action:manipulation;
+  }
+  #index .chapter-dot::before{
+    content:"";width:6px;height:6px;border-radius:10px;background:#766757;
+  }
+  #index .chapter-dot.on::before{width:20px;background:#995230}
+  #index .chapter-track{translate:0 6px}
+  #index .chapter-carousel{min-height:332px}
+}
+#index .chapter-carousel:has(.chapter-dot) .chapter-specimen{visibility:hidden}
 @media(max-width:720px){#index .chapter-stack.on{width:195px}}

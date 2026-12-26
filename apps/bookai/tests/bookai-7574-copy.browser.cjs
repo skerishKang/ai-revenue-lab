@@ -19,13 +19,21 @@ let body=await p.locator('body').innerText();
 for(const bad of ['PERSONAL READING HOME','Recall 시작','← Library','LOCAL · SAVED','TODAY\'S MEMORIES','CONTINUE READING','RECENT READING THREAD'])
   assert.ok(!body.includes(bad),'today 화면에 옛 문구가 남아 있음: '+bad);
 assert.ok(body.includes('← 서재'),'새 문구 없음: ← 서재');
-assert.ok(body.includes('복습 시작'),'새 문구 없음: 복습 시작');
+assert.equal(await p.locator('#todayRecallBtn').innerText(),'본문 읽기','기대값: 기억 0개는 본문 읽기');
 assert.ok(body.includes('내 읽기 홈'),'새 문구 없음: 내 읽기 홈');
 
 // 2 · 새 사용자 기억 숫자
 assert.equal(await p.locator('#todayRecallCount').innerText(),'0');
 assert.equal(await p.locator('#todayEntryCount').innerText(),'0');
 
+// 기억이 있어야 복습을 시작한다. 빈 화면과 복습 가능한 화면을 각각 검사한다.
+await p.evaluate(()=>{
+  createUserMemory({kind:'note',body:'복습할 메모',context:__smCurrentReaderLabel});
+  renderTodayHome();
+});
+body=await p.locator('body').innerText();
+assert.ok(body.includes('복습 시작'),'새 문구 없음: 복습 시작');
+assert.equal(await p.locator('#todayRecallBtn').innerText(),'복습 시작','기대값: 메모 1개부터 복습 시작');
 // 1 · 서재 화면 문구 + 7 · 자료 스위치 숨김
 await p.evaluate(()=>transitionTo('library'));
 await p.waitForTimeout(700);

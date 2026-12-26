@@ -135,6 +135,7 @@ function applyItem(it){
   }
 }
 function syncAnnotationPanel(){
+  if(window.__smAnnotationLayerV1&&typeof renderUserMemoryList==='function')renderUserMemoryList();
   var host=document.getElementById('annotationMemoryList');
   var source=document.querySelector('#readerPageBody [data-source-locator]');
   if(!host||!source)return;
@@ -368,7 +369,10 @@ function showToolbar(rect){
   toolbar.classList.add('show');
   var w=toolbar.offsetWidth||280;
   toolbar.style.left=Math.max(8,Math.min(innerWidth-w-8,rect.left+rect.width/2-w/2))+'px';
-  toolbar.style.top=Math.max(58,rect.top-52)+'px';
+  const body=document.getElementById('readerPageBody').getBoundingClientRect();
+  const top=Math.max(8,body.top-toolbar.offsetHeight-8);
+  const bottom=innerHeight-toolbar.offsetHeight-8;
+  toolbar.style.top=(rect.top>=top+toolbar.offsetHeight+8?top:bottom)+'px';
   syncToolbar();
 }
 function hideToolbar(){toolbar.classList.remove('show');document.body.classList.remove('smal-bound');pendingSel=null;}
@@ -396,6 +400,9 @@ function openPop(opts){
 function closePop(){if(pop)pop.classList.remove('show');}
 function init(){
   load();buildUI();
+  document.addEventListener('selectionchange',()=>{
+    if(pendingSel&&window.getSelection()?.isCollapsed)hideToolbar();
+  });
   var paper=document.getElementById('paper');
   if(paper){
     var cap=function(){

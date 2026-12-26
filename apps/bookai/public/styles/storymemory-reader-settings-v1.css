@@ -17,7 +17,16 @@ body.smr-open #reader.active .srsg-panel{display:block}
 .srsg-desc{display:block;margin-top:4px;font:500 11px/1.5 var(--sans);color:#8a7d70}
 .srsg-seg button .srsg-opt-note{display:block;margin-top:2px;font:500 10px/1.35 var(--sans);letter-spacing:0;color:#7e7266;text-align:left;text-transform:none}
 .srsg-seg button.on .srsg-opt-note{color:rgba(255,253,248,.8)}
-.srsg-sw{display:flex;gap:6px}
+.srsg-sw{display:flex;flex-wrap:wrap;gap:6px}
+.srsg-panel .srsg-sw button{width:auto;min-width:44px;min-height:44px;padding:4px;font-size:12px;color:#3c322b}
+.srsg-panel .srsg-sw [data-value="dark"]{color:#fffdf8}
+.srsg-panel .srsg-sw [data-value="glass"]{box-shadow:inset 0 0 0 2px #91836f}
+.srsg-panel .srsg-seg button,.srsg-panel .srsg-x{min-width:44px;min-height:44px}
+.srsg-panel .srsg-desc,.srsg-panel .srsg-seg button .srsg-opt-note{font-size:12px;color:#61554a}
+.srsg-panel .srsg-seg button.on .srsg-opt-note{color:#fffdf8}
+#reader .ai-panel #askInput{font-size:14px;min-height:44px;min-width:0}
+#reader .ai-panel :is(#sendBtn,.sheet-close){min-width:44px;min-height:44px}
+#reader .ai-panel :is(#aiReadingContext,.ai-t-desk){font-size:12px}
 .srsg-sw button{width:38px;height:24px;border-radius:7px;border:1px solid rgba(45,34,24,.24);padding:0}
 .srsg-sw button.on{outline:2px solid var(--accent);outline-offset:1px}
 .srsg-reset{width:100%;font:600 12px/1.35 var(--sans);padding:7px;border-radius:8px;border:1px dashed rgba(45,34,24,.32);background:transparent;color:#6b6459;margin-top:2px}

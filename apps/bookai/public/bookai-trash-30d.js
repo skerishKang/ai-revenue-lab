@@ -291,7 +291,7 @@
       openConfirm({
         title: '완전히 지우기',
         body: "'" + name + "'" + particle(name) + ' 완전히 지울까요?',
-        detail: '이 기록은 30일을 기다리지 않고 컴2와 이 기기, 다른 기기에서 바로 지워집니다. 되돌릴 수 없습니다.',
+        detail: '30일을 기다리지 않고 모든 기기에서 바로 지워집니다. 되돌릴 수 없습니다.',
         okText: '완전히 지우기',
         onConfirm: async () => { await purgeTrashGroups([g]); },
       });
@@ -304,7 +304,7 @@
     openConfirm({
       title: '휴지통 비우기',
       body: '휴지통의 기록 ' + count + '개를 완전히 지울까요?',
-      detail: '30일을 기다리지 않고 컴2와 이 기기, 다른 기기에서 바로 지워집니다. 되돌릴 수 없습니다.',
+      detail: '30일을 기다리지 않고 모든 기기에서 바로 지워집니다. 되돌릴 수 없습니다.',
       okText: '휴지통 비우기',
       onConfirm: async () => { await purgeTrashGroups(groups); },
     });

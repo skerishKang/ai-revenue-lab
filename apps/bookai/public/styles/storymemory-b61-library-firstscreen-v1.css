@@ -23,19 +23,21 @@
 /* 종이책 표지 제목을 음절 사이로 쪼개지 않고 책 폭에 맞춘다. */
 #library .cover-copy strong{
   word-break:keep-all;overflow-wrap:normal;white-space:normal;
-  max-width:88%;font-size:clamp(22px,2vw,30px);
+  max-width:100%;font-size:clamp(22px,2vw,30px);
 }
+#library .cover-aeneid strong{font-size:20px;line-height:1.3;letter-spacing:-.025em}
 #library .spine-copy{
   word-break:keep-all;overflow-wrap:normal;white-space:nowrap;
 }
 @media(min-width:901px){
   #library .scene-meta,#library .collection-stamp{display:none}
   #library .lib-head::after{content:none;display:none}
-  /* 서재 상단의 오늘 칩은 항상 ⋯ 왼쪽에 12px 여유를 둔다. */
+  /* 서재 상단의 오늘 칩은 ⋯ 왼쪽에 14px 여유를 둔다. 로그인 동그라미가 있으면 그 왼쪽으로 14px 더 물린다. */
   #library #todayEntry{
     display:flex;visibility:visible;opacity:1;pointer-events:auto;
-    top:28px;left:auto;right:84px;
+    top:28px;left:auto;right:86px;
   }
+  #library:has(.bookai-account-dot) #todayEntry{right:132px}
 }
 #libOverflow{
   position:absolute;top:28px;right:28px;z-index:96;
@@ -47,7 +49,7 @@
 }
 #libOverflow:hover{color:#f4ecdf;border-color:rgba(239,226,210,.3)}
 .lib-overflow-menu{
-  position:absolute;top:68px;right:28px;z-index:95;
+  position:absolute;top:80px;right:28px;z-index:95;
   display:none;flex-direction:column;align-items:stretch;gap:2px;
   width:256px;max-width:calc(100vw - 32px);padding:8px;
   border:1px solid rgba(239,226,210,.22);border-radius:14px;
@@ -137,10 +139,30 @@
 #library .sel-note,#library .sel-progress{
   word-break:keep-all;overflow-wrap:normal;
 }
+#library :is(#libNote,#libProgressText,#openBook,.scene-meta,.collection-stamp small,.lib-head .kicker){
+  font-size:12px;line-height:1.45;letter-spacing:normal;
+}
+#library :is(#todayEntry,#libOverflow,.lib-actions button){min-width:44px;min-height:44px}
+#library #libProgressText{white-space:normal}
+#library .sel-progress{margin-top:4px}
+#library .sel-progress i{flex-shrink:1}
+#library #libTitle{line-height:1.2}
+#library .library-reading-summary{font-size:12px}
+#library .book-rig[data-motif="bible"] .book-reading-state{
+  z-index:30;transform:translateZ(82px);top:-46px;
+}
+/* #10462: 고른 성경 책의 상태 표는 책 표지 위에 겹치지 않고 바로 위에 뜬다.
+   3D 겹침 순서에 기대지 않아야 표가 표지 뒤로 숨지 않는다. */
+#library .book-rig[data-motif="bible"].selected .book-reading-state{top:-44px;z-index:40}
+@media(min-width:721px) and (max-width:900px) and (orientation:portrait){
+  #library .shelf-wrap{bottom:182px}
+  #library .lib-bottom{grid-template-columns:minmax(0,1fr) auto;column-gap:14px}
+  #library .lib-bottom #markers{grid-column:1/-1;width:100%}
+}
 /* #8781: 책으로 이동하는 점은 실제 단추이므로 전 폭에서 44×44px. */
 #library #markers{
   max-width:100%;overflow-x:auto;overflow-y:hidden;
-  scrollbar-width:none;justify-content:flex-start;min-width:0;
+  scrollbar-width:none;justify-content:flex-start;min-width:0;gap:0;
 }
 #library #markers::-webkit-scrollbar{display:none}
 #library #markers .marker{
@@ -168,7 +190,7 @@
   #libOverflow{display:flex}
   .lib-overflow-menu .motion-control{display:block!important}
   /* The overflow panel opens downward, clear of TODAY. */
-  .lib-overflow-menu{top:68px}
+  .lib-overflow-menu{top:80px}
 
   /* --- Hero block drops below the top-right controls --- */
   #library .lib-head{margin-top:44px}
@@ -193,7 +215,7 @@
    읽기 통계의 오른쪽 영역을 침범하지 않도록 스크롤 가능한 폭을 남긴다. */
 @media(max-width:768px){
   #library #markers{
-    width:min(230px,calc(100vw - 160px));justify-self:start;
+    width:min(220px,calc(100vw - 170px));justify-self:start;
     position:relative;bottom:12px;
   }
   #library .lib-actions{position:relative;bottom:8px}

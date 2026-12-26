@@ -83,6 +83,8 @@ def _open_chapter_3(page, base_url: str) -> None:
     page.wait_for_function(
         "() => document.querySelector('.screen.active')?.id === 'index'"
     )
+    # 추천은 1장이다. 재시도 시나리오의 출발점은 그대로 3장이다.
+    page.locator('.chapter-dot[aria-label="고린도전서 3장"]').click()
     page.locator("#openChapter").click()
     page.wait_for_function(
         "() => document.querySelector('.screen.active')?.id === 'reader'"
