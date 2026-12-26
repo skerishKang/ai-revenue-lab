@@ -52,6 +52,53 @@ STATUS_EXPIRED = "timed_out"
 #: waits for the owner's decision and has not completed" in the run history.
 STATUS_AWAITING_CONFIRMATION = "waiting_approval"
 
+ATTACHMENT_PENDING_PREFIX = "attachment-save:"
+ATTACHMENT_TAKEN_PREFIX = "attachment-used:"
+ATTACHMENT_DENIED_PREFIX = "attachment-deny:"
+ATTACHMENT_STOPPED_PREFIX = "attachment-stop:"
+ATTACHMENT_REMOVED_PREFIX = "attachment-gone:"
+
+
+async def consume_card_row(store, *, user_id, run_id, action, now, cutoff, attachment_claim):
+    """An attachment claim decides the whole target set at the conditional write.
+
+    A refusal retires the question as well. The row never receives a usable
+    approval on that branch, even if the source becomes available later.
+    Ordinary command and typing cards do not depend on attachment storage.
+    """
+    from .history_constants import PRODUCT_SCOPE_CHAT
+    from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS
+
+    match = (run_id, user_id, action, STATUS_AWAITING_CONFIRMATION, cutoff)
+    where = "WHERE run_id=? AND user_id=? AND action=? AND status=? AND created_at>=?"
+    if attachment_claim is None:
+        return await store._run(
+            "UPDATE claw_run_history SET status='cancelled', updated_at=? " + where, now, *match,
+        )
+    question, expected, claimed, originals = attachment_claim
+    if action != ACTION_PC_COMMAND or not originals or len(claimed) > MAX_RUN_RESULT_SUMMARY_CHARS:
+        return None
+    # Each JSON key is a server-derived execution id; its value is a stored file id.
+    # Preserve group membership on refusal so a later part cannot disappear on replay.
+    question_data = expected.removeprefix(ATTACHMENT_PENDING_PREFIX)
+    return await store._run(
+        "UPDATE claw_run_history SET status='cancelled', updated_at=?, result_summary=CASE "
+        "WHEN EXISTS (SELECT 1 FROM json_each(?) f JOIN claw_run_history r ON r.run_id=f.key "
+        "WHERE r.status='cancelled') THEN ? "
+        "WHEN EXISTS (SELECT 1 FROM json_each(?) f WHERE NOT EXISTS ("
+        "SELECT 1 FROM chat_attachments a WHERE a.id=f.value AND a.user_id=claw_run_history.user_id "
+        "AND a.purging_at IS NULL)) THEN ? ELSE ? END " + where +
+        " AND result_summary=? AND NOT EXISTS (SELECT 1 FROM json_each(?) f "
+        "JOIN claw_run_history r ON r.run_id=f.key WHERE r.status<>'cancelled') AND EXISTS ("
+        "SELECT 1 FROM conversations c JOIN messages m ON m.conversation_id=c.id "
+        "WHERE c.id=claw_run_history.conversation_id AND c.user_id=claw_run_history.user_id "
+        "AND c.product_scope=? AND c.deleted_at IS NULL AND m.id=? AND m.role='assistant' "
+        "AND m.sequence_number=(SELECT MAX(sequence_number) FROM messages WHERE conversation_id=c.id))",
+        now, originals, ATTACHMENT_STOPPED_PREFIX + question_data,
+        originals, ATTACHMENT_REMOVED_PREFIX + question_data, claimed, *match,
+        expected, originals, PRODUCT_SCOPE_CHAT, question,
+    )
+
 _AFFIRMATIVE = re.compile(
     r"^\s*(?:네|예|응|그래|맞아|진행해|실행해|확인|yes|ok|okay|go ahead)[.!。]?\s*$",
     re.I,

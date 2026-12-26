@@ -232,7 +232,7 @@ async def _dispatch(request, *, command, run_id, device_id, trusted_owner, targe
 
 async def queue_attachment_commands(
     request, *, run_id, device_id, trusted_owner, loaded, target, attachment_id, path,
-    chat_save=None,
+    chat_save=None, approved_path=None,
 ):
     """Queue the shared chunk + commit commands for one attachment transfer.
 
@@ -257,12 +257,21 @@ async def queue_attachment_commands(
             offset=offset,
             chunk_b64=chunk_base64(chunk),
         )
-        dispatched, failure = await _dispatch(
-            request, command=command, run_id=run_id, device_id=device_id,
-            trusted_owner=trusted_owner, target=target["target"],
-            call_ref=_call_ref(run_id, ref_token, str(offset)),
-        )
+        try:
+            dispatched, failure = await _dispatch(
+                request, command=command, run_id=run_id, device_id=device_id,
+                trusted_owner=trusted_owner, target=target["target"],
+                call_ref=_call_ref(run_id, ref_token, str(offset)),
+            )
+        except OSError as exc:
+            if chat_save is None:
+                raise
+            log_swallowed_failure(_LOG, event="mcp_pc_attachment", stage="chunk_ack", exc=exc)
+            dispatched, failure = None, None
         if failure is not None or dispatched is None:
+            # Even if this chunk landed, no commit was sent to report a result.
+            if chat_save is not None:
+                return None, _failure("pc_attachment_chunk_failed", "PC로 첨부 조각을 보내지 못했습니다.")
             return None, failure or _failure("pc_attachment_dispatch_failed", "PC로 첨부 전송을 준비하지 못했습니다.")
     commit = led_attachment_commit(
         root=root,
@@ -282,6 +291,23 @@ async def queue_attachment_commands(
         "path": path,
         **({"chat_save": chat_save} if chat_save is not None else {}),
     }
+    if approved_path is not None:
+        # Resolve the original input (including its folder label), not the
+        # relative path in the wire operation. No commit has been sent yet.
+        session, uid, _workspace = trusted_owner
+        try:
+            current, error = await resolve_attachment_target(
+                request, session=session, uid=uid, device_id=device_id, path=approved_path,
+            )
+        except OSError as exc:
+            log_swallowed_failure(_LOG, event="mcp_pc_attachment", stage="commit_target", exc=exc)
+            current, error = None, None
+        if (error is not None or current is None
+                or (current["root"], current["relative"], current["target_path"]) != (root, relative, target_path)
+                or current["target"].get("device_id") != device_id
+                or current["target"].get("node_ref") != target["target"].get("node_ref")):
+            return None, _failure("pc_target_unavailable", "승인한 PC와 저장 경로를 다시 확인하지 못했습니다.")
+        target = current
     dispatched, failure = await _dispatch(
         request, command=commit, run_id=run_id, device_id=device_id,
         trusted_owner=trusted_owner, target=target["target"],

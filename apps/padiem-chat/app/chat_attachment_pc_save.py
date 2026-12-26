@@ -184,12 +184,13 @@ async def _load_save_attachment(request: Any, uid: str, attachment: Any) -> dict
     if isinstance(file_id, str) and file_id:
         loaded, failure = await load_owner_attachment(request, uid, file_id)
         if failure is None and isinstance(loaded, Mapping):
+            if hashlib.sha256(loaded["body"]).hexdigest() != loaded["sha256"]:
+                return None
             result = dict(loaded)
             meta = result.get("meta")
-            if isinstance(meta, Mapping) and isinstance(meta.get("attachment_id"), str):
-                result["attachment_id"] = meta["attachment_id"]
-            else:
-                result["attachment_id"] = file_id
+            if isinstance(meta, Mapping) and meta.get("attachment_id", file_id) != file_id:
+                return None
+            result["attachment_id"] = file_id
             return result
         return None
     return _inline_loaded(attachment)
@@ -223,17 +224,25 @@ def _default_wait_seconds(request: Any) -> float:
 
 async def _stage_run(
     store: Any, *, uid: str, workspace_id: str, conversation_id: str | None,
-    user_text: str, first: bool,
+    user_text: str, first: bool, approval: dict[str, Any] | None = None,
 ) -> tuple[str | None, str | None]:
-    run_id = _new_lane_run_id()
+    run_id = approval["execution"] if approval else _new_lane_run_id()
+    if first and approval and not callable(getattr(store, "record_chat_pc_drive_run", None)):
+        return None, None
     if first and callable(getattr(store, "record_chat_pc_drive_run", None)):
         try:
             staged_id = await store.record_chat_pc_drive_run(
                 user_id=uid, run_id=run_id, workspace_id=workspace_id,
                 user_text=user_text, conversation_id=conversation_id,
                 action="pc_files_query", title_prefix=SAVE_TITLE_PREFIX,
+                user_message_id=approval["leader_id"] + "_approved" if approval else None,
+                stage_run=not approval,
             )
-            return run_id, staged_id
+            if not approval:
+                return run_id, staged_id
+            # Keep the one approval message even if the first execution fails.
+            if not staged_id or staged_id != conversation_id:
+                return None, None
         except Exception as exc:
             log_swallowed_failure(_LOG, event="chat_attachment_pc_save", stage="stage_run", exc=exc)
             return None, None
@@ -248,7 +257,7 @@ async def _stage_run(
         )
     except Exception as exc:
         log_swallowed_failure(_LOG, event="chat_attachment_pc_save", stage="stage_next_run", exc=exc)
-        return None, None
+        return None, conversation_id if approval else None
     return run_id, conversation_id
 
 
@@ -344,26 +353,40 @@ def _turn_payload(request: Any, results: list[dict[str, Any]]) -> dict[str, Any]
 async def _queue_entry(
     request: Any, *, uid: str, workspace_id: str, session: Any,
     device_id: str, entry: dict[str, Any], run_id: str,
-) -> tuple[dict[str, Any], dict[str, Any], str] | None:
+) -> tuple[dict[str, Any], dict[str, Any], str | None] | None:
     """Send one attachment to the PC, or None when it could not be sent."""
     if entry.get("load_failed"):
         return None
     loaded = await _load_save_attachment(request, uid, entry["attachment"])
-    if loaded is None:
+    if loaded is None or (entry.get("approval") and (
+            loaded["sha256"] != entry["sha256"] or _attachment_name(loaded.get("name")) != entry["name"])):
         entry["unavailable"] = True
         return None
     target, failure = await resolve_attachment_target(
         request, session=session, uid=uid, device_id=device_id, path=entry["path"],
     )
-    if failure is not None or target is None:
+    if failure is not None or target is None or target["target"].get("device_id", device_id) != device_id:
         return None
-    queued, failure = await queue_attachment_commands(
-        request, run_id=run_id, device_id=device_id,
-        trusted_owner=(session, uid, workspace_id), loaded=loaded, target=target,
-        attachment_id=loaded.get("attachment_id") or entry.get("attachment_id"),
-        path=target.get("relative") or entry["path"],
-        chat_save={"name": entry["name"], "target_path": target.get("target_path")},
-    )
+    if entry.get("approval"):
+        root, relative = entry["destination"]
+        if ((target["root"], target["relative"]) != (root, relative)
+                or target["target_path"] != root.rstrip("/\\") + "/" + relative):
+            return None
+    try:
+        queued, failure = await queue_attachment_commands(
+            request, run_id=run_id, device_id=device_id,
+            trusted_owner=(session, uid, workspace_id), loaded=loaded, target=target,
+            attachment_id=loaded.get("attachment_id") or entry.get("attachment_id"),
+            path=target.get("relative") or entry["path"],
+            chat_save={"name": entry["name"], "target_path": target.get("target_path")},
+            approved_path=entry["path"] if entry.get("approval") else None,
+        )
+    except OSError as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_pc_save", stage="queue_ack", exc=exc)
+        return loaded, target, None
+    if queued is None and (not failure or failure.get("code") in {
+            "pc_attachment_dispatch_failed", "oracle_mesh_command_uncertain", "oracle_mesh_dispatch_unavailable"}):
+        return loaded, target, None
     if failure is not None or queued is None:
         return None
     return loaded, target, queued["dispatch_id"]
@@ -371,17 +394,20 @@ async def _queue_entry(
 
 async def _entry_result(
     request: Any, store: Any, *, uid: str, run_id: str, name: str,
-    sent: tuple[dict[str, Any], dict[str, Any], str] | None, wait_seconds: float,
+    sent: tuple[dict[str, Any], dict[str, Any], str | None] | None, wait_seconds: float,
     unavailable: bool = False,
 ) -> dict[str, Any]:
     answer = None
     if sent is not None:
         loaded, target, job_id = sent
-        ended, answer = await await_pc_dispatch(
-            _poll_dispatch(request, store, uid=uid, run_id=run_id, job_id=job_id,
-                           loaded=loaded, target=target),
-            wait_seconds=wait_seconds,
-        )
+        # An absent acknowledgment is not proof that no command was accepted.
+        ended = False
+        if job_id is not None:
+            ended, answer = await await_pc_dispatch(
+                _poll_dispatch(request, store, uid=uid, run_id=run_id, job_id=job_id,
+                               loaded=loaded, target=target),
+                wait_seconds=wait_seconds,
+            )
         if not ended:
             # Nothing is stored for a wait: the PC's own report ends this run.
             await _set_run_status(store, uid, run_id, "running")
@@ -403,18 +429,33 @@ async def _execute_entries(
     cid = conversation_id
     staged: list[tuple[str, dict[str, Any]]] = []
     results: list[dict[str, Any]] = []
+    first = True
+    approval_failed = False
     for entry in entries:
-        run_id, staged_cid = await _stage_run(
-            store, uid=uid, workspace_id=workspace_id, conversation_id=cid,
-            user_text=user_text, first=not staged,
-        )
+        approval = entry.get("approval")
+        # Never repeat an unacknowledged approval insert for the next file.
+        if approval_failed:
+            run_id, staged_cid = None, None
+        else:
+            run_id, staged_cid = await _stage_run(
+                store, uid=uid, workspace_id=workspace_id, conversation_id=cid,
+                user_text=user_text, first=first, approval=approval,
+            )
+            approval_failed = bool(first and approval and staged_cid is None)
+        if staged_cid is not None:
+            first = False
         if run_id is None or staged_cid is None:
+            if approval:
+                # A stage write can land before its reply is lost. No command
+                # was sent for that entry, so neither row should stay pending.
+                await _set_run_status(store, uid, approval["card_id"], "failed")
+                await _set_run_status(store, uid, approval["execution"], "failed")
             results.append({"status": "failed", "name": entry["name"],
                             "answer": failed_answer(entry["name"])})
             continue
         cid = staged_cid
         staged.append((run_id, entry))
-    if not staged:
+    if not staged and not (entries and entries[0].get("approval")):
         return _failed_payload()
     sent = []
     for run_id, entry in staged:
@@ -488,7 +529,7 @@ async def run_chat_attachment_pc_save(
             })
             continue
         entries.append({
-            "attachment": attachment, "attachment_id": loaded.get("attachment_id"),
+            "attachment": attachment, "attachment_id": loaded.get("attachment_id"), "sha256": loaded["sha256"],
             "name": _attachment_name(loaded.get("name")),
         })
     paths, unclear = plan_attachment_paths(
