@@ -42,7 +42,7 @@ jobs:
   rehearse:
     name: Chat full pytest at now + 14 days
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # 시간 제한을 두지 않는다. 시험이 늘면 끝까지 돌지 못해 11일 동안 잘렸다(GitHub 기본 한도 6시간만 남는다).
     defaults:
       run:
         working-directory: apps/padiem-chat
@@ -149,7 +149,7 @@ jobs:
           if [ -n "$PYTEST_TARGETS" ]; then
             read -r -a args <<< "$PYTEST_TARGETS"
           fi
-          uv run --locked python -m pytest -q "${args[@]}"
+          uv run --locked python -m pytest -q -rf "${args[@]}"
 
       - name: Rehearsal pytest (wall clock + 14 days)
         id: rehearsal
@@ -168,7 +168,7 @@ jobs:
           if [ -n "$PYTEST_TARGETS" ]; then
             read -r -a args <<< "$PYTEST_TARGETS"
           fi
-          LD_PRELOAD="$LIBFAKETIME" uv run --locked python -m pytest -q "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/rehearsal.log"
+          LD_PRELOAD="$LIBFAKETIME" uv run --locked python -m pytest -q -rf "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/rehearsal.log"
           status=${PIPESTATUS[0]}
           set -e
           # Only bounded test ids leave this step — never a value or a path.
