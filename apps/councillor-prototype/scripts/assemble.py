@@ -47,12 +47,13 @@ def render(page: str) -> str:
         "TOP_ACTIONS": PAGES["_actions"][page],
         "FOOTER_TAIL": PAGES["_footerTails"][page],
     }
-    active = {f"ACTIVE_{name.upper()}": ' class="active"' if page == f"{name}.html" else ""
-              for name in NAV}
-    values.update(active)
+    for name in (*NAV, "news"):
+        current = ' aria-current="page"' if page == f"{name}.html" else ""
+        values[f"CURRENT_{name.upper()}"] = current
+        values[f"ACTIVE_{name.upper()}"] = ' class="active"' + current if current else ""
     fragment = (APP_ROOT / page).read_text(encoding="utf-8")
     body, tail = fragment.split("<!-- @tail -->\n", 1)
-    scripts = PAGES["_scripts"][page]
+
     return (
         '<!doctype html>\n<html lang="ko" data-theme="light">\n'
         + _fill(SHELL["head"], values)
@@ -63,6 +64,6 @@ def render(page: str) -> str:
         + _fill(SHELL["footer"], values)
         + PAGES["_tabLead"][page] + _fill(SHELL["tabbar"], values)
         + tail
-        + scripts
+        + PAGES["_scripts"]
         + "</body>\n</html>\n"
     )

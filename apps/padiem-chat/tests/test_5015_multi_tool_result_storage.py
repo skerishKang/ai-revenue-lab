@@ -132,8 +132,8 @@ def test_the_run_owner_seals_the_overall_completion():
         connection.close()
 
 
-def test_a_failed_command_is_stored_and_keeps_the_run_failed():
-    """The read that never answered is stored, and the run is not a success."""
+def test_a_failed_command_is_stored_and_keeps_the_run_open_for_the_answer():
+    """The failed read is stored beside the other command; the answer closes the run."""
     connection = _database()
     try:
         _stage_run(connection)
@@ -155,17 +155,18 @@ def test_a_failed_command_is_stored_and_keeps_the_run_failed():
         )) is True
         _finish_command(connection, "read", outcome="failed")
         row = _run_row(connection)
-        assert row["status"] == "failed", row
+        assert row["status"] == "running", row
         assert "the read never answered" in [
             message["content"] for message in _messages(connection)
         ]
-        # A run that carries a failed command can never be sealed completed.
-        with pytest.raises(HistoryError, match="failed command"):
-            asyncio.run(store.seal_run_terminal(
-                user_id=OWNER, run_id=RUN, message_id=RUN + "_final",
-                summary="no_reply", content="the composed answer", status="completed",
-            ))
-        assert _run_row(connection)["status"] == "failed"
+        assert asyncio.run(store.seal_run_terminal(
+            user_id=OWNER, run_id=RUN, message_id=RUN + "_final",
+            summary="no_reply", content="the composed answer", status="completed",
+        )) is True
+        assert _run_row(connection)["status"] == "completed"
+        assert "the composed answer" in [
+            message["content"] for message in _messages(connection)
+        ]
     finally:
         connection.close()
 
@@ -414,12 +415,21 @@ def test_the_real_result_route_stores_both_commands_of_one_run(monkeypatch):
         assert status == 200, body
         assert body["status"] == "failed"
         row = _run_row(connection)
-        assert row["status"] == "failed", row
-        assert row["status"] != "completed"
+        assert row["status"] == "running", row
         # Both command results reached the conversation.
         contents = [message["content"] for message in _messages(connection)]
         assert len(contents) == 2, contents
         assert any("no_reply" in content or "답" in content for content in contents)
+        # After the turn ends with no final answer, mixed results close failed.
+        connection.execute(
+            "UPDATE oracle_mesh_dispatch SET expires_at='2026-01-01T00:00:00.000Z' "
+            "WHERE run_id=?", (RUN,),
+        )
+        from app.history_pc_run_state import settle_open_pc_run
+
+        assert asyncio.run(settle_open_pc_run(store, user_id=OWNER, run_id=RUN)) == "failed"
+        row = _run_row(connection)
+        assert row == {"status": "failed", "result_summary": "pc_read_failed"}, row
     finally:
         connection.close()
 
@@ -545,8 +555,8 @@ def _stage_read(store, suffix: str, *, call_ref: str) -> str:
     return "oracle_mesh_cmd_" + suffix
 
 
-def test_a_kind_read_failure_keeps_the_run_failed_and_never_completed():
-    """List success is not the work's completion; a failed read stays failed."""
+def test_a_kind_read_failure_keeps_the_run_open_for_the_answer():
+    """List success is not the work's completion; a failed read waits for the answer."""
 
     connection = _database()
     try:
@@ -604,13 +614,13 @@ def test_a_kind_read_failure_keeps_the_run_failed_and_never_completed():
             summary="exited/1", content=marker, status="failed",
         )) is True
         _finish_command(connection, "read", outcome="failed")
-        assert _run_row(connection)["status"] == "failed"
-        with pytest.raises(HistoryError, match="failed command"):
-            asyncio.run(store.seal_run_terminal(
-                user_id=OWNER, run_id=RUN, message_id=RUN + "_final",
-                summary="exited/1", content="a false success",
-                status="completed",
-            ))
+        assert _run_row(connection)["status"] == "running"
+        assert asyncio.run(store.seal_run_terminal(
+            user_id=OWNER, run_id=RUN, message_id=RUN + "_final",
+            summary="exited/1", content="the answer after the failure",
+            status="completed",
+        )) is True
+        assert _run_row(connection)["status"] == "completed"
     finally:
         connection.close()
 
@@ -943,18 +953,26 @@ def test_failed_run_cannot_be_reopened_by_a_later_pc_step(monkeypatch):
                      _state(store)),
         )
         assert status == 200 and body["status"] == "failed"
-        asyncio.run(store.update_claw_run_status(OWNER, RUN, "running"))
-        assert _run_row(connection)["status"] == "failed"
+        # The failed command alone leaves the open run open for another step.
+        assert _run_row(connection)["status"] == "running"
         _stage_command(store, "late")
         asyncio.run(store.append_local_task_result(
             user_id=OWNER, run_id=RUN, command_scope="oracle_mesh_cmd_late",
             message_id=_command_message_id("oracle_mesh_cmd_late", "oracle_mesh_rev_late"),
             summary="no_exit_code", content="late result", status="completed",
         ))
-        assert _run_row(connection) == {"status": "failed", "result_summary": "pc_read_failed"}
+        assert _run_row(connection)["status"] == "running"
+        # Once the turn is over with no final answer, the mixed run closes failed.
+        connection.execute(
+            "UPDATE oracle_mesh_dispatch SET expires_at='2026-01-01T00:00:00.000Z' "
+            "WHERE run_id=?", (RUN,),
+        )
         response = asyncio.run(claw_pending_result(_pending_request(RUN, store)))
         result = json.loads(response.body)["result"]
         assert response.status_code == 200
         assert result["status"] == "failed" and result["reason"] == "pc_read_failed"
+        assert _run_row(connection) == {"status": "failed", "result_summary": "pc_read_failed"}
+        asyncio.run(store.update_claw_run_status(OWNER, RUN, "running"))
+        assert _run_row(connection)["status"] == "failed"
     finally:
         connection.close()

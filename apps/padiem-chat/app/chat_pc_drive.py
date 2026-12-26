@@ -1429,12 +1429,14 @@ def _conversation_history(messages: Any, user_text: str) -> tuple[dict[str, str]
 
 def _conversation_transcript(messages: Any) -> str:
     """The prior turns as plain text for the Engine system context."""
+    from .pc_repeat_context import fold_repeated_lines
+
     history = _conversation_history(messages, "")
     if not history:
         return ""
     return "\n".join(
         ("User: " if item["role"] == "user" else "Assistant: ") + item["content"]
-        for item in history
+        for item in fold_repeated_lines(history)
     )
 
 
@@ -2067,6 +2069,13 @@ async def settle_pc_lane_result(
         isinstance(orchestration_payload, Mapping)
         and orchestration_payload.get("approval_pause") is not None
     ):
+        update = getattr(store, "update_claw_run_status", None)
+        if callable(update):
+            try:
+                await update(uid, lane_run_id, "waiting_approval")
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="chat_pc_drive", stage="mark_approval_pause", exc=exc)
         raise ChatPCApprovalPause(
             dict(orchestration_payload),
             conversation_id=staged_conversation_id,
@@ -2136,6 +2145,9 @@ async def settle_pc_lane_result(
             raise_errors=True, sources=sources,
         )
     except Exception as exc:
+        from .history_pc_run_state import fail_open_pc_run
+
+        await fail_open_pc_run(store, user_id=uid, run_id=lane_run_id)
         raise ChatPCDriveError(
             "chat_pc_store_unavailable", "대화 기록을 현재 사용할 수 없습니다.",
         ) from exc
