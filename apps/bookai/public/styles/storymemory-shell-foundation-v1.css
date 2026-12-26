@@ -256,7 +256,7 @@ button{cursor:pointer}
 .memory-item{padding:11px 9px;border-bottom:1px solid var(--line);border-radius:7px}
 .memory-item:hover,.memory-item.on{background:white}
 .memory-item b{font:500 17px var(--serif)}.memory-item small{display:block;margin-top:5px;color:var(--muted);font-size:9px;line-height:1.5}
-.reader-stage{position:relative;display:grid;place-items:center;overflow:hidden;background:
+.reader-stage{position:relative;display:grid;place-items:center;overflow:clip;background:
  radial-gradient(circle at 50% 15%,rgba(255,255,255,.92),transparent 39%),#e9e2d7}
 .reader-stage::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.18;background-image:repeating-linear-gradient(0deg,rgba(83,62,41,.025) 0 1px,transparent 1px 5px)}
 .reader-nav{position:absolute;top:18px;left:18px;z-index:42;border:1px solid var(--line);background:rgba(255,255,255,.84);backdrop-filter:blur(12px);border-radius:999px;padding:8px 11px;font-size:9px;box-shadow:0 8px 22px rgba(46,33,22,.07)}

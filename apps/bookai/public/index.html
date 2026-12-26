@@ -7413,8 +7413,10 @@ async function storyMemoryOpenExactResume(input,{onReady=null,onRendered=null}={
     storyMemoryShowPendingBook();
     return {applied:false,reason:'CONTENT_EMPTY'};
   }
-  /* #10538: 이 기록이 가리키는 쪽을 명시적 목표로 고정한다. */
-  const target=storyMemoryArmExplicitTarget(record,content,{mode:record.mode,onRendered});
+  /* #10538: 이 기록이 가리키는 쪽을 명시적 목표로 고정한다. 기록에 보기 방식이 없으면
+     지금 읽고 있는 보기 방식(쪽/이어 보기)을 지킨다. */
+  const preferredMode=record.mode||(typeof readerViewMode==='string'&&readerViewMode==='flow'?'flow':'page');
+  const target=storyMemoryArmExplicitTarget(record,content,{mode:preferredMode,onRendered});
   if(content.kind==='bible'){
     /* #7573: master record 는 장 번호 없이 canonicalLocator 만 갖을 수 있으므로
        bible:web:1CO:3:7 에서 권과 장을 읽어 저장 위치로 바로 간다. */
@@ -7429,7 +7431,7 @@ async function storyMemoryOpenExactResume(input,{onReady=null,onRendered=null}={
   applyMemoryScope?.('current');
   // Remote bind applies exact canonical restore asynchronously. Prototype fallback still restores semantic page.
   if(!record.authoritative||!__smRemoteReady){
-    const wantedMode=record.mode==='flow'?'flow':'page';
+    const wantedMode=preferredMode==='flow'?'flow':'page';
     readerViewMode=wantedMode;
     readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,Number(record.page)||0));
     if(wantedMode==='flow')applyReaderViewMode('flow',{restore:false});
