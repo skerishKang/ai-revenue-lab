@@ -28,8 +28,12 @@ _NO_STORE = {
 }
 
 
-def _response(payload: dict[str, Any], status: int = 200) -> JSONResponse:
-    return JSONResponse(dict(payload), status_code=status, headers=_NO_STORE)
+def _response(payload: dict[str, Any], status: int = 200,
+              headers: dict[str, str] | None = None) -> JSONResponse:
+    merged = dict(_NO_STORE)
+    if headers:
+        merged.update(headers)
+    return JSONResponse(dict(payload), status_code=status, headers=merged)
 
 
 def _error(status: int, code: str, message: str | None = None) -> JSONResponse:

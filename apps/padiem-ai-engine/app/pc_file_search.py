@@ -20,6 +20,7 @@ from .pc_file_result import (
     _pc_structured_output,
 )
 from .pc_file_transport import (
+    PC_FILES_WAIT_SECONDS,
     _PC_CALL_PROGRESS,
     _PC_FILES_POLL_SECONDS_CAP,
     _PC_QUERY_OWNER,
@@ -28,9 +29,14 @@ from .pc_file_transport import (
     _pc_files_queued,
     _pc_files_resume_dispatch,
     _pc_files_running,
+    _pc_files_wait_pause,
     _pc_files_wait_seconds,
     _pc_page_response_wait_seconds,
     _pc_progress_emitter,
+    _pc_status_wait_honored,
+    _pc_status_wait_payload,
+    _pc_wait_protocol_seen,
+    _reset_pc_wait_state,
     _signed_files_call,
 )
 
@@ -278,6 +284,7 @@ def _make_pc_search_handler(
 
     async def handler(arguments):
         handler_started = time.monotonic()
+        _reset_pc_wait_state()
         owner = _PC_QUERY_OWNER.get()
         if (
             not isinstance(owner, tuple) or len(owner) != 4
@@ -370,17 +377,45 @@ def _make_pc_search_handler(
         wait_deadline = None if wait_limit is None else handler_started + wait_limit
         import asyncio
 
+        first_round = resume_dispatch is not None and not _file_receipt_mode()
+        wait_supported = False if first_round else _pc_wait_protocol_seen()
+        wait_refused = False
+        seen_state = "pending"
         poll_seconds = 0.5
         file_receipt = _file_receipt_mode()
         while True:
-            if not file_receipt:
-                await asyncio.sleep(max(0.0, poll_seconds if wait_deadline is None else min(poll_seconds, wait_deadline - time.monotonic())))
-                poll_seconds = min(poll_seconds * 2, _PC_FILES_POLL_SECONDS_CAP)
+            asked_wait = False
+            wait_requested = None
+            wait_started = 0.0
+            if first_round:
+                first_round = False
+                payload = {"dispatch_id": dispatch_id}
+            elif not file_receipt and wait_supported:
+                remaining = None if wait_deadline is None else wait_deadline - time.monotonic()
+                wait_for = float(PC_FILES_WAIT_SECONDS) if remaining is None else remaining
+                payload = _pc_status_wait_payload(dispatch_id, wait_for, seen_state)
+                asked_wait = "wait" in payload
+                if asked_wait:
+                    wait_requested = float(payload["wait"])
+                    wait_started = time.monotonic()
+                else:
+                    wait_supported = False
+            else:
+                if not file_receipt:
+                    await asyncio.sleep(max(0.0, poll_seconds if wait_deadline is None else min(poll_seconds, wait_deadline - time.monotonic())))
+                    poll_seconds = min(poll_seconds * 2, _PC_FILES_POLL_SECONDS_CAP)
+                payload = {"dispatch_id": dispatch_id}
             observed = await _signed_files_call(
                 service=service, request_factory=request_factory,
                 secret=secret, owner=owner, mode="command_status",
-                payload={"dispatch_id": dispatch_id},
+                payload=payload,
             )
+            if not wait_supported and not wait_refused and _pc_wait_protocol_seen():
+                wait_supported = True
+            honored = asked_wait and _pc_status_wait_honored()
+            if asked_wait and not honored:
+                wait_supported = False
+                wait_refused = True
             row = observed.get("dispatch")
             if (
                 not isinstance(row, dict)
@@ -475,5 +510,21 @@ def _make_pc_search_handler(
                     return _pc_files_running(dispatch_id, search_path, tool_id)
                 wait_limit = _pc_files_wait_seconds()
                 wait_deadline = None if wait_limit is None else time.monotonic() + wait_limit
+            if honored and row.get("state") in ("pending", "received"):
+                state_now = row["state"]
+                poll_seconds = await _pc_files_wait_pause(
+                    honored=honored, seen_state=seen_state, row_state=state_now,
+                    requested_wait=wait_requested, started_at=wait_started,
+                    wait_deadline=wait_deadline, poll_seconds=poll_seconds,
+                    clock=time.monotonic, sleep=asyncio.sleep,
+                )
+                seen_state = state_now
+                continue
+            if honored and row.get("state") == "store_failed":
+                wait_supported = False
+                wait_refused = True
+                continue
+            if wait_supported:
+                seen_state = row["state"] if row.get("state") in ("pending", "received") else seen_state
 
     return _bounded_pc_file_response(handler, tool_id)
