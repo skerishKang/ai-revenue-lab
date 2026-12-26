@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from internal_rpc_ingress import (
     SERVICE_ID_POLICY_ENV, handle_internal_rpc, resolve_ingress_secret,
-    service_id_policy_from_env,
+    rpc_method_from_path, service_id_policy_from_env,
 )
 from service_id_replay import DurableObjectServiceIdReplayGuard, SqliteServiceIdReplayStore
 from workers import DurableObject, Response, WorkerEntrypoint
@@ -387,6 +388,39 @@ class CanonicalEngineAdmissionDurableObject(DurableObject):
         except ControlPlaneContractError as exc:
             return _safe_error(exc, method="claim_service_id")
 
+    async def claim_and_run(self, payload: dict) -> dict:
+        """``claim_service_id``, then the very call that id signs, in one trip.
+
+        The id is consumed first and by itself, exactly as before: a second use
+        answers ``claimed: false`` and runs nothing. The call that follows is the
+        same method the gateway would have sent next.
+        """
+
+        try:
+            wire = _closed(
+                payload,
+                frozenset({"service_id", "expires_at", "method", "payload"}),
+                "signed call",
+            )
+            if wire["method"] not in ENGINE_ADMISSION_RPC_INGRESS_METHODS:
+                raise ControlPlaneContractError(
+                    "invalid_engine_admission_authority_rpc",
+                    "signed call names no Engine method",
+                )
+        except ControlPlaneContractError as exc:
+            return _safe_error(exc, method="claim_and_run")
+        claim = await self.claim_service_id(
+            {"service_id": wire["service_id"], "expires_at": wire["expires_at"]}
+        )
+        if claim.get("claimed") is not True:
+            return claim
+        try:
+            result = await getattr(self, wire["method"])(wire["payload"])
+        except Exception as exc:  # the id is spent: the gateway answers rpc_failed
+            print("pc_admission_rpc_error", wire["method"], type(exc).__name__)
+            result = None
+        return {"ok": True, "claimed": True, "result": result}
+
     async def fetch(self, request):
         del request
         return Response(
@@ -394,6 +428,73 @@ class CanonicalEngineAdmissionDurableObject(DurableObject):
             status=404,
             headers={"cache-control": "no-store"},
         )
+
+
+class _SignedCall:
+    """One ingress request, its replay guard and its dispatcher in one object.
+
+    The shared verifier asks the guard to consume the request id and then the
+    dispatcher to run the method: two trips to the same Durable Object. Here the
+    guard sends the method along with the id, and the dispatcher hands over what
+    already came back. Every check, its order and its answer stay the verifier's.
+    """
+
+    def __init__(self, request: Any, gateway: "Default") -> None:
+        self.url, self.method, self.headers = request.url, request.method, request.headers
+        self._request, self._gateway = request, gateway
+        self._body: Any = None
+        self._answer: dict[str, Any] | None = None
+
+    async def text(self) -> str:
+        self._body = await self._request.text()
+        return self._body
+
+    def _call(self) -> dict[str, Any] | None:
+        """The method and payload this request signs, or None: the verifier refuses it after the claim."""
+        try:
+            payload = json.loads(self._body)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        return {"method": rpc_method_from_path(urlsplit(str(self.url)).path), "payload": payload}
+
+    async def claim(self, service_id: str, *, expires_at: int) -> bool:
+        stub = self._gateway._stub()
+        call = self._call()
+        if call is not None:
+            try:
+                answer = await stub.claim_and_run(
+                    {"service_id": service_id, "expires_at": int(expires_at), **call}
+                )
+            except Exception as exc:
+                # A Durable Object still on the code before this method, or one that
+                # broke. Claiming the id on its own cannot run anything twice: if the
+                # call above got that far, the id is spent and this is a replay.
+                print("pc_admission_rpc_error claim_and_run", type(exc).__name__)
+            else:
+                if not isinstance(answer, dict):
+                    convert = getattr(answer, "to_py", None)
+                    answer = convert() if callable(convert) else {}
+                if answer.get("ok") is not True or type(answer.get("claimed")) is not bool:
+                    raise RuntimeError("replay guard failed")
+                self._answer = answer
+                return answer["claimed"]
+        return await DurableObjectServiceIdReplayGuard(stub).claim(service_id, expires_at=expires_at)
+
+    def __getattr__(self, name: str) -> Any:
+        if name not in ENGINE_ADMISSION_RPC_INGRESS_METHODS:
+            raise AttributeError(name)
+        if self._answer is None:
+            return getattr(self._gateway, name)
+
+        async def answered(_payload: dict) -> Any:
+            result = self._answer.get("result")
+            if result is None:
+                raise RuntimeError("the call did not complete")
+            return result
+
+        return answered
 
 
 class Default(WorkerEntrypoint):
@@ -445,15 +546,16 @@ class Default(WorkerEntrypoint):
             )
         )
         if secret is not None:
+            signed = _SignedCall(request, self)
             handled = await handle_internal_rpc(
-                request,
+                signed,
                 secret=secret,
                 allowed_methods=ENGINE_ADMISSION_RPC_INGRESS_METHODS,
-                dispatcher=self,
+                dispatcher=signed,
                 service_id_policy=service_id_policy_from_env(
                     getattr(self.env, SERVICE_ID_POLICY_ENV, None)
                 ),
-                replay_guard=DurableObjectServiceIdReplayGuard(self._stub()),
+                replay_guard=signed,
             )
             if handled is not None:
                 status, payload, headers = handled
