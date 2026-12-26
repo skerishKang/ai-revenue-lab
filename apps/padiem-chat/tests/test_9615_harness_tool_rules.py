@@ -183,11 +183,12 @@ def test_route_stores_stripped_answer_and_done_frame_carries_fields():
     must carry the state as its own fields, so the footer stays
     machine-readable only even for clients that never render it.
     """
-    route_source = (Path(__file__).resolve().parents[1] / "app" / "chat_routes.py").read_text(
+    route_source = (Path(__file__).resolve().parents[1] / "app" / "chat_answer_end.py").read_text(
         encoding="utf-8"
     )
-    assert 'answer = strip_turn_status_footer("".join(answer_parts))' in route_source
-    assert '**turn_status_fields("".join(answer_parts))' in route_source
+    assert 'text = "".join(parts)' in route_source
+    assert "answer = strip_turn_status_footer(text)" in route_source
+    assert "**turn_status_fields(text)" in route_source
 
 
 def test_fake_model_error_then_one_retry_then_handover():

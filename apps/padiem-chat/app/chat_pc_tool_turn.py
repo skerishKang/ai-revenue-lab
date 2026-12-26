@@ -13,6 +13,7 @@ from typing import Any
 
 from .answer_save_truth import NO_END_MARK_CODE
 from .chat_pc_turn_state import model_first_turn_state
+from .chat_stream_timing import ended_in_error
 from .pc_dispatch_wait_window import (
     PC_DISPATCH_NO_RESULT_CODE, last_dispatch_state, last_wait_reason, note_result_still_pending,
     pc_wait_text, pending_run_id, result_still_pending,
@@ -182,7 +183,7 @@ async def _turn_frames(
             elif kind == "text":
                 yield "delta", {"delta": value}
             elif kind == "cut":
-                timing.set_outcome("error")
+                ended_in_error(timing, "pc_answer_cut")
                 fields = await keep_shown()
                 if not await _command_still_open(store, uid, run_id) and (
                         frame := progress.frame("tool_completed", tool_name=tool_name)) is not None:
@@ -204,7 +205,7 @@ async def _turn_frames(
                     pause["conversation_id"] = value.conversation_id
                 yield "orchestration_pause", pause
             elif kind == "failed":
-                timing.set_outcome("error")
+                ended_in_error(timing, "pc_work_failed")
                 staged, cid = await staged_conversation(store, uid, run_id)
                 kept = {"conversation_id": cid} if cid is not None else {}
                 if staged:

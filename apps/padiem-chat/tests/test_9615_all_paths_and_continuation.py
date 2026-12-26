@@ -182,7 +182,9 @@ def test_route_pins_all_paths_fields_strip_and_continuation_wiring():
     assert "MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(messages)" in routes
     assert "continuations_done < continuation_budget" in routes
     assert 'yield _public_sse("continuation", {"auto_continuation_count": continuations_done' in routes
-    assert 'done_payload["auto_continuation_count"] = continuations_done' in routes
+    assert "continued=continuations_done" in routes
+    finished = (ROOT / "app" / "chat_answer_end.py").read_text(encoding="utf-8")
+    assert 'done["auto_continuation_count"] = continued' in finished
     assert routes.count("await _api_chat_stream_dispatch_prepare(") == 2
 
 

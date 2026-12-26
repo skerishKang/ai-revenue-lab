@@ -28,8 +28,14 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+
+from app import claw_general_run_history
+from app.chat_answer_end import finished_answer_frames
+from app.evidence import Evidence
 
 # R5 0단계(R-01): 함수 경계는 app.js든 분리 모듈이든 같은 도우미로 찾는다.
 from _r5_function_source import combined_source
@@ -83,14 +89,31 @@ def test_run_history_filter_control_and_shared_chat_claw_css_exist() -> None:
     assert '.app-shell[data-state="claw"] .claw-workspace[data-view="general"]' in FRAME_CSS
 
 
-def test_stream_route_projection_tags_action_from_answer_status() -> None:
-    # #7297: the default run-history filter hides action="general" runs, so the
-    # stream completion must carry the same action tag the JSON route uses —
-    # a web-search evidence turn must not be recorded as a general turn and
-    # disappear from the default view.
+@pytest.mark.parametrize("source, action", [("web", "web_search"), ("drive", "web_search"), (None, "general")])
+async def test_a_streamed_answer_is_recorded_under_the_action_of_its_evidence(monkeypatch, source, action) -> None:
+    # #7297: the default run-history filter hides action="general" runs, so an answer
+    # with evidence must not be recorded as a general turn and disappear from it.
+    found = Evidence(id="ev_1", title="자료", url="https://example.test/a", snippet="본문", provider="mock",
+                     retrieved_at="2026-12-26T00:00:00Z", source_type="search")
+    monkeypatch.setattr(claw_general_run_history, "auth_ready", lambda _request: True)
+    monkeypatch.setattr(claw_general_run_history, "current_user_id", lambda _request: "usr_owner")
+    store = SimpleNamespace(record_claw_run=AsyncMock())
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(history_store=store)), state=SimpleNamespace(), headers={})
+    frames = [frame async for frame in finished_answer_frames(
+        request, timing=None, guard=SimpleNamespace(success=AsyncMock(return_value="conv_1")), parts=["답", "입니다."],
+        event=SimpleNamespace(done=True, finish_reason="stop"), continued=0, notice={},
+        prepared=SimpleNamespace(evidence=[found]) if source == "web" else None,
+        drive_sources=[found] if source == "drive" else (), sources=[{"id": "ev_1"}], saving=True,
+        question="질문", project_id=None, project=None, project_files_used=0)]
+    assert [name for name, _value in frames] == ["done"] and frames[0][1]["conversation_id"] == "conv_1"
+    store.record_claw_run.assert_awaited_once()
+    recorded = store.record_claw_run.await_args.kwargs
+    assert (recorded["action"], recorded["result_summary"], recorded["status"]) == (action, "답입니다.", "completed")
+
+
+def test_json_route_projection_tags_action_from_answer_status() -> None:
     routes = chat_routes()
-    stream_tag = 'user_text=latest_user, answer=answer, conversation_id=saved_id, action=("web_search" if done_payload.get("answer_status") == "answered_with_evidence" else "general")'
-    assert stream_tag in routes
     json_tag = 'action=(tool_request.tool.id if tool_request else "web_search" if result.get("answer_status") == "answered_with_evidence" else "general")'
     assert json_tag in routes
 

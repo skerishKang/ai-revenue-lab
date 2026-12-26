@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from time import perf_counter
+from typing import Any
 
 from .identity_call_map import selecting_tools
 from .journal_host import ensure_journal_visible
@@ -40,16 +41,40 @@ STAGES = (
 )
 
 
-class ChatStreamTiming:
-    """요청 하나의 첫 바이트 구간 시계. 남길 수 있는 것은 시간뿐이다."""
+#: 오류로 끝난 갈래마다 하나씩. 기록에는 이 말만 남고, 질문과 답, 도구에 넘긴 값, 이름, 경로는 남지 않는다.
+ENDINGS = frozenset({
+    # 첫 글이 오기 전
+    "model_refused", "model_call_broke", "empty_answer",
+    # 글이 오는 동안
+    "no_end_mark", "model_stopped", "unexpected",
+    # 답이 온 뒤
+    "conversation_gone",
+    # 도구
+    "tool_not_offered", "pc_work_failed", "pc_answer_cut",
+    "connector_not_allowed", "calendar_not_allowed", "connector_off", "connector_refused", "connector_broke",
+    "connector_pause_failed", "connector_answer_refused", "connector_answer_broke", "connector_answer_empty",
+    "connector_answer_no_end_mark",
+})
 
-    __slots__ = ("_marks", "_started", "_emitted", "_outcome")
+
+def ended_in_error(timing: Any, ending: str) -> None:
+    """이 차례가 오류로 끝났다고 적고, 어느 갈래였는지 함께 남긴다."""
+    timing.set_outcome("error")
+    if callable(note := getattr(timing, "note_ending", None)):
+        note(ending)
+
+
+class ChatStreamTiming:
+    """요청 하나의 첫 바이트 구간 시계. 남길 수 있는 것은 시간과 정해진 말뿐이다."""
+
+    __slots__ = ("_marks", "_started", "_emitted", "_outcome", "_endings")
 
     def __init__(self) -> None:
         self._started = perf_counter()
         self._marks: dict[str, float] = {"entry": self._started}
         self._emitted = False
         self._outcome = "completed"
+        self._endings: dict[str, str] = {}
 
     def mark(self, name: str) -> None:
         self._marks[name] = perf_counter()
@@ -60,6 +85,16 @@ class ChatStreamTiming:
         """Closed server-owned label: how the first byte came out."""
         if value in {"completed", "error", "tool_lane", "cancelled"}:
             self._outcome = value
+
+    def note_ending(self, ending: str, *, field: str = "ended_by") -> None:
+        """``ended_by``는 오류로 끝난 갈래, ``extra_round``는 답을 다 준 뒤 덧붙이려다 멈춘 갈래다."""
+        if ending in ENDINGS and field in ("ended_by", "extra_round"):
+            self._endings[field] = ending
+
+    def endings(self) -> dict[str, str]:
+        """기록에 실을 것. 오류로 끝나지 않은 차례에는 ``ended_by``가 없다."""
+        return {name: value for name, value in self._endings.items()
+                if name != "ended_by" or self._outcome == "error"}
 
     def elapsed_ms(self) -> float:
         """이 요청에 지금까지 쓴 시간. PC 결과를 기다릴 남은 시간을 잰다."""
@@ -87,6 +122,7 @@ class ChatStreamTiming:
             "chat_stream_ttfb "
             + " ".join(fields)
             + f" total_ms={total:.1f} outcome={self._outcome}"
+            + "".join(f" {name}={value}" for name, value in self.endings().items())
         )
 
     def emit(self) -> None:

@@ -221,7 +221,13 @@ async def test_stream_never_retries_after_text_even_in_another_round(world, kind
         raise ChatRuntimeError(422, "input_too_long", "refused")
 
     monkeypatch.setattr(world.model, "stream_text_auto", stream)
-    assert await expect_error(world, STREAM, cid) == "input_too_long"
+    if kind == "continuation":
+        # The first round was a whole answer: its extra round is not retried, and the answer stands.
+        status, raw = await asyncio.wait_for(post(world.app, STREAM, body(cid)), timeout=10)
+        assert status == 200 and last_sse(raw)[0] == "done"
+        assert "event: error" not in raw and ANSWER in raw
+    else:
+        assert await expect_error(world, STREAM, cid) == "input_too_long"
     assert len(attempts) == (2 if kind == "continuation" else 1)
     assert all(marker in context for context in attempts)
 

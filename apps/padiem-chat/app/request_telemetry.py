@@ -414,7 +414,7 @@ _TURN_INT_METRICS = frozenset({
     "evidence_count", "evidence_chars", "input_chars", "history_turns",
     "b14_attempts", "first_byte_ms",
 })
-_TURN_TEXT_METRICS = frozenset({"tier", "conversation", "result", "pc_first_decision"})
+_TURN_TEXT_METRICS = frozenset({"tier", "conversation", "result", "pc_first_decision", "ended_by", "extra_round"})
 
 
 def _bounded_metric(name: str, value: object) -> object:
