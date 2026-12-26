@@ -96,7 +96,9 @@
 .lib-overflow-menu .library-order-toggle{justify-content:flex-start}
 .lib-overflow-menu .sm-menu-label{flex:1;min-width:0}
 .lib-overflow-menu .sm-menu-state{
-  flex:0 0 auto;color:#dfc49e;font-size:11px;white-space:nowrap;
+  flex:0 0 auto;margin-left:auto;color:#dfc49e;white-space:nowrap;
+  /* #10538: 바로 위 '보통'(#motionToggle b)과 같은 글자 크기·줄 높이. */
+  font-size:12px;line-height:1.4;font-weight:700;letter-spacing:normal;
 }
 #libOverflowMenu #bookaiAccountMenu{
   min-height:44px;border:0;border-radius:8px;padding:9px 10px;

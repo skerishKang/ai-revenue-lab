@@ -41,6 +41,11 @@
   function remainingDays(ms, now = Date.now()) {
     return Math.max(0, Math.ceil((Number(ms) + RETENTION_MS - Number(now)) / DAY_MS));
   }
+  /* #10538: 휴지통 이름도 화면에 보여 줄 때만 책 부호·옛 이름을 바꾼다. */
+  function displayText(text) {
+    try { if (typeof root.storyMemoryDisplayText === 'function') return root.storyMemoryDisplayText(text); } catch (_) {}
+    return String(text == null ? '' : text);
+  }
   function isPurged(record) { return !!(record && record.payload && record.payload.purged === true); }
   function isTrashRecord(record) {
     if (!record || record.deleted !== true || isPurged(record)) return false;
@@ -70,13 +75,13 @@
   function targetName(record) {
     const key = record.payload._bookai.key, v = record.payload.value;
     if (key === KEY_MEMORY) {
-      if (v.subtype === 'bookmark') return clip(v.title || v.canonicalLocator || '책갈피', 38);
-      if (v.kind === 'ai') return clip(v.title || v.question || v.body || 'AI 답', 38);
-      return clip(v.title || v.body || '메모', 38);
+      if (v.subtype === 'bookmark') return clip(displayText(v.title || v.canonicalLocator || '책갈피'), 38);
+      if (v.kind === 'ai') return clip(displayText(v.title || v.question || v.body || 'AI 답'), 38);
+      return clip(displayText(v.title || v.body || '메모'), 38);
     }
-    if (key === KEY_ANN) return clip(v.text || v.note || v.locator || '표시', 38);
-    if (v.kind === 'bookmark') return clip(v.label || v.locator || '책갈피', 38);
-    return clip(v.text || v.note || v.locator || '표시', 38);
+    if (key === KEY_ANN) return clip(displayText(v.text || v.note || v.locator || '표시'), 38);
+    if (v.kind === 'bookmark') return clip(displayText(v.label || v.locator || '책갈피'), 38);
+    return clip(displayText(v.text || v.note || v.locator || '표시'), 38);
   }
   function bookmarkLocator(value) {
     return String(value && (value.canonicalLocator || value.canonical_locator || value.locator) || '');
@@ -88,7 +93,7 @@
     let kind, name, label;
     if (bundleKey === 'bookmark') {
       kind = '책갈피';
-      name = '책갈피 · ' + clip(bookmarkLocator(first.payload.value) || '책갈피', 32);
+      name = '책갈피 · ' + clip(displayText(bookmarkLocator(first.payload.value)) || '책갈피', 32);
       label = name;
     } else {
       kind = kindLabel(first);
@@ -437,7 +442,7 @@
     if (!ann) return;
     const slots = [{ key: KEY_LAYER, slot: slotFor(ann) }];
     if (memory) slots.push({ key: KEY_MEMORY, slot: slotFor(memory) });
-    const name = '책갈피 · ' + clip(bookmarkLocator(ann) || (memory && memory.title) || '책갈피', 32);
+    const name = '책갈피 · ' + clip(displayText(bookmarkLocator(ann) || (memory && memory.title) || '책갈피'), 32);
     showActionToast("'" + name + "'" + particle(name) + ' 휴지통으로 옮겼어요', '되돌리기', async () => {
       const ids = await resolveDescriptors(slots);
       await restoreRecords(ids);
@@ -556,7 +561,7 @@
   async function openBackupRestore(text) {
     let plan;
     try { plan = await buildRestorePlan(text); }
-    catch (_) { alert('백업을 복원하지 못했습니다. 올바른 StoryMemory 백업 파일인지 확인해 주세요.'); return; }
+    catch (_) { alert('백업을 복원하지 못했습니다. 올바른 북AI 백업 파일인지 확인해 주세요.'); return; }
     openConfirm({
       title: '백업에서 복원',
       body: '백업 파일의 항목으로 복원하면 이 기기뿐 아니라 모든 기기의 기록이 바뀝니다.',
