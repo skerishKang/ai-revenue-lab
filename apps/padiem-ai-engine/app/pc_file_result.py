@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any, Mapping
 
+from padiem_ai_core.pc_command_ending import WITH_OUTPUT, brought_output, ended_unseen
 from padiem_ai_core.pc_tool_limits import ADMIN_LIMITS, MEMBER_LIMITS
 from padiem_ai_core.pc_walk_arguments import WALK_CURSOR
 from padiem_ai_core.tool_runtime import ToolHandlerError
@@ -399,9 +400,7 @@ async def _project_pc_file_result(
     if output_ref is not None and op != "list":
         if op == "read" and (termination != "exited" or exit_code != 0):
             _raise_pc_read_failure(output, path)
-        if op != "read" and (termination not in {"exited", "no_exit_code", "output_too_large"}
-                or (exit_code is None and termination == "exited")
-                or (exit_code is not None and type(exit_code) is not int)):
+        if op != "read" and not brought_output(termination, exit_code):
             raise ToolHandlerError("pc_files_output_missing", "Verified PC outcome is incomplete")
         # #7447: a stored-output read takes this return, so the
         # image envelope is projected here too — the model lane
@@ -476,20 +475,12 @@ async def _project_pc_file_result(
                 "파일이 커서 한 번에 읽지 못했습니다 — 구간 읽기로 이어서 읽으세요",
             )
     else:
-        if termination not in (
-            "exited", "no_exit_code", "output_too_large",
-        ):
+        if termination not in WITH_OUTPUT:
             raise ToolHandlerError(
                 "pc_files_execution_failed",
                 "PC executor reported failure",
             )
-        if exit_code is None:
-            if termination not in ("no_exit_code", "output_too_large"):
-                raise ToolHandlerError(
-                    "pc_files_output_missing",
-                    "Verified PC outcome is incomplete",
-                )
-        elif isinstance(exit_code, bool) or not isinstance(exit_code, int):
+        if not brought_output(termination, exit_code):
             raise ToolHandlerError(
                 "pc_files_output_missing",
                 "Verified PC outcome is incomplete",
@@ -588,6 +579,12 @@ async def _project_pc_file_result(
         items = [item for item in (_pc_list_item(row) for row in rows) if item]
         if cursor_page and len(items) != len(entries):
             raise ToolHandlerError("pc_list_output_invalid", "PC listing contains an invalid item")
+        counted = (len(items) == len(entries) and isinstance(parsed, dict) and type(parsed.get("offset")) is int
+                   and type(parsed.get("has_more")) is bool
+                   and (type(parsed.get("total")) is int or next_cursor is not None))
+        if ended_unseen(termination, exit_code) and not counted:
+            # The numbers below are then ours, not the PC's: they prove nothing about the page.
+            common["page_unproven"] = True
         if total is None:
             total = offset + len(items)
         if has_more is None:

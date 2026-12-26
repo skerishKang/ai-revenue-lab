@@ -5,6 +5,7 @@ import json
 import time
 from typing import Any, Mapping
 
+from padiem_ai_core.pc_command_ending import WITH_OUTPUT, brought_output
 from padiem_ai_core.pc_walk_arguments import SEARCH_CURSOR, SEARCH_PAGE_ROWS, valid_search_page
 from padiem_ai_core.tool_runtime import ToolHandlerError
 from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
@@ -455,20 +456,12 @@ def _make_pc_search_handler(
                     )
                 termination = final.get("termination")
                 exit_code = final.get("exit_code")
-                if termination not in (
-                    "exited", "no_exit_code", "output_too_large",
-                ):
+                if termination not in WITH_OUTPUT:
                     raise ToolHandlerError(
                         "pc_files_execution_failed",
                         "PC executor reported failure",
                     )
-                if exit_code is None:
-                    if termination not in ("no_exit_code", "output_too_large"):
-                        raise ToolHandlerError(
-                            "pc_search_output_missing",
-                            "Verified PC outcome is incomplete",
-                        )
-                elif isinstance(exit_code, bool) or not isinstance(exit_code, int):
+                if not brought_output(termination, exit_code):
                     raise ToolHandlerError(
                         "pc_search_output_missing",
                         "Verified PC outcome is incomplete",

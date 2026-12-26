@@ -35,7 +35,8 @@ OWNER = stores.OWNER
 CHOSEN, OTHER, STRANGERS = ("node//" + letter * 64 for letter in "cos")
 PROOF, EDGE = "engine-proof-for-tests-" + "a" * 20, "edge-proof-for-tests-" + "b" * 20
 DRIVES = json.dumps([{"Name": "C", "Root": "C:\\", "Used": 1, "Free": 2}, {"Name": "D", "Root": "D:\\", "Used": 3, "Free": 4}])
-LISTING = json.dumps([{"Name": "견적서.xlsx", "Length": 12, "LastWriteTimeUtc": "2026-12-01T00:00:00Z", "PSIsContainer": False}])
+LISTING = json.dumps({"offset": 0, "total": 1, "has_more": False, "target_is_file": False, "items": [
+    {"Name": "견적서.xlsx", "Length": 12, "Modified": "2026-12-01T00:00:00.0000000Z", "PSIsContainer": False}]})
 
 #: 엔진 프로세스. 모델의 단계는 표준 입력으로 받은 글을 차례로 답한다.
 ENGINE_PROCESS = r'''
@@ -189,7 +190,10 @@ class Turn:
             setattr(self.chat.state, name, value)
         self.commands, self.prompts = [], []
         self.results: dict[str, str] = {}  # 명령의 종류마다 PC가 돌려줄 글. 없으면 늘 같은 목록이다.
-        self.exit_code = 0
+        #: 드라이브, 목록, 찾기는 PowerShell 자체 명령이라 메시로 오면 잘 끝나도 종료 번호가 없다.
+        #: 번호를 주면 그 번호로 끝난 것이고, 도우미가 직접 한 일은 0이다. 파일 읽기는 늘 번호가 있다.
+        self.exit_code: int | None = None
+        self.termination: str | None = None  # 다르게 끝난 경우. 없으면 번호가 있고 없음을 따른다.
 
         async def no_delegation(*_args):
             return None
@@ -210,9 +214,11 @@ class Turn:
                     dispatch_id=row["dispatch_id"], nonce_sha256=hashlib.sha256(nonce.encode()).hexdigest())
                 output = self.results.get(kind) or (DRIVES if kind == "drives" else LISTING)
                 raw = output.encode()
+                code = 0 if kind == "read" and self.exit_code is None else self.exit_code
                 sent = await result_routes.oracle_mesh_read_result(stores.Request({
                     "dispatch_id": row["dispatch_id"], "nonce": nonce, "node_ref": row["node_ref"],
-                    "termination": "exited", "exit_code": self.exit_code, "content_utf8": output,
+                    "termination": self.termination or ("no_exit_code" if code is None else "exited"),
+                    "exit_code": code, "content_utf8": output,
                     "content_sha256": hashlib.sha256(raw).hexdigest(), "content_bytes": len(raw)},
                     self.chat.state, secret=stores.SECRET))
                 assert sent.status_code == 200, sent.body

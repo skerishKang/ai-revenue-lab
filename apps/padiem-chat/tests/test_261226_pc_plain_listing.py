@@ -23,7 +23,8 @@ def found(names, **more):
     rows = [{"path": name, "size_bytes": 1, "modified_utc": "2026-12-01T00:00:00Z", "content_state": "name_only",
              "line": None, "snippet": "", "reason": ""} for name in names]
     return json.dumps({"ok": True, "query": "정산", "mode": "name", "engine": "list", "office": "none", "count": len(rows),
-                       "truncated": False, "scan_truncated": False, "entries": rows, **more}, ensure_ascii=False)
+                       "status": "completed", "truncation_reason": "none", "continuation_allowed": False, "next_cursor": None,
+                       "has_more": False, "truncated": False, "scan_truncated": False, "entries": rows, **more}, ensure_ascii=False)
 
 
 def names_in(answer):
@@ -77,6 +78,48 @@ def test_a_plain_listing_takes_one_model_call(monkeypatch, tmp_path, choice, tex
     assert "source=server" in now.engine_log and "source=server" not in before.engine_log
     for name in ("사진", "정산", "사무실"):
         assert name not in now.engine_log
+
+
+def test_first_of_623(monkeypatch, tmp_path):
+    """운영의 모양 그대로다: 623개 가운데 앞의 50개, 종료 번호 없음."""
+    files = [f"{number:03}.txt" for number in range(47)]
+    member, [(answer, last)] = turns(monkeypatch, tmp_path, (ASK, ("files_list", PLAIN), "ko"),
+                                     results={"list": page(files=files, total=623, has_more=True)})
+    row = member.db.execute("SELECT termination, exit_code, state FROM oracle_mesh_dispatch").fetchone()
+    assert tuple(row) == ("no_exit_code", None, "done")
+    assert member.prompts == [] and "source=server" in member.engine_log and "listing=result" not in member.engine_log
+    assert names_in(answer) == FOLDERS + files and "모두 623개 가운데 1~50번째" in answer
+    assert "더 있어요" in answer.splitlines()[-1] and last["turn_status"] == "complete"
+
+
+@pytest.mark.parametrize("choice, text, given, note", [
+    ("files_list", ASK, {"results": {"list": json.dumps(json.loads(page())["items"])}}, "termination=no_exit_code"),
+    ("files_list", ASK, {"results": {"list": "null"}}, "termination=no_exit_code"),
+    ("files_list", ASK, {"termination": "output_too_large", "exit_code": 0}, "termination=output_too_large"),
+    ("files_list", ASK, {"exit_code": 0, "termination": "no_exit_code"}, "exit_code=0"),
+    ("files_list", FIND_ASK, {"results": {"list": found(["정산.txt"], status=None)}}, "termination=no_exit_code"),
+    ("query_drives", "D 드라이브가 있는지 드라이브 목록으로 확인해.", {"results": {"drives": '[{"Name":"C"}]'}}, "termination=no_exit_code"),
+], ids=["not-counted-by-the-pc", "nothing-said", "cut", "code-with-an-odd-ending", "search-not-said-done", "drives-in-another-shape"])
+def test_an_ending_that_proves_nothing_is_left_to_the_model(monkeypatch, tmp_path, choice, text, given, note):
+    wish = {"only_which_drives": True, "just_the_names": True} if choice == "query_drives" else (
+        {**FIND, "just_the_names": True} if text == FIND_ASK else PLAIN)
+    member, [(answer, _)] = turns(monkeypatch, tmp_path, (text, (choice, wish), "ko"), **given)
+    assert answer == FOUND and len(member.prompts) == 1 and "source=server" not in member.engine_log
+    assert note in next(line for line in member.engine_log.splitlines() if "listing=result" in line)
+
+
+@pytest.mark.parametrize("termination, code", [
+    ("output_too_large", None), ("timed_out", None), ("cancelled", None), ("not_executed", None), ("exited", 1)])
+def test_a_command_that_did_not_end_well_is_never_a_list(monkeypatch, tmp_path, termination, code):
+    member, [(answer, _)] = turns(monkeypatch, tmp_path, (ASK, ("files_list", PLAIN), "ko"),
+                                  exit_code=code, termination=termination)
+    assert names_in(answer) == [] and "source=server" not in member.engine_log
+
+
+@pytest.mark.parametrize("code", [None, 0], ids=["over-the-mesh", "by-the-helper"])
+def test_either_way_the_result_came_the_answer_is_the_same(monkeypatch, tmp_path, code):
+    member, [(answer, _)] = turns(monkeypatch, tmp_path, (ASK, ("files_list", PLAIN), "ko"), exit_code=code)
+    assert names_in(answer) == FOLDERS + FILES and member.prompts == []
 
 
 def test_one_question_is_counted_once(monkeypatch, tmp_path):
@@ -148,7 +191,7 @@ def test_an_empty_folder_and_the_members_language(monkeypatch, tmp_path):
         assert words in answer and member.prompts == [] and names_in(answer) == []
 
 
-def test_the_next_question_sees_every_name_in_order(monkeypatch, tmp_path):
+def test_next_in_order(monkeypatch, tmp_path):
     """이어서 보기와 "두 번째 폴더"는 다음 차례의 모델이 저장된 답을 보고 고른다."""
     files = [f"{number:02}.txt" for number in range(47)]
     steps = [{**LIST_STEPS[0], "arguments": {"path": "D:", "offset": 50}}, DONE,
