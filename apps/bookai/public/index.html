@@ -1198,6 +1198,8 @@ document.getElementById('openBook').onclick=()=>{
 
  if(__smReducedMotion()){reveal();return;}
 
+ // 고전은 전체 쪽을 맞추는 시간이 필요하므로 휴대폰에서 표지 전환을 짧게 한다.
+ const timing=book.title!=='성경'&&__smReaderCompactMode()?{extract:60,total:320}:OPEN_TIMING;
  openingBook=true;
  libraryEl.classList.add('opening-book');
  rig?.classList.add('extracting');
@@ -1205,22 +1207,22 @@ document.getElementById('openBook').onclick=()=>{
  setTimeout(()=>{
    rig?.classList.add('opening');
    libraryEl.classList.add('opening-phase');
- },OPEN_TIMING.extract);
+ },timing.extract);
 
  setTimeout(()=>{
    cinematic.classList.add('active');
- },OPEN_TIMING.extract+70);
+ },timing.extract+70);
 
  setTimeout(()=>{
    cinematic.classList.add('readable-hold');
- },OPEN_TIMING.extract+150);
+ },timing.extract+150);
 
  setTimeout(()=>{
    cinematic.classList.remove('readable-hold');
    cinematic.classList.add('to-world');
- },OPEN_TIMING.total-90);
+ },timing.total-90);
 
- setTimeout(reveal,OPEN_TIMING.total);
+ setTimeout(reveal,timing.total);
 };
 document.querySelectorAll('[data-back="library"]').forEach(b=>b.onclick=()=>transitionTo('library'));
 document.getElementById('resume').onclick=()=>{setReaderContext({kind:'bible',book:'성경',volume:'고린도전서',chapter:1,chapterCount:16});transitionTo('reader')};
@@ -8081,6 +8083,8 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
     READER_PAGES=pages;
     st.pagePassages=groups;
     st.pageSourceRefs=refs;
+    // 이미 새 상자 크기로 쪽을 맞췄다면 대기 중인 같은 크기의 재계산을 취소한다.
+    clearTimeout(layoutTimer);
     overflowPages=overflow;
     var idx=0;
     if(anchorRef){

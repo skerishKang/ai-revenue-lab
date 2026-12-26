@@ -326,7 +326,8 @@ function renderGlobalMemoryOverview(){
   list.className='global-context-list';
 
   const filtered=contexts.filter(c=>{
-    return c.total>0&&(!q||contextPreviewEntries(c.context).length>0);
+    if(!c.total)return false;
+    return !q||Boolean(contextPreviewEntries(c.context).length);
   });
 
   if(!filtered.length){
