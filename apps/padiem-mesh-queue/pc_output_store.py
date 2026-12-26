@@ -18,7 +18,7 @@ import time
 
 from padiem_ai_core.output_store import (
     OutputStore, PC_OUTPUT_PART_BYTES, configured_retention_seconds, exclusive_file_lock,
-    write_output_state,
+    write_output_note, write_output_state,
 )
 
 PC_OUTPUT_METHODS = frozenset({
@@ -182,10 +182,25 @@ class PcOutputStore:
             self._assert_account_active(user_id)
             return operation(*args, **kwargs)
 
-    def _completed_ref(self, receipt, owner):
-        if not receipt.exists():
+    @staticmethod
+    def _saved_note(path):
+        """A note written without waiting for the disk: losing power can leave it unreadable."""
+        if not path.exists():
             return None
-        ref = json.loads(receipt.read_text(encoding="utf-8"))
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            print("pc_output_note outcome=unreadable kind=%s" % path.suffix[1:], flush=True)
+            path.unlink(missing_ok=True)
+            return None
+        return value
+
+    def _completed_ref(self, receipt, owner):
+        ref = self._saved_note(receipt)
+        if ref is None:
+            return None
         try:
             self.store.read_bytes(ref["handle"], owner=owner, offset=0, length=0)
         except FileNotFoundError:
@@ -258,17 +273,29 @@ class PcOutputStore:
         checkpoint = path.with_suffix(".json")
         expected = {"source": source, "size": size, "sha256": sha256, "cache_key": upload_id}
         disk_started = time.perf_counter()
-        if checkpoint.exists():
-            meta = json.loads(checkpoint.read_text(encoding="utf-8"))
+        # A checkpoint that says bytes are committed was made durable, or its body is published.
+        # The one that can be unreadable is the first, which says that nothing is committed yet.
+        published = None if path.exists() else self.store.published_size(upload_id, owner=owner)
+        meta = self._saved_note(checkpoint)
+        if published is not None and (meta is None or meta.get("offset") != meta.get("size")):
+            # The body was published and power went before what says so: finish verifies it again.
+            if published != size:
+                raise ValueError("upload size mismatch")
+            write_output_note(checkpoint, {**expected, "offset": size})
+            offset = size
+        elif meta is not None:
             if any(meta.get(key) != value for key, value in expected.items()):
                 raise ValueError("upload metadata mismatch")
+            if meta.get("offset") == 0 and published is None:
+                # Neither name waited for the disk: this one can be the only one left.
+                path.touch(mode=0o600, exist_ok=True)
             offset = self._committed_offset(path, meta, owner)
             if path.exists():
                 path.touch()
         else:
             # A crash before the first checkpoint leaves zero committed bytes.
             path.touch(mode=0o600, exist_ok=True)
-            write_output_state(checkpoint, {**expected, "offset": 0})
+            write_output_note(checkpoint, {**expected, "offset": 0})
             offset = 0
         timings["disk_ms"] = (time.perf_counter() - disk_started) * 1000.0
         timings["total_ms"] = (time.perf_counter() - started) * 1000.0
@@ -343,8 +370,31 @@ class PcOutputStore:
             stream.truncate(end)
             stream.flush()
             os.fsync(stream.fileno())
+        if offset == 0 and end == meta["size"] and hashlib.sha256(raw).hexdigest() == meta["sha256"]:
+            # The whole result came in this one call. Publishing its body here is what makes it
+            # durable, so no progress has to be made durable first and finish has nothing left to sync.
+            self._publish(path, upload_id, owner, meta, event="pc_output_publish")
+            write_output_note(checkpoint, {**meta, "offset": end, "published": True})
+            return {"offset": end}
         write_output_state(checkpoint, {**meta, "offset": end})
         return {"offset": end}
+
+    def _publish(self, path, upload_id, owner, meta, *, event="pc_output_finish"):
+        """Verify the staged body and make it durable at its handle, with the times logged."""
+        timings = {}
+        started = time.perf_counter()
+        try:
+            ref = self.store.commit_staged(
+                path, handle=upload_id, owner=owner, source=meta["source"],
+                size=meta["size"], sha256=meta["sha256"], defer_metadata=True, timings=timings,
+                already_durable=meta.get("published") is True)
+        except Exception as exc:
+            timings["commit_staged_ms"] = (time.perf_counter() - started) * 1000.0
+            self._log_finish("error", timings, exception=type(exc).__name__, event=event)
+            raise
+        timings["commit_staged_ms"] = (time.perf_counter() - started) * 1000.0
+        self._log_finish("ok", timings, event=event)
+        return ref
 
     async def finish_pc_output(self, *, user_id, subject_id, run_id, device_id, upload_id):
         owner = self._owner(user_id, subject_id, run_id, device_id)
@@ -370,26 +420,14 @@ class PcOutputStore:
             raise ValueError("upload integrity mismatch")
         # Verification, atomic publication and its directory sync stay before
         # the answer. Only recoverable metadata and receipt work moves behind it.
-        timings = {}
-        started = time.perf_counter()
-        try:
-            ref = self.store.commit_staged(
-                path, handle=upload_id, owner=owner, source=meta["source"],
-                size=meta["size"], sha256=meta["sha256"], defer_metadata=True, timings=timings)
-        except Exception as exc:
-            timings["commit_staged_ms"] = (time.perf_counter() - started) * 1000.0
-            self._log_finish("error", timings, exception=type(exc).__name__)
-            raise
-        timings["commit_staged_ms"] = (time.perf_counter() - started) * 1000.0
-        self._log_finish("ok", timings)
-        return ref, directory, meta
+        return self._publish(path, upload_id, owner, meta), directory, meta
 
     @staticmethod
-    def _log_finish(outcome, timings, *, exception="none"):
+    def _log_finish(outcome, timings, *, exception="none", event="pc_output_finish"):
         """Only durations and safe fixed names: never output, paths or arguments."""
-        print("pc_output_finish outcome=%s verification_ms=%d commit_staged_ms=%d "
+        print("%s outcome=%s verification_ms=%d commit_staged_ms=%d "
               "fsync_ms=%d receipt_ms=0 deferred=1 exception=%s" % (
-                  outcome, round(timings.get("verification_ms", 0.0)),
+                  event, outcome, round(timings.get("verification_ms", 0.0)),
                   round(timings.get("commit_staged_ms", 0.0)),
                   round(timings.get("fsync_ms", 0.0)), exception), flush=True)
 
@@ -404,8 +442,10 @@ class PcOutputStore:
         started = time.perf_counter()
         try:
             self.store.write_metadata(ref["handle"], owner=owner, source=meta["source"])
-            write_output_state(directory / (meta["cache_key"] + ".ref"), ref)
-            write_output_state(directory / (ref["handle"] + ".done"), ref)
+            # The account's next read or upload waits for this work, and the durable body is enough to
+            # make all of it again, so none of it waits for the disk.
+            write_output_note(directory / (meta["cache_key"] + ".ref"), ref)
+            write_output_note(directory / (ref["handle"] + ".done"), ref)
             directory.joinpath(ref["handle"] + ".part").unlink(missing_ok=True)
             directory.joinpath(ref["handle"] + ".json").unlink(missing_ok=True)
         except Exception as exc:

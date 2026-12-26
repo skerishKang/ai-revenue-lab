@@ -18,14 +18,18 @@ def version_parts(value):
     return int(major), int(minor), int(patch), int(rc) if rc else 100000
 
 
-def update_view(row, manifest, *, device_id: str, now: datetime):
-    """Only current, device-bound version evidence may limit commands."""
+def update_view(row, manifest, *, device_id: str, now: datetime, any_age: bool = False):
+    """Only current, device-bound version evidence may limit commands.
+
+    ``any_age`` reads the last report however old it is, to see what was last confirmed.
+    """
     unknown = {"helper_version": None, "latest_version": None,
                "update_available": False, "update_required": False}
     if not isinstance(row, dict) or row.get("device_id") != device_id or not manifest:
         return unknown
     received = _received(row.get("received_at"))
-    if received is None or not 0 <= (now - received).total_seconds() <= HELPER_READY_MAX_AGE_SECONDS:
+    age = None if received is None else (now - received).total_seconds()
+    if age is None or age < 0 or not (any_age or age <= HELPER_READY_MAX_AGE_SECONDS):
         return unknown
     version = (manifest["version"] if row.get("helper_sha256") == manifest["sha256"]
                else row.get("helper_version"))
@@ -42,7 +46,17 @@ def update_view(row, manifest, *, device_id: str, now: datetime):
     return view
 
 
-async def load_update_view(state, *, device_id: str, now: datetime):
+async def last_report_meets_minimum(state, *, device_id: str, now: datetime) -> bool:
+    """True when this PC's last report, however old, names a version the minimum of right now admits.
+
+    Only for a command that would otherwise wait for a new report. No report, an unknown version
+    and a version below the minimum are all False: those are judged on a new report, as ever.
+    """
+    view = await load_update_view(state, device_id=device_id, now=now, any_age=True)
+    return view["helper_version"] is not None and not view["update_required"]
+
+
+async def load_update_view(state, *, device_id: str, now: datetime, any_age: bool = False):
     from .pc_helper_version_routes import helper_manifest
 
     store = getattr(state, "mesh_device_drive_store", None)
@@ -52,7 +66,7 @@ async def load_update_view(state, *, device_id: str, now: datetime):
     except Exception:
         row = None
     if not manifest:
-        return update_view(row, manifest, device_id=device_id, now=now)
+        return update_view(row, manifest, device_id=device_id, now=now, any_age=any_age)
     from .pc_helper_rollout import device_offer
 
     if isinstance(row, dict) and row.get("helper_sha256") == manifest["sha256"]:
@@ -64,7 +78,7 @@ async def load_update_view(state, *, device_id: str, now: datetime):
     if selected is None:
         # No offer must not advertise an unadopted release, or bypass the
         # global minimum security boundary.
-        view = update_view(row, manifest, device_id=device_id, now=now)
+        view = update_view(row, manifest, device_id=device_id, now=now, any_age=any_age)
         view.update(update_available=False, latest_version=None)
         return view
-    return update_view(row, selected, device_id=device_id, now=now)
+    return update_view(row, selected, device_id=device_id, now=now, any_age=any_age)

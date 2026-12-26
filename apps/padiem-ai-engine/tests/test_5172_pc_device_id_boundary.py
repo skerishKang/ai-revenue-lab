@@ -60,7 +60,12 @@ def test_the_plan_boundary_accepts_no_other_argument():
         _selected_device_id({"device": MESH_NODE_ID})
 
 
-def test_drives_schema_uses_canonical_bare_device_pattern():
+def test_drives_schema_accepts_both_canonical_device_forms_and_nothing_else():
+    """A linked PC is named by its composed node id; the bare form alone refused every one of them."""
+    import re
+
     from kagent.pc_query_adapter import pc_drives_tool_spec
-    from padiem_ai_core.pc_device_identity import PC_DEVICE_ID_PATTERN
-    assert pc_drives_tool_spec().input_schema["properties"]["device_id"]["pattern"] == PC_DEVICE_ID_PATTERN
+    pattern = pc_drives_tool_spec().input_schema["properties"]["device_id"]["pattern"]
+    assert re.search(pattern, MESH_NODE_ID) and re.search(pattern, "device-1")
+    for refused in ("C:/Users", "node//a/b", "https://a.example/b", "a b", "", "node//"):
+        assert not re.search(pattern, refused), refused

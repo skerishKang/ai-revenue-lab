@@ -208,8 +208,9 @@ def tool_names(context):
 
 def definitions(context):
     descriptions = {
-        "query_drives": "Inspect the user's PC drives when the user requests drive inventory.",
-        "files_list": "List PC file names only. A pasted absolute Windows path inside an approved folder or drive is supported after server validation; never read file contents.",
+        "query_drives": ("Tell which drives the user's PC has. Never shows what is inside a drive; "
+                         "use files_list for the contents of a drive or folder."),
+        "files_list": "List the names inside one PC drive or folder only. A pasted absolute Windows path inside an approved folder or drive is supported after server validation; never read file contents.",
         "files": "Read the requested PC file contents only when the user's turn asks for contents.",
         "files_write": ("Create, replace, edit part of, move or delete one PC file. Every change keeps the "
                         "original in a backup on the same drive and reports where it went."),
