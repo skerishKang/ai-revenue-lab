@@ -194,9 +194,33 @@ async def link_saved_turn(store: Any, conversation_id: Any, attachments: Any) ->
 async def keep_saved_turn(result: dict, store: Any, saved_id: Any, attachments: Any) -> None:
     """Put a saved turn's conversation id on the answer and link its attachments."""
 
-    if saved_id is not None:
-        result["conversation_id"] = saved_id
+    if saved_id is None:
+        return
+    result["conversation_id"] = saved_id
+    expected = set(attachment_ids_from(attachments))
+    if not expected:
+        return
+    try:
+        # INSERT OR IGNORE reports zero for existing links. A lost write reply
+        # can also hide a successful insert. Only the owner-scoped read decides.
         await link_saved_turn(store, saved_id, attachments)
+        slots = ",".join("?" for _ in expected)
+        rows = _rows(await _run(
+            store.db,
+            "SELECT l.attachment_id FROM chat_attachment_links l "
+            "JOIN conversations c ON c.id=l.conversation_id AND c.user_id=l.user_id "
+            "JOIN chat_attachments a ON a.id=l.attachment_id AND a.user_id=c.user_id "
+            "WHERE c.id=? AND c.deleted_at IS NULL AND l.attachment_id IN (" + slots + ")",
+            saved_id, *expected,
+        ))
+        present = expected.intersection(row["attachment_id"] for row in rows)
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_links", stage="verify", exc=exc)
+        result["save_notice"] = "첨부 파일이 대화에 연결됐는지 확인하지 못했습니다."
+        return
+    if present != expected:
+        result["save_notice"] = ("첨부 파일 일부가 대화에서 빠졌습니다." if present
+                                 else "첨부 파일이 대화에서 빠졌습니다.")
 
 
 async def released_attachments(binding: Any, conversation_ids: Iterable[str]) -> list[dict[str, str]] | None:

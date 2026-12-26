@@ -866,7 +866,7 @@ async def _pc_work_context_preflight(request, uid):
     return result if isinstance(result, str) else None
 
 
-async def _api_chat_stream_preflight(request, timing, uid, messages, reference_context):
+async def _api_chat_stream_preflight(request, timing, uid, messages, reference_context, *, raw=None, conversation_id=None, project_turn=False, attachments=()):
     latest_user_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     identity_question = is_padiem_identity_question(latest_user_text)
 
@@ -878,9 +878,6 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
             return (None, ())
         return await drive_general_grounding(request, latest_user_text)
 
-    async def _pc_preflight() -> str | None:
-        return await _pc_work_context_preflight(request, uid)
-
     async def _usage_preflight():
         if not request.app.state.usage_gate_enforced:
             return None
@@ -890,17 +887,29 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
             user_id=uid,
         )
 
-    # Drive/PC context, the PC work context and the usage-gate decision are
-    # independent of one another: one gather instead of two serial waits. The
-    # gate's own exception still propagates (never swallowed into a skip).
-    drive_result, pc_work_result, usage_decision = await asyncio.gather(
-        _drive_preflight(), _pc_preflight(), _usage_preflight(), return_exceptions=True,
-    )
-    timing.mark("preflight")
+    # 첨부 저장을 묻는 카드의 답은 프로젝트·유틸·새 첨부가 없는 질문에서만 본다.
+    if conversation_id and uid and not project_turn and not attachments and declared_util_scope(raw) is None:
+        from .chat_attachment_pc_confirm import pending_attachment_response
+
+        response = await pending_attachment_response(
+            request, uid=uid, user_text=latest_user_text, conversation_id=conversation_id,
+            authorize=_usage_preflight,
+        )
+        if response is not None:
+            return (response if timing is None else _as_chat_stream(response, timing)), None
+
+    # Stream charges in parallel. JSON rejects Drive errors before charging.
+    checks = [_drive_preflight(), _pc_work_context_preflight(request, uid)]
+    if timing is not None:
+        checks.append(_usage_preflight())
+    drive_result, pc_work_result, *usage = await asyncio.gather(*checks, return_exceptions=True)
+    if timing is not None:
+        timing.mark("preflight")
 
     if isinstance(drive_result, DriveGroundingError):
         return JSONResponse({"error": {"code": drive_result.code, "message": drive_result.message}}, status_code=drive_result.status_code), None
 
+    usage_decision = usage[0] if usage else await _usage_preflight()
     if isinstance(drive_result, BaseException):
         drive_result = (None, ())
 
@@ -916,7 +925,8 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
         raise usage_decision
     if usage_decision is not None and not usage_decision.allowed:
         return _usage_denied_response(usage_decision), None
-    timing.mark("usage")
+    if timing is not None:
+        timing.mark("usage")
     return None, (latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context)
 
 def _calendar_turn_key(request, raw, uid, conversation_id, messages, latest_user_text, timezone_name) -> str:
@@ -1163,7 +1173,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
     custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context, card_guide=declared_card_guide(raw))
     if custom_response is not None: return with_history_reference_header(custom_response, history_use)
-    preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context)
+    preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context, raw=raw, conversation_id=conversation_id, project_turn=browser_project_id is not None)
     if preflight_response is not None: return preflight_response
     latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context = preflight_values
     front_response = await chat_pc_front(request, uid=uid, raw=raw, messages=sent_messages, stored_messages=messages, user_text=latest_user_text, conversation_id=conversation_id, store=store, project_turn=browser_project_id is not None, timing=timing)
@@ -1649,54 +1659,23 @@ async def api_chat(request: Request) -> JSONResponse:
                 saved_id = None
                 result.update(answer_not_saved(request, exc, stage="completed_answer"))
             if saved_id is not None:
-                result["conversation_id"] = saved_id
+                result.update(guard.attachment_fields)
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
         from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user_text, answer=result["answer"], conversation_id=saved_id)  # #7297 공통 실행 기록 투영
         return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
     from .chat_attachment_pc_save import maybe_pc_save_response
     if (pc_save := await maybe_pc_save_response(request, store=store, uid=uid, raw=raw, user_text=latest_user_text, attachments=attachments if custom is None else None, conversation_id=conversation_id, history_use=history_use)) is not None: return pc_save
-    identity_question = is_padiem_identity_question(latest_user_text)
-
-    async def _drive_preflight() -> tuple[str | None, tuple[dict[str, str], ...]]:
-        # Explicit Google connector naming belongs to the connector lane (or
-        # its own connection guidance). The generic Drive grounding must not
-        # pre-empt it with a query-error or a Drive-specific 409.
-        if identity_question or google_connector_intent(latest_user_text):
-            return (None, ())
-        return await drive_general_grounding(request, latest_user_text)
-
-    async def _pc_preflight() -> str | None:
-        return await _pc_work_context_preflight(request, uid)
-
-    drive_result, pc_work_result = await asyncio.gather(_drive_preflight(), _pc_preflight(), return_exceptions=True)
-
-    if isinstance(drive_result, DriveGroundingError):
-        return JSONResponse({"error": {"code": drive_result.code, "message": drive_result.message}}, status_code=drive_result.status_code)
-
-    if isinstance(drive_result, BaseException):
-        drive_result = (None, ())
-
-    drive_context, drive_sources = drive_result if isinstance(drive_result, tuple) else (None, ())
-    if drive_context:
-        reference_context = (reference_context + "\n\n" if reference_context else "") + drive_context
-    if isinstance(pc_work_result, str):
-        reference_context = (
-            reference_context + "\n\n" if reference_context else ""
-        ) + pc_work_result
-
-    if request.app.state.usage_gate_enforced:
-        usage_gate: UsageGate = request.app.state.usage_gate
-        usage_decision = await usage_gate.authorize(
-            raw_ip=request.headers.get("cf-connecting-ip"),
-            user_id=uid,
-        )
-        if not usage_decision.allowed:
-            return _usage_denied_response(usage_decision)
-
+    util_scope = declared_util_scope(raw)
+    preflight_response, values = await _api_chat_stream_preflight(
+        request, None, uid, messages, reference_context, raw=raw, conversation_id=conversation_id,
+        project_turn=browser_project_id is not None, attachments=attachments,
+    )
+    if preflight_response is not None:
+        return with_history_reference_header(preflight_response, history_use)
+    latest_user_text, identity_question, drive_context, drive_sources, _, reference_context = values
     timezone_name = raw.get("timezone") if isinstance(raw.get("timezone"), str) else None
     calendar_store = getattr(request.app.state, "calendar_store", None)
-    util_scope = declared_util_scope(raw)
     # An explicitly Google-named connector question ("구글 캘린더", "구글 드라이브")
     # The completed route declares no connector tools, so the native store
     # remains its only truthful calendar source: the #7124 skip does not
@@ -1820,7 +1799,7 @@ async def api_chat(request: Request) -> JSONResponse:
                 saved_id = None
                 result.update(answer_not_saved(request, exc, stage="completed_answer"))
             if saved_id is not None:
-                result["conversation_id"] = saved_id
+                result.update(guard.attachment_fields)
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
                     result["project"] = {"id": project.id, "name": project.name} if project is not None else None
