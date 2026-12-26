@@ -651,6 +651,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
     from app.pc_context_compaction import PCContextCompactor, PCContextCompactionError
     from app.pc_context_continuation import checkpoint_answer, plain_user_answer
     from padiem_ai_core.pc_plain_listing import plain_listing_answer
+    from app.pc_listing_note import listing_note
     compactor = PCContextCompactor(store=compaction_store, store_factory=compaction_store_factory)
     budget_cache = {"resolved": compaction_token_budget is not None, "value": compaction_token_budget}
 
@@ -841,6 +842,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                 print("pc_step_select source=server", flush=True)
                 driver.server_answer = answer
                 return {"action": "complete", "answer": answer}
+            print("pc_step_select " + listing_note(plain, refusal, observations), flush=True)
         if first_decisions:
             decision = first_decisions.pop()
             if not getattr(driver, "first_decision_may_be_dropped", False):
