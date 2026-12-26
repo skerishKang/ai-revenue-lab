@@ -378,7 +378,7 @@
   // request waits for this one, not for every refresh that was queued after it
   // (a window focus queues one), so a background refresh can no longer hold a
   // user's message in the composer.
-  let tierRestoreTail = null;
+  let tierRestoreTail = null, selectionStop = null;
   let modePanel = null;
   let accountAvatar = null;
 
@@ -740,19 +740,22 @@
     const ticket = epoch === undefined ? authEpoch : epoch;
     // A read that started before an explicit user choice must never undo it.
     const writeTicket = selectionWriteSeq;
+    const signal = (selectionStop = typeof AbortController !== "undefined" ? new AbortController() : null)?.signal; // 회원이 취소하면 답 없는 읽기를 버리고 새로 묻는다
     try {
       const response = await nativeFetch(MODEL_SELECTION_PATH, {
-        headers: { "Accept": "application/json" },
+        headers: { "Accept": "application/json" }, signal,
         cache: "no-store",
         credentials: "same-origin",
       });
       if (ticket !== authEpoch || writeTicket !== selectionWriteSeq) return null;
       if (!response.ok) return null;
       const data = await response.json().catch(() => null);
+      if (signal?.aborted) return fetchAccountSelection(epoch);
       if (ticket !== authEpoch || writeTicket !== selectionWriteSeq) return null;
       if (!data || data.ok !== true) return null;
       return {data, ticket, writeTicket};
     } catch (_) {
+      if (signal?.aborted) return fetchAccountSelection(epoch);
       // A transient read failure never destroys the stored preference: it stays
       // on the server for this account and returns with the next read.
       return null;
@@ -773,11 +776,13 @@
     return read.data;
   }
 
-  function tierSelectionReady() {
+  function tierSelectionReady(signal) {
     // The restore for the current auth generation has settled. A request that
     // waits for this never leaves with a tier that was not verified yet.
     const pending = tierRestoreTail || authRefreshTail;
-    return pending.then(() => undefined, () => undefined);
+    const settled = pending.then(() => undefined, () => undefined);
+    const untilStopped = signal && window.PadiemAuthStatusRead?.untilStopped;
+    return untilStopped ? untilStopped(settled, signal, () => selectionStop?.abort()) : settled;
   }
 
   // #5824: the screen wording ships in locale.js (ko+en). The frozen table
