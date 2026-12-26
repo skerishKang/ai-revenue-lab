@@ -45,126 +45,132 @@
   // in this network-only module.
   const MODEL_ROUTE_NOT_READY_SERVER_COPY = "지금 이 요청을 처리할 수 있는 모델이 준비되어 있지 않습니다. 관리자에게 알려졌습니다.";
 
+  function streamErrorText(key, korean) {
+    const text = window.__padiemLocale?.text?.(key);
+    return typeof text === "string" && text && text !== key ? text : korean;
+  }
+
   function streamErrorMessage(data, status) {
     const code = data?.error?.code;
     switch (code) {
       case "stale_chat_client":
-        return "화면이 오래되었습니다. 새로고침한 뒤 다시 시도해 주세요.";
+        return streamErrorText("stream-error-stale-client", "화면이 오래되었습니다. 새로고침한 뒤 다시 시도해 주세요.");
       case "chat_pc_b54_session_expired":
         // #7960: the sign-in itself is live, only the shared B54 canonical
         // session expired; the server's own message says the walk.
-        return "로그인이 오래돼 PC 연결 확인이 필요합니다. 로그아웃 후 다시 로그인해 주세요.";
+        return streamErrorText("stream-error-pc-b54-session-expired", "로그인이 오래돼 PC 연결 확인이 필요합니다. 로그아웃 후 다시 로그인해 주세요.");
       case "upstream_timeout":
         // #9632 후속: 서버가 원인별 고정 문구로 구분한다(멈춤/늦음). 고정
         // 문구와 정확히 일치할 때만 로컬 문구로 바꾸고, 그 외에는 종전 문구.
         if (data?.error?.message === "모델 응답이 멈췄습니다. 다시 시도해 주세요.") {
-          return "모델 응답이 멈췄습니다. 다시 시도해 주세요.";
+          return streamErrorText("stream-error-model-response-stopped", "모델 응답이 멈췄습니다. 다시 시도해 주세요.");
         }
-        return "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요.";
+        return streamErrorText("stream-error-response-late", "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요.");
       case "empty_upstream_answer":
-        return "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요.";
+        return streamErrorText("stream-error-response-late", "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요.");
       case "model_unavailable":
-        return "선택한 모델이 없어 등급 기본 모델로 바꿨습니다. 다시 시도해 주세요.";
+        return streamErrorText("stream-error-model-unavailable", "선택한 모델이 없어 등급 기본 모델로 바꿨습니다. 다시 시도해 주세요.");
       case "custom_credential_required":
-        return "먼저 API 키를 등록해 주세요.";
+        return streamErrorText("stream-error-api-key-required", "먼저 API 키를 등록해 주세요.");
       case "custom_key_invalid":
       case "custom_provider_auth_failed":
       case "byok_auth_failed":
-        return "API 키를 확인해 주세요.";
+        return streamErrorText("stream-error-api-key-invalid", "API 키를 확인해 주세요.");
       case "invalid_request":
         // Attachment validation currently shares invalid_request. Match only
         // known fixed messages and return local text, never arbitrary server text.
         switch (data?.error?.message) {
           case "HWPX 파일에서 읽을 내용을 찾지 못했습니다.":
-            return "HWPX 파일에서 읽을 내용을 찾지 못했습니다.";
+            return streamErrorText("stream-error-hwpx-no-content", "HWPX 파일에서 읽을 내용을 찾지 못했습니다.");
           case "HWPX 파일에서 읽을 글자를 찾지 못했습니다. 이미지나 표는 일부 읽지 못할 수 있습니다.":
-            return "HWPX 파일에서 읽을 글자를 찾지 못했습니다. 이미지나 표는 일부 읽지 못할 수 있습니다.";
+            return streamErrorText("stream-error-hwpx-no-text", "HWPX 파일에서 읽을 글자를 찾지 못했습니다. 이미지나 표는 일부 읽지 못할 수 있습니다.");
           case "HWPX 파일 형식을 확인해 주세요.":
-            return "HWPX 파일 형식을 확인해 주세요.";
+            return streamErrorText("stream-error-hwpx-format", "HWPX 파일 형식을 확인해 주세요.");
           case "암호화된 문서라 열 수 없습니다. 암호를 풀고 다시 올려 주세요.":
-            return "암호화된 문서라 열 수 없습니다. 암호를 풀고 다시 올려 주세요.";
+            return streamErrorText("stream-error-encrypted-document", "암호화된 문서라 열 수 없습니다. 암호를 풀고 다시 올려 주세요.");
           case "암호화된 DOCX는 현재 붙일 수 없습니다.":
-            return "암호화된 DOCX는 현재 붙일 수 없습니다.";
+            return streamErrorText("stream-error-encrypted-docx", "암호화된 DOCX는 현재 붙일 수 없습니다.");
           case "암호화된 PDF는 현재 붙일 수 없습니다.":
-            return "암호화된 PDF는 현재 붙일 수 없습니다.";
+            return streamErrorText("stream-error-encrypted-pdf", "암호화된 PDF는 현재 붙일 수 없습니다.");
           case "암호화된 PPTX는 현재 붙일 수 없습니다.":
-            return "암호화된 PPTX는 현재 붙일 수 없습니다.";
+            return streamErrorText("stream-error-encrypted-pptx", "암호화된 PPTX는 현재 붙일 수 없습니다.");
           case "암호화된 XLSX는 현재 붙일 수 없습니다.":
-            return "암호화된 XLSX는 현재 붙일 수 없습니다.";
+            return streamErrorText("stream-error-encrypted-xlsx", "암호화된 XLSX는 현재 붙일 수 없습니다.");
           case "암호화된 문서는 현재 붙일 수 없습니다.":
-            return "암호화된 문서는 현재 붙일 수 없습니다.";
+            return streamErrorText("stream-error-encrypted-file", "암호화된 문서는 현재 붙일 수 없습니다.");
         }
       case "input_schema_rejected":
-        return "보낸 내용을 확인할 수 없습니다. 내용을 확인한 뒤 다시 시도해 주세요.";
+        return streamErrorText("stream-error-input-schema-rejected", "보낸 내용을 확인할 수 없습니다. 내용을 확인한 뒤 다시 시도해 주세요.");
       case "input_too_long":
-        return "보낼 수 있는 입력 길이를 넘었어요. 핵심만 남기거나 여러 메시지로 나눠 보내 주세요.";
+        return streamErrorText("stream-error-input-too-long", "보낼 수 있는 입력 길이를 넘었어요. 핵심만 남기거나 여러 메시지로 나눠 보내 주세요.");
       case "conversation_options_unavailable":
-        return "대화 옵션을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.";
+        return streamErrorText("stream-error-conversation-options-unavailable", "대화 옵션을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.");
       case "orchestration_not_applicable":
         // The lane handed the turn back (connector-tool routing) or the
         // fallback could not finish. The user copy stays one general retry
         // sentence; the compact code note keeps the diagnostic detail.
-        return "답변을 불러오지 못했습니다. 다시 시도해 주세요.";
+        return streamErrorText("stream-error-answer-load-failed", "답변을 불러오지 못했습니다. 다시 시도해 주세요.");
       case "provider_server_error":
       case "provider_route_error":
         // #10045: the server splits only the fixed sentence; a transient
         // provider failure keeps the copy this code already had.
         if (data?.error?.message === MODEL_ROUTE_NOT_READY_SERVER_COPY) {
-          return MODEL_ROUTE_NOT_READY_SERVER_COPY;
+          return streamErrorText("stream-error-model-route-not-ready", MODEL_ROUTE_NOT_READY_SERVER_COPY);
         }
         return code === "provider_server_error"
-          ? "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요."
-          : "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+          ? streamErrorText("stream-error-service-unavailable", "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+          : streamErrorText("stream-error-request-failed", "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
       case "entitlement_unavailable":
       case "live_abuse_gate_unavailable":
       case "orchestration_unavailable":
       case "ai_chat_unavailable":
       case "engine_not_configured":
-        return "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+        return streamErrorText("stream-error-service-unavailable", "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
       case "unauthorized":
-        return "로그인이 필요해요. 로그인한 뒤 다시 시도해 주세요.";
+        return streamErrorText("stream-error-login-required", "로그인이 필요해요. 로그인한 뒤 다시 시도해 주세요.");
       case "chat_pc_login_expired":
-        return "로그인이 오래됐어요. 다시 로그인한 뒤 시도해 주세요.";
+        return streamErrorText("stream-error-login-expired", "로그인이 오래됐어요. 다시 로그인한 뒤 시도해 주세요.");
       case "tier_not_available":
-        return "지금 등급에서는 쓸 수 없어요. 다른 모델을 골라 주세요.";
+        return streamErrorText("stream-error-tier-not-available", "지금 이용 등급에서는 쓸 수 없어요. 다른 AI 등급을 골라 주세요.");
       case "request_too_large":
-        return "보낸 파일이나 글이 너무 커요. 줄여서 다시 보내 주세요.";
+        return streamErrorText("stream-error-request-too-large", "보낸 파일이나 글이 너무 커요. 줄여서 다시 보내 주세요.");
       case "project_not_found":
-        return "프로젝트를 찾을 수 없어요. 프로젝트를 다시 골라 주세요.";
+        return streamErrorText("stream-error-project-not-found", "프로젝트를 찾을 수 없어요. 프로젝트를 다시 골라 주세요.");
       case "conversation_not_found":
-        return "대화를 찾을 수 없어요. 새 대화에서 다시 보내 주세요.";
+        return streamErrorText("stream-error-conversation-not-found", "대화를 찾을 수 없어요. 새 대화에서 다시 보내 주세요.");
       case "project_files_unavailable":
-        return "프로젝트 파일을 읽지 못했어요. 잠시 후 다시 시도해 주세요.";
+        return streamErrorText("stream-error-project-files-unavailable", "프로젝트 파일을 읽지 못했어요. 잠시 후 다시 시도해 주세요.");
       case "history_unavailable":
+        return streamErrorText("stream-error-history-unavailable", "지난 대화를 읽지 못했어요. 잠시 후 다시 시도해 주세요.");
       case "conversation_context_incomplete":
-        return "지난 대화를 읽지 못했어요. 잠시 후 다시 시도해 주세요.";
+        return streamErrorText("stream-error-conversation-context-incomplete", "지난 대화를 이어서 읽을 수 없어요. 새 대화에서 다시 물어봐 주세요.");
       case "model_context_transport_limit":
-        return "대화가 너무 길어졌어요. 새 대화에서 이어서 물어봐 주세요.";
+        return streamErrorText("stream-error-model-context-transport-limit", "대화가 너무 길어졌어요. 새 대화에서 이어서 물어봐 주세요.");
       case "image_model_unavailable":
-        return "지금은 사진을 읽을 수 없어요. 사진을 빼고 다시 보내 주세요.";
+        return streamErrorText("stream-error-image-model-unavailable", "지금은 사진을 읽을 수 없어요. 사진을 빼고 다시 보내 주세요.");
       case "deep_research_unavailable":
-        return "지금은 심층 리서치를 쓸 수 없어요. 잠시 후 다시 시도해 주세요.";
+        return streamErrorText("stream-error-deep-research-unavailable", "지금은 심층 리서치를 쓸 수 없어요. 잠시 후 다시 시도해 주세요.");
       case "upstream_busy":
-        return "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.";
+        return streamErrorText("stream-error-upstream-busy", "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.");
       case "malformed_upstream":
       case "stream_error":
-        return "답변이 중간에 끊겼어요. 다시 시도해 주세요.";
+        return streamErrorText("stream-error-stream-interrupted", "답변이 중간에 끊겼어요. 다시 시도해 주세요.");
       case "connector_tool_unsupported":
       case "connector_tool_unavailable":
       case "connector_tool_arguments_invalid":
-        return "연결된 앱의 일을 끝내지 못했어요. 잠시 후 다시 시도해 주세요.";
+        return streamErrorText("stream-error-connector-tool-failed", "연결된 앱의 일을 끝내지 못했어요. 잠시 후 다시 시도해 주세요.");
       case "chat_pc_selection_revoked":
       case "chat_pc_selection_stale":
       case "chat_pc_target_mismatch":
-        return "고른 PC가 바뀌었어요. PC를 다시 골라 주세요.";
+        return streamErrorText("stream-error-pc-selection-changed", "고른 PC가 바뀌었어요. PC를 다시 골라 주세요.");
       case "chat_pc_target_unavailable":
       case "chat_pc_files_unavailable":
-        return "PC에 연결하지 못했어요. PC가 켜져 있는지 확인한 뒤 다시 시도해 주세요.";
+        return streamErrorText("stream-error-pc-unavailable", "PC에 연결하지 못했어요. PC가 켜져 있는지 확인한 뒤 다시 시도해 주세요.");
       case "continuation_expired":
-        return "이어서 할 수 있는 시간이 지났어요. 처음부터 다시 요청해 주세요.";
+        return streamErrorText("stream-error-continuation-expired", "이어서 할 수 있는 시간이 지났어요. 처음부터 다시 요청해 주세요.");
       default:
-        if (!code && status === 503) return "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.";
-        return "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+        if (!code && status === 503) return streamErrorText("stream-error-service-unavailable", "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+        return streamErrorText("stream-error-request-failed", "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
     }
   }
 
