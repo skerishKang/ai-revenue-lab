@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -210,6 +211,54 @@ def test_a_first_step_that_finds_nothing_is_not_sent_again(monkeypatch, tmp_path
         monkeypatch, tmp_path, tool="files_list", given={"path": "D:", **HERE}, text=ASK,
         steps=[{**DRIVES}, DONE])
     assert answer == FOUND and member.commands == [("list", DESK), ("drives", DESK)]
+
+
+#: 첫 모델이 두 칸에 적을 수 있는 것. 빠진 것도 있고, 참/거짓이 아닌 것도 있다.
+MARKS = [None, True, False, "false", 0, "", []]
+STEPS = {"list": ("files_list", {"path": "D:", **HERE}, ASK), "drives": ("query_drives", {"only_which_drives": True}, ASK),
+         "find": ("files_list", {"path": "D:", **HERE, "name_contains": "정산"}, "D드라이브에서 정산이 든 파일 찾아 줘"),
+         "read": ("files", {"path": "D:/메모.txt", **HERE}, "D:/메모.txt 읽어 줘")}
+
+
+@pytest.mark.parametrize("step", STEPS)
+@pytest.mark.parametrize("names", MARKS, ids=repr)
+@pytest.mark.parametrize("things", MARKS, ids=repr)
+def test_only_two_plain_noes_let_the_server_show_the_names(step, names, things):
+    tool, given, text = STEPS[step]
+    marks = {key: value for key, value in zip(first.PLAIN_QUESTIONS, (names, things), strict=True) if value is not None}
+    links = [{**link(DESK), "label": NAMES[DESK]}]
+    told = first.decide(SimpleNamespace(state=SimpleNamespace(), headers={}), tool, {**given, **marks},
+                        text=text, links=links, device_id=DESK)
+    bare = first.first_decision(tool, given, text=text, roots=first.open_places(links, DESK))[0]
+    plain = {"plain": {"pc": NAMES[DESK], "language": "ko"}} if names is False and things is False and step != "read" else {}
+    assert bare is not None and told == {**bare, **plain}, "the two answers never travel with the step"
+
+
+def test_both_questions_are_asked_of_the_two_tools_that_only_show_names():
+    from app.chat_pc_drive import CHAT_PC_TOOL_DEFINITIONS
+
+    asked = {tool.name: tool.to_provider_schema()["function"]["parameters"] for tool in CHAT_PC_TOOL_DEFINITIONS}
+    for name in ("query_drives", "files_list"):
+        assert asked[name]["required"] == list(first.PLAIN_QUESTIONS)
+        assert {key: asked[name]["properties"][key] for key in first.PLAIN_QUESTIONS} == first.PLAIN_QUESTIONS
+    for name in ("files", "browser"):
+        assert "required" not in asked[name] and not set(first.PLAIN_QUESTIONS) & set(asked[name]["properties"])
+
+
+def test_the_engine_never_sees_the_two_answers(monkeypatch, tmp_path):
+    import httpx
+
+    sent, send = [], httpx.AsyncClient.send
+
+    async def seen(self, request, **named):
+        sent.append(request.read().decode())
+        return await send(self, request, **named)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", seen)
+    given = {"path": "D:", **HERE, **dict.fromkeys(first.PLAIN_QUESTIONS, False)}
+    member, _ = asked_once(monkeypatch, tmp_path, tool="files_list", given=given, text=ASK, steps=[DONE])
+    assert member.prompts == [] and any("claw.pc.list_files" in body for body in sent)
+    assert not any(name in body for name in first.PLAIN_QUESTIONS for body in sent)
 
 
 def test_the_reason_is_kept_in_the_turns_own_line_without_the_place(monkeypatch, tmp_path):

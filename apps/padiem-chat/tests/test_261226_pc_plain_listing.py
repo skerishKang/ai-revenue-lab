@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from _support.pc_choice_rig import DESK, FOUND, LAPTOP, LIST_STEPS, Member, buttons, card_of
-from _support.pc_listing import DONE, FILES, FOLDERS, PLACE, PLAIN, page
+from _support.pc_listing import DONE, ENOUGH, FILES, FOLDERS, PLACE, PLAIN, page
 from _support.pc_owner_crosscheck import verified_4139_owner  # noqa: F401
 
 pytestmark = pytest.mark.no_model
@@ -58,8 +58,8 @@ def calls(member):
 
 @pytest.mark.parametrize("choice, text, kind, results, names", [
     (("files_list", PLAIN), ASK, "list", {}, FOLDERS + FILES),
-    (("query_drives", {"only_which_drives": True, "just_the_names": True}), "D 드라이브가 있는지 드라이브 목록으로 확인해.", "drives", {}, ["C:", "D:"]),
-    (("files_list", {**FIND, "just_the_names": True}), FIND_ASK, "list", {"list": found(["정산/a.xlsx", "정산 [x](y).txt"])},
+    (("query_drives", {"only_which_drives": True, **ENOUGH}), "D 드라이브가 있는지 드라이브 목록으로 확인해.", "drives", {}, ["C:", "D:"]),
+    (("files_list", {**FIND, **ENOUGH}), FIND_ASK, "list", {"list": found(["정산/a.xlsx", "정산 [x](y).txt"])},
      ["정산/a.xlsx", "정산 [x](y).txt"]),
 ], ids=["list", "drives", "find-by-name"])
 def test_a_plain_listing_takes_one_model_call(monkeypatch, tmp_path, choice, text, kind, results, names):
@@ -67,7 +67,7 @@ def test_a_plain_listing_takes_one_model_call(monkeypatch, tmp_path, choice, tex
         (tmp_path / name).mkdir()
     more = {"results": {"list": page(), **results}}
     now, [(answer, last)] = turns(monkeypatch, tmp_path / "now", (text, choice, "ko"), **more)
-    marked = {key: value for key, value in choice[1].items() if key != "just_the_names"}
+    marked = {key: value for key, value in choice[1].items() if key not in ENOUGH}
     before, [(told, ended)] = turns(monkeypatch, tmp_path / "before", (text, (choice[0], marked), "ko"), **more)
     print("MODEL_CALLS %s before=%d after=%d" % (kind, calls(before), calls(now)))
     assert (calls(before), calls(now), now.prompts, told) == (2, 1, [], FOUND)
@@ -101,8 +101,8 @@ def test_first_of_623(monkeypatch, tmp_path):
     ("query_drives", "D 드라이브가 있는지 드라이브 목록으로 확인해.", {"results": {"drives": '[{"Name":"C"}]'}}, "termination=no_exit_code"),
 ], ids=["not-counted-by-the-pc", "nothing-said", "cut", "code-with-an-odd-ending", "search-not-said-done", "drives-in-another-shape"])
 def test_an_ending_that_proves_nothing_is_left_to_the_model(monkeypatch, tmp_path, choice, text, given, note):
-    wish = {"only_which_drives": True, "just_the_names": True} if choice == "query_drives" else (
-        {**FIND, "just_the_names": True} if text == FIND_ASK else PLAIN)
+    wish = {"only_which_drives": True, **ENOUGH} if choice == "query_drives" else (
+        {**FIND, **ENOUGH} if text == FIND_ASK else PLAIN)
     member, [(answer, _)] = turns(monkeypatch, tmp_path, (text, (choice, wish), "ko"), **given)
     assert answer == FOUND and len(member.prompts) == 1 and "source=server" not in member.engine_log
     assert note in next(line for line in member.engine_log.splitlines() if "listing=result" in line)
@@ -146,15 +146,24 @@ def test_one_question_is_counted_once(monkeypatch, tmp_path):
     assert counts == [1, 1] and len(member.prompts) == 1
 
 
-@pytest.mark.parametrize("mark", [None, False, "true", 1, {}], ids=repr)
-def test_without_a_clear_mark_the_model_answers(monkeypatch, tmp_path, mark):
-    given = PLACE if mark is None else {**PLACE, "just_the_names": mark}
-    member, [(answer, _)] = turns(monkeypatch, tmp_path, (ASK, ("files_list", given), "ko"))
-    assert answer == FOUND and len(member.prompts) == 1 and "source=server" not in member.engine_log
+@pytest.mark.parametrize("given", [
+    {}, {"needs_more_than_names": False}, {"asks_for_several_things": False}, {**ENOUGH, "needs_more_than_names": True},
+    {**ENOUGH, "asks_for_several_things": True}, {**ENOUGH, "asks_for_several_things": "false"},
+], ids=["neither", "only-the-first", "only-the-second", "more-than-names", "several-things", "a-word"])
+@pytest.mark.parametrize("tool, place, text", [
+    ("files_list", PLACE, ASK), ("files_list", FIND, FIND_ASK),
+    ("query_drives", {"only_which_drives": True}, "D 드라이브가 있는지 드라이브 목록으로 확인해."),
+], ids=["list", "find-by-name", "drives"])
+def test_unless_both_say_no(monkeypatch, tmp_path, tool, place, text, given):
+    """빠진 칸이 있어도 도구 부르기는 그대로 되고, 답은 전처럼 모델이 쓴다."""
+    member, [(answer, last)] = turns(monkeypatch, tmp_path, (text, (tool, {**place, **given}), "ko"),
+                                     results={"list": found(["정산.txt"]) if place is FIND else page()})
+    assert answer == FOUND and last["turn_status"] == "complete" and len(member.commands) == 1
+    assert len(member.prompts) == 1 and "listing=not_marked" in member.engine_log and "source=server" not in member.engine_log
 
 
 @pytest.mark.parametrize("given, text", [
-    ({"path": "D:", "just_the_names": True}, ASK), ({**PLAIN, "path": "D:/견적"}, "내 PC의 그 폴더 목록 보여줘"),
+    ({"path": "D:", **ENOUGH}, ASK), ({**PLAIN, "path": "D:/견적"}, "내 PC의 그 폴더 목록 보여줘"),
 ], ids=["not-sure", "that-folder"])
 def test_the_mark_alone_does_nothing_when_the_engine_chooses(monkeypatch, tmp_path, given, text):
     member, [(answer, _)] = turns(monkeypatch, tmp_path, (text, ("files_list", given), "ko"), steps=[LIST_STEPS[0], DONE])
@@ -178,7 +187,7 @@ def test_what_is_not_a_whole_success_is_told_as_before(monkeypatch, tmp_path, mo
 
 @pytest.mark.parametrize("cut", [{"truncated": True}, {"scan_truncated": True}], ids=lambda cut: next(iter(cut)))
 def test_a_part_of_a_search_is_told_by_the_model(monkeypatch, tmp_path, cut):
-    member, [(answer, _)] = turns(monkeypatch, tmp_path, (FIND_ASK, ("files_list", {**FIND, "just_the_names": True}), "ko"),
+    member, [(answer, _)] = turns(monkeypatch, tmp_path, (FIND_ASK, ("files_list", {**FIND, **ENOUGH}), "ko"),
                                   results={"list": found(["정산.txt"], **cut)})
     assert answer == FOUND and len(member.prompts) == 1
 
@@ -231,7 +240,7 @@ def test_a_browser_cannot_ask_for_it(monkeypatch, tmp_path):
 
     async def go():
         async with member.running():
-            return await member.say(ASK, just_the_names=True, tool_arguments=PLAIN,
+            return await member.say(ASK, **ENOUGH, tool_arguments=PLAIN,
                                     pc_first_decision={"plain": {"pc": "x", "language": "ko"}})
 
     asyncio.run(asyncio.wait_for(go(), timeout=120))
