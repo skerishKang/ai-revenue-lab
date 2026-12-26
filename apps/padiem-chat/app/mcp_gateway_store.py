@@ -51,6 +51,11 @@ _JOB_RECEIPT_TOOLS = frozenset(_JOB_START_TOOLS) | {"pc_shell_read", "pc_shell_s
 _TOKEN_COLUMNS = "id,name,device_id,created_at,last_used_at,revoked_at,kind,expires_at"
 
 
+_WAITING_SAME_WORK = (
+    "SELECT id FROM padiem_mcp_approvals WHERE user_id=? AND token_id=? AND device_id=? AND tool_name=? "
+    "AND request_digest=? AND status='pending' AND expires_at>?")
+
+
 class McpGatewayStoreError(ValueError):
     pass
 
@@ -487,12 +492,16 @@ class D1McpGatewayStore:
                                   identity["token_id"], owner, identity["device_id"])
         if not token:
             raise McpGatewayStoreError("Credential is unavailable")
-        approval_id = "mcpa_" + uuid4().hex
+        same = (owner, token["id"], identity["device_id"], tool_name, digest, _stamp(moment))
+        # #10306: asking again for the very same work, still unanswered, is the same question. A second row
+        # would keep the member's notice up after the answer and let one work be approved twice.
         await self._run("INSERT INTO padiem_mcp_approvals (id,user_id,token_id,device_id,tool_name,arguments_json,request_digest,status,created_at,expires_at) "
-                        "VALUES (?,?,?,?,?,?,?,'pending',?,?)", approval_id, owner, token["id"], identity["device_id"], tool_name,
+                        "SELECT ?,?,?,?,?,?,?,'pending',?,? WHERE NOT EXISTS (" + _WAITING_SAME_WORK + ")",
+                        "mcpa_" + uuid4().hex, owner, token["id"], identity["device_id"], tool_name,
                         json.dumps(arguments, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False), digest,
-                        _stamp(moment), _stamp(moment + MAX_APPROVAL_WINDOW))
-        return await self.get_approval(user_id=owner, approval_id=approval_id)
+                        _stamp(moment), _stamp(moment + MAX_APPROVAL_WINDOW), *same)
+        waiting = await self._first(_WAITING_SAME_WORK + " ORDER BY created_at,id LIMIT 1", *same)
+        return await self.get_approval(user_id=owner, approval_id=waiting["id"])
 
     async def get_approval(self, *, user_id: str, approval_id: str) -> dict | None:
         if not isinstance(approval_id, str) or not _APPROVAL.fullmatch(approval_id):
@@ -509,7 +518,10 @@ class D1McpGatewayStore:
         if str(approval.get("expires_at") or "") <= _stamp(now):
             return {**approval, "state": "expired"}
         status = approval.get("status")
-        if status in ("denied", "consumed"):
+        connection = await self._first(
+            "SELECT revoked_at FROM padiem_mcp_tokens WHERE id=? AND user_id=?", approval["token_id"], _owner(user_id))
+        if status in ("denied", "consumed") or connection is None or connection["revoked_at"] is not None:
+            # A disconnected AI can no longer use the answer, so there is nothing left to decide.
             return {**approval, "state": "finished"}
         return {**approval, "state": status if status in ("pending", "approved") else "finished"}
 

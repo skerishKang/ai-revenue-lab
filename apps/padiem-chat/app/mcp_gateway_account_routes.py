@@ -79,9 +79,24 @@ async def _paired_device(request, owner_id, device_id):
         return await pairing.link_for(user_id=owner_id, mesh_node_id=device_id)
 
 
-async def _approval_for_screen(request, owner_id, approval):
-    """Add the attachment's display name and size for the owner's approval card."""
-    if not isinstance(approval, dict) or approval.get("tool_name") != "pc_write_attachment":
+async def _pc_names(request, owner_id) -> dict[str, str]:
+    """The owner's own names of the PCs, read once per answer. A missing one is said to be unreadable on the card."""
+    try:
+        links = await request.app.state.pc_device_pairing_store.links_for_owner(user_id=owner_id)
+        return {link["mesh_node_id"]: link["label"] for link in links if link.get("mesh_node_id") and link.get("label")}
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="approval_pc_names", exc=exc)
+        return {}
+
+
+async def _approval_for_screen(request, owner_id, approval, names):
+    """Add the PC's name and an attachment's display name and size for the owner's approval card."""
+    if not isinstance(approval, dict):
+        return approval
+    if approval.get("device_id") in names:
+        approval = {**approval, "device_name": names[approval["device_id"]]}
+    if approval.get("tool_name") != "pc_write_attachment":
         return approval
     arguments = approval.get("arguments")
     attachment_id = arguments.get("chat_attachment_id") if isinstance(arguments, dict) else None
@@ -280,7 +295,8 @@ async def mcp_approvals_get(request):
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
         approvals = await _store(request).list_approvals(user_id=owner)
-        approvals = [await _approval_for_screen(request, owner, approval) for approval in approvals]
+        names = await _pc_names(request, owner) if approvals else {}
+        approvals = [await _approval_for_screen(request, owner, approval, names) for approval in approvals]
         return _response({"ok": True, "approvals": approvals})
     except Exception as exc:
         log_swallowed_failure(
@@ -316,7 +332,7 @@ async def mcp_approval_get(request):
             409, "mcp_approval_finished",
             "이미 끝난 승인입니다. 외부 AI에 같은 작업을 다시 요청해 주세요.")
     approval = {key: value for key, value in viewed.items() if key != "state"}
-    approval = await _approval_for_screen(request, owner, approval)
+    approval = await _approval_for_screen(request, owner, approval, await _pc_names(request, owner))
     return _response({"ok": True, "approval": approval, "state": state})
 
 
@@ -345,4 +361,5 @@ async def mcp_approval_post(request):
         return _unavailable()
     if approved is None:
         return _error(409, "mcp_approval_unavailable", "이미 처리했거나 시간이 지난 작업입니다. 외부 AI에서 다시 요청해 주세요.")
-    return _response({"ok": True, "approval": approved})
+    return _response({"ok": True, "approval": await _approval_for_screen(
+        request, owner, approved, await _pc_names(request, owner))})

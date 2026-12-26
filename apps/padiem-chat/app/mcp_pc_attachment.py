@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from .history_constants import CONNECTOR_REQUEST_PREFIX, CONNECTOR_RUN_TITLE_PREFIX
+from .mcp_approval_guidance import ATTACHMENT_APPROVAL_ANSWER
 from .oracle_mesh_dispatch import dispatch_oracle_mesh_command_intent
 from .oracle_mesh_pc_attachment import (
     ATTACHMENT_CHUNK_BYTES,
@@ -545,7 +546,7 @@ async def execute_pc_write_attachment(
     if approval_id is None and await write_confirmation_required(request, uid):
         return {
             "status": "confirmation_required",
-            "answer": "이 첨부를 PC에 저장하려면 설정 → 고급 설정 → 연결된 AI에서 승인한 뒤, 같은 내용으로 다시 요청해야 저장됩니다.",
+            "answer": ATTACHMENT_APPROVAL_ANSWER,
         }
     loaded, failure = await _load_attachment(request, uid, arguments.get("chat_attachment_id"))
     if failure is not None:
