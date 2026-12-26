@@ -46,7 +46,7 @@ _TYPICAL_SQL = (
     "WHERE d.user_id=? AND d.device_id=? AND d.kind='command' AND COALESCE(d.read_only,0)=0 "
     "AND b.claimed_at IS NOT NULL AND b.finished_at IS NOT NULL "
     "AND COALESCE(d.termination,'') NOT IN ('cancelled','not_executed') "
-    "ORDER BY b.finished_at DESC LIMIT ?"
+    "ORDER BY d.created_at DESC LIMIT ?"
 )
 _RUN_JOB_SQL = (
     "SELECT dispatch_id, device_id FROM oracle_mesh_dispatch "

@@ -35,8 +35,8 @@ IN_FLIGHT_METHOD = "oracle_mesh_owner_in_flight"
 IN_FLIGHT_PAGE_ROWS = 500  # tier-limit-keep: 4 한 번 읽는 행 묶음(응답·메모리 크기), 개수 상한 아님
 
 _IN_FLIGHT_WHERE = (
-    "FROM oracle_mesh_dispatch "
-    "WHERE user_id=? AND state NOT IN ('done','failed') "
+    "FROM oracle_mesh_dispatch INDEXED BY idx_oracle_mesh_dispatch_state_expiry "
+    "WHERE user_id=? AND state IN ('pending','received','store_failed') "
     "AND (state<>'pending' OR nonce_sha256 IS NULL OR expires_at>? "
     "OR (claimed_until IS NOT NULL AND claimed_until>?))"
 )
