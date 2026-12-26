@@ -866,7 +866,7 @@ async def _pc_work_context_preflight(request, uid):
     return result if isinstance(result, str) else None
 
 
-async def _api_chat_stream_preflight(request, timing, uid, messages, reference_context, *, approval_conversation_id=None):
+async def _api_chat_stream_preflight(request, timing, uid, messages, reference_context, *, raw=None, conversation_id=None, project_turn=False, attachments=()):
     latest_user_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     identity_question = is_padiem_identity_question(latest_user_text)
 
@@ -887,11 +887,12 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
             user_id=uid,
         )
 
-    if approval_conversation_id and uid:
+    # 첨부 저장을 묻는 카드의 답은 프로젝트·유틸·새 첨부가 없는 질문에서만 본다.
+    if conversation_id and uid and not project_turn and not attachments and declared_util_scope(raw) is None:
         from .chat_attachment_pc_confirm import pending_attachment_response
 
         response = await pending_attachment_response(
-            request, uid=uid, user_text=latest_user_text, conversation_id=approval_conversation_id,
+            request, uid=uid, user_text=latest_user_text, conversation_id=conversation_id,
             authorize=_usage_preflight,
         )
         if response is not None:
@@ -1172,10 +1173,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
     custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context, card_guide=declared_card_guide(raw))
     if custom_response is not None: return with_history_reference_header(custom_response, history_use)
-    preflight_response, preflight_values = await _api_chat_stream_preflight(
-        request, timing, uid, messages, reference_context,
-        approval_conversation_id=conversation_id if browser_project_id is None and declared_util_scope(raw) is None else None,
-    )
+    preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context, raw=raw, conversation_id=conversation_id, project_turn=browser_project_id is not None)
     if preflight_response is not None: return preflight_response
     latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context = preflight_values
     front_response = await chat_pc_front(request, uid=uid, raw=raw, messages=sent_messages, stored_messages=messages, user_text=latest_user_text, conversation_id=conversation_id, store=store, project_turn=browser_project_id is not None, timing=timing)
@@ -1670,8 +1668,8 @@ async def api_chat(request: Request) -> JSONResponse:
     if (pc_save := await maybe_pc_save_response(request, store=store, uid=uid, raw=raw, user_text=latest_user_text, attachments=attachments if custom is None else None, conversation_id=conversation_id, history_use=history_use)) is not None: return pc_save
     util_scope = declared_util_scope(raw)
     preflight_response, values = await _api_chat_stream_preflight(
-        request, None, uid, messages, reference_context,
-        approval_conversation_id=conversation_id if not attachments and browser_project_id is None and util_scope is None else None,
+        request, None, uid, messages, reference_context, raw=raw, conversation_id=conversation_id,
+        project_turn=browser_project_id is not None, attachments=attachments,
     )
     if preflight_response is not None:
         return with_history_reference_header(preflight_response, history_use)
