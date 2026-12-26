@@ -33,7 +33,12 @@ async def settle_expired_pages(store, *, dispatch_id=None) -> int:
     if dispatch_id is not None:
         sql += " AND dispatch_id=?"
         values.append(dispatch_id)
-    return _changed_rows(await store.db.prepare(sql).bind(*values).run())
+    changed = _changed_rows(await store.db.prepare(sql).bind(*values).run())
+    if changed:
+        wake = getattr(store, "_wake_result_waiters", None)
+        if callable(wake):
+            wake()
+    return changed
 
 
 async def finish_open_page(store, dispatch_id, outcome):
@@ -48,6 +53,9 @@ async def finish_open_page(store, dispatch_id, outcome):
         "UPDATE oracle_mesh_dispatch SET state=? WHERE dispatch_id=? AND state='pending' AND " + _IS_PAGE
     ).bind(outcome, dispatch_id).run()
     if _changed_rows(written) == 1:
+        wake = getattr(store, "_wake_result_waiters", None)
+        if callable(wake):
+            wake(dispatch_id)
         return True
     ended = await store.db.prepare(
         "SELECT 1 AS ended FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state<>'pending' AND " + _IS_PAGE

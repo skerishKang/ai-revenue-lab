@@ -1,9 +1,11 @@
 """Queue-only background dispatch metadata; shared claim/lease rules stay in Chat."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import math
 import re
 
 from padiem_ai_core.pc_chunk_result import valid_chunk_selectors
@@ -21,8 +23,12 @@ from app.history_constants import (
 )
 from app.history_store_mesh_failover import fail_unconfirmed_pending
 
+from app.held_request import STOP_LOOK
+from app.stop_notice import server_stopping
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
+from pc_helper_waiting import HOLD_SECONDS
+from pc_result_waiting import DispatchResults
 from pc_helper_roundtrip import roundtrip_line
 from pc_helper_sessions import INPUT_ORDER_SQL, WAITING_INPUT_SQL
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
@@ -141,10 +147,15 @@ class QueueHistoryStore(D1HistoryStore):
     executor_line = None
     #: #9124 step six: set only while the helper commands switch is on.
     helper_commands = None
+    #: #261226: status reads held until the dispatch result moves.
+    result_waiters = None
 
     async def fail_unconfirmed_pending_dispatch(self, *, dispatch_id: str) -> bool:
         """Settle only an already claimed, pending pre-epoch queue job."""
-        return await fail_unconfirmed_pending(self, dispatch_id)
+        closed = await fail_unconfirmed_pending(self, dispatch_id)
+        if closed:
+            self._wake_result_waiters(dispatch_id)
+        return closed
 
     async def _discard_shell_input(self, row):
         if self.shell_inputs is not None and row is not None:
@@ -174,6 +185,19 @@ class QueueHistoryStore(D1HistoryStore):
                     "direct_handoff_output=refused kind=%s", type(failed).__name__)
         return key
 
+    def _wake_result_waiters(self, dispatch_id=None):
+        """A result state changed: status reads waiting for it look again now."""
+        waiters = self.result_waiters
+        if waiters is None:
+            return
+        try:
+            if dispatch_id is None:
+                waiters.wake_all()
+            else:
+                waiters.wake(dispatch_id)
+        except Exception:
+            logging.getLogger(__name__).warning("pc_result_wake=missed")
+
     async def _wake_helpers(self, dispatch_id=None):
         """The line moved: the helpers waiting for this dispatch's PC (or for any) look again now."""
         if self.executor_line is not None:
@@ -193,6 +217,7 @@ class QueueHistoryStore(D1HistoryStore):
         settled = await super().settle_unredeliverable_oracle_mesh_claims()
         if settled:
             await self._wake_helpers()
+            self._wake_result_waiters()
         return settled
 
     async def _helper_times(self, dispatch_id):
@@ -240,6 +265,7 @@ class QueueHistoryStore(D1HistoryStore):
                 logging.getLogger(__name__).warning("pc_helper_report_cleanup=deferred")
         if finished:
             await self._wake_helpers(dispatch_id)
+            self._wake_result_waiters(dispatch_id)
         if self.shell_inputs is not None:
             row = await self.db.prepare(
                 "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state IN ('done','failed')"
@@ -247,17 +273,24 @@ class QueueHistoryStore(D1HistoryStore):
             await self._discard_shell_input(row)
         return finished
 
+    async def mark_oracle_mesh_store_failed(self, *, dispatch_id):
+        parked = await super().mark_oracle_mesh_store_failed(dispatch_id=dispatch_id)
+        if parked:
+            self._wake_result_waiters(dispatch_id)
+        return parked
+
     async def cancel_oracle_mesh_dispatches_for_run(self, *, user_id, run_id):
         stopped = await super().cancel_oracle_mesh_dispatches_for_run(user_id=user_id, run_id=run_id)
         if stopped:
             await self._wake_helpers()
-        if self.shell_inputs is not None:
             rows = await self.db.prepare(
-                "SELECT command_text FROM oracle_mesh_dispatch "
+                "SELECT dispatch_id, command_text FROM oracle_mesh_dispatch "
                 "WHERE user_id=? AND run_id=? AND termination='cancelled'"
             ).bind(user_id, run_id).all()
             for row in rows:
-                await self._discard_shell_input(row)
+                self._wake_result_waiters(row["dispatch_id"])
+                if self.shell_inputs is not None:
+                    await self._discard_shell_input(row)
         return stopped
 
     async def create_oracle_mesh_dispatch(self, *, background=False, job_operation=None,
@@ -500,6 +533,9 @@ class QueueHistoryStore(D1HistoryStore):
             dispatch_id=dispatch_id, nonce=nonce, node_ref=node_ref,
             inspect_result=inspect_result, result_receipt=result_receipt,
             image_receipt_mode=image_receipt_mode)
+        if isinstance(accepted, dict) and accepted.get("claim") in ("first", "retry"):
+            dispatch_id = accepted.get("dispatch_id") or dispatch_id
+            self._wake_result_waiters(dispatch_id)
         if isinstance(accepted, dict) and accepted.get("claim") == "first":
             # The PC is done with it: the line is free before the result is stored.
             await self._wake_helpers(accepted["dispatch_id"])
@@ -512,6 +548,60 @@ class QueueHistoryStore(D1HistoryStore):
                 # Only the estimate on a waiting card reads this; it never fails a result.
                 logging.getLogger(__name__).warning("queue_finished_at=deferred")
         return accepted
+
+    async def wait_oracle_mesh_dispatch_for_owner(
+        self, *, user_id, dispatch_id, wait=0, seen_state="pending",
+    ):
+        """Read one owner dispatch, waiting until its result moves or its time ends.
+
+        The waiter is entered before the row is read, so a transition that happens
+        just before this call is read and returned at once. Terminal states answer at
+        once; a change from ``seen_state`` (such as ``received``) answers at once too.
+        The wait is bounded by the helper jobs door's existing hold time.
+        """
+        if (isinstance(wait, bool) or not isinstance(wait, (int, float))
+                or not math.isfinite(float(wait)) or wait < 0):
+            raise HistoryError("wait must be a non-negative number")
+        if not isinstance(seen_state, str) or seen_state not in (
+            "pending", "received", "store_failed", "done", "failed",
+        ):
+            raise HistoryError("seen_state is invalid")
+        if wait <= 0:
+            return await self.get_oracle_mesh_dispatch_for_owner(
+                user_id=user_id, dispatch_id=dispatch_id,
+            )
+        if self.result_waiters is None:
+            self.result_waiters = DispatchResults()
+        waiters = self.result_waiters
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + min(float(wait), HOLD_SECONDS)
+        waiter = waiters.enter(dispatch_id)
+        try:
+            row = await self.get_oracle_mesh_dispatch_for_owner(
+                user_id=user_id, dispatch_id=dispatch_id,
+            )
+            while isinstance(row, dict):
+                state = row.get("state")
+                if state in ("done", "failed", "store_failed") or state != seen_state:
+                    return row
+                if server_stopping():
+                    return row
+                left = deadline - clock()
+                if left <= 0:
+                    return await self.get_oracle_mesh_dispatch_for_owner(
+                        user_id=user_id, dispatch_id=dispatch_id,
+                    )
+                woken = await waiter.wake_within(min(left, STOP_LOOK))
+                if server_stopping():
+                    return row
+                if not woken:
+                    continue
+                row = await self.get_oracle_mesh_dispatch_for_owner(
+                    user_id=user_id, dispatch_id=dispatch_id,
+                )
+            return row
+        finally:
+            waiters.leave(dispatch_id, waiter)
 
     async def renew_oracle_mesh_claim(self, *, dispatch_id, nonce_sha256, console_released=False):
         if console_released is True:
