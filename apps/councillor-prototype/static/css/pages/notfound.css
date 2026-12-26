@@ -5,3 +5,11 @@
 .not-found .section-lead { margin: 0 auto 28px; max-width: 46ch; }
 
 .not-found-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+/* 짧은 404 화면에서는 닫힌 단추 아래에 이미 하단 탭 자리가 있다. */
+@media (max-width: 720px) {
+  .site-footer:has(.site-feedback-open:not([hidden])) { padding-bottom: 14px; }
+  .site-feedback:has(.site-feedback-open:not([hidden])) {
+    margin-top: 0; padding-top: 0; border-top: 0;
+  }
+}

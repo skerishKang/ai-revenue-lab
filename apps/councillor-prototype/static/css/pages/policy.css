@@ -81,7 +81,9 @@
   color: var(--text); text-decoration: none; font-size: var(--fs-body);
 }
 
-.bill-row a:hover .bill-title { color: var(--accent-2-text); text-decoration: underline; }
+.bill-row a:hover .bill-title, .bill-row a:focus .bill-title {
+  color: var(--accent-2-text); text-decoration: underline;
+}
 
 .bill-number { color: var(--accent-2-text); font-weight: 700; font-size: var(--fs-label); white-space: nowrap; }
 
