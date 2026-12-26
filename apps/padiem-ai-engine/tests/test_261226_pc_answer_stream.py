@@ -107,8 +107,8 @@ def test_every_escape_is_read_like_json_reads_it_wherever_it_is_cut():
 class ModelServer:
     """Both model routes. ``steps`` are the step answers in order; ``cut`` ends the stream early."""
 
-    def __init__(self, *steps, cut=None, stream_status=200):
-        self.steps, self.cut, self.stream_status = list(steps), cut, stream_status
+    def __init__(self, *steps, cut=None, stream_status=200, thoughts=()):
+        self.steps, self.cut, self.stream_status, self.thoughts = list(steps), cut, stream_status, thoughts
         self.calls, self.finished_at, self.closed = [], None, 0
 
     async def __call__(self, request):
@@ -130,14 +130,18 @@ class ModelServer:
     def _pieces(self, step, usage):
         server = self
 
-        def frame(content=None, finish=None, **more):
+        def frame(content=None, finish=None, thought=None, **more):
             return ("data: " + json.dumps({
                 "id": "r", "model": "m", "object": "chat.completion.chunk", "business14": {"route_mode": "synthetic"},
-                "choices": [{"index": 0, "delta": {"content": content} if content else {}, "finish_reason": finish}],
+                "choices": [{"index": 0, "finish_reason": finish, "delta": {
+                    **({"content": content} if content else {}),
+                    **({"reasoning_content": thought} if thought else {})}}],
                 **more}) + "\n\n").encode()
 
         class Pieces(httpx.AsyncByteStream):
             async def __aiter__(self):
+                for thought in server.thoughts:
+                    yield frame(thought=thought)
                 for at in range(0, len(step), 4):
                     if server.cut is not None and at >= server.cut:
                         return
@@ -263,6 +267,18 @@ async def test_the_answer_is_read_while_the_model_is_still_writing_it(monkeypatc
         [row[name] for name in counted] for row in whole.metrics]
     assert engine.metrics[0]["model_input_tokens"] == 140
     print("FIRST_TEXT before=%.2f after=%.2f" % (answered[0][0] - began, seen[0][0] - started))
+
+
+async def test_thoughts_before_the_answer_reach_neither_the_text_nor_the_result(monkeypatch):
+    # A thought may even look like a finished step of its own.
+    engine = Engine(monkeypatch, ModelServer(
+        json.dumps(LIST), _end(), thoughts=("속으로 생각한 글", _end("생각 속의 답"))))
+    _status, _kind, seen = await engine.ask()
+    records = _records(seen)
+    assert _text(records) == records[-1]["orchestration"]["execution"]["answer"] == ANSWER
+    whole = b"".join(piece for _, piece in seen).decode()
+    assert "생각한 글" not in whole and "생각 속의 답" not in whole
+    assert not any("thought_delta" in record for record in records)
 
 
 async def test_a_step_that_goes_on_to_another_tool_shows_nothing_until_the_end(monkeypatch):

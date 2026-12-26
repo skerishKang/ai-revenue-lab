@@ -256,6 +256,27 @@ async def test_text_ahead_and_the_result_come_from_one_request():
     assert asked == [("/internal/v1/orchestrate", "application/x-ndjson")]
 
 
+async def test_a_thought_reaches_neither_the_screen_nor_what_is_saved(monkeypatch):
+    thought = "속으로 생각한 글"
+    result = {"events": [EVENT], "execution": {"answer": ANSWER}}
+    client, _asked = engine(lines(
+        {"ok": True, "thought_delta": {"delta": thought}},
+        *({"ok": True, "text_delta": {"delta": piece}} for piece in cut_up(ANSWER)),
+        {"ok": True, "event": EVENT}, {"ok": True, "orchestration": result}))
+    lanes = lanes_that_write(monkeypatch, pieces=(), end=ANSWER)
+    start = lanes.bridge.start
+
+    async def through_the_client(*, on_text, **asked):
+        assert await client.orchestrate(REQUEST, on_text=on_text) == result
+        return await start(on_text=None, **asked)
+
+    lanes.bridge.start = through_the_client
+    found = await frames_of(lanes)
+    assert shown(found) == ANSWER == last_saved(lanes)[0]
+    assert thought not in json.dumps([value for _, _, value in found], ensure_ascii=False)
+    assert not lanes.db.execute("SELECT 1 FROM messages WHERE content LIKE ?", ("%생각한%",)).fetchall()
+
+
 async def test_an_engine_that_does_not_know_the_offer_answers_as_ever():
     client, asked = engine(httpx.Response(200, json={"ok": True, "orchestration": RESULT}))
     texts = []
