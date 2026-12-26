@@ -27,8 +27,22 @@
     try{var raw=BookAIStorage.getItem(KEY);if(!raw)return null;return sanitize(JSON.parse(raw));}
     catch(e){try{BookAIStorage.removeItem(KEY);}catch(e2){}return null;}
   }
-  function save(){try{BookAIStorage.setItem(KEY,JSON.stringify(state));}catch(e){}
-    try{localStorage.setItem('bookai.bootTheme.v1',state.theme);}catch(e){}
+  // 테마를 고른 직후 새로고침해도 첫 화면이 이전 저장값으로 되돌아가지 않게 한다.
+  const pendingTheme='bookai.pendingTheme.v1';
+  let revision=0;
+  function save(){
+    const theme=state.theme;
+    const current=++revision;
+    try{localStorage.setItem('bookai.bootTheme.v1',theme);}catch(_){}
+    try{sessionStorage.setItem(pendingTheme,theme);}catch(_){}
+    try{
+      BookAIStorage.setItem(KEY,JSON.stringify(state));
+      Promise.resolve(window.BookAILocalDB?.flush()).then(()=>{
+        if(current===revision&&sessionStorage.getItem(pendingTheme)===theme){
+          sessionStorage.removeItem(pendingTheme);
+        }
+      }).catch(()=>{});
+    }catch(_){}
   }
   // #7836: a Korean first visit starts with 한글만; English screens keep the
   // previous compact default. A stored choice always wins over either default.
@@ -42,6 +56,13 @@
     return d;
   }
   var state=load()||defaultSettings();
+  try{
+    const pending=sessionStorage.getItem(pendingTheme);
+    if(ENUM.theme.includes(pending)){
+      state.theme=pending;
+      save();
+    }
+  }catch(_){}
   function apply(){
     var root=document.documentElement,body=document.body;
     root.style.setProperty('--font-bible',FONTS[state.font]);
@@ -178,7 +199,13 @@
     panel.appendChild(segRow('절 번호','verseNumbers'));
     panel.appendChild(readingModeRow());
     var reset=document.createElement('button');reset.type='button';reset.className='srsg-reset';reset.textContent='기본값으로 초기화';
-    reset.onclick=function(){state=defaultSettings();try{BookAIStorage.removeItem(KEY);}catch(e){}apply();};
+    reset.onclick=function(){
+      revision++;
+      state=defaultSettings();
+      try{sessionStorage.removeItem(pendingTheme);}catch(_){}
+      try{BookAIStorage.removeItem(KEY);}catch(_){}
+      apply();
+    };
     panel.appendChild(reset);
     gear.onclick=function(e){
       e.stopPropagation();
