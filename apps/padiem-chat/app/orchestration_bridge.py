@@ -507,6 +507,7 @@ class B62EngineOrchestrationBridge:
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         conversation_options: ConversationTurnOptions | None = None,
+        pc_first_decision: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         _safe_id("user_id", user_id)
         trace_id = f"b62_orch_{uuid.uuid4().hex[:24]}"
@@ -629,6 +630,9 @@ class B62EngineOrchestrationBridge:
         if pc_gateway is not None:
             from padiem_ai_core.pc_gateway import parse_pc_gateway
             request["pc_gateway"] = parse_pc_gateway(pc_gateway)
+        if pc_first_decision is not None:
+            from padiem_ai_core.pc_first_decision import parse_pc_first_decision
+            request["pc_first_decision"] = parse_pc_first_decision(pc_first_decision)
         return request
 
     async def _persist_pause(
@@ -677,6 +681,7 @@ class B62EngineOrchestrationBridge:
         timeout_seconds: float | None = None,
         conversation_options: ConversationTurnOptions | None = None,
         on_text: Callable[[str], None] | None = None,
+        pc_first_decision: Mapping[str, Any] | None = None,
     ) -> B62OrchestrationResult:
         engine_request = self.build_engine_request(
             user_id=user_id,
@@ -696,6 +701,7 @@ class B62EngineOrchestrationBridge:
             pc_gateway=pc_gateway,
             timeout_seconds=timeout_seconds,
             **({"conversation_options": conversation_options} if conversation_options is not None else {}),
+            **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
         )
         try:
             raw = await self._client.orchestrate(

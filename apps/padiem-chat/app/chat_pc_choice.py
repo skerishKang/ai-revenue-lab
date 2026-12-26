@@ -64,6 +64,7 @@ class PcTurn:
     language: str = "ko"
     screen_device: str | None = None
     question: PcQuestion | None = field(default=None)
+    places: str = ""  # 이 PC에서 열린 곳의 이름표를 첫 모델에게 알리는 글
     reply: dict | None = None
 
 
@@ -217,9 +218,9 @@ def _question(devices, *, gone: str | None) -> PcQuestion:
 
 
 def ask_note(request: Any) -> str:
-    """모델이 어느 PC인지 스스로 묻거나 이름을 지어내지 않게 한다. 묻는 것은 서버다."""
+    """모델이 어느 PC인지 스스로 묻거나 이름을 지어내지 않게 한다. PC가 정해졌으면 열린 곳을 알린다."""
     if pending_question(request) is None:
-        return ""
+        return getattr(getattr(getattr(request, "state", None), "pc_turn", None), "places", "")
     return ("[PC 고르기] 어느 PC에서 할지 아직 정해지지 않았습니다. PC를 묻거나 고르거나 PC 이름을 적지 마세요. "
             "PC 일이면 맞는 PC 도구를 부르세요. 어느 PC인지는 서버가 사용자에게 묻습니다.")
 

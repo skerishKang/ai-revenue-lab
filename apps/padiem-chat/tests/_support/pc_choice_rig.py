@@ -48,19 +48,25 @@ class Asking(PcModel):
         super().__init__(*([(tool_call("files_list"),)] * 40))
         self.heard: list[list[dict]] = []
         self.context: list[str] = []
+        self.choice = ("files_list", {})  # 첫 모델이 고르는 도구와 적는 칸
 
     async def stream_text_auto(self, messages, *, tools=(), tool_choice="auto", **options):
         self.heard.append([dict(item) for item in messages])
         self.context.append(options.get("additional_system_context") or "")
-        events = (tool_call("files_list"),) if tools else (event(delta_content=ANSWER), event(done=True))
+        name, arguments = self.choice
+        chosen = event(tool_call=SimpleNamespace(name=name, arguments=arguments))
+        events = (chosen,) if tools else (event(delta_content=ANSWER), event(done=True))
         self.calls += 1
         for item in events:
             yield item
 
 
 class Member(loopback.Turn):
-    def __init__(self, monkeypatch, tmp_path, *, names, on, steps=None, others=()):
+    def __init__(self, monkeypatch, tmp_path, *, names, on, steps=None, others=(), folders=()):
         links = [{**loopback.link(node), "label": name} for node, name in names.items()]
+        for one in links:
+            one["roots"] = [*one["roots"], *(
+                {"root_ref": "root-" + label, "label": label, "path": path, "state": "active"} for label, path in folders)]
         links += [{**loopback.link(loopback.STRANGERS[:-1] + "x", owner="usr-somebody-else"), "label": name} for name in others]
         super().__init__(monkeypatch, tmp_path, steps=steps if steps is not None else LIST_STEPS * 6, links=links)
         from app import oracle_mesh_read_return_routes as mesh

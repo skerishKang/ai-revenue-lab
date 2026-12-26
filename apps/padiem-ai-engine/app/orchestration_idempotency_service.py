@@ -26,6 +26,7 @@ from app.orchestration_service import (
     _validated_pc_declared_plan,
     _validated_pc_action_context,
     _validated_pc_delegation,
+    _validated_pc_first_decision,
     _validated_pc_gateway,
 )
 from app.service import build_execution_request
@@ -142,6 +143,7 @@ def _initial_execution_fingerprint(payload: Any) -> str | None:
         action_context = _validated_pc_action_context(payload)
         delegation = _validated_pc_delegation(payload)
         gateway = _validated_pc_gateway(payload)
+        first_decision = _validated_pc_first_decision(payload)
     except Exception as exc:
         # #10034: still no fingerprint. A failed PC argument check must not look
         # like a request without a PC target.
@@ -166,6 +168,11 @@ def _initial_execution_fingerprint(payload: Any) -> str | None:
         # They must not replay a result admitted under different evidence.
         logical = request_fingerprint(
             {"logical_execution": logical, "pc_action_context": action_context}
+        )
+    if first_decision is not None:
+        # Another first step is another request; its result is never replayed for this one.
+        logical = request_fingerprint(
+            {"logical_execution": logical, "pc_first_decision": first_decision}
         )
     if delegation is not None:
         # A revoked rule or an unavailable settings store cannot reuse an
