@@ -83,6 +83,20 @@ def turn_bound_argument(history_store: Any) -> dict[str, bool]:
     return {}
 
 
+def answer_window_ended(run_row: Any, *, now: float | None = None) -> bool:
+    """Whether the run's staging time plus the existing answer budget has passed."""
+    if not isinstance(run_row, dict):
+        return False
+    updated_at = _parse_iso(run_row.get("updated_at"))
+    if updated_at is None:
+        return False
+    from .orchestration_routes import ANSWER_BUDGET_MARGIN_MS, DEFAULT_ANSWER_BUDGET_MS
+
+    moment = datetime.fromtimestamp(time.time() if now is None else now, tz=timezone.utc)
+    elapsed_ms = _stored_milliseconds(moment) - _stored_milliseconds(updated_at)
+    return DEFAULT_ANSWER_BUDGET_MS - elapsed_ms - ANSWER_BUDGET_MARGIN_MS <= 0
+
+
 def dispatch_ttl_seconds(
     run_row: Any, *, now: float | None = None, max_seconds: float = 600,
 ) -> int | None:

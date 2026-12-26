@@ -291,8 +291,7 @@
     const pcProgressRunId = window.PadiemPcBrowserSurface?.runIdForProgress?.(
       response, payload, clawGeneralRequest
     ) ?? payload.pc_run_id ?? null;
-    deps.activeClawRunId = clawGeneralRequest && typeof pcProgressRunId === "string"
-      ? pcProgressRunId : null;
+    deps.activeClawRunId = typeof pcProgressRunId === "string" ? pcProgressRunId : null;
     let answer = "";
     let paragraph = null;
     let answerTextNode = null;

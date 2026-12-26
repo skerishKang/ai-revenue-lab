@@ -239,7 +239,7 @@ def test_a_second_pause_keeps_the_run_open_for_the_next_approval(monkeypatch, la
 
     _lanes, ((status, reply), saved, runs) = paused(monkeypatch, lane, two_pauses)
     assert status == 200 and reply["orchestration"]["approval_pause"]["continuation_id"] == "pause_2"
-    assert (saved, runs) == ([[QUESTION]], [("pc_files_query", "pending")])
+    assert (saved, runs) == ([[QUESTION]], [("pc_files_query", "waiting_approval")])
 
 
 @LANES

@@ -99,9 +99,11 @@ class RunEventStore(StoreCore):
           a different terminal outcome is refused before any statement is
           issued, so one command can never be rewritten by another outcome.
         * **Aggregate truthfulness.** A command result never seals the run:
-          a completed command leaves the run ``running`` and a failed command
-          leaves it ``failed``, so the overall completion stays the run
-          owner's decision.
+          every command result leaves an open run ``running``, whether the
+          command completed or failed, so a failed command can still be
+          followed by another command or by the model's answer in the same
+          turn. The overall terminal status belongs to the run owner's
+          settlement after the turn has ended.
         """
 
         if not isinstance(user_id, str) or not user_id:
@@ -156,7 +158,7 @@ class RunEventStore(StoreCore):
                 )
             return _refused(APPEND_REASON_SAME_MESSAGE)
         now = _now_iso()
-        aggregate_status = "failed" if status == "failed" else "running"
+        aggregate_status = "running"
         aggregate_summary = _merge_run_result_summaries(
             owned.get("result_summary"), bounded_summary,
         )
@@ -179,8 +181,10 @@ class RunEventStore(StoreCore):
             # completed keeps that terminal: a late command result never
             # reopens it.
             self.db.prepare(
-                "UPDATE claw_run_history SET status=CASE WHEN status='failed' THEN status ELSE ? END, updated_at=?, "
-                "result_summary=CASE WHEN status='failed' AND result_summary='pc_read_failed' "
+                "UPDATE claw_run_history SET status=CASE WHEN status IN ('failed','cancelled','timed_out') "
+                "THEN status ELSE ? END, updated_at=?, "
+                "result_summary=CASE WHEN status IN ('cancelled','timed_out') THEN result_summary "
+                "WHEN status='failed' AND result_summary='pc_read_failed' "
                 "THEN result_summary ELSE ? END "
                 "WHERE id=? AND status != 'completed' "
                 "AND EXISTS (SELECT 1 FROM messages WHERE id=? AND conversation_id=?)"
@@ -213,10 +217,10 @@ class RunEventStore(StoreCore):
         """#5015 — record the overall completion of a multi-command run.
 
         Only the run's owner may seal the aggregate, and the seal is refused
-        while the run's own commands have not all reached a terminal result or
-        while one of them failed. A run can therefore never read as completed
-        while a command is pending, and a failed command is never reported as
-        an overall success.
+        while the run's own commands have not all reached a terminal result. A
+        run can therefore never read as completed while a command is pending.
+        A failed command does not block the owner's final answer: mixed results
+        are settled as failed after the turn only when no answer was stored.
 
         An already-completed run keeps its first terminal (terminal
         immutability). A run that already failed stays failed: a later success
@@ -255,13 +259,13 @@ class RunEventStore(StoreCore):
                 "get_oracle_mesh_run_open_state", user_id=user_id, run_id=run_id)
             if open_state.get("pending_dispatch_id"):
                 raise HistoryError("claw run has commands without a terminal result")
-            if open_state.get("failed_dispatch_id"):
-                raise HistoryError("claw run carries a failed command")
         now = _now_iso()
         bounded_summary = summary[:MAX_RUN_RESULT_SUMMARY_CHARS]
         statements = [self.db.prepare(
-            "UPDATE claw_run_history SET status=?, updated_at=?, "
-            f"result_summary=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL WHEN ? = 'pc_read_failed' AND ? = 'failed' THEN ? "
+            "UPDATE claw_run_history SET status=CASE WHEN status IN ('cancelled','timed_out') "
+            "THEN status ELSE ? END, updated_at=?, "
+            f"result_summary=CASE WHEN status IN ('cancelled','timed_out') THEN result_summary "
+            f"WHEN {RUN_TEXT_CLEARED} THEN NULL WHEN ? = 'pc_read_failed' AND ? = 'failed' THEN ? "
             "WHEN result_summary IS NULL THEN ? ELSE result_summary END "
             "WHERE id=? AND status != 'completed'"
         ).bind(status, now, bounded_summary, status, bounded_summary, bounded_summary, str(owned.get("id")))]
@@ -309,8 +313,8 @@ class RunEventStore(StoreCore):
         ``False`` untouched.
 
         ``completed`` and ``failed`` go through :meth:`seal_run_terminal`, so
-        its guards still decide: a run with a command still open, or with a
-        failed command, is never closed as completed. ``cancelled`` records an
+        its guards still decide: a run with a command still open is never
+        closed as completed. ``cancelled`` records an
         owner's own stop. A run that is already closed keeps what it has, so
         this may be called every time an ended job is read.
         """
@@ -439,8 +443,10 @@ class RunEventStore(StoreCore):
         now = _now_iso()
         statements = [
             self.db.prepare(
-                "UPDATE claw_run_history SET status=?, updated_at=?, "
-                f"result_summary=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END "
+                "UPDATE claw_run_history SET status=CASE WHEN status IN ('cancelled','timed_out') "
+                "THEN status ELSE ? END, updated_at=?, "
+                f"result_summary=CASE WHEN status IN ('cancelled','timed_out') THEN result_summary "
+                f"WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END "
                 "WHERE id=? AND (result_summary IS NULL OR result_summary=?)"
             ).bind(status, now, summary[:MAX_RUN_RESULT_SUMMARY_CHARS], str(owned.get("id")), summary[:MAX_RUN_RESULT_SUMMARY_CHARS]),
             # The message insert carries the SAME guard as the run update, so a
