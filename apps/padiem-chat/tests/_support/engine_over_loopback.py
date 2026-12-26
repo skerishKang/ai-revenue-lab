@@ -138,7 +138,7 @@ class _Owner:
 
 class _Subject:
     async def resolve_subject_id(self, *, product_user_id):
-        return "subject:padiem:user:" + product_user_id
+        return OWNER
 
 
 class Turn:
