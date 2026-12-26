@@ -1173,7 +1173,7 @@ document.getElementById('openBook').onclick=()=>{
  const reveal=()=>{
    const target=book.title==='성경'?'index':'reader';
    if(target==='reader'){
-     setReaderContext({kind:'book',book:book.title,note:book.note,motif:book.motif});
+     setReaderContext({kind:'book',book:book.title,note:book.note,motif:book.motif,fromShelf:true});
    }
    cinematic.classList.add('handoff-reveal');
    showScreen(target);
@@ -6372,6 +6372,10 @@ async function storyMemoryBindReaderContext(ctx={},options={}){
     if(contextRule)contextRule.textContent='현재 불러온 검증 원문·번역 범위만 AI에 전달';
     const stored=readStoredReaderProgress();
     readerPageIndex=Number.isFinite(stored.page)?Math.max(0,Math.min(READER_PAGES.length-1,Number(stored.page))):0;
+    // 처음 펴는 고전은 검증된 본문의 첫 묶음을 먼저 그린다. 저장 위치 복원은 기존처럼 즉시 맞춘다.
+    if(ctx.fromShelf&&content.kind==='prose'&&__smReaderCompactMode()&&!stored.updatedAt&&!readerPageIndex){
+      __smDynamicReaderState.paintFirst=true;
+    }
     updateReaderSourceBadge();
     applyReaderViewMode(readerViewMode,{restore:false});
     syncAnnotationStats();renderAnnotationMemoryList();renderUserMemoryList();
@@ -8136,7 +8140,16 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
   }
   var _origRender=window.renderReaderPage;
   window.renderReaderPage=function(direction){
-    if(needsFit&&fitPages())needsFit=false;
+    const current=__smDynamicReaderState;
+    if(needsFit&&current?.paintFirst&&readerViewMode==='page'){
+      current.paintFirst=false;
+      needsFit=false;
+      // 페이지 전체를 재는 동안 첫 화면이 막히지 않도록 한 프레임을 먼저 표시한다.
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(current!==__smDynamicReaderState||readerViewMode!=='page')return;
+        refitAfterLayoutChange();
+      }));
+    }else if(needsFit&&fitPages())needsFit=false;
     var r=_origRender.apply(this,arguments);
     updateChip();
     applyPageChrome();
