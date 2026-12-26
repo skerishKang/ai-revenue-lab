@@ -19,7 +19,7 @@ from padiem_ai_core.b14_streaming import B14_STREAM_PREVIEW_PATH, B14StreamingCl
 from app import local_runtime
 from app.claw_pc_query_step_driver import build_live_pc_query_driver
 from app.cloudflare_transport import CloudflareB14ServiceBindingTransport
-from app.pc_answer_stream import CompletionReader
+from app.pc_answer_stream import ANSWER_SINK, AnswerSink, CompletionReader, sink_for
 from app.pc_context_continuation import plain_user_answer
 from tests.test_5015_chat_pc_wire_admission import FILES_PAYLOAD
 from tests.test_5574_pc_read_boundary_end_to_end import SIGNING_SECRET, _FakePcEndpoint, _Request
@@ -64,6 +64,25 @@ def test_only_the_beginning_of_the_finished_answer_is_ever_shown(answer, ascii_o
 def test_nothing_is_shown_unless_the_object_said_it_is_the_end_first(wire):
     reader = CompletionReader()
     assert "".join(reader.feed(char) for char in wire) == ""
+
+
+@pytest.mark.parametrize("change, offered", [
+    ({}, True), ({"tool": "claw.pc.read_file"}, True), ({"tool": "claw.pc.search_files"}, True),
+    ({"tool": "claw.pc.search_contents"}, False), ({"tool": "claw.pc.batch"}, False),
+    ({"confirmed": False}, False), ({"required": "write"}, False), ({"required": "browser"}, False),
+    ({"gateway": object()}, False), ({"nothing": True}, False), ({"started": True}, False), ({"nobody": True}, False),
+])
+def test_only_a_confirmed_read_of_a_turn_that_only_reads_is_offered(change, offered):
+    sink = AnswerSink()
+    sink.started = "started" in change
+    driver = SimpleNamespace(_required_action=change.get("required"), _pc_gateway=change.get("gateway"))
+    row = {"tool_id": change.get("tool", "claw.pc.list_files"),
+           "output": {"execution_confirmed": change.get("confirmed", True)}}
+    token = ANSWER_SINK.set(None if "nobody" in change else sink)
+    try:
+        assert (sink_for(driver, () if "nothing" in change else (row,)) is sink) is offered
+    finally:
+        ANSWER_SINK.reset(token)
 
 
 # -- the whole way ---------------------------------------------------------------------------

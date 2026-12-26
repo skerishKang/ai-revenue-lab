@@ -192,9 +192,10 @@ async def _turn_frames(
                 guard.settled = True  # #9673: PC 레인은 자기 결과를 스스로 저장한다
             elif kind == "delta":
                 footer = turn_status_fields(value)
-                text = strip_turn_status_footer(value) if live is None else live.rest(value)
-                if text or live is None or not live.shown:
-                    yield "delta", {"delta": text}
+                if live is None or not live.shown:
+                    yield "delta", {"delta": strip_turn_status_footer(value)}
+                elif rest := live.rest(value):
+                    yield "delta", {"delta": rest}
             elif kind == "pause":
                 guard.settled = True
                 timing.set_outcome("completed")
