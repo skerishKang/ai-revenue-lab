@@ -270,10 +270,10 @@ class FakeHistory:
         self.pinned = []
         self.finished = []
         self.message_ids = set()
+        self.question = "내 PC 드라이브 목록 보여줘"
         self.run_row = {
             "run_id": self.dispatch["run_id"], "conversation_id": CONVERSATION_ID,
             "workspace_id": "ws-1", "status": "waiting", "action": "pc_command",
-            "title": "Chat: 내 PC 드라이브 목록 보여줘",
         }
 
     async def consume_oracle_mesh_dispatch(self, **kwargs):
@@ -305,6 +305,10 @@ class FakeHistory:
     async def get_claw_run(self, *args, **kwargs):
         del args, kwargs
         return dict(self.run_row)
+
+    async def _chat_stream_turn(self, user_id, run_id):
+        del user_id, run_id
+        return None if self.question is None else {"conversation_id": CONVERSATION_ID, "content": self.question}
 
     async def append_local_task_result(self, **kwargs):
         message_id = kwargs.get("message_id")
@@ -429,7 +433,7 @@ def test_a_duplicate_result_writes_one_answer(monkeypatch):
 def test_an_explicit_backtick_command_keeps_raw_answer_in_the_route(monkeypatch):
     _patch_channel(monkeypatch)
     history = FakeHistory(_dispatch(_HOSTNAME_QUERY))
-    history.run_row["title"] = "Chat: 내 PC에서 `hostname.exe` 실행해줘"
+    history.question = "내 PC에서 `hostname.exe` 실행해줘"
     request = _request(history, _wire("FAKE-HOST\r\n", "exited", 0))
     response = asyncio.run(routes.oracle_mesh_read_result(request))
     assert response.status_code == 200
@@ -453,7 +457,8 @@ def test_a_connector_run_keeps_raw_answer_even_for_a_json_fixed_command(monkeypa
         "timeout_seconds": 0, "distro": None,
     }, separators=(",", ":"))
     history = FakeHistory(_dispatch(material))
-    history.run_row.update(action="pc_files_query", title="외부 AI PC 작업: pc_shell")
+    history.run_row["action"] = "pc_files_query"
+    history.question = None
     request = _request(history, _wire("FAKE-HOST.example\r\n", "exited", 0))
     response = asyncio.run(routes.oracle_mesh_read_result(request))
     assert response.status_code == 200
@@ -465,7 +470,7 @@ def test_a_connector_run_keeps_raw_answer_even_for_a_json_fixed_command(monkeypa
 def test_a_chat_run_with_an_unrelated_question_keeps_raw_answer(monkeypatch):
     _patch_channel(monkeypatch)
     history = FakeHistory(_dispatch(_HOSTNAME_QUERY))
-    history.run_row["title"] = "Chat: 안녕하세요"
+    history.question = "안녕하세요"
     request = _request(history, _wire("FAKE-HOST.example\r\n", "exited", 0))
     response = asyncio.run(routes.oracle_mesh_read_result(request))
     assert response.status_code == 200
@@ -476,7 +481,7 @@ def test_a_chat_run_with_an_unrelated_question_keeps_raw_answer(monkeypatch):
 def test_a_chat_natural_hostname_question_uses_the_output(monkeypatch):
     _patch_channel(monkeypatch)
     history = FakeHistory(_dispatch(_HOSTNAME_QUERY))
-    history.run_row["title"] = "Chat: 내 PC hostname 알려줘"
+    history.question = "내 PC hostname 알려줘"
     request = _request(history, _wire("FAKE-HOST.example\r\n", "exited", 0))
     response = asyncio.run(routes.oracle_mesh_read_result(request))
     assert response.status_code == 200
