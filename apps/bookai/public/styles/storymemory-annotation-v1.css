@@ -10,7 +10,7 @@
 .smal-tb:disabled{opacity:.35;cursor:default}
 .smal-sep{width:1px;height:18px;background:rgba(222,196,146,.25);margin:0 4px;flex:none}
 body.smal-bound #selectionToolbar{display:none!important}
-mark.smal{background:transparent;color:inherit;border-radius:2px;padding:0 .05em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+:where(mark.smal){background:transparent;color:inherit;border-radius:2px;padding:0 .05em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .smal-hl-yellow{background:rgba(255,224,102,.55)}
 .smal-hl-mint{background:rgba(126,214,168,.5)}
 .smal-hl-pink{background:rgba(244,143,177,.5)}

@@ -859,7 +859,7 @@
   display:none;
   margin:3px 0 12px;
 }
-.global-memory-overview.show{display:block}
+.memory-rail .global-memory-overview.show{display:block}
 .global-memory-summary{
   display:grid;
   grid-template-columns:repeat(3,1fr);

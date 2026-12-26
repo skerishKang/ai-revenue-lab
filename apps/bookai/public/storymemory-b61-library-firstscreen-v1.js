@@ -108,7 +108,8 @@
     var book=BOOKS[selected];
     if(!book)return;
     var s=storyMemoryBookReadingState(book);
-    open.textContent=s.state==='reading'?'이어서 읽기':s.state==='complete'?'다시 읽기':'읽기 시작';
+    open.textContent=storyMemoryPendingBook(book.title)?'준비 중':
+      s.state==='reading'?'계속 읽기':s.state==='complete'?'다시 읽기':'읽기 시작';
     open.dataset.readingState=s.state;
   }
   if(typeof storyMemorySyncLibraryContinueCard==='function'){

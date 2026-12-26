@@ -141,7 +141,7 @@ function renderTodayHome(){
   document.getElementById('todayRecallCount').textContent=String(due.length);
   document.getElementById('todayEntryCount').textContent=String(due.length);
   const recallPreview=document.getElementById('todayRecallPreview');
-  const memoryTotal=__smUserMemories.length+__smAnnotations.length;
+  const memoryTotal=__smUserMemories.length+storyMemoryAllMarks().length;
   const recallBtn=document.getElementById('todayRecallBtn');
   const allMemoryBtn=document.getElementById('todayAllMemoryBtn');
   if(memoryTotal===0){

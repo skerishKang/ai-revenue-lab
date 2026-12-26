@@ -172,7 +172,7 @@
   <div class="bookai-boot-sync-note" id="bookaiBootSyncNote" role="status" hidden>기록은 뒤에서 불러오고 있어요</div>
   <div class="bookai-offline-banner" id="bookaiOfflineBanner" role="status" hidden><span>인터넷 연결이 끊겼어요</span><small>읽던 곳은 이 기기에 저장됩니다</small></div>
   <div class="auth-gate-scrim" id="authGateScrim"></div>
-  <aside class="auth-gate-sheet" id="authGateSheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="authGateTitle" aria-describedby="authGateCopy">
+  <aside class="auth-gate-sheet" id="authGateSheet" inert aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="authGateTitle" aria-describedby="authGateCopy">
     <div class="auth-gate-handle"></div>
     <button type="button" class="auth-gate-close" id="authGateClose" aria-label="클라우드 설정 닫기">×</button>
     <span class="auth-gate-kicker">클라우드 기억</span>
@@ -1037,7 +1037,7 @@ function todayMemoryItems(){
       context:a.context,
       time:Number(String(a.id||'').split('-')[1]||0),
       accent:annotationColor(a.type),
-      jump:()=>jumpToAnnotation(a)
+      jump:()=>storyMemoryOpenMark(a)
     }));
   return [...memories,...annotations].sort((a,b)=>b.time-a.time);
 }
@@ -1067,7 +1067,8 @@ function formatTodayDate(){
 }
 function openTodayRecall(){
   openStoredMemoryContext(__smTodayContinueContext||__smCurrentReaderLabel,()=>{
-    if(__smReaderCompactMode())document.body.classList.add('memory-open');
+    document.body.classList.remove('ai-open');
+    document.body.classList.add('memory-open');
     applyMemoryScope('global');
     __smGlobalView='recall';
     renderGlobalMemoryOverview();
@@ -1075,7 +1076,8 @@ function openTodayRecall(){
 }
 function openTodayGlobalMemory(){
   openStoredMemoryContext(__smTodayContinueContext||__smCurrentReaderLabel,()=>{
-    if(__smReaderCompactMode())document.body.classList.add('memory-open');
+    document.body.classList.remove('ai-open');
+    document.body.classList.add('memory-open');
     applyMemoryScope('global');
     __smGlobalView='readings';
     renderGlobalMemoryOverview();
@@ -1842,10 +1844,34 @@ let __smRecallIndex=0;
 let __smRecallQueue=[];
 let __smRecallState={};
 
+// 원문 표시와 예전 표시를 읽을 때만 합친다. 복제 저장하면 편집·삭제가 어긋난다.
+function storyMemoryPassageMarks(){
+  const items=window.__smAnnotationLayerV1?.list()||[];
+  return items.filter(item=>item.kind!=='bookmark').map(item=>{
+    const [key,,part,chapter,verse]=item.locator.split(':');
+    const bible=key==='bible';
+    const volume=bible?storyMemoryBiblePosition({canonicalLocator:item.locator}).volume:'';
+    const book=bible?'성경':BOOKS.find(b=>b.motif===key)?.title;
+    const context=bible?`${volume} ${Number(chapter)}장`:book;
+    const source=bible?`${volume} ${Number(chapter)}:${verse}`:`${book} ${Number(part)}${key==='divine-comedy'?'곡':'권'}`;
+    return {...item,context,source,contentTitle:book,canonicalLocator:item.locator,
+      unitOrdinal:bible?1:Number(part),type:item.kind==='highlight'?`hl-${item.color}`:item.kind==='memo'?'memo':'annot-line',
+      text:item.note?`${item.note} · ${item.text}`:item.text};
+  }).filter(a=>a.context&&a.contentTitle);
+}
+function storyMemoryAllMarks(){
+  return __smAnnotations.concat(storyMemoryPassageMarks());
+}
+function storyMemoryOpenMark(mark){
+  if(!mark.locator)return jumpToAnnotation(mark);
+  applyMemoryScope('current');
+  closeSheets();
+  return storyMemoryOpenActivity({kind:'annotation',record:mark});
+}
 function allMemoryContexts(){
   const set=new Set([__smCurrentReaderLabel]);
   __smUserMemories.forEach(m=>m.context&&set.add(m.context));
-  __smAnnotations.forEach(a=>a.context&&set.add(a.context));
+  storyMemoryAllMarks().forEach(a=>a.context&&set.add(a.context));
 
   try{
     for(let i=0;i<BookAIStorage.length;i++){
@@ -1861,7 +1887,7 @@ function allMemoryContexts(){
 }
 function memoryContextSnapshot(context){
   const notes=__smUserMemories.filter(m=>m.context===context);
-  const annotations=__smAnnotations.filter(a=>a.context===context);
+  const annotations=storyMemoryAllMarks().filter(a=>a.context===context);
   let progress=null;
   try{
     progress=JSON.parse(BookAIStorage.getItem('storymemory.readerProgress.'+encodeURIComponent(context))||'null');
@@ -1894,11 +1920,11 @@ function contextPreviewEntries(context){
       source:m.source||m.context,
       jump:()=>jumpToUserMemory(m)
     })),
-    ...__smAnnotations.filter(a=>a.context===context).map(a=>({
+    ...storyMemoryAllMarks().filter(a=>a.context===context).map(a=>({
       kind:annotationTypeLabel(a.type),
       text:a.text,
       source:a.source,
-      jump:()=>jumpToAnnotation(a)
+      jump:()=>storyMemoryOpenMark(a)
     }))
   ];
   const q=__smMemorySearch.trim().toLowerCase();
@@ -2941,8 +2967,9 @@ function markAuthGateDismissed(){
   try{BookAIStorage.setItem(AUTH_GATE_DISMISS_KEY,'1');}catch(_){}
 }
 function openAuthGate(){
-  if(!__smAuthBridge.authenticated&&authGateDismissed())return;
-  __smAuthGateReturnFocus=document.activeElement;
+  document.getElementById('authGateSheet').inert=false;
+  __smAuthGateReturnFocus=document.activeElement?.closest('#libOverflowMenu')
+    ?document.getElementById('libOverflow'):document.activeElement;
   updateAuthGateUI();
   document.body.classList.add('auth-gate-open');
   document.getElementById('authGateSheet')?.setAttribute('aria-hidden','false');
@@ -2950,6 +2977,7 @@ function openAuthGate(){
 }
 function closeAuthGate(){
   if(!__smAuthBridge.authenticated)markAuthGateDismissed();
+  document.getElementById('authGateSheet').inert=true;
   document.body.classList.remove('auth-gate-open');
   document.getElementById('authGateSheet')?.setAttribute('aria-hidden','true');
   const opener=__smAuthGateReturnFocus;
@@ -3301,6 +3329,7 @@ async function storyMemorySyncNow({adapter=storyMemoryRemote}={}){
   // Legacy remote sync is disabled. Hand the requested sync to the existing
   // account-record path; local persistence remains independent of its result.
   if(!adapter || adapter.remoteEnabled !== true){
+    if(!window.BookAISession?.isAuthenticated())throw new Error('AUTH_REQUIRED');
     let accountSync={state:'local'};
     try{
       if(typeof window.BookAISync?.syncNow==='function') accountSync=await window.BookAISync.syncNow();
@@ -3741,6 +3770,7 @@ function saveMemoryNoteDraft(){
 }
 
 function openStoredMemoryContext(context,onReady){
+  if(storyMemoryPendingBook(context))return storyMemoryShowPendingBook();
   // Restore known prototype contexts without fabricating source text.
   if(context==='고린도전서 3장'){
     setReaderContext({kind:'bible',book:'성경',volume:'고린도전서',chapter:3,chapterCount:16});
@@ -3876,6 +3906,7 @@ function annotationTypeLabel(cls){
  if(cls.startsWith('hl-'))return '형광펜';
  if(cls==='annot-line')return '밑줄';
  if(cls==='blocked')return '블록';
+ if(cls==='memo')return '구절 메모';
  return '표시';
 }
 function annotationColor(cls){
@@ -6293,7 +6324,7 @@ async function storyMemoryBindReaderContext(ctx={},options={}){
       if(chapterTitle)chapterTitle.textContent=`${Number(ctx.chapter||1)}장`;
       if(eyeLeft)eyeLeft.textContent='북AI · 확인된 성경 원문';
     }else{
-      if(chapterTitle)chapterTitle.textContent=`BOOK ${String(__smDynamicReaderState.unitOrdinal).padStart(2,'0')}`;
+      if(chapterTitle)chapterTitle.textContent=storyMemoryReaderUnitLabel(__smDynamicReaderState.unitOrdinal);
       if(eyeLeft)eyeLeft.textContent='북AI · 확인된 공개 출처';
     }
     if(contextRule)contextRule.textContent='현재 불러온 검증 원문·번역 범위만 AI에 전달';
@@ -6355,13 +6386,18 @@ function storyMemoryReaderUnitSpec(input=__smDynamicReaderState.content){
   const content=storyMemoryResolveContent(input)||input;
   return content?.id?STORYMEMORY_PROSE_UNIT_CATALOG[content.id]||null:null;
 }
+function storyMemoryUnitSuffix(spec){
+  return {BOOK:'권',CANTO:'곡',CHAPTER:'장'}[spec.kindLabel]||'장';
+}
 function storyMemoryReaderUnitLabel(unit,spec=storyMemoryReaderUnitSpec()){
   const n=Math.max(1,Number(unit)||1);
   if(!spec)return String(n);
-  return `${spec.kindLabel} ${String(n).padStart(spec.pad||2,'0')}`;
+  return `${n}${storyMemoryUnitSuffix(spec)}`;
 }
 function storyMemorySyncReaderUnitNavigator(ctx={}){
   const host=document.getElementById('readerUnitNav');
+  const body=document.getElementById('readerPageBody');
+  if(host&&body&&host.nextElementSibling!==body)body.before(host);
   const select=document.getElementById('readerUnitSelect');
   const prev=document.getElementById('readerUnitPrev');
   const next=document.getElementById('readerUnitNext');
@@ -6384,7 +6420,7 @@ function storyMemorySyncReaderUnitNavigator(ctx={}){
     select.dataset.contentId=content.id;
   }
   select.value=String(unit);
-  kind.textContent=spec.kindLabel;
+  kind.textContent=storyMemoryUnitSuffix(spec);
   total.textContent=`/ ${String(spec.count).padStart(spec.pad||2,'0')}`;
   prev.disabled=unit<=1||__smReaderUnitNavBusy;
   next.disabled=unit>=spec.count||__smReaderUnitNavBusy;
@@ -6873,7 +6909,7 @@ function storyMemoryResumeRecordMatchesVolume(row,content,volume,sourceLabel=nul
   if(content?.kind!=='bible')return true;
   const v=String(volume||'').trim();
   if(!v)return true;
-  const rowVolume=String(row.bibleVolume||row.volume||storyMemoryResumeVolumeForLabel(row.context||'')||storyMemoryResumeVolumeForLabel(row.contentTitle||'')||storyMemoryResumeVolumeForLabel(sourceLabel||'')||content.title||'');
+  const rowVolume=String(storyMemoryBiblePosition(row).volume||storyMemoryResumeVolumeForLabel(row.contentTitle||'')||storyMemoryResumeVolumeForLabel(sourceLabel||'')||content.title||'');
   return rowVolume===v;
 }
 function storyMemoryInferResumeRecord(content,volume=null){
@@ -7038,8 +7074,17 @@ if(initialView&&['library','today','index','reader'].includes(initialView))showS
 const STORYMEMORY_CONTINUE_READING_SCHEMA='1.0.0';
 let __smTodayContinueExactRecord=null;
 
+function storyMemoryPendingBook(title){
+  return ['죄와 벌','오만과 편견','이상한 나라의 앨리스','나의 이야기'].includes(title);
+}
+function storyMemoryShowPendingBook(){
+  showScreen('library');
+  const note=document.getElementById('libNote');
+  note.setAttribute('role','status');
+  note.textContent='이 책은 준비 중입니다. 서재에서 다른 책을 골라 주세요.';
+}
 function storyMemoryContentForShelfBook(book){
-  if(!book)return null;
+  if(!book||storyMemoryPendingBook(book.title))return null;
   return storyMemoryResolveContent(book.contentId||book.title)||null;
 }
 function storyMemoryResumeRecords(){
@@ -7057,11 +7102,18 @@ function storyMemoryBestResumeRecord(){return storyMemoryResumeRecords()[0]||nul
 function storyMemoryResumeUnitSpecFor(content){
   try{return storyMemoryReaderUnitSpec?.(content)||null}catch(_){return null}
 }
+function storyMemoryBiblePosition(record={}){
+  const parts=String(record.canonicalLocator||'').split(':');
+  const code=parts[0]==='bible'?parts[2]:'';
+  const name=Object.keys(STORYMEMORY_BIBLE_USFM_CODES).find(key=>STORYMEMORY_BIBLE_USFM_CODES[key]===code);
+  const volume=record.bibleVolume||record.volume||name||storyMemoryResumeVolumeForLabel(record.context||'');
+  const number=record.bibleChapter||record.chapter||(name&&parts[3])||record.context?.match?.(/(\d+)장$/)?.[1];
+  return {volume,chapter:Math.max(1,Number(number)||1)};
+}
 function storyMemoryResumeUnitLabel(content,record={}){
   if(content?.kind==='bible'){
-    const volume=record.bibleVolume||record.volume||record.context?.match?.(/^(.+?)\s+\d+장$/)?.[1]||content.title||'성경';
-    const chapter=Math.max(1,Number(record.bibleChapter||record.chapter||record.context?.match?.(/(\d+)장$/)?.[1]||1));
-    return `${volume} ${chapter}장`;
+    const {volume,chapter}=storyMemoryBiblePosition(record);
+    return `${volume||content.title||'성경'} ${chapter}장`;
   }
   const spec=storyMemoryResumeUnitSpecFor(content);
   const unit=Math.max(1,Number(record.unitOrdinal)||1);
@@ -7091,17 +7143,22 @@ function storyMemoryResumePreview(record={}){
   return '마지막 읽던 페이지와 독서 맥락을 복원합니다.';
 }
 function storyMemoryResumePercent(content,record={}){
+  const pages=Number(record.unitPageCount);
+  const page=Number(record.page||0)+1;
+  const fraction=record.mode==='flow'?Number(record.scrollRatio||0):(pages>0&&page<=pages?page/pages:0);
+  let count=storyMemoryResumeUnitSpecFor(content)?.count;
+  let unit=Number(record.unitOrdinal)||1;
   if(content?.kind==='bible'){
-    if(record.mode==='flow')return Math.max(4,Math.min(100,Number(record.scrollRatio||0)*100));
-    const page=Math.max(0,Number(record.page)||0)+1, pages=Math.max(page,Number(record.unitPageCount)||0);
-    return pages?Math.max(4,Math.min(100,(page/pages)*100)):38;
+    const {volume,chapter}=storyMemoryBiblePosition(record);
+    const books=Object.keys(VOLUME_CHAPTERS);
+    if(!books.includes(volume)||chapter>VOLUME_CHAPTERS[volume])return 0;
+    const chapters=names=>names.reduce((total,name)=>total+VOLUME_CHAPTERS[name],0);
+    count=chapters(books);
+    unit=chapters(books.slice(0,books.indexOf(volume)))+chapter;
   }
-  const spec=storyMemoryResumeUnitSpecFor(content);
-  if(!spec?.count)return 24;
-  const unit=Math.max(1,Math.min(spec.count,Number(record.unitOrdinal)||1));
-  const page=Math.max(0,Number(record.page)||0)+1, pages=Math.max(page,Number(record.unitPageCount)||0||1);
-  const local=Math.max(0,Math.min(1,page/pages));
-  return Math.max(4,Math.min(100,((unit-1+local)/spec.count)*100));
+  if(!count||unit<1||unit>count)return 0;
+  if(unit===count&&fraction===1)return 100;
+  return Math.min(99,Math.max(0,Math.floor(100*(unit-1+fraction)/count)));
 }
 function storyMemoryResumePresentation(content,record={}){
   const collection=content?.collectionTitle||content?.title||record.contentTitle||record.context||'읽기 기록';
@@ -7134,14 +7191,16 @@ async function storyMemoryOpenExactResume(input,{onReady=null}={}){
   const record=presentation?.record||input?.record||input;
   const content=presentation?.content||storyMemoryResolveContent(record?.contentId)||storyMemoryResolveContent(record?.contentTitle)||null;
   if(!content||!record)return {applied:false,reason:'RESUME_NOT_FOUND'};
+  if(storyMemoryPendingBook(content.title)){
+    storyMemoryShowPendingBook();
+    return {applied:false,reason:'CONTENT_EMPTY'};
+  }
   if(content.kind==='bible'){
     /* #7573: master record 는 장 번호 없이 canonicalLocator 만 갖을 수 있으므로
        bible:web:1CO:3:7 에서 권과 장을 읽어 저장 위치로 바로 간다. */
-    const locatorParts=String(record.canonicalLocator||'').split(':');
-    const locatorVolume=locatorParts[0]==='bible'?((typeof volumeByCode!=='undefined'&&volumeByCode[locatorParts[2]])||null):null;
-    const locatorChapter=locatorParts[0]==='bible'?(Number(locatorParts[3])||0):0;
-    const volume=record.bibleVolume||record.volume||locatorVolume||record.context?.match?.(/^(.+?)\s+(\d+)장$/)?.[1]||content.title||'고린도전서';
-    const chapter=Math.max(1,Number(record.bibleChapter||record.chapter||locatorChapter||record.context?.match?.(/(\d+)장$/)?.[1]||1));
+    const position=storyMemoryBiblePosition(record);
+    const volume=position.volume||content.title||'고린도전서';
+    const chapter=position.chapter;
     setReaderContext({kind:'bible',book:'성경',volume,chapter,chapterCount:VOLUME_CHAPTERS[volume]||16});
   }else{
     setReaderContext({kind:'book',book:content.title,note:'정확한 읽던 위치 복원',unitOrdinal:Math.max(1,Number(record.unitOrdinal)||1)});
@@ -7254,6 +7313,7 @@ renderLibrary=function(){
 };
 const __smV327OpenBookClick=document.getElementById('openBook')?.onclick;
 if(document.getElementById('openBook'))document.getElementById('openBook').onclick=function(event){
+  if(storyMemoryPendingBook(BOOKS[selected]?.title))return storyMemoryShowPendingBook();
   const p=storyMemoryResumeForBook(BOOKS?.[selected]);
   if(p&&this.dataset.resumeReady==='true')return storyMemoryOpenExactResume(p);
   return __smV327OpenBookClick?.call(this,event);
@@ -7345,7 +7405,7 @@ function storyMemoryBookReadingState(book){
   const presentation=storyMemoryResumeForBook(book);
   if(!presentation)return {book,presentation:null,state:'new',stateLabel:'시작',pct:0,updatedAt:0,relative:'시작 전',canonicalIndex};
   const pct=Math.max(0,Math.min(100,Number(presentation.pct)||0));
-  const completed=Boolean(presentation.record?.completed||presentation.record?.isComplete||pct>=99.5);
+  const completed=pct===100;
   const updatedAt=storyMemoryRecordTimestamp(presentation.record);
   return {book,presentation,state:completed?'complete':'reading',stateLabel:completed?'완료':'읽는 중',pct,updatedAt,relative:storyMemoryRelativeReadTime(updatedAt),canonicalIndex};
 }
@@ -7942,6 +8002,13 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
       body.innerHTML=trial+noteHtml(cur.concat([p]));
       var over=inner.scrollHeight>inner.clientHeight+1;
       if(over&&cur.length){
+        if(content?.kind==='prose'&&!p.__smSentencePart){
+          const split=sentenceParts(p);
+          if(split){
+            queue.splice(i,1,...split);
+            continue;
+          }
+        }
         finalize();
         cur=[];curHtml='';
         continue;

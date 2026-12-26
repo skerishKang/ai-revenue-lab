@@ -25,6 +25,7 @@ button{cursor:pointer}
   background:var(--sm-library-bg);
   color:#f7f2ea;
   overflow:hidden;
+  overflow:clip;
 }
 /* #8781: 부팅 덮개에도 같은 배경을 쓰고, 문구는 유지한 채 진행 표시만 추가. */
 .bookai-startup-progress{

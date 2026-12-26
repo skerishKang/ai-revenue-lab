@@ -295,7 +295,7 @@ body.smr-theme-dark {
   body:not(.memory-open) .reader-layout>.memory-rail>*:not(.panel-rail-tab),
   body:not(.ai-open) .reader-layout>.ai-panel>*:not(.panel-rail-tab){display:none!important}
 }
-@media (min-width:769px) and (orientation:landscape){
+@media (min-width:769px){
   body.reader-mode .mobile-dock{display:none!important}
 }
 
