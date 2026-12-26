@@ -37,6 +37,7 @@ from .chat_key_intake import chat_key_card_turn
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible, round_failure
+from .chat_answer_end import finished_answer_frames
 from .chat_attachment_links import keep_saved_turn
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming, ended_in_error
@@ -1280,46 +1281,13 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         guard, code, started=started,
                         answer_parts=answer_parts, message=message)
                     return {**payload, **cut_answer_fields(guard, code, answer_parts, payload.get("conversation_id"))}
-                async def finished_answer(event):
-                    """끝 신호까지 온 답을 저장하고 마무리한다. 신호를 차례로 낸다."""
-                    done_payload: dict[str, Any] = {"done": True, **turn_status_fields("".join(answer_parts))}
-                    if continuations_done:
-                        done_payload["auto_continuation_count"] = continuations_done
-                    done_payload.update(grounding_notice)
-                    if auto_plan is not None and auto_plan.prepared is not None:
-                        done_payload["answer_status"] = "answered_with_evidence"
-                        done_payload["evidence"] = _public_evidence(auto_plan.prepared.evidence)
-                        done_payload["tool"] = {"id": "web_search", "title": "웹 검색"}
-                    if drive_sources:
-                        done_payload["answer_status"] = "answered_with_evidence"
-                        done_payload["evidence"] = answer_sources
-                    if answer_cut_short(event):
-                        done_payload.update(await keep_cut_answer(guard, "".join(answer_parts), done_payload.get("evidence")))
-                    elif uid is not None and store is not None and latest_user:
-                        answer = strip_turn_status_footer("".join(answer_parts))
-                        try:
-                            # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
-                            # 성공 답변으로 바꾼다(질문 중복 방지).
-                            saved_id = await guard.success(answer, done_payload.get("evidence"), retry=True)
-                        except HistoryForbidden:
-                            ended_in_error(timing, "conversation_gone")
-                            yield _public_sse(
-                                "error",
-                                {"error": {"code": "conversation_not_found", "message": "대화를 찾을 수 없습니다."}},
-                            )
-                            return
-                        except Exception as exc:
-                            saved_id = None
-                            done_payload.update(answer_not_saved(request, exc, stage="stream_answer"))
-                        if saved_id is not None:
-                            done_payload["conversation_id"] = saved_id
-                            if effective_project_id is not None:
-                                done_payload["project_id"] = effective_project_id
-                                done_payload["project"] = {"id": project.id, "name": project.name} if project is not None else None
-                        from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=answer, conversation_id=saved_id, action=("web_search" if done_payload.get("answer_status") == "answered_with_evidence" else "general"))  # #7297 공통 실행 기록 투영
-                    if project_files_used:
-                        done_payload["project_files_used"] = project_files_used
-                    yield _public_sse("done", done_payload)
+                def finished_answer(event):
+                    return finished_answer_frames(
+                        request, timing=timing, guard=guard, parts=answer_parts, event=event, continued=continuations_done,
+                        notice=grounding_notice, prepared=getattr(auto_plan, "prepared", None), drive_sources=drive_sources,
+                        sources=answer_sources, saving=uid is not None and store is not None and bool(latest_user),
+                        question=latest_user, project_id=effective_project_id, project=project,
+                        project_files_used=project_files_used)
 
                 async def whole_answer(ending: str):
                     """온전한 답은 이미 나왔고, 서버가 덧붙이려던 차례만 글 없이 멈췄다. 그 답으로 마무리한다."""
@@ -1329,8 +1297,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     timing.note_ending(ending, field="extra_round")
                     timing.set_outcome("completed")
                     async with aclosing(finished_answer(event)) as frames:
-                        async for frame in frames:
-                            yield frame
+                        async for name, value in frames:
+                            yield _public_sse(name, value)
 
                 #: 끝 신호까지 온 답과 그 신호. 다음 차례의 첫 글이 오면 비운다: 그때부터는 이어 쓴 글까지가 답이다.
                 whole: tuple[list[str], Any, int] | None = None
@@ -1395,8 +1363,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     _continued = True
                                     break
                                 async with aclosing(finished_answer(event)) as frames:
-                                    async for frame in frames:
-                                        yield frame
+                                    async for name, value in frames:
+                                        yield _public_sse(name, value)
                                 return
 
                         if tool_call is not None:
@@ -1524,26 +1492,20 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 yield _public_sse(name, value)
                         return
 
-                except ChatRuntimeError as exc:
-                    if whole is not None:
-                        async for frame in whole_answer("model_refused"):
-                            yield frame
-                        return
-                    ended_in_error(timing, "model_stopped")
-                    yield _public_sse("error", await _fail(exc.code, started=True, message=exc.user_message))
-
                 except (asyncio.CancelledError, GeneratorExit) as exc:
                     timing.set_outcome("cancelled")
                     await guard.interrupt(exc, partial=strip_turn_status_footer("".join(answer_parts)))  # #9673/#9591: 끊긴 턴은 받은 부분 답 또는 실패 표시를 남긴다
                     raise
                 except Exception as exc:
-                    log_swallowed_failure(_LOG, event="chat_routes", stage="stream_body", exc=exc)
+                    refused = isinstance(exc, ChatRuntimeError)
+                    log_swallowed_failure(_LOG, event="chat_routes", stage="stream_body", exc=exc, expected=(ChatRuntimeError,))
                     if whole is not None:
-                        async for frame in whole_answer("unexpected"):
+                        async for frame in whole_answer("model_refused" if refused else "unexpected"):
                             yield frame
                         return
-                    ended_in_error(timing, "unexpected")
-                    yield _public_sse("error", await _fail("stream_error", started=True, message="스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요."))
+                    ended_in_error(timing, "model_stopped" if refused else "unexpected")
+                    code, message = (exc.code, exc.user_message) if refused else ("stream_error", "스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요.")
+                    yield _public_sse("error", await _fail(code, started=True, message=message))
 
                 finally:
                     await _close_stream(stream)
