@@ -4,6 +4,9 @@ from __future__ import annotations
 import asyncio
 from contextlib import AsyncExitStack, nullcontext
 from contextvars import ContextVar
+from copy import copy
+from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
 from http.cookiejar import CookieJar
 import os
@@ -34,21 +37,54 @@ def connection_status() -> str:
     return note.value if note is not None else "unknown"
 
 
+@dataclass
+class _WireAttempt:
+    note: ConnectionNote | None
+    caller_trace: Any
+    fresh: bool = False
+    posting: bool = False
+    sent: bool = False
+
+    async def __call__(self, event, info):
+        if event == "connection.connect_tcp.started":
+            self.fresh = True
+        elif event == "http11.send_request_headers.started":
+            # A proxy CONNECT is not the caller's POST.
+            self.posting = getattr(info.get("request"), "method", None) == b"POST"
+            if self.posting and self.note is not None:
+                self.note.value = "first" if self.fresh else "reused"
+        elif event == "http11.send_request_body.complete":
+            self.sent = self.posting
+        if self.caller_trace is not None:
+            await self.caller_trace(event, info)
+
+
 def mark_connection(request: httpx.Request) -> None:
     note = _note.get()
-    if note is None or "trace" in request.extensions:
-        return
-    note.value = "unknown"
-    fresh = False
+    if note is not None:
+        note.value = "unknown"
+    request.extensions["trace"] = _WireAttempt(note, request.extensions.get("trace"))
 
-    async def observe(event, info):
-        nonlocal fresh
-        if event == "connection.connect_tcp.started":
-            fresh = True
-        elif event == "http11.send_request_headers.started":
-            note.value = "first" if fresh else "reused"
 
-    request.extensions["trace"] = observe
+def post_sent(source: httpx.Request | httpx.Response | httpx.RequestError | None) -> bool:
+    try:
+        request = source if isinstance(source, httpx.Request) else getattr(source, "request", None)
+    except RuntimeError:
+        # A response or transport error may have no attached request.
+        return False
+    attempt = request.extensions.get("trace") if request is not None else None
+    return isinstance(attempt, _WireAttempt) and attempt.sent
+
+
+def lost_post_reply(error: BaseException) -> bool:
+    """A complete POST followed by a broken read is unsafe to repeat on this route."""
+    cause = error.__cause__
+    timeout = error if isinstance(error, TimeoutError) else cause
+    if isinstance(timeout, TimeoutError):
+        return getattr(timeout, "lost_post_reply", False)
+    if isinstance(cause, (httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError)):
+        return post_sent(cause)
+    return False
 
 
 class _NoCookies(CookieJar):
@@ -149,12 +185,50 @@ class ProviderConnections:
             _current.reset(token)
 
 
-def _connection_key(provider, url, timeout):
-    # Only registered endpoints reach here. Include the entire path/query and
-    # the same system proxy/bypass and CA inputs used by the default client.
-    # Do not retain URLs (including proxy userinfo) in the index.
-    inputs = (url, sorted(getproxies().items()), os.getenv("SSL_CERT_FILE"), os.getenv("SSL_CERT_DIR"))
-    return provider, tuple(timeout.as_dict().items()), sha256(repr(inputs).encode()).digest()
+def _connection_key(provider, url):
+    # Use the same origin normalization as the transport, including default ports.
+    # Paths and queries are request data. Never retain proxy credentials here.
+    target = httpx.URL(url)
+    origin = (target.scheme, target.raw_host, target.port)
+    inputs = (origin, sorted(getproxies().items()), os.getenv("SSL_CERT_FILE"), os.getenv("SSL_CERT_DIR"))
+    return provider, sha256(repr(inputs).encode()).digest()
+
+
+@dataclass(frozen=True)
+class ProviderBorrow:
+    """A request timeout override, never a mutation of the shared client."""
+
+    client: httpx.AsyncClient
+    timeout: httpx.Timeout
+
+
+def _buffered_close(entry) -> bool:
+    # A paused asyncio transport can already have taken the TLS close
+    # notice off the socket. Never read or retry to discover a disconnect.
+    stream = getattr(getattr(entry, "_connection", None), "_network_stream", None)
+    socket = getattr(getattr(stream, "_stream", None), "transport_stream", None)
+    transport = getattr(socket, "_transport", None)
+    ready = getattr(getattr(socket, "_protocol", None), "read_event", None)
+    # On the Windows proactor -1 means no pending read, 0 means EOF.
+    return getattr(transport, "_pending_data_length", -1) >= 0 or (ready is not None and ready.is_set())
+
+
+def _checked_connection(create, origin):
+    """Check the assigned connection when the waiter resumes, before any write."""
+    entry = create(origin)
+    send = entry.handle_async_request
+
+    async def handle(request):
+        if entry.is_idle() and (entry.has_expired() or _buffered_close(entry)):
+            from httpcore import ConnectionNotAvailable
+
+            await entry.aclose()
+            # Let the original pool reassign this unsent request.
+            raise ConnectionNotAvailable()
+        return await send(request)
+
+    entry.handle_async_request = handle
+    return entry
 
 
 def provider_client(provider: str | None, url: str, *, timeout: httpx.Timeout,
@@ -171,12 +245,25 @@ def provider_client(provider: str | None, url: str, *, timeout: httpx.Timeout,
         client.cookies.jar = _NoCookies()
         return client
 
-    key = _connection_key(provider, url, timeout)
+    key = _connection_key(provider, url)
     # No await between lookup and publication on the owning loop.
     if key not in pool.clients:
-        client = httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+        from httpx._config import DEFAULT_LIMITS
+
+        # Limits() alone would remove both of the client's connection caps.
+        limits = copy(DEFAULT_LIMITS)
+        limits.keepalive_expiry = 30.0  # tier-limit-keep: 3 호출 간격을 덮되 서버의 유휴 종료보다 짧게 유지
+        client = httpx.AsyncClient(timeout=timeout, follow_redirects=False, limits=limits)
         client.cookies.jar = _NoCookies()
+        select = getattr(client, "_transport_for_url", None)
+        if select is not None:
+            connections = getattr(select(httpx.URL(url)), "_pool", None)
+            if connections is not None:
+                connections.create_connection = partial(_checked_connection, connections.create_connection)
         client.event_hooks["response"].append(_track_stream)
         pool.stack.push_async_callback(client.aclose)
         pool.clients[key] = client
-    return nullcontext(pool.clients[key])
+    client = pool.clients[key]
+    if timeout != client.timeout:
+        return nullcontext(ProviderBorrow(client, httpx.Timeout(timeout)))
+    return nullcontext(client)
