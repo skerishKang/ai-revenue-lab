@@ -61,7 +61,7 @@ body.council-body {
   border-bottom: 1px solid var(--council-border);
   background: var(--council-surface);
 }
-.council-topbar-actions { display: flex; align-items: center; gap: 10px; }
+.council-topbar-actions { position: relative; display: flex; align-items: center; gap: 10px; }
 .council-brand { display: flex; align-items: center; gap: 10px; }
 .council-brand-mark {
   display: grid;
@@ -2613,8 +2613,8 @@ html.council-in-workspace .council-card.active { padding: 16px; }
 .council-account-menu {
   position: absolute;
   z-index: 65;
-  top: calc(100% - 8px);
-  right: clamp(20px, 4.85vw, 70px);
+  top: calc(100% + 6px);
+  right: 0;
   padding: 8px;
   min-width: 140px;
   border: 1px solid var(--line);
@@ -2705,7 +2705,7 @@ html.council-in-workspace .council-card.active { padding: 16px; }
     color: var(--text);
     border-bottom: 1px solid var(--line);
   }
-  .council-topbar-actions { display: contents; }
+  .council-topbar-actions { position: static; display: contents; }
   .council-brand {
     grid-column: 1;
     grid-row: 1;
