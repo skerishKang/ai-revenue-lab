@@ -34,9 +34,11 @@ import logging
 import re
 import time
 import uuid
-from typing import Any
+from typing import Any, AsyncGenerator
 
 import httpx
+
+from .provider_http import finish_sse, provider_client
 
 from app.pilot.malformed_diagnostics import malformed
 
@@ -483,6 +485,11 @@ async def _read_bounded_body(
     return bytes(buf)
 
 
+async def _read_rejected_body(response: httpx.Response, *, started_at: float) -> bytes:
+    async with aclosing(response):
+        return await _read_bounded_body(response, started_at=started_at)
+
+
 _SENSITIVE_ERROR_FIELDS = (
     "key", "token", "secret", "password", "credential", "authorization",
     "auth", "cookie", "session",
@@ -915,7 +922,7 @@ async def call_platform_chat_completions(
 
     start = time.monotonic()
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with provider_client(platform_provider_id, chat_url, **client_kwargs) as client:
             response, request_started = await send_provider_request(
                 client, "POST", chat_url, headers=headers, json=body,
             )
@@ -924,12 +931,11 @@ async def call_platform_chat_completions(
             # error is never re-sent for any other reason.
             rejected_body: bytes | None = None
             if reasoning_effort is not None and 400 <= response.status_code < 500:
-                rejected_body = await _read_bounded_body(
+                rejected_body = await _read_rejected_body(
                     response, started_at=request_started,
                 )
                 if rejects_reasoning_effort(rejected_body):
                     logger.warning("reasoning_effort_rejected")
-                    await response.aclose()
                     body.pop(REASONING_FIELD, None)
                     reasoning_effort = None
                     note_sent_reasoning(model_id, None)
@@ -1021,7 +1027,7 @@ async def call_platform_chat_completions(
             reasoning_effort = None
             note_sent_reasoning(model_id, None)
             try:
-                async with httpx.AsyncClient(**client_kwargs) as retry_client:
+                async with provider_client(platform_provider_id, chat_url, **client_kwargs) as retry_client:
                     response, request_started = await send_provider_request(
                         retry_client, "POST", chat_url, headers=headers, json=body,
                     )
@@ -1119,7 +1125,7 @@ async def stream_platform_chat_completions(
     transport: httpx.AsyncBaseTransport | None = None,
     session_id: str | None = None,
     native_plain_first: bool = False,
-) -> Any:
+) -> AsyncGenerator[StreamEvent, None]:
     """Streaming call to a fixed platform Provider (OpenAI-compatible SSE).
 
     Yields :class:`StreamEvent` for compatibility with the Router
@@ -1187,12 +1193,13 @@ async def stream_platform_chat_completions(
         # #4727: the same adapter owns both the completed and the streaming Go
         # tool wire, including the capability refusal for a model that cannot
         # serve a call.
-        async for event in stream_go_model(
+        async with aclosing(stream_go_model(
             model_id=model_id, upstream_model=upstream_model, messages=messages,
             session_id=session_id, max_tokens=max_tokens, temperature=temperature,
             tools=tools, tool_choice=tool_choice, transport=transport,
-        ):
-            yield event
+        )) as events:
+            async for event in events:
+                yield event
         return
     _require_owner_allowed_live_model(
         model_id, upstream_model, platform_provider_id
@@ -1338,7 +1345,7 @@ async def stream_platform_chat_completions(
     last_finish_reason: str | None = None
     buffer = b""
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with provider_client(platform_provider_id, chat_url, **client_kwargs) as client:
             response, request_started = await send_provider_request(
                 client, "POST", chat_url, headers=headers, json=body,
             )
@@ -1349,12 +1356,11 @@ async def stream_platform_chat_completions(
             rejected_body: bytes | None = None
             if not native_thought_fallback and usage_option_sent and 400 <= response.status_code < 500:
                 if rejected_body is None:
-                    rejected_body = await _read_bounded_body(
+                    rejected_body = await _read_rejected_body(
                         response, started_at=request_started,
                     )
                 if rejects_stream_usage_option(rejected_body):
                     logger.warning("stream_usage_option_rejected")
-                    await response.aclose()
                     body.pop("stream_options", None)
                     usage_option_sent = False
                     rejected_body = None
@@ -1372,12 +1378,11 @@ async def stream_platform_chat_completions(
             # second reasoning retry on this call impossible.
             if not native_thought_fallback and (reasoning_effort is not None or depth_effort_sent) and 400 <= response.status_code < 500:
                 if rejected_body is None:
-                    rejected_body = await _read_bounded_body(
+                    rejected_body = await _read_rejected_body(
                         response, started_at=request_started,
                     )
                 if response.status_code == 400 or rejects_reasoning_effort(rejected_body):
                     logger.warning("reasoning_effort_rejected")
-                    await response.aclose()
                     body.pop(REASONING_FIELD, None)
                     reasoning_effort = None
                     depth_effort_sent = False
@@ -1392,12 +1397,11 @@ async def stream_platform_chat_completions(
             # instead of losing the rank to a stricter endpoint.
             if not native_thought_fallback and response_format_sent and 400 <= response.status_code < 500:
                 if rejected_body is None:
-                    rejected_body = await _read_bounded_body(
+                    rejected_body = await _read_rejected_body(
                         response, started_at=request_started,
                     )
                 if _rejects_response_format(rejected_body):
                     logger.warning("response_format_rejected")
-                    await response.aclose()
                     body.pop("response_format", None)
                     response_format_sent = False
                     rejected_body = None
@@ -1479,6 +1483,7 @@ async def stream_platform_chat_completions(
                             if not saw_text:
                                 raise UpstreamEmptyAnswer(last_finish_reason, streamed=True)
                             saw_done = True
+                            await finish_sse(response)
                         yield event
                         if event.done:
                             return
@@ -1645,7 +1650,7 @@ async def call_user_credential_chat_completions(
     from .reasoning_policy import REASONING_FIELD, rejects_reasoning_effort
     start = time.monotonic()
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with provider_client(None, credential.chat_completions_url, **client_kwargs) as client:
             response, request_started = await send_provider_request(
                 client,
                 "POST",
@@ -1776,7 +1781,7 @@ async def stream_user_credential_chat_completions(
     temperature: float | None = None,
     max_tokens: int | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> Any:
+) -> AsyncGenerator[StreamEvent, None]:
     """Streaming twin of :func:`call_user_credential_chat_completions`.
 
     Same single-attempt contract: after a visible token a failure is terminal,
@@ -1813,7 +1818,7 @@ async def stream_user_credential_chat_completions(
     last_finish_reason: str | None = None
     buffer = b""
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with provider_client(None, credential.chat_completions_url, **client_kwargs) as client:
             response, request_started = await send_provider_request(
                 client,
                 "POST",
