@@ -11,8 +11,8 @@ that check: one free-grade chat turn on the route the product itself serves.
                    signs in as the production QA account first, exactly like
                    the engine lane
     --lane engine  POST /api/orchestration behind the existing production QA
-                   session. No gate asks for it any more: the lane is being
-                   closed, and it answers 409 once it is
+                   session. This compatibility probe now receives 409;
+                   no answer gate uses it.
     --lane stream  POST /api/chat/stream behind the same QA session - the lane
                    that stays, and the one the Engine deploy gate asks
 

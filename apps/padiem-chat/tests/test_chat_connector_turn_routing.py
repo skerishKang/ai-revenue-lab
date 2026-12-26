@@ -146,6 +146,7 @@ def test_the_unavailable_note_states_the_miss_without_inventing():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("text, expected", [
+    (CALENDAR_QUESTION, tools_module.GOOGLE_CALENDAR_CONNECT_NOTE),
     (DRIVE_QUESTION, tools_module.GOOGLE_DRIVE_CONNECT_NOTE),
     ("지메일에서 중요 메일 검색해줘", tools_module.GMAIL_CONNECT_NOTE),
 ])
