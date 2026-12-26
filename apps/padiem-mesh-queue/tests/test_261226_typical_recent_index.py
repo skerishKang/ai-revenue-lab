@@ -27,7 +27,7 @@ from schema import MIGRATION_DIR, apply  # noqa: E402
 OWNER = "owner-a"
 NOW = datetime.now(timezone.utc)
 INDEX = "idx_oracle_mesh_dispatch_device_recent"
-MIGRATION = "186_oracle_mesh_dispatch_device_recent.sql"
+MIGRATION = "187_oracle_mesh_dispatch_device_recent.sql"
 
 
 def _iso(moment):

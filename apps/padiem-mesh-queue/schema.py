@@ -126,7 +126,7 @@ QUEUE_MIGRATIONS = (
     # #261226: the typical-duration read walks one owner's commands on one PC
     # newest first. Additive index only; the queue's own SQL does not depend on
     # it to answer, so an older database keeps serving until this applies.
-    "186_oracle_mesh_dispatch_device_recent.sql",
+    "187_oracle_mesh_dispatch_device_recent.sql",
 )
 
 QUEUE_TABLES = (
