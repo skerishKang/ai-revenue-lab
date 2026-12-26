@@ -46,7 +46,7 @@ from app.pilot.call_ledger import (
     utc_now_iso,
 )
 from app.pilot.call_ledger_store import record_call
-from app.pilot.provider_http import connection_status
+from app.pilot.provider_http import connection_status, lost_post_reply
 from app.pilot.deferred_writes import enqueue, skipped
 from app.pilot.tool_channel import (
     model_supports_tools,
@@ -1492,6 +1492,7 @@ async def _handle_alpha_chat(
                 explicit_retry_opt_in
                 and error.code in _SAME_ROUTE_RETRYABLE_CODES
                 and not getattr(error, "timeout_reason", None)
+                and not lost_post_reply(error)
             )
             if (
                 decision.route_mode != "auto"

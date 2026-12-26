@@ -249,7 +249,7 @@ def test_meeting_save_preserves_edited_book_and_chapter_order(browser, width):
         assert page.evaluate("window.initialBook === document.querySelector('#councilBookOutput')")
         assert page.locator("#councilBookStart").input_value() == "2026-12-01"
         assert _selection(page) == [["m2", True], ["m1", True], ["new-1", False]]
-        assert page.locator("#councilBookSelectedCount").inner_text() == "2개 선택됨"
+        assert page.locator("#councilBookSelectedCount").inner_text() == "2건 선택됨"
         assert len(state["saves"]) == 1
         page.locator("#councilBookGenerate").click()
         page.wait_for_function("!document.querySelector('#councilBookGenerate').disabled")
