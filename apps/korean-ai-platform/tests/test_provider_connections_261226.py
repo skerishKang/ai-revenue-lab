@@ -48,11 +48,25 @@ class Peer:
         try:
             while True:
                 head = await reader.readuntil(b"\r\n\r\n")
-                headers = httpx.Headers(dict(line.split(b": ", 1) for line in head.splitlines()[1:] if line))
+                headers = httpx.Headers([
+                    (name, value.strip()) for name, value in
+                    (line.split(b":", 1) for line in head.splitlines()[1:] if line)
+                ])
                 body = json.loads(await reader.readexactly(int(headers["content-length"])))
                 self.posts.append((number, headers, body))
                 if self.mode == "disconnect":
                     return
+                if self.mode in {"stall", "stall_body"}:
+                    if self.mode == "stall_body":
+                        writer.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+                        await writer.drain()
+                    await reader.read()
+                    return
+                if self.mode == "unavailable":
+                    self.mode = "normal"
+                    writer.write(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
+                    await writer.drain()
+                    continue
                 if self.mode == "reject":
                     writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: %d\r\n\r\n"
                                  % (platform.MAX_RESPONSE_BYTES + 1))
@@ -285,13 +299,17 @@ async def test_oversized_rejection_releases_socket_before_shutdown(host, certifi
 @pytest.mark.parametrize("stream", [True, False])
 async def test_lost_reply_is_not_replayed(host, certificate, monkeypatch, stream):
     from app.pilot.errors import UpstreamServerError
+    from app.pilot.prestream_retry import is_prestream_retryable
 
     async with loopback(certificate, monkeypatch) as peer, running(host) as invoke:
         await invoke(peer.complete)
         peer.mode = "disconnect"
-        with pytest.raises(UpstreamServerError):
+        with pytest.raises(UpstreamServerError) as lost:
             await invoke(peer.stream if stream else peer.complete)
         assert peer.ids == [0, 0]
+        assert lost.value.code == "upstream_server_error"
+        assert not is_prestream_retryable(lost.value)
+        assert is_prestream_retryable(UpstreamServerError())
         peer.mode = "normal"
         await invoke(peer.complete)
         assert peer.ids == [0, 0, 1]
@@ -330,9 +348,71 @@ async def test_abandoned_socket_released_without_waiting_for_more(host, certific
         assert peer.ids == [0, 1, 1]
 
 
+async def deliver_close(writer, stream):
+    socket = stream._stream.transport_stream
+    writer.close()
+    # A graceful TLS close waits for its peer; wait for delivery of
+    # the notice on the client, not for that handshake to finish.
+    while not (stream.get_extra_info("is_readable") or socket._protocol.read_event.is_set()
+               or getattr(socket._transport, "_pending_data_length", -1) >= 0):
+        await asyncio.sleep(0)
+
+
 @pytest.mark.asyncio
-async def test_idle_close_and_deferred_log_observe_real_connections(host, certificate, monkeypatch, caplog):
+@pytest.mark.parametrize("ending", ["close_notify", "buffered", "assigned", "assigned_raw"])
+async def test_queued_post_checks_connection_at_reuse(host, certificate, monkeypatch, ending):
+    from app.pilot.provider_http import provider_client
+
+    async with loopback(certificate, monkeypatch) as peer, running(host) as invoke:
+        url = peer.origin + "/chat/completions"
+
+        async def hold_slot():
+            async with provider_client("one", url, timeout=platform.build_provider_http_timeout()) as client:
+                assert isinstance(client, httpx.AsyncClient)
+                pool = getattr(client._transport_for_url(httpx.URL(url)), "_pool")
+                monkeypatch.setattr(pool, "_max_connections", 1)
+                async with asyncio.TaskGroup() as tasks, client.stream("POST", url, json={}) as response:
+                    # Finish the HTTP frame but hold the slot until context exit.
+                    assert isinstance(response.stream, httpx.AsyncByteStream)
+                    received = b"".join([part async for part in response.stream])
+                    assert len(received) == int(response.headers["content-length"])
+                    entry, = pool.connections
+                    tasks.create_task(peer.complete())
+                    while not any(r.is_queued() for r in pool._requests):
+                        await asyncio.sleep(0)
+                    assert not entry.is_idle() and peer.ids == [0]
+                    stream = entry._connection._network_stream
+                    queued = pool._requests[-1]
+                    if ending == "close_notify":
+                        await deliver_close(peer.sockets[0], stream)
+                    elif ending == "assigned_raw":
+                        original = stream.get_extra_info
+                        assert not original("is_readable")
+
+                        def get_extra_info(name):
+                            if name == "is_readable":
+                                return entry.is_idle() and not queued.is_queued()
+                            return original(name)
+
+                        monkeypatch.setattr(stream, "get_extra_info", get_extra_info)
+                    else:
+                        # Keep TCP live. Only the idle asyncio signal changes.
+                        assert not stream.get_extra_info("is_readable")
+                        ready = stream._stream.transport_stream._protocol.read_event
+                        monkeypatch.setattr(ready, "is_set", lambda: entry.is_idle() and (
+                            ending == "buffered" or not queued.is_queued()))
+
+        await invoke(hold_slot)
+        assert peer.ids == [0, 1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["abort", "close_notify"])
+async def test_idle_close_and_deferred_log_observe_real_connections(
+    host, certificate, monkeypatch, caplog, ending,
+):
     from app.pilot import gateway, stream_gateway
+    from app.pilot.provider_http import provider_client
 
     async def save(record):
         return "ok"
@@ -350,11 +430,23 @@ async def test_idle_close_and_deferred_log_observe_real_connections(host, certif
             await peer.stream()
             stream_gateway._enqueue_ledger(record)
 
+        async def close_idle():
+            writer = peer.sockets[0]
+            if ending == "abort":
+                writer.transport.abort()
+                await writer.wait_closed()
+                return
+            url = peer.origin + "/chat/completions"
+            async with provider_client("one", url, timeout=platform.build_provider_http_timeout()) as client:
+                transport = getattr(client, "_transport")
+                entry, = transport._pool.connections
+                await deliver_close(writer, entry._connection._network_stream)
+
         await invoke(one)
         await invoke(two)
-        peer.sockets[0].transport.abort()
-        await peer.sockets[0].wait_closed()
+        await invoke(close_idle)
         await invoke(one)
+        await peer.sockets[0].wait_closed()
         assert peer.ids == [0, 0, 1]
         rows = [r.getMessage() for r in caplog.records if r.getMessage().startswith("b14_ledger ")]
         assert rows == ["b14_ledger request_id=local log_id=local outcome=ok attempts=1 status=ok connection=" + v
@@ -376,6 +468,37 @@ def test_same_host_two_event_loops_shutdown_and_restart(host, certificate, monke
 
 
 @pytest.mark.asyncio
+async def test_idle_window_preserves_connection_caps(host, certificate, monkeypatch):
+    from httpx._config import DEFAULT_LIMITS
+    from app.pilot.provider_http import connection_status
+
+    async with loopback(certificate, monkeypatch) as peer, running(host) as invoke:
+        actual = []
+        original = httpx.AsyncClient
+        defaults = (DEFAULT_LIMITS.max_connections, DEFAULT_LIMITS.max_keepalive_connections,
+                    DEFAULT_LIMITS.keepalive_expiry)
+
+        def track(**options):
+            actual.append(options.get("limits", DEFAULT_LIMITS))
+            return original(**options)
+
+        async def call(operation, expected):
+            await operation()
+            assert connection_status() == expected
+
+        monkeypatch.setattr(httpx, "AsyncClient", track)
+        await invoke(lambda: call(peer.stream, "first"))
+        await asyncio.sleep(6)
+        await invoke(lambda: call(peer.complete, "reused"))
+        await invoke(lambda: call(peer.stream, "reused"))
+        assert peer.ids == [0, 0, 0]
+        limits, = actual
+        assert limits.keepalive_expiry == 30
+        assert (limits.max_connections, limits.max_keepalive_connections) == defaults[:2]
+        assert DEFAULT_LIMITS.keepalive_expiry == defaults[2]
+
+
+@pytest.mark.asyncio
 async def test_request_timeouts_and_connection_profiles(host, certificate, monkeypatch):
     from app.pilot.b14_timeout_policy import build_provider_http_timeout, send_provider_request
     from app.pilot.provider_http import provider_client
@@ -386,6 +509,7 @@ async def test_request_timeouts_and_connection_profiles(host, certificate, monke
 
         async def check():
             async with provider_client("one", url, timeout=timeout) as original:
+                assert isinstance(original, httpx.AsyncClient)
                 for profile in (timeout, httpx.Timeout(timeout)):
                     async with provider_client("one", url, timeout=profile) as shared:
                         assert shared is original
@@ -399,14 +523,36 @@ async def test_request_timeouts_and_connection_profiles(host, certificate, monke
                     other = httpx.Timeout(**{**timeout.as_dict(), field: None})
                     async with provider_client("one", url, timeout=other) as different:
                         assert different is not original
-                for other_url in (url + "/other", url + "?q=private", url.replace("127.0.0.1", "localhost")):
+                        response, _ = await send_provider_request(different, "POST", url, json={})
+                        async with aclosing(response):
+                            await response.aread()
+                            assert response.request.extensions["timeout"] == other.as_dict()
+                        assert original.timeout.as_dict() == timeout.as_dict()
+                override = httpx.Timeout(3, read=4, write=5, pool=6)
+                async with provider_client("one", url, timeout=httpx.Timeout(2)) as borrowed:
+                    response, _ = await send_provider_request(
+                        borrowed, "POST", url, json={}, timeout=override,
+                    )
+                    async with aclosing(response):
+                        await response.aread()
+                        assert response.request.extensions["timeout"] == override.as_dict()
+                    assert original.timeout.as_dict() == timeout.as_dict()
+                for same_origin in (url + "/other", url + "?q=private"):
+                    async with provider_client("one", same_origin, timeout=timeout) as shared:
+                        assert shared is original
+                for other_url in (url.replace("127.0.0.1", "localhost"),
+                                  url.replace("https:", "http:"), "https://127.0.0.1/other"):
                     async with provider_client("one", other_url, timeout=timeout) as different:
                         assert different is not original
+                async with provider_client("one", "https://EXAMPLE.test:443/a", timeout=timeout) as first:
+                    async with provider_client("one", "https://example.test/b", timeout=timeout) as second:
+                        assert second is first
                 assert not original.follow_redirects
                 for option in ({"follow_redirects": True}, {"proxy": peer.origin},
                                {"verify": ssl.create_default_context(cafile=certificate[1])},
                                {"trust_env": False}):
                     async with provider_client("one", url, timeout=timeout, **option) as isolated:
+                        assert isinstance(isolated, httpx.AsyncClient)
                         assert isolated is not original
                     assert isolated.is_closed
                 for name, value in (("https_proxy", peer.origin), ("SSL_CERT_DIR", str(certificate[1]))):
@@ -416,7 +562,55 @@ async def test_request_timeouts_and_connection_profiles(host, certificate, monke
                             assert different is not original
 
         await invoke(check)
-        assert peer.ids == [0, 0]
+        assert peer.ids == [0, 0] + [0] * len(timeout.as_dict()) + [0]
+
+
+@pytest.mark.asyncio
+async def test_overlapping_borrows_keep_independent_deadlines(host, certificate, monkeypatch):
+    from app.pilot.b14_timeout_policy import send_provider_request
+    from app.pilot.provider_http import provider_client
+
+    async with loopback(certificate, monkeypatch) as peer, running(host) as invoke:
+        url = peer.origin + "/chat/completions"
+        both = asyncio.Barrier(2)
+
+        async def borrow(profile):
+            async with provider_client("one", url, timeout=profile) as client:
+                await both.wait()
+                response, _ = await send_provider_request(client, "POST", url, json={})
+                async with aclosing(response):
+                    await response.aread()
+                    assert response.request.extensions["timeout"] == profile.as_dict()
+
+        await asyncio.gather(
+            invoke(lambda: borrow(httpx.Timeout(2))),
+            invoke(lambda: borrow(httpx.Timeout(3, read=4, write=5, pool=6))),
+        )
+        assert sorted(peer.ids) == [0, 1]
+        await invoke(peer.complete)
+        assert len(peer.sockets) == 2
+
+
+@pytest.mark.asyncio
+async def test_short_read_deadline_on_reused_socket(host, certificate, monkeypatch):
+    from app.pilot.b14_timeout_policy import ProviderAttemptTimeout, send_provider_request
+    from app.pilot.provider_http import provider_client
+
+    async with loopback(certificate, monkeypatch) as peer, running(host) as invoke:
+        url = peer.origin + "/chat/completions"
+
+        async def limited():
+            async with provider_client("one", url, timeout=httpx.Timeout(2, read=0.2)) as client:
+                with pytest.raises(ProviderAttemptTimeout) as error:
+                    await send_provider_request(client, "POST", url, json={})
+                assert error.value.timeout_phase == "read"
+
+        await invoke(peer.complete)
+        peer.mode = "stall"
+        await invoke(limited)
+        peer.mode = "normal"
+        await invoke(peer.complete)
+        assert peer.ids == [0, 0, 1]
 
 
 @pytest.mark.asyncio
@@ -530,3 +724,103 @@ async def test_native_header_is_request_local(host, certificate, monkeypatch):
         await invoke(lambda: stream("two"))
         assert peer.ids == [0, 0, 1, 0, 1]
         assert all("authorization" not in h and "cookie" not in h for _, h, _ in peer.posts)
+
+        # Change wire format and credential together, not the credential owner.
+        peer.keys["one"] = secrets.token_hex()
+        await invoke(peer.complete)
+        await invoke(peer.stream)
+        await invoke(stream)
+        assert peer.ids[-3:] == [0, 0, 0]
+        completed, streamed, native_reply = [h for _, h, _ in peer.posts[-3:]]
+        current = peer.keys["one"]
+        for headers in (completed, streamed):
+            match = headers.get_list("authorization") == [f"Bearer {current}"]
+            assert match and "x-goog-api-key" not in headers
+        match = native_reply.get_list("x-goog-api-key") == [current]
+        assert match and "authorization" not in native_reply
+        assert all("cookie" not in h for _, h, _ in peer.posts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, phase", [
+    ("disconnect", None), ("stall", "read"), ("stall_body", "read"),
+    ("stall", None), ("stall_body", None), ("unavailable", None),
+])
+async def test_lost_native_post_is_not_reissued_on_compatible_path(host, certificate, monkeypatch, mode, phase):
+    from app.pilot import catalog, google_provider as native
+    from app.pilot.b14_timeout_policy import FIRST_BYTE_TIMEOUT_ENV
+    from app.pilot.errors import UpstreamServerError, UpstreamTimeout
+    from app.pilot.prestream_retry import is_prestream_retryable
+    from app.pilot.provider_http import lost_post_reply
+
+    async with loopback(certificate, monkeypatch) as peer, running(host) as invoke:
+        monkeypatch.setattr(native, "GOOGLE_ALLOWED_HOST", peer.origin.split("/")[2])
+        monkeypatch.setattr(native, "GOOGLE_BASE_ORIGIN", peer.origin)
+        monkeypatch.setattr(catalog, "get_catalog_by_id", lambda _: SimpleNamespace(
+            platform_provider_id=native.GOOGLE_PROVIDER_ID, upstream_model="probe"))
+        await invoke(peer.complete)
+        peer.mode = mode
+        if mode == "unavailable":
+            await invoke(lambda: peer.stream(native_plain_first=True))
+            assert peer.ids == [0, 0, 0]
+            assert "contents" in peer.posts[1][2] and "messages" in peer.posts[2][2]
+            return
+        if phase == "read":
+            monkeypatch.setattr(platform, "build_provider_http_timeout", lambda _: httpx.Timeout(2, read=0.2))
+        elif mode != "disconnect":
+            monkeypatch.setenv(FIRST_BYTE_TIMEOUT_ENV, "0.2")
+        with pytest.raises(UpstreamServerError if mode == "disconnect" else UpstreamTimeout) as lost:
+            await invoke(lambda: peer.stream(native_plain_first=True))
+        assert peer.ids == [0, 0]
+        assert "contents" in peer.posts[-1][2]
+        assert lost_post_reply(lost.value)
+        assert not is_prestream_retryable(lost.value)
+        if mode != "disconnect":
+            assert lost.value.timeout_reason == "first_byte"
+            assert lost.value.timeout_phase == phase
+
+
+@pytest.mark.asyncio
+async def test_post_evidence_without_logging_preserves_caller_trace(certificate, monkeypatch):
+    from app.pilot.b14_timeout_policy import ProviderAttemptTimeout, send_provider_request
+    from app.pilot.provider_http import connection_status, lost_post_reply
+
+    seen = []
+
+    async def observe(event, info):
+        seen.append(event)
+
+    async with (loopback(certificate, monkeypatch) as peer,
+                httpx.AsyncClient(timeout=httpx.Timeout(2, read=0.2)) as client):
+        peer.mode = "stall"
+        with pytest.raises(ProviderAttemptTimeout) as lost:
+            await send_provider_request(client, "POST", peer.origin, json={}, extensions={"trace": observe})
+        assert peer.ids == [0]
+        assert connection_status() == "unknown"
+        assert seen.count("http11.send_request_body.complete") == 1
+        assert lost_post_reply(lost.value)
+
+
+@pytest.mark.asyncio
+async def test_proxy_handshake_is_not_a_sent_post():
+    from app.pilot.errors import UpstreamServerError
+    from app.pilot.prestream_retry import is_prestream_retryable
+    from app.pilot.provider_http import ConnectionNote, connection_status, mark_connection
+
+    async with asyncio.timeout(2):
+        with ConnectionNote():
+            request = httpx.Request("POST", "https://example.test/")
+            mark_connection(request)
+            trace = request.extensions["trace"]
+            error = UpstreamServerError()
+            error.__cause__ = httpx.ReadError("no response", request=request)
+            await trace("connection.connect_tcp.started", {})
+            await trace("http11.send_request_headers.started", {"request": SimpleNamespace(method=b"CONNECT")})
+            await trace("http11.send_request_body.complete", {})
+            assert connection_status() == "unknown"
+            assert is_prestream_retryable(error)
+            await trace("http11.send_request_headers.started", {"request": SimpleNamespace(method=b"POST")})
+            assert connection_status() == "first"
+            assert is_prestream_retryable(error)
+            await trace("http11.send_request_body.complete", {})
+            assert not is_prestream_retryable(error)
