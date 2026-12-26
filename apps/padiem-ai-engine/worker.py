@@ -12,6 +12,7 @@ from app.pc_tools_turn import CatalogToolCapabilities
 import json
 import logging
 import re
+from functools import partial
 from typing import Any, Callable
 from urllib.parse import urlparse
 
@@ -74,6 +75,7 @@ from app.orchestration_service import (
     OrchestrationEngineService,
     PreparedOrchestrationStream,
 )
+from app.pc_answer_stream import ANSWER_CONTENT_TYPE, LiveAnswer, answer_live
 from app.service import (
     MAX_REQUEST_BODY_BYTES,
     MAX_MODEL_EXECUTE_REQUEST_BODY_BYTES,
@@ -546,8 +548,8 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
 
 
 def _ndjson_response(
-    service: StreamingEngineService | OrchestrationEngineService,
-    prepared: PreparedStream | PreparedOrchestrationStream,
+    service: StreamingEngineService | OrchestrationEngineService | LiveAnswer,
+    prepared: PreparedStream | PreparedOrchestrationStream | LiveAnswer,
 ) -> Response:
     """Expose one Core event per pull through a Worker ReadableStream."""
 
@@ -827,12 +829,19 @@ class Default(WorkerEntrypoint):
             return _ndjson_response(services.orchestration, prepared)
 
         if path in orchestration_paths:
-            result = await services.orchestration.handle(
+            handle = services.orchestration.handle
+            accepted = headers.get("Accept") if headers is not None else None
+            if path == ORCHESTRATE_PATH and accepted == ANSWER_CONTENT_TYPE:
+                # The same request and result; a read-only PC answer is shown while it is written.
+                handle = partial(answer_live, services.orchestration)
+            result = await handle(
                 method=method,
                 path=path,
                 content_type=content_type,
                 body=body,
             )
+            if isinstance(result, LiveAnswer):
+                return _ndjson_response(result, result)
             _log_orchestration_service_refusal(body, result)
             return _json_response(result)
 

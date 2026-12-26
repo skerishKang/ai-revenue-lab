@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from padiem_ai_core.conversation_bounds import ConversationTurnOptions, input_too_long_message
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -676,6 +676,7 @@ class B62EngineOrchestrationBridge:
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         conversation_options: ConversationTurnOptions | None = None,
+        on_text: Callable[[str], None] | None = None,
     ) -> B62OrchestrationResult:
         engine_request = self.build_engine_request(
             user_id=user_id,
@@ -697,7 +698,8 @@ class B62EngineOrchestrationBridge:
             **({"conversation_options": conversation_options} if conversation_options is not None else {}),
         )
         try:
-            raw = await self._client.orchestrate(engine_request)
+            raw = await self._client.orchestrate(
+                engine_request, **({"on_text": on_text} if on_text is not None else {}))
         except PadiemAiEngineClientError as exc:
             raise _engine_error(exc) from exc
         except LocalEngineTransportError as exc:

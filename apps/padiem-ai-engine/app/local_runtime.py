@@ -42,6 +42,7 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 import httpx
+from padiem_ai_core.b14_streaming import B14_STREAM_PREVIEW_PATH
 
 from app.local_admission_binding import admission_binding_for
 from app.local_google_oauth_binding import google_oauth_binding_for
@@ -403,6 +404,42 @@ class LocalByteStream:
         return _BytesReader(self._payload)
 
 
+class _LiveReader:
+    """The reader of one HTTP body that is still arriving."""
+
+    def __init__(self, response: Any) -> None:
+        self._response = response
+        self._chunks = response.aiter_bytes()
+
+    async def read(self) -> Any:
+        try:
+            chunk = await anext(self._chunks)
+        except StopAsyncIteration:
+            await self._response.aclose()
+            return _ReaderResult(done=True, value=None)
+        except httpx.HTTPError:
+            # The same failure whether the connection breaks before the answer or in it.
+            await self._response.aclose()
+            raise LocalRuntimeError("p01_local_b14_unreachable") from None
+        return _ReaderResult(done=False, value=chunk)
+
+    async def cancel(self) -> None:
+        await self._response.aclose()
+
+    def releaseLock(self) -> None:
+        return None
+
+
+class LocalLiveByteStream:
+    """An event stream handed on as it arrives; ``LocalByteStream`` is one body already read."""
+
+    def __init__(self, response: Any) -> None:
+        self._response = response
+
+    def getReader(self) -> _LiveReader:
+        return _LiveReader(self._response)
+
+
 class _StreamController:
     """The ``controller`` the Worker's ``pull`` callback receives."""
 
@@ -637,19 +674,24 @@ class LocalB14Binding:
         headers[B14_PROOF_TIME_HEADER] = timestamp
         headers[B14_PROOF_HEADER] = proof
         client = self._loop_client()
+        call = {"method": getattr(request, "method", "POST"), "url": self._origin + path,
+                "headers": headers, "content": payload}
+        live = False
         try:
-            response = await client.request(
-                getattr(request, "method", "POST"),
-                self._origin + path,
-                headers=headers,
-                content=payload,
-            )
+            if path == B14_STREAM_PREVIEW_PATH:
+                # Handed on while it arrives: collected first, its first word would wait for its last.
+                response = await client.send(client.build_request(**call), stream=True)
+                live = response.status_code == 200
+                if not live:
+                    await response.aread()
+            else:
+                response = await client.request(**call)
         except httpx.HTTPError:
             raise LocalRuntimeError("p01_local_b14_unreachable") from None
         return LocalResponse(
             # The binding transport reads ``body.getReader()``; hand it a stream
             # rather than raw bytes so a real B14 answer is readable.
-            LocalByteStream(response.content),
+            LocalLiveByteStream(response) if live else LocalByteStream(response.content),
             status=response.status_code,
             headers={"content-type": response.headers.get("content-type", "application/json")},
         )
