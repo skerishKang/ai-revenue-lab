@@ -100,13 +100,9 @@
 
 /* Hangul has no glyph in these faces, so it is drawn with the body font. The generic monospace is
    left out: on a Korean Windows it is a bitmap face that would take every Hangul letter. */
-.assistant-content code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Droid Sans Mono", var(--font-body);
-}
-
+.assistant-content code,
 .rich-code-block code {
-  font: inherit;
-  white-space: pre;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Droid Sans Mono", var(--font-body);
 }
 
 .rich-table-scroll {

@@ -42,6 +42,9 @@ def test_hangul_in_any_code_mark_is_drawn_with_the_body_font(monkeypatch, tmp_pa
             marks[0].id = 'hangul'; marks[1].id = 'latin'; box.querySelector('pre code').id = 'block';
         }""", LAST)
         body, latin = await fonts(page, "#body"), await fonts(page, "#latin")
+        look_of = "node => { const s = getComputedStyle(node), up = getComputedStyle(node.parentElement); return [s.whiteSpace, s.fontSize === up.fontSize]; }"
+        assert await page.locator("#block").evaluate(look_of) == ["pre", True]
+        assert (await page.locator("#hangul").evaluate(look_of))[0] != "pre"
         assert await fonts(page, "#hangul") == await fonts(page, "#block") == body
         assert latin and not latin & body, "Latin code stays in a code font"
         await page.locator(LAST).last.evaluate("node => node.scrollIntoView({block: 'start'})")
