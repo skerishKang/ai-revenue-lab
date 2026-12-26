@@ -121,6 +121,47 @@
       case "ai_chat_unavailable":
       case "engine_not_configured":
         return "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+      case "unauthorized":
+        return "로그인이 필요해요. 로그인한 뒤 다시 시도해 주세요.";
+      case "chat_pc_login_expired":
+        return "로그인이 오래됐어요. 다시 로그인한 뒤 시도해 주세요.";
+      case "tier_not_available":
+        return "지금 등급에서는 쓸 수 없어요. 다른 모델을 골라 주세요.";
+      case "request_too_large":
+        return "보낸 파일이나 글이 너무 커요. 줄여서 다시 보내 주세요.";
+      case "project_not_found":
+        return "프로젝트를 찾을 수 없어요. 프로젝트를 다시 골라 주세요.";
+      case "conversation_not_found":
+        return "대화를 찾을 수 없어요. 새 대화에서 다시 보내 주세요.";
+      case "project_files_unavailable":
+        return "프로젝트 파일을 읽지 못했어요. 잠시 후 다시 시도해 주세요.";
+      case "history_unavailable":
+      case "conversation_context_incomplete":
+        return "지난 대화를 읽지 못했어요. 잠시 후 다시 시도해 주세요.";
+      case "model_context_transport_limit":
+        return "대화가 너무 길어졌어요. 새 대화에서 이어서 물어봐 주세요.";
+      case "image_model_unavailable":
+        return "지금은 사진을 읽을 수 없어요. 사진을 빼고 다시 보내 주세요.";
+      case "deep_research_unavailable":
+        return "지금은 심층 리서치를 쓸 수 없어요. 잠시 후 다시 시도해 주세요.";
+      case "upstream_busy":
+        return "지금 요청이 많아요. 잠시 후 다시 시도해 주세요.";
+      case "malformed_upstream":
+      case "stream_error":
+        return "답변이 중간에 끊겼어요. 다시 시도해 주세요.";
+      case "connector_tool_unsupported":
+      case "connector_tool_unavailable":
+      case "connector_tool_arguments_invalid":
+        return "연결된 앱의 일을 끝내지 못했어요. 잠시 후 다시 시도해 주세요.";
+      case "chat_pc_selection_revoked":
+      case "chat_pc_selection_stale":
+      case "chat_pc_target_mismatch":
+        return "고른 PC가 바뀌었어요. PC를 다시 골라 주세요.";
+      case "chat_pc_target_unavailable":
+      case "chat_pc_files_unavailable":
+        return "PC에 연결하지 못했어요. PC가 켜져 있는지 확인한 뒤 다시 시도해 주세요.";
+      case "continuation_expired":
+        return "이어서 할 수 있는 시간이 지났어요. 처음부터 다시 요청해 주세요.";
       default:
         if (!code && status === 503) return "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.";
         return "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
