@@ -367,6 +367,7 @@
         || String(item.name || "").toLowerCase().endsWith(".hwpx"))) {
       return deps.uiT("attachment-hwpx-note");
     }
+    if (valid.some((item) => item.fileLane === true)) return deps.uiT("attachment-stored-note");
     return valid.length === 1 && valid[0].type === "image"
       ? deps.uiT("attachment-image-note")
       : deps.uiT("attachment-document-note");
@@ -464,6 +465,10 @@
         else if (hwpFamily === "zip" && deps.binaryDocuments?.hwpxMedia) next = await deps.binaryDocuments.read(file, { mediaType: deps.binaryDocuments.hwpxMedia });
         else if (deps.binaryDocuments && typeof deps.binaryDocuments.canRead === "function" && deps.binaryDocuments.canRead(file)) next = await deps.binaryDocuments.read(file);
         else next = await deps.readDocumentFile(file);
+        if (window.PadiemFileLane?.keepsText?.(file) && !next.text.includes("\uFFFD")
+            && await window.PadiemFileLane.available()) {
+          next = { ...window.PadiemFileLane.pending(file), text: next.text };
+        }
         // Photos and original documents read by the browser fit only one
         // request frame, so a single attachment alone is allowed. Multiple
         // documents (tus/text) combine freely.
