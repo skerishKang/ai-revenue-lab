@@ -191,11 +191,19 @@
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
@@ -219,11 +227,19 @@
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
@@ -303,11 +319,19 @@
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
@@ -331,11 +355,19 @@
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
@@ -415,11 +447,19 @@
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
@@ -443,11 +483,19 @@
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
@@ -529,11 +577,19 @@
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
@@ -557,11 +613,19 @@
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
@@ -652,11 +716,19 @@
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
@@ -680,11 +752,19 @@
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
@@ -775,11 +855,19 @@
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
@@ -803,11 +891,19 @@
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
                     },
-                    "just_the_names": {
+                    "needs_more_than_names": {
                       "type": "boolean",
-                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+                      "description": "True when the answer needs anything besides the plain list of names: counting, picking, filtering, sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another request. False when showing the names as they are is the whole answer."
+                    },
+                    "asks_for_several_things": {
+                      "type": "boolean",
+                      "description": "True when the user's latest message asks for two or more things, even in one sentence. Each place to show counts as one thing, and so does each action. False when this one list is the only thing asked for."
                     }
-                  }
+                  },
+                  "required": [
+                    "needs_more_than_names",
+                    "asks_for_several_things"
+                  ]
                 },
                 "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }

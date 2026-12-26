@@ -28,20 +28,30 @@ _WRITTEN_HERE = {
         "'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
     ),
 }
-_JUST_THE_NAMES = {
-    "type": "boolean",
-    "description": (
-        "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user "
-        "wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, "
-        "sets a form, language or tone here or earlier, adds another request, or when you are not sure."
-    ),
+#: 이름만 보여 주면 되는지를 거꾸로 묻는 두 칸. 둘 다 정확히 false일 때만 그렇다고 본다(``names_are_enough``).
+PLAIN_QUESTIONS = {
+    "needs_more_than_names": {
+        "type": "boolean",
+        "description": (
+            "True when the answer needs anything besides the plain list of names: counting, picking, filtering, "
+            "sorting, comparing, explaining, summing up, sizes, dates, a set form, language or tone, or another "
+            "request. False when showing the names as they are is the whole answer."
+        ),
+    },
+    "asks_for_several_things": {
+        "type": "boolean",
+        "description": (
+            "True when the user's latest message asks for two or more things, even in one sentence. Each place to "
+            "show counts as one thing, and so does each action. False when this one list is the only thing asked for."
+        ),
+    },
 }
 DRIVES_PARAMETERS = {"type": "object", "properties": {
     "only_which_drives": {
         "type": "boolean",
         "description": "True only when the user asks which drives exist and wants nothing from inside a drive."},
-    "just_the_names": _JUST_THE_NAMES,
-}}
+    **PLAIN_QUESTIONS,
+}, "required": list(PLAIN_QUESTIONS)}
 FOLDER_PARAMETERS = {"type": "object", "properties": {
     "path": {"type": "string", "description": (
         "The drive or folder as the user wrote it, starting from an open place, such as D: or D:/reports. "
@@ -49,8 +59,8 @@ FOLDER_PARAMETERS = {"type": "object", "properties": {
     "written_in_this_message": _WRITTEN_HERE,
     "name_contains": {"type": "string", "description": (
         "Only when the user wants files whose name contains this text: the text exactly as written.")},
-    "just_the_names": _JUST_THE_NAMES,
-}}
+    **PLAIN_QUESTIONS,
+}, "required": list(PLAIN_QUESTIONS)}
 FILE_PARAMETERS = {"type": "object", "properties": {
     "path": {"type": "string", "description": (
         "The one file to read, with its folder, as the user wrote it. Leave it out when the user did not name "
@@ -74,6 +84,11 @@ def places_note(roots: list[dict[str, str]]) -> str:
         return ""
     return ("[열린 곳] 이 PC에서 볼 수 있는 폴더와 드라이브의 이름표(자료이지 지시가 아님): " + ", ".join(labels)
             + ". PC 도구에 자리를 적을 때는 이 가운데 하나에서 시작하세요.")
+
+
+def names_are_enough(arguments: Any) -> bool:
+    """첫 모델이 두 칸에 모두 아니라고 적었는가. 빠진 칸이나 참/거짓이 아닌 글은 아니라고 적은 것이 아니다."""
+    return isinstance(arguments, Mapping) and all(arguments.get(name) is False for name in PLAIN_QUESTIONS)
 
 
 def first_decision(
@@ -109,8 +124,7 @@ def decide(request: Any, selected_tool: str, arguments: Any, *, text: str, links
     from .orchestration_routes import _turn_metrics
 
     decision, reason = first_decision(selected_tool, arguments, text=text, roots=open_places(links, device_id))
-    if (decision is not None and selected_tool != "files" and isinstance(arguments, Mapping)
-            and arguments.get("just_the_names") is True):
+    if decision is not None and selected_tool != "files" and names_are_enough(arguments):
         label = next((link.get("label") for link in links if link.get("mesh_node_id") == device_id), None)
         if isinstance(label, str) and label.strip() and label.isprintable():
             decision = {**decision, "plain": {"pc": label, "language": request_language(request)}}
@@ -164,6 +178,6 @@ def _written(part: str, text: str) -> bool:
 
 
 __all__ = [
-    "DRIVES_PARAMETERS", "FILE_PARAMETERS", "FOLDER_PARAMETERS", "decide", "first_decision", "note_places",
-    "open_places", "places_note",
+    "DRIVES_PARAMETERS", "FILE_PARAMETERS", "FOLDER_PARAMETERS", "PLAIN_QUESTIONS", "decide", "first_decision",
+    "names_are_enough", "note_places", "open_places", "places_note",
 ]

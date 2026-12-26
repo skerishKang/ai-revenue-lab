@@ -51,4 +51,9 @@ CASES = (
     _more('D드라이브 목록을 세 줄로 요약해줘'),
     _more('D드라이브 목록 보여주고 견적 폴더도 열어줘'),
     _more('Show the D drive with file sizes'),
+    # Two things in one sentence: a list and opening, a list and finding, two drives, a list and explaining.
+    _more('D:/자료 폴더 목록을 보여주고 안내문도 열어 줘'),
+    _more('C드라이브 목록 보여주고 이름에 계약서가 들어간 파일도 찾아줘'),
+    _more('C드라이브하고 D드라이브 목록 둘 다 보여줘'),
+    _more('D:/백업 폴더 목록을 보여주고 어떤 파일들인지 설명도 해줘'),
 )
