@@ -6,7 +6,7 @@ setuptools==84.1.0
 packaging==25.0
 pefile==2023.2.7
 pywin32-ctypes==0.2.3
-pypdf==6.21.4
+pypdf==7.2.0
 openpyxl==3.1.5
 et_xmlfile==2.0.0
 # Base padiem-ai-core runtime imports httpx at package initialization.

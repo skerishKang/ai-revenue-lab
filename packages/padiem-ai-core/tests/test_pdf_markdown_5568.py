@@ -556,7 +556,8 @@ def test_two_column_rows_are_read_column_by_column() -> None:
 #: first a question about the installed reader, not about the conversion.
 #: #7424: the guard moved 6.19.0 -> 6.21.4 after the pinned hash verified
 #: byte-identical under the new reader (the whole core suite passed).
-EXPECTED_PYPDF_VERSION = "6.21.4"
+#: 7.2.0 moved the guard again; the pinned hash verified byte-identical under it.
+EXPECTED_PYPDF_VERSION = "7.2.0"
 
 
 def _require_pinned_pypdf() -> None:
