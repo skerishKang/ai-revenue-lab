@@ -1056,13 +1056,9 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
     if getattr(auto_plan, "error", None) is not None:
         grounding_notice = grounding_fallback_fields(auto_plan.error)
     if auto_plan is not None and auto_plan.prepared is not None:
+        # prepared.context already carries the additional_system_context handed
+        # to prepare(), including the verified PC state; do not append it again.
         reference_context = auto_plan.prepared.context
-        # The auto-grounding plan replaces the context it was handed; the
-        # verified PC state must still reach this model call (#5015).
-        if pc_work_result:
-            reference_context = (
-                reference_context + "\n\n" if reference_context else ""
-            ) + pc_work_result
 
     client: B14Client = request.app.state.b14_client
     timing.mark("grounding")
