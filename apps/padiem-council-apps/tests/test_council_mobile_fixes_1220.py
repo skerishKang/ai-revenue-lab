@@ -111,9 +111,9 @@ def test_D_saved_dates_use_browser_timezone_asia_seoul_after_utc_15():
     obs = _run("saved_dates", {"TZ": "Asia/Seoul"})
     assert obs["seoulHour"] == 0 and obs["timezoneOffset"] == -540, obs
     assert obs["speechLabels"] == [
+        "축사_작성시각 · 2026-12-20 · 2자",
         "축사_날짜 검증 · 2026-12-20 · 2자",
         "축사_날짜 경계 · 2026-12-19 · 2자",
-        "축사_작성시각 · 2026-12-20 · 2자",
     ], obs["speechLabels"]
     assert obs["snsLabels"] == ["SNS_블로그_날짜 검증 · 2026-12-20 · 2자"], obs["snsLabels"]
     assert obs["pageErrors"] == [], obs
