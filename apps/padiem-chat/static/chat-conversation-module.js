@@ -367,6 +367,7 @@
         || String(item.name || "").toLowerCase().endsWith(".hwpx"))) {
       return deps.uiT("attachment-hwpx-note");
     }
+    if (valid.some((item) => item.fileLane === true)) return deps.uiT("attachment-stored-note");
     return valid.length === 1 && valid[0].type === "image"
       ? deps.uiT("attachment-image-note")
       : deps.uiT("attachment-document-note");

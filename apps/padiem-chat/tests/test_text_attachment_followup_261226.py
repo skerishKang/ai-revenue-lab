@@ -87,8 +87,8 @@ for (const file of ["file-lane.js", "chat-core-module.js", "chat-conversation-mo
 }
 
 const core = window.PadiemChatCoreModule.create({
-  ALLOWED_DOCUMENT_TYPES: new Set(["text/plain", "text/markdown", "text/csv"]),
-  DOCUMENT_EXTENSION_TYPES: new Map([[".txt", "text/plain"], [".md", "text/markdown"], [".csv", "text/csv"]]),
+  ALLOWED_DOCUMENT_TYPES: new Set(["text/plain", "text/markdown", "text/csv", "application/json"]),
+  DOCUMENT_EXTENSION_TYPES: new Map([[".txt", "text/plain"], [".md", "text/markdown"], [".csv", "text/csv"], [".json", "application/json"]]),
   uiT: (k) => k,
   attachmentCopy: () => ({unsupportedFormat: "unsupported"}),
 });
@@ -143,7 +143,7 @@ deps.removeAttachmentItem = conversation.removeAttachmentItem;
     hasFile: Boolean(item.file), text: item.text === undefined ? null : item.text,
     fileId: item.fileId || null,
   }));
-  process.stdout.write(JSON.stringify({chips, uploads, payload: conversation.attachmentPayload(selected)}));
+  process.stdout.write(JSON.stringify({chips, uploads, payload: conversation.attachmentPayload(selected), note: conversation.attachmentTrayNote()}));
 })().catch((error) => { console.error(error && error.stack || error); process.exit(1); });
 """
 
@@ -310,3 +310,14 @@ async def test_uploaded_bom_csv_is_read_on_next_question(world):
     await ask(world, CHAT, cid)
     assert world.model.calls == 2
     assert marker in world.model.contexts[-1]
+
+
+def test_attachment_note_matches_storage():
+    txt = browser_intake([{"name": "note.txt", "type": "text/plain", "content": b"text"}])
+    assert txt["note"] == "attachment-stored-note"
+    pdf = browser_intake([{"name": "doc.pdf", "type": "application/pdf", "content": b"%PDF-1.4"}])
+    assert pdf["note"] == "attachment-stored-note"
+    data = browser_intake([{"name": "data.json", "type": "application/json", "content": b"{}"}])
+    assert data["note"] == "attachment-document-note"
+    image = browser_intake([{"name": "photo.png", "type": "image/png", "content": b"png"}])
+    assert image["note"] == "attachment-image-note"
