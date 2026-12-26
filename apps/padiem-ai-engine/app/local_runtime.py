@@ -788,6 +788,8 @@ def bind_address(values: Mapping[str, str]) -> tuple[str, int]:
 #: pooled clients it handed out. Process-local and append-only; the lifespan hook
 #: drains it once.
 _B14_BINDINGS: list["LocalB14Binding"] = []
+#: The receipt outboxes this process composed: started and stopped with the host.
+_RECEIPT_OUTBOXES: list[Any] = []
 
 
 def _local_bindings(values: Mapping[str, str]) -> dict[str, Any]:
@@ -845,6 +847,14 @@ def _local_bindings(values: Mapping[str, str]) -> dict[str, Any]:
     # adapter composes unchanged; without them the binding is absent and every
     # model route keeps the Worker's 503 `entitlement_unavailable`.
     bindings.update(admission_binding_for(values))
+    if path and "CONTROL_PLANE_ENGINE_ADMISSION" in bindings:
+        # This process outlives a request and has a durable database, so a usage
+        # receipt is written there and sent behind the answer.
+        from app.usage_receipt_outbox import BINDING_NAME, UsageReceiptOutbox
+
+        outbox = UsageReceiptOutbox.for_binding(database, bindings["CONTROL_PLANE_ENGINE_ADMISSION"])
+        bindings[BINDING_NAME] = outbox
+        _RECEIPT_OUTBOXES.append(outbox)
     # Same session/scope authority as worker_identity.py on Cloudflare. This
     # read does not substitute for Chat's canonical-subject resolution or the
     # admission Worker's own authoritative entitlement/session checks.
@@ -1036,6 +1046,8 @@ async def _lifespan(receive: Any, send: Any) -> None:
                 start_admission_warmers()
             except Exception:  # noqa: BLE001 - warming is not a boot dependency
                 logger.warning("p01_local_admission_warm_start_failed")
+            for outbox in _RECEIPT_OUTBOXES:
+                outbox.start()  # receipts a previous process wrote down and could not send
             await send({"type": "lifespan.startup.complete"})
         elif message.get("type") == "lifespan.shutdown":
             # The pooled B14 clients outlive individual requests, so the host owns
@@ -1048,6 +1060,8 @@ async def _lifespan(receive: Any, send: Any) -> None:
                     logger.warning("p01_local_b14_client_close_failed")
             from app.local_admission_binding import close_pooled_clients
 
+            while _RECEIPT_OUTBOXES:
+                await _RECEIPT_OUTBOXES.pop().aclose()
             await close_pooled_clients()
             await send({"type": "lifespan.shutdown.complete"})
             return
