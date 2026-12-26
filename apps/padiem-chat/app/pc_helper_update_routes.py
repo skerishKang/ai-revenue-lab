@@ -13,7 +13,7 @@ from starlette.routing import Route
 from .auth_routes import current_user_id
 from .pc_device_pairing_routes import _body, _now
 from .pc_helper_evidence import HELPER_WAIT_SECONDS, ensure_helper_report, is_look
-from .pc_helper_update_policy import load_update_view, version_parts
+from .pc_helper_update_policy import last_report_meets_minimum, load_update_view, version_parts
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -82,9 +82,16 @@ async def command_update_denial(state, *, device_id, command, user_mode, helper_
 
     if is_fixed_system_refresh_command(command, user_mode=user_mode):
         return None
-    # No round keeps the PC's helper report fresh any more: make sure there is one, now. A report that
-    # arrived while this waited is newer than the moment the caller took, so the moment is taken again.
-    if await ensure_helper_report(state, device_id):
+    # No round keeps the PC's helper report fresh any more: ask for one now. A PC whose last report meets
+    # the minimum of this moment does not wait for the new one, which is there for its next command. Every
+    # other PC is judged on the new report; one that arrived while this waited is newer than the moment the
+    # caller took, so the moment is taken again.
+    fresh = await ensure_helper_report(state, device_id, wait=False)
+    if not fresh:
+        if await last_report_meets_minimum(state, device_id=device_id, now=now):
+            return None
+        fresh = await ensure_helper_report(state, device_id)
+    if fresh:
         now = max(now, datetime.now(timezone.utc))
     view = await load_update_view(state, device_id=device_id, now=now)
     if view["update_required"]:
