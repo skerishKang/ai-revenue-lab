@@ -33,7 +33,7 @@ def test_the_draft_and_its_confirmation_survive_the_list_refresh_after_saving() 
 
 
 def test_a_reentry_lists_the_book_and_reopens_the_edited_body() -> None:
-    assert OBSERVATION["openLabels"] == [BOOK_PREFIX + "주민 안전 활동집.txt (37자)"]
+    assert OBSERVATION["openLabels"] == ["주민 안전 활동집 · 37자"]
     # What the user typed into the draft, not the raw model answer, is what comes back.
     assert OBSERVATION["reopenedMatchesEdit"] is True
     assert OBSERVATION["reopenedHead"].startswith("주민 안전 활동집")
@@ -56,8 +56,8 @@ def test_re_editing_and_saving_under_a_new_title_keeps_both_versions() -> None:
     # The name follows the draft's own first line, and a re-save never deletes a
     # stored book: the earlier version stays readable.
     assert OBSERVATION["openLabelsC"] == [
-        BOOK_PREFIX + "주민 안전 활동집.txt (37자)",
-        BOOK_PREFIX + "여름 활동 보고.txt (47자)",
+        "여름 활동 보고 · 47자",
+        "주민 안전 활동집 · 37자",
     ]
 
 
@@ -80,7 +80,7 @@ def test_the_book_editor_keeps_copy_and_download_next_to_the_new_save() -> None:
     )
     # 2026-11-01: the download control is the three formats
     # [한글(HWPX)] [워드(DOCX)] [텍스트], next to copy and save as before.
-    for control in ('"복사"', '"한글(HWPX)"', '"워드(DOCX)"', '"텍스트"', "활동집 저장"):
+    for control in ('"복사"', '"한글(HWPX)"', '"워드(DOCX)"', '"텍스트"', 'const bookSave = el("button", "council-save", "내 기록에 저장")'):
         assert control in source, control
     # The naming rule is the Chat util's, so a book saved from either surface
     # lists in both instead of becoming a second, incompatible family.

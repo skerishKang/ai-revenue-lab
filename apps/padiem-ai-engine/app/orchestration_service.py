@@ -575,6 +575,23 @@ def _validated_pc_gateway(payload: Any) -> dict[str, Any] | None:
         raise ServiceContractError("invalid_pc_gateway", "PC gateway request is invalid.", status_code=422) from None
 
 
+def _validated_pc_first_decision(payload: Any) -> dict[str, Any] | None:
+    """The read step the Chat server proposes for its own list, drive or read plan."""
+    if not isinstance(payload, Mapping) or "pc_first_decision" not in payload:
+        return None
+    from kagent.pc_query_adapter import CHAT_APP_ID
+    from padiem_ai_core.pc_first_decision import parse_pc_first_decision
+    try:
+        plan = _parse_agent_plan(payload.get("agent_plan"))
+        if (payload.get("app_id") != CHAT_APP_ID or _canonical_pc_plan(CHAT_APP_ID, plan) is None
+                or any(name in payload for name in ("pc_gateway", "pc_tools", "declared_plan"))):
+            raise ValueError("A first decision belongs to the Chat PC plan alone")
+        return parse_pc_first_decision(payload["pc_first_decision"])
+    except (TypeError, ValueError):
+        raise ServiceContractError(
+            "invalid_pc_first_decision", "PC first decision is invalid.", status_code=422) from None
+
+
 def _validated_pc_tool_arguments(
     payload: Any,
 ) -> dict[str, dict[str, Any]] | None:
@@ -918,6 +935,7 @@ class OrchestrationEngineService:
         pc_action_context: Sequence[Mapping[str, Any]] | None = None,
         pc_delegation: Mapping[str, Any] | None = None,
         pc_gateway: Mapping[str, Any] | None = None,
+        chat_first_decision: Mapping[str, Any] | None = None,
     ) -> OrchestrationRequest | ServiceResponse:
         """Bind the owner-selected step driver to the exact product PC plan.
 
@@ -1006,8 +1024,16 @@ class OrchestrationEngineService:
             # may offer a second step over the same authority (a name search
             # beside a listing, #6460), and the plan shape already fixed which
             # scope this run is. Server grants are still intersected on top.
-            from kagent.pc_query_adapter import PC_REQUEST_SCOPE_TOOLS
+            from kagent.pc_query_adapter import CHAT_APP_ID, PC_NAMES_TOOL_IDS, PC_REQUEST_SCOPE_TOOLS
             scope_tools = frozenset(PC_REQUEST_SCOPE_TOOLS[ceiling])
+            if (app_id == CHAT_APP_ID and pc_gateway is None and declared_plan is None
+                    and scope_tools <= PC_NAMES_TOOL_IDS):
+                # The first Chat model took "which drives" for "what is in this drive", or the
+                # other way round. Both only show names, so either plan carries both tools. A
+                # caller that declared its scope keeps exactly that one.
+                scope_tools = PC_NAMES_TOOL_IDS
+        if chat_first_decision is not None:
+            initial_decision = {"action": "tool", **chat_first_decision}
         driver_options = {"initial_decision": initial_decision} if initial_decision is not None else {}
         from app.byok_passthrough import core_model_policy
         driver = self._pc_query_step_driver_factory(
@@ -1015,6 +1041,9 @@ class OrchestrationEngineService:
                 exec_req.agent.task_type, exec_req.agent.optimize_for,
                 tool_arguments=tool_arguments, **driver_options,
         )
+        if chat_first_decision is not None:
+            # A proposal, unlike a native call: what does not pass is dropped and the model chooses.
+            driver.first_decision_may_be_dropped = True
         configure_messages = getattr(driver, "configure_messages", None)
         if callable(configure_messages):
             configure_messages(exec_req.messages)
@@ -1327,6 +1356,7 @@ class OrchestrationEngineService:
             _validated_pc_action_context(payload)
             _validated_pc_delegation(payload)
             _validated_pc_gateway(payload)
+            _validated_pc_first_decision(payload)
             from app.pc_tools_turn import parse_pc_tools
             parse_pc_tools(payload)
             _, exec_req, ctx = build_execution_request(exec_payload)
@@ -1555,6 +1585,7 @@ class OrchestrationEngineService:
             pc_action_context=_validated_pc_action_context(payload),
             pc_delegation=_validated_pc_delegation(payload),
             pc_gateway=_validated_pc_gateway(payload),
+            chat_first_decision=_validated_pc_first_decision(payload),
         )
         if isinstance(attached, ServiceResponse):
             return attached
@@ -2198,6 +2229,7 @@ class OrchestrationEngineService:
                 pc_action_context=_validated_pc_action_context(payload),
                 pc_delegation=_validated_pc_delegation(payload),
                 pc_gateway=_validated_pc_gateway(payload),
+                chat_first_decision=_validated_pc_first_decision(payload),
             )
             if isinstance(attached, ServiceResponse):
                 return attached

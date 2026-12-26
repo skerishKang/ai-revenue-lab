@@ -41,7 +41,7 @@ def only(pattern, rows):
     else:
         visible_title, date = parts[:2]
         suffix = "_" + date if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) and not visible_title.endswith("_" + date) else ""
-        candidate = visible_title + suffix + ".txt"
+        candidate = "축사_" + visible_title + suffix + ".txt"
     assert pattern.match(candidate), rows
     return rows[0]
 

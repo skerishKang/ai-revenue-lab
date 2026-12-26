@@ -17,7 +17,8 @@ walk advances to the next candidate at once. The fixed pause itself gains
 
 Retried (pre-answer only):
 
-* a transport/connection failure or an upstream 5xx (``UpstreamServerError``);
+* a transport/connection failure or an upstream 5xx (``UpstreamServerError``),
+  except a broken read after the request body was fully sent;
 * a timeout that expired while connecting or sending the request
   (``timeout_phase`` connect/pool/write). A provider that received the request
   and was merely slow is a different class and is deliberately not retried;
@@ -49,6 +50,7 @@ from .errors import (
     UpstreamServerError,
     UpstreamTimeout,
 )
+from .provider_http import lost_post_reply
 
 #: One extra dispatch, never two. A second retry would multiply a failing
 #: provider's outage into the caller's latency for no new evidence.
@@ -179,8 +181,8 @@ def retry_delay_for(
 def is_prestream_retryable(exc: BaseException) -> bool:
     """Whether this failure happened before any answer byte and may be retried."""
     if isinstance(exc, UpstreamServerError):
-        # HTTP 5xx and connection failures that never produced a response.
-        return True
+        # A lost reply is not proof that the server did not run the request.
+        return not lost_post_reply(exc)
     if isinstance(exc, UpstreamTimeout):
         return getattr(exc, "timeout_phase", None) in CONNECT_TIMEOUT_PHASES
     if isinstance(exc, MalformedUpstreamResponse):

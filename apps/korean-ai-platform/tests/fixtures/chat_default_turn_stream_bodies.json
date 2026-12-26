@@ -186,9 +186,14 @@
                 "name": "query_drives",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "only_which_drives": {
+                      "type": "boolean",
+                      "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    }
+                  }
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -197,9 +202,22 @@
                 "name": "files_list",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The drive or folder as the user wrote it, starting from an open place, such as D: or D:/reports. Leave it out when the user did not name one."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    },
+                    "name_contains": {
+                      "type": "string",
+                      "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    }
+                  }
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -208,7 +226,16 @@
                 "name": "files",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The one file to read, with its folder, as the user wrote it. Leave it out when the user did not name one exact file."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    }
+                  }
                 },
                 "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
@@ -263,9 +290,14 @@
                 "name": "query_drives",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "only_which_drives": {
+                      "type": "boolean",
+                      "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    }
+                  }
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -274,9 +306,22 @@
                 "name": "files_list",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The drive or folder as the user wrote it, starting from an open place, such as D: or D:/reports. Leave it out when the user did not name one."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    },
+                    "name_contains": {
+                      "type": "string",
+                      "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    }
+                  }
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -285,7 +330,16 @@
                 "name": "files",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The one file to read, with its folder, as the user wrote it. Leave it out when the user did not name one exact file."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    }
+                  }
                 },
                 "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
@@ -340,9 +394,14 @@
                 "name": "query_drives",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "only_which_drives": {
+                      "type": "boolean",
+                      "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    }
+                  }
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -351,9 +410,22 @@
                 "name": "files_list",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The drive or folder as the user wrote it, starting from an open place, such as D: or D:/reports. Leave it out when the user did not name one."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    },
+                    "name_contains": {
+                      "type": "string",
+                      "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    }
+                  }
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -362,7 +434,16 @@
                 "name": "files",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The one file to read, with its folder, as the user wrote it. Leave it out when the user did not name one exact file."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    }
+                  }
                 },
                 "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
@@ -419,9 +500,14 @@
                 "name": "query_drives",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "only_which_drives": {
+                      "type": "boolean",
+                      "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    }
+                  }
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -430,9 +516,22 @@
                 "name": "files_list",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The drive or folder as the user wrote it, starting from an open place, such as D: or D:/reports. Leave it out when the user did not name one."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    },
+                    "name_contains": {
+                      "type": "string",
+                      "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    }
+                  }
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -441,7 +540,16 @@
                 "name": "files",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The one file to read, with its folder, as the user wrote it. Leave it out when the user did not name one exact file."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    }
+                  }
                 },
                 "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
@@ -507,9 +615,14 @@
                 "name": "query_drives",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "only_which_drives": {
+                      "type": "boolean",
+                      "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    }
+                  }
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -518,9 +631,22 @@
                 "name": "files_list",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The drive or folder as the user wrote it, starting from an open place, such as D: or D:/reports. Leave it out when the user did not name one."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    },
+                    "name_contains": {
+                      "type": "string",
+                      "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    }
+                  }
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -529,7 +655,16 @@
                 "name": "files",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The one file to read, with its folder, as the user wrote it. Leave it out when the user did not name one exact file."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    }
+                  }
                 },
                 "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
@@ -595,9 +730,14 @@
                 "name": "query_drives",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "only_which_drives": {
+                      "type": "boolean",
+                      "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    }
+                  }
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -606,9 +746,22 @@
                 "name": "files_list",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The drive or folder as the user wrote it, starting from an open place, such as D: or D:/reports. Leave it out when the user did not name one."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    },
+                    "name_contains": {
+                      "type": "string",
+                      "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    }
+                  }
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -617,7 +770,16 @@
                 "name": "files",
                 "parameters": {
                   "type": "object",
-                  "properties": {}
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "The one file to read, with its folder, as the user wrote it. Leave it out when the user did not name one exact file."
+                    },
+                    "written_in_this_message": {
+                      "type": "boolean",
+                      "description": "True only when the user's latest message itself spells out this whole place. False when it says 'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
+                    }
+                  }
                 },
                 "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }

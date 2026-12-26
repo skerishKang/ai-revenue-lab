@@ -39,6 +39,9 @@ from .auth_routes import auth_ready, current_user_id
 from .chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
 from .feature_usage import PC_NO_RESPONSE, record_for_request
 from .pc_dispatch_wait_window import await_pc_dispatch
+from .pc_first_decision import (
+    DRIVES_PARAMETERS, FILE_PARAMETERS, FOLDER_PARAMETERS, decide, note_places,
+)
 from .connector_account_shadow import mode_connector_read
 from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
@@ -349,16 +352,19 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="query_drives",
         description=(
-            "List the filesystem drives on the user's verified PC when the "
-            "user asks which drives or disks exist."
+            "Tell which drives the user's verified PC has (their names and free "
+            "space). It never shows what is inside a drive: for the contents of a "
+            "drive or folder, such as a listing of the D drive, use files_list."
         ),
+        parameters=DRIVES_PARAMETERS,
     ),
     ToolDefinition(
         name="files_list",
         description=(
-            "List the files and folders in one folder on the user's verified "
-            "PC when the user only asks what is there."
+            "List the files and folders inside one drive or one folder on the "
+            "user's verified PC when the user only asks what is there."
         ),
+        parameters=FOLDER_PARAMETERS,
     ),
     ToolDefinition(
         name="files",
@@ -366,6 +372,7 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
             "Find, list or read text files on the user's verified PC when the "
             "user asks about a file's content."
         ),
+        parameters=FILE_PARAMETERS,
     ),
     ToolDefinition(
         name="browser",
@@ -1096,20 +1103,17 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
         return False
     try:
         session, _subject_id, workspace_id = await _resolve_chat_owner(request, uid)
-        from .pc_work_context import (
-            SAVED_SELECTION_SELECTED,
-            read_saved_device_selection,
-            resolve_pc_work_context,
-        )
+        from .pc_work_context import read_saved_device_selection, resolve_pc_work_context
 
         selection = await read_saved_device_selection(
             request, owner_id=uid, workspace_id=workspace_id,
         )
-        device_id = (
-            selection.device_id
-            if selection.status == SAVED_SELECTION_SELECTED
-            else None
-        )
+        from .chat_pc_choice import pending_question, settle_turn_pc
+
+        device_id = await settle_turn_pc(request, uid=uid, saved=selection)
+        if pending_question(request) is not None:
+            # Which PC is still open: a selected tool is answered with that question, never run.
+            return True
         pc_context = await resolve_pc_work_context(
             request, owner_id=uid, workspace_id=workspace_id,
             session_id=getattr(session, "session_id", None),
@@ -1122,8 +1126,11 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
         return False
     if device_id is not None and not pc_context.selected_confirmed:
         return False
-    return await _check_mesh_grant(request, session, device_id=device_id,
-                                   owner_ref=uid)
+    if not await _check_mesh_grant(request, session, device_id=device_id,
+                                   owner_ref=uid):
+        return False
+    await note_places(request, uid=uid, device_id=pc_context.execution_device_id)
+    return True
 
 PC_CONNECTION_AVAILABLE = "available"
 PC_CONNECTION_NONE = "none"
@@ -1422,12 +1429,14 @@ def _conversation_history(messages: Any, user_text: str) -> tuple[dict[str, str]
 
 def _conversation_transcript(messages: Any) -> str:
     """The prior turns as plain text for the Engine system context."""
+    from .pc_repeat_context import fold_repeated_lines
+
     history = _conversation_history(messages, "")
     if not history:
         return ""
     return "\n".join(
         ("User: " if item["role"] == "user" else "Assistant: ") + item["content"]
-        for item in history
+        for item in fold_repeated_lines(history)
     )
 
 
@@ -1650,6 +1659,8 @@ async def execute_chat_pc_drive_lane(
     selected_tool: str | None = None,
     result_wait_seconds: float | None = None,
     live_answer: Any = None,
+    card_guide: str = "",
+    tool_arguments: Any = None,
 ) -> tuple[str, str | None] | None:
     """Run the lane and return ``(answer, conversation_id)``.
 
@@ -1838,6 +1849,9 @@ async def execute_chat_pc_drive_lane(
     additional_context = pc_work_text if not transcript else (
         pc_work_text + "\n\nRecent conversation:\n" + transcript
     )
+    if card_guide:
+        additional_context += "\n\n" + card_guide
+    first = decide(request, selected, tool_arguments, text=execution_text, links=linked, device_id=device_id)
     return await _execute_chat_pc_files_lane(
         request, store=store, uid=uid, subject_id=subject_id,
         workspace_id=workspace_id, user_text=user_text,
@@ -1846,7 +1860,7 @@ async def execute_chat_pc_drive_lane(
         device_id=device_id, additional_system_context=additional_context,
         run_id=client_run_id, agent_plan=agent_plan,
         pc_action_context=pc_action_context,
-        result_wait_seconds=result_wait_seconds, live_answer=live_answer,
+        result_wait_seconds=result_wait_seconds, live_answer=live_answer, pc_first_decision=first,
     )
 
 
@@ -1869,6 +1883,7 @@ async def _execute_chat_pc_files_lane(
     pc_action_context: Any = None,
     result_wait_seconds: float | None = None,
     live_answer: Any = None,
+    pc_first_decision: Mapping[str, Any] | None = None,
 ) -> tuple[str, str | None]:
     """Stage and run the model-selected plan on the Chat product.
 
@@ -1903,7 +1918,8 @@ async def _execute_chat_pc_files_lane(
         staged_conversation_id = await store.record_chat_pc_drive_run(
             user_id=uid, run_id=lane_run_id, workspace_id=workspace_id,
             user_text=user_text, conversation_id=conversation_id,
-            action="pc_drive_query" if drive_only else "pc_browser_query" if browser_only else "pc_files_query",
+            # A turn that began with the drives may go on to list one, so its run holds several commands.
+            action="pc_browser_query" if browser_only else "pc_files_query",
             title_prefix="PC 드라이브 조회: " if drive_only else "PC 브라우저: " if browser_only else "PC 파일 탐색: ",
         )
     except HistoryForbidden as exc:
@@ -1911,6 +1927,8 @@ async def _execute_chat_pc_files_lane(
             "conversation_not_found", "대화를 찾을 수 없습니다.", 404,
         ) from exc
     except Exception as exc:
+        # Two requests with one run id: the later one finds the row the other has just staged.
+        await _refuse_existing_client_run_id(store, uid=uid, client_run_id=run_id)
         raise ChatPCDriveError(
             "chat_pc_store_unavailable",
             "대화 기록을 현재 사용할 수 없습니다.",
@@ -1949,6 +1967,7 @@ async def _execute_chat_pc_files_lane(
                 pc_delegation=pc_delegation,
                 **turn_dispatch_kwargs(request),
                 **({"on_text": live.push} if live is not None else {}),
+                **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
             ),
             wait_seconds=result_wait_seconds,
         )
@@ -2050,6 +2069,13 @@ async def settle_pc_lane_result(
         isinstance(orchestration_payload, Mapping)
         and orchestration_payload.get("approval_pause") is not None
     ):
+        update = getattr(store, "update_claw_run_status", None)
+        if callable(update):
+            try:
+                await update(uid, lane_run_id, "waiting_approval")
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="chat_pc_drive", stage="mark_approval_pause", exc=exc)
         raise ChatPCApprovalPause(
             dict(orchestration_payload),
             conversation_id=staged_conversation_id,
@@ -2111,15 +2137,26 @@ async def settle_pc_lane_result(
             502,
         )
     composed = answer.strip()
+    from .pc_dispatch_wait_window import dispatch_state
+
     try:
-        await _append_lane_answer(
+        stored = await _append_lane_answer(
             request, store, uid=uid, run_id=lane_run_id, content=composed,
             raise_errors=True, sources=sources,
         )
     except Exception as exc:
+        from .history_pc_run_state import fail_open_pc_run
+
+        await fail_open_pc_run(store, user_id=uid, run_id=lane_run_id)
         raise ChatPCDriveError(
             "chat_pc_store_unavailable", "대화 기록을 현재 사용할 수 없습니다.",
         ) from exc
+    if not stored and await dispatch_state(store, user_id=uid, run_id=lane_run_id) == "none":
+        # No command ever went to the PC, so no result will end this run or save its answer.
+        await _append_lane_notice(
+            request, store, uid=uid, run_id=lane_run_id, content=composed, status="completed",
+            summary="answered_without_pc_command",
+        )
     # #7841: a `False` return means the answer is already durable, or there is
     # nothing to append yet because the verified result leg left no summary on
     # the run row (`pc_result stage=not_appended` in the 2026-11-16 canary

@@ -142,16 +142,27 @@ function showActivityStatus(message) {
   el.hidden = !message;
 }
 
+const activityListTitle = document.title;
+
 function showActivityList(status) {
   const list = document.getElementById("activityList");
   const detail = document.getElementById("activityDetail");
   if (!list || !detail) return;
+  const returning = !detail.hidden;
+  document.title = activityListTitle;
   detail.hidden = true;
   list.hidden = false;
   showActivityStatus(status || "");
   const visible = Array.from(list.querySelectorAll(".activity-item[id]"))
     .filter((row) => row.id !== "activityEmpty" && !row.hidden).length;
   renderCombinedPolicy(document.getElementById("activitySearch")?.value || "", visible);
+  if (!returning || status) return;
+  const state = window.history.state;
+  const link = document.getElementById(state?.returnId)?.querySelector(".activity-link");
+  if (!link || !link.getClientRects().length) return;
+  link.focus({ preventScroll: true });
+  if (Number.isFinite(state.scrollY)) window.scrollTo(0, state.scrollY);
+  else link.scrollIntoView({ block: "center" });
 }
 
 function initActivityList(list) {
@@ -160,12 +171,11 @@ function initActivityList(list) {
   list.querySelectorAll(".activity-item[id]").forEach((li) => {
     const a = activityById(li.id);
     if (!a) return;
-    li.setAttribute("tabindex", "0");
-    li.setAttribute("role", "button");
-    const open = () => showDetail(a);
-    li.addEventListener("click", open);
-    li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    li.querySelector(".activity-link").addEventListener("click", (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+          event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      showDetail(a);
     });
   });
   list.dataset.activityReady = "true";
@@ -181,6 +191,7 @@ function renderActivities(filter = "all", query = "") {
   const list = document.getElementById("activityList");
   if (!list || !SITE) return;
   initActivityList(list);
+  document.title = activityListTitle;
   const detail = document.getElementById("activityDetail");
   if (detail) detail.hidden = true;
   list.hidden = false;
@@ -212,6 +223,15 @@ function showDetail(a, options) {
   const list = document.getElementById("activityList");
   const detail = document.getElementById("activityDetail");
   if (!list || !detail) return;
+  const id = activityIdFor(a);
+  if (push && id) {
+    // Save the list position before hiding it can shorten the document.
+    try {
+      window.history.replaceState({ view: "list", returnId: id, scrollY: window.scrollY }, "");
+      window.history.pushState({ view: "detail", id: id }, "", "#" + id);
+    } catch (error) { /* 주소 갱신을 못 해도 상세는 엽니다. */ }
+  }
+  document.title = a.title + activityListTitle.slice(activityListTitle.indexOf(" — "));
   list.hidden = true;
   detail.hidden = false;
   showActivityStatus("");
@@ -241,12 +261,6 @@ function showDetail(a, options) {
   const href = /^(https?:\/\/|\.\/)/.test(rawHref) ? safeHref(rawHref) : "";
   link.href = href || "#";
   link.hidden = !href;
-  const id = activityIdFor(a);
-  if (push && id) {
-    try {
-      window.history.pushState({ view: "detail", id: id }, "", "#" + id);
-    } catch (error) { /* 주소 갱신을 못 해도 상세는 엽니다. */ }
-  }
   scrollToElement(detail, "start");
   const title = document.getElementById("detailTitle");
   if (title) {
@@ -265,7 +279,7 @@ function syncActivityFromLocation(initial) {
   }
   if (initial) {
     try {
-      window.history.replaceState({ view: "list" }, "", window.location.pathname + window.location.search);
+      window.history.replaceState({ view: "list", returnId: id }, "", window.location.pathname + window.location.search);
       window.history.pushState({ view: "detail", id: id }, "", "#" + id);
     } catch (error) { /* 주소 갱신을 못 해도 상세는 엽니다. */ }
   }
@@ -584,15 +598,15 @@ function initLightbox() {
 function markExternalLinks() {
   document.querySelectorAll('a[target="_blank"]').forEach((a) => {
     if (a.dataset.extMarked === "1" || a.hasAttribute("data-media-thumb")) return;
-    if (a.closest(".bill-row")) return;
     a.dataset.extMarked = "1";
-    const text = (a.textContent || "").trim();
+    const result = a.querySelector(".bill-result");
+    const text = result ? Array.from(a.children, cell => cell.textContent).join(" ") : (a.textContent || "").trim();
     if (!text.includes("↗")) {
       const mark = document.createElement("span");
       mark.className = "ext-mark";
       mark.setAttribute("aria-hidden", "true");
       mark.textContent = "↗";
-      a.append(mark);
+      (result || a).append(mark);
     }
     const label = a.getAttribute("aria-label") || text;
     if (!label.includes("(새 탭)")) a.setAttribute("aria-label", label + " (새 탭)");
@@ -700,6 +714,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Smooth scroll for in-page links, disabled when reduced motion is requested.
   document.querySelectorAll('a[href^="#"]').forEach((a) => {
+    if (a.classList.contains("activity-link")) return;
     a.addEventListener("click", (e) => {
       const id = a.getAttribute("href").slice(1);
       const target = document.getElementById(id);

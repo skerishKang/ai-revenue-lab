@@ -4,38 +4,69 @@ from __future__ import annotations
 from copy import copy
 from functools import partial
 
+from .b14_client import ChatRuntimeError
 from .chat_attachment_followup import followup_context, stream_followup_context
 
 
-async def stream_with_followup(request, uid, client, close_stream, messages, *, additional_system_context, **kwargs):
-    # The response may sit unconsumed after preparation. Open the client only
-    # on first iteration, including for continuation and connector rounds.
-    context = await stream_followup_context(request, uid, messages, additional_system_context)
-    stream = client.stream_text_auto(messages, additional_system_context=context, **kwargs)
+def _can_retry(prepared, error):
+    return bool(prepared.retry_ids) and (error.request_rejected or error.code == "input_too_long")
+
+
+async def complete_with_followup(request, uid, cid, project_id, current, client, messages, *,
+                                 additional_system_context=None, **kwargs):
+    restore = partial(followup_context, request, uid, cid, project_id, messages, additional_system_context, current)
+    prepared = await restore()
     try:
-        async for event in stream:
-            if getattr(event, "done", False):
-                break
-            yield event
+        return await client.complete(messages, additional_system_context=prepared.context, **kwargs)
+    except ChatRuntimeError as error:
+        if not _can_retry(prepared, error):
+            raise
+    # Leave the exception scope before the second call. Recheck the links,
+    # not the route, quota gate, retrieval, or the current turn's uploads.
+    notice = await restore(names_for=prepared.retry_ids)
+    return await client.complete(messages, additional_system_context=notice.context, **kwargs)
+
+
+async def stream_with_followup(request, uid, client, close_stream, messages, *, additional_system_context, **kwargs):
+    # Wait for consumption. Later continuation and tool rounds must not start
+    # another attempt once an event has already left this answer stream.
+    state = getattr(request, "state", None)
+    restore = partial(stream_followup_context, request, uid, messages, additional_system_context)
+    prepared = await restore()
+    while True:
+        stream = client.stream_text_auto(messages, additional_system_context=prepared.context, **kwargs)
+        try:
+            async for event in stream:
+                if state is not None:
+                    state.attachment_answer_started = True
+                if getattr(event, "done", False):
+                    break
+                yield event
+            else:
+                return
+        except ChatRuntimeError as error:
+            if getattr(state, "attachment_answer_started", False) or not _can_retry(prepared, error):
+                raise
         else:
-            return
-    finally:
-        await close_stream(stream)
+            break
+        finally:
+            await close_stream(stream)
+        # A names-only result has no retry_ids. Never replay a third time.
+        prepared = await restore(names_for=prepared.retry_ids)
     # The connector reader stops at done without asking for another item.
     yield event
 
 
 class _SynthesisClient:
-    def __init__(self, client, answer_messages, restore):
+    def __init__(self, client, answer_messages, answer):
         self._client = client
         self._answer_messages = answer_messages
-        self._restore = restore
+        self._answer = answer
 
     async def complete(self, messages, **kwargs):
-        # Grounding passes the original list for synthesis and fallback only.
         # Even a planner prompt with identical text has a separate list.
         if messages is self._answer_messages:
-            kwargs["additional_system_context"] = await self._restore(kwargs.get("additional_system_context"))
+            return await self._answer(messages, **kwargs)
         return await self._client.complete(messages, **kwargs)
 
 
@@ -49,6 +80,6 @@ def grounded_for_followup(request, uid, cid, project_id, messages, attachments):
     local = copy(service)
     if local is service:
         return service
-    restore = partial(followup_context, request, uid, cid, project_id, messages, attachments=attachments)
-    local._b14_client = _SynthesisClient(client, messages, restore)
+    answer = partial(complete_with_followup, request, uid, cid, project_id, attachments, client)
+    local._b14_client = _SynthesisClient(client, messages, answer)
     return local

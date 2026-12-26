@@ -36,6 +36,7 @@ from app.pilot.call_ledger import (
     utc_now_iso,
 )
 from app.pilot.call_ledger_store import record_call
+from app.pilot.provider_http import connection_status
 
 
 @contextlib.asynccontextmanager
@@ -61,6 +62,7 @@ from app.pilot.deferred_writes import enqueue, skipped
 from app.pilot.catalog import get_catalog_by_id
 from app.pilot import continuation
 from app.pilot.errors import (
+    request_refusal_fields,
     InvalidRequest,
     MalformedUpstreamResponse,
     PilotError,
@@ -123,6 +125,7 @@ def _error_response(exc: PilotError, request_id: str) -> JSONResponse:
         content={
             "error": {
                 "code": code,
+                **request_refusal_fields(exc),
                 "message": message,
                 "request_id": request_id,
             }
@@ -435,11 +438,13 @@ async def _close_iterator(iterator: AsyncIterator[StreamEvent]) -> None:
 
 
 def _enqueue_ledger(record) -> None:
+    connection = connection_status()
+
     async def write() -> None:
         status = await record_call(record)
         logger.info(
-            "b14_ledger request_id=%s log_id=%s outcome=%s attempts=%d status=%s",
-            record.request_id, record.log_id, record.outcome, record.attempt_count, status,
+            "b14_ledger request_id=%s log_id=%s outcome=%s attempts=%d status=%s connection=%s",
+            record.request_id, record.log_id, record.outcome, record.attempt_count, status, connection,
         )
 
     enqueue(write, request_id=record.request_id)

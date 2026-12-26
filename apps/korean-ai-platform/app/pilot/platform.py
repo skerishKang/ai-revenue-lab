@@ -34,9 +34,11 @@ import logging
 import re
 import time
 import uuid
-from typing import Any
+from typing import Any, AsyncGenerator
 
 import httpx
+
+from .provider_http import finish_sse, lost_post_reply, provider_client
 
 from app.pilot.malformed_diagnostics import malformed
 
@@ -320,29 +322,45 @@ _INSUFFICIENT_QUOTA_CODES = frozenset({
 })
 
 
-def _declares_insufficient_quota(body_text: str) -> bool:
+def _error_payload(body: str | bytes) -> dict[str, Any]:
+    try:
+        payload = json.loads(body.decode("utf-8") if isinstance(body, bytes) else body)
+    except (ValueError, TypeError, RecursionError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _declares_insufficient_quota(payload: dict[str, Any]) -> bool:
     """Whether an upstream error body declares the account cannot serve now.
 
-    Reads the machine code fields only: ``error.type`` and ``error.code`` on
-    the usual error envelope, else the top-level ``type`` / ``code``.
+    Match a string ``error`` against the known codes, or check ``type`` and
+    ``code`` on the error envelope and at the top level. Never scan messages.
     """
-    if not body_text:
-        return False
-    try:
-        payload = json.loads(body_text)
-    except (ValueError, TypeError):
-        return False
-    if not isinstance(payload, dict):
-        return False
     error = payload.get("error")
     candidates: list[Any] = []
-    if isinstance(error, dict):
+    if isinstance(error, str):
+        candidates.append(error)
+    elif isinstance(error, dict):
         candidates.extend((error.get("type"), error.get("code")))
     candidates.extend((payload.get("type"), payload.get("code")))
     return any(
         isinstance(value, str) and value.strip().casefold() in _INSUFFICIENT_QUOTA_CODES
         for value in candidates
     )
+
+
+def _client_rejection(status: int, body: str | bytes) -> UpstreamClientError:
+    """Never infer replay permission from the HTTP status alone."""
+    payload = _error_payload(body)
+    if _declares_insufficient_quota(payload):
+        return UpstreamClientError(status, reason="upstream_insufficient_quota")
+    error = payload.get("error", payload)
+    if isinstance(error, dict):
+        readable = any(isinstance(error.get(key), str) and error[key].strip()
+                       for key in ("type", "code", "message"))
+    else:
+        readable = isinstance(error, str) and bool(error.strip())
+    return UpstreamClientError(status, request_rejected=status in (400, 413) and readable)
 
 
 def _raise_upstream_error(
@@ -377,17 +395,8 @@ def _raise_upstream_error(
     # It travels as an UpstreamClientError reason the fallback policy allows,
     # the same way 429 already advances, while the public code and status stay
     # the existing 502 upstream_client_error mapping.
-    quota_declared = 400 <= status < 500 and _declares_insufficient_quota(body_text)
-    if status == 402 or quota_declared:
-        reason = "upstream_insufficient_quota" if quota_declared else f"upstream_http_{status}"
-        raise _carry_retry_after(UpstreamClientError(status, reason=reason), headers)
-    # Owner decision 2026-12-22: a 400 no longer borrows the malformed-reason
-    # lane. It is an answer this upstream gave, so it travels as an
-    # UpstreamClientError reason (``upstream_http_400``) that the walk
-    # advances on, exactly like the other 4xx statuses. The public error code
-    # for the exhausted chain stays 502 upstream_client_error.
-    if status == 400:
-        raise _carry_retry_after(UpstreamClientError(400), headers)
+    if 400 <= status < 500:
+        raise _carry_retry_after(_client_rejection(status, body_text), headers)
     if 500 <= status < 600:
         raise _carry_retry_after(UpstreamServerError(), headers)
     if 300 <= status < 500:
@@ -483,6 +492,27 @@ async def _read_bounded_body(
     return bytes(buf)
 
 
+async def _read_error_body(response: httpx.Response, *, started_at: float) -> bytes:
+    """Classify before an option or wire fallback can consume a refusal."""
+    if response.status_code not in (400, 413):
+        return await _read_bounded_body(response, started_at=started_at)
+    try:
+        raw = await _read_bounded_body(response, started_at=started_at)
+    except (httpx.RequestError, httpx.StreamError):
+        # A partial error is neither a fresh connection failure nor a request
+        # rejection. Keep the status mapping without retrying this candidate.
+        raise _carry_retry_after(UpstreamClientError(response.status_code), response.headers) from None
+    error = _client_rejection(response.status_code, raw)
+    if not error.request_rejected:
+        raise _carry_retry_after(error, response.headers)
+    return raw
+
+
+async def _read_rejected_body(response: httpx.Response, *, started_at: float) -> bytes:
+    async with aclosing(response):
+        return await _read_error_body(response, started_at=started_at)
+
+
 _SENSITIVE_ERROR_FIELDS = (
     "key", "token", "secret", "password", "credential", "authorization",
     "auth", "cookie", "session",
@@ -502,7 +532,7 @@ def _safe_provider_error_summary(
     body: bytes, *, provider_id: str, status: int,
 ) -> str:
     """Return a bounded provider error excerpt with common credentials masked."""
-    if provider_id == "tokenharbor" or (
+    if status in (400, 413) or provider_id == "tokenharbor" or (
         status == 429 and provider_id in {"agnes-ai", "experiential"}
     ):
         # These routes have established body-blind diagnostics; their safe
@@ -915,7 +945,7 @@ async def call_platform_chat_completions(
 
     start = time.monotonic()
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with provider_client(platform_provider_id, chat_url, **client_kwargs) as client:
             response, request_started = await send_provider_request(
                 client, "POST", chat_url, headers=headers, json=body,
             )
@@ -924,12 +954,11 @@ async def call_platform_chat_completions(
             # error is never re-sent for any other reason.
             rejected_body: bytes | None = None
             if reasoning_effort is not None and 400 <= response.status_code < 500:
-                rejected_body = await _read_bounded_body(
+                rejected_body = await _read_rejected_body(
                     response, started_at=request_started,
                 )
                 if rejects_reasoning_effort(rejected_body):
                     logger.warning("reasoning_effort_rejected")
-                    await response.aclose()
                     body.pop(REASONING_FIELD, None)
                     reasoning_effort = None
                     note_sent_reasoning(model_id, None)
@@ -941,7 +970,7 @@ async def call_platform_chat_completions(
                 if response.status_code < 200 or response.status_code >= 300:
                     error_bytes = (
                         rejected_body if rejected_body is not None
-                        else await _read_bounded_body(
+                        else await _read_error_body(
                             response, started_at=request_started,
                         )
                     )
@@ -986,7 +1015,7 @@ async def call_platform_chat_completions(
             redact_sensitive(provider),
             redact_sensitive(str(e)),
         )
-        raise UpstreamServerError()
+        raise UpstreamServerError() from e
 
     try:
         response_data = json.loads(body_bytes)
@@ -1021,13 +1050,13 @@ async def call_platform_chat_completions(
             reasoning_effort = None
             note_sent_reasoning(model_id, None)
             try:
-                async with httpx.AsyncClient(**client_kwargs) as retry_client:
+                async with provider_client(platform_provider_id, chat_url, **client_kwargs) as retry_client:
                     response, request_started = await send_provider_request(
                         retry_client, "POST", chat_url, headers=headers, json=body,
                     )
                     async with aclosing(response):
                         if response.status_code < 200 or response.status_code >= 300:
-                            error_bytes = await _read_bounded_body(
+                            error_bytes = await _read_error_body(
                                 response, started_at=request_started,
                             )
                             _raise_upstream_error(
@@ -1119,7 +1148,7 @@ async def stream_platform_chat_completions(
     transport: httpx.AsyncBaseTransport | None = None,
     session_id: str | None = None,
     native_plain_first: bool = False,
-) -> Any:
+) -> AsyncGenerator[StreamEvent, None]:
     """Streaming call to a fixed platform Provider (OpenAI-compatible SSE).
 
     Yields :class:`StreamEvent` for compatibility with the Router
@@ -1187,12 +1216,13 @@ async def stream_platform_chat_completions(
         # #4727: the same adapter owns both the completed and the streaming Go
         # tool wire, including the capability refusal for a model that cannot
         # serve a call.
-        async for event in stream_go_model(
+        async with aclosing(stream_go_model(
             model_id=model_id, upstream_model=upstream_model, messages=messages,
             session_id=session_id, max_tokens=max_tokens, temperature=temperature,
             tools=tools, tool_choice=tool_choice, transport=transport,
-        ):
-            yield event
+        )) as events:
+            async for event in events:
+                yield event
         return
     _require_owner_allowed_live_model(
         model_id, upstream_model, platform_provider_id
@@ -1243,8 +1273,12 @@ async def stream_platform_chat_completions(
             # #7430: a pre-byte native failure (5xx, timeout, connect error) on
             # the owner-tier plain surface earns exactly one compatible retry on
             # the SAME candidate; the caller's candidate loop then walks the
-            # next candidate as before. A failure after the first byte raises.
-            if native_plain_first and not saw_first_byte:
+            # next candidate as before. Never repeat a POST whose reply was
+            # lost after the write, even if no answer byte was visible.
+            if (getattr(exc, "upstream_status", None) in (400, 413)
+                    and not (isinstance(exc, UpstreamClientError) and exc.request_rejected)):
+                raise
+            if native_plain_first and not saw_first_byte and not lost_post_reply(exc):
                 logger.warning(
                     "native_plain_prebyte_failed code=%s fallback=compatible",
                     getattr(exc, "code", "") or "unknown",
@@ -1338,7 +1372,7 @@ async def stream_platform_chat_completions(
     last_finish_reason: str | None = None
     buffer = b""
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with provider_client(platform_provider_id, chat_url, **client_kwargs) as client:
             response, request_started = await send_provider_request(
                 client, "POST", chat_url, headers=headers, json=body,
             )
@@ -1349,12 +1383,11 @@ async def stream_platform_chat_completions(
             rejected_body: bytes | None = None
             if not native_thought_fallback and usage_option_sent and 400 <= response.status_code < 500:
                 if rejected_body is None:
-                    rejected_body = await _read_bounded_body(
+                    rejected_body = await _read_rejected_body(
                         response, started_at=request_started,
                     )
                 if rejects_stream_usage_option(rejected_body):
                     logger.warning("stream_usage_option_rejected")
-                    await response.aclose()
                     body.pop("stream_options", None)
                     usage_option_sent = False
                     rejected_body = None
@@ -1372,12 +1405,11 @@ async def stream_platform_chat_completions(
             # second reasoning retry on this call impossible.
             if not native_thought_fallback and (reasoning_effort is not None or depth_effort_sent) and 400 <= response.status_code < 500:
                 if rejected_body is None:
-                    rejected_body = await _read_bounded_body(
+                    rejected_body = await _read_rejected_body(
                         response, started_at=request_started,
                     )
                 if response.status_code == 400 or rejects_reasoning_effort(rejected_body):
                     logger.warning("reasoning_effort_rejected")
-                    await response.aclose()
                     body.pop(REASONING_FIELD, None)
                     reasoning_effort = None
                     depth_effort_sent = False
@@ -1392,12 +1424,11 @@ async def stream_platform_chat_completions(
             # instead of losing the rank to a stricter endpoint.
             if not native_thought_fallback and response_format_sent and 400 <= response.status_code < 500:
                 if rejected_body is None:
-                    rejected_body = await _read_bounded_body(
+                    rejected_body = await _read_rejected_body(
                         response, started_at=request_started,
                     )
                 if _rejects_response_format(rejected_body):
                     logger.warning("response_format_rejected")
-                    await response.aclose()
                     body.pop("response_format", None)
                     response_format_sent = False
                     rejected_body = None
@@ -1410,7 +1441,7 @@ async def stream_platform_chat_completions(
                     # 429 diagnostics; untrusted upstream errors can be huge.
                     error_bytes = (
                         rejected_body if rejected_body is not None
-                        else await _read_bounded_body(
+                        else await _read_error_body(
                             response, started_at=request_started,
                         )
                     )
@@ -1479,6 +1510,7 @@ async def stream_platform_chat_completions(
                             if not saw_text:
                                 raise UpstreamEmptyAnswer(last_finish_reason, streamed=True)
                             saw_done = True
+                            await finish_sse(response)
                         yield event
                         if event.done:
                             return
@@ -1645,7 +1677,7 @@ async def call_user_credential_chat_completions(
     from .reasoning_policy import REASONING_FIELD, rejects_reasoning_effort
     start = time.monotonic()
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with provider_client(None, credential.chat_completions_url, **client_kwargs) as client:
             response, request_started = await send_provider_request(
                 client,
                 "POST",
@@ -1658,7 +1690,7 @@ async def call_user_credential_chat_completions(
             )
             async with aclosing(response):
                 if response.status_code < 200 or response.status_code >= 300:
-                    error_bytes = await _read_bounded_body(
+                    error_bytes = await _read_error_body(
                         response, started_at=request_started,
                     )
                     # #6838: the caller's key, the caller's reasoning
@@ -1776,7 +1808,7 @@ async def stream_user_credential_chat_completions(
     temperature: float | None = None,
     max_tokens: int | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> Any:
+) -> AsyncGenerator[StreamEvent, None]:
     """Streaming twin of :func:`call_user_credential_chat_completions`.
 
     Same single-attempt contract: after a visible token a failure is terminal,
@@ -1813,7 +1845,7 @@ async def stream_user_credential_chat_completions(
     last_finish_reason: str | None = None
     buffer = b""
     try:
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with provider_client(None, credential.chat_completions_url, **client_kwargs) as client:
             response, request_started = await send_provider_request(
                 client,
                 "POST",
@@ -1825,7 +1857,7 @@ async def stream_user_credential_chat_completions(
             )
             async with aclosing(response):
                 if response.status_code < 200 or response.status_code >= 300:
-                    error_bytes = await _read_bounded_body(
+                    error_bytes = await _read_error_body(
                         response, started_at=request_started,
                     )
                     _raise_upstream_error(

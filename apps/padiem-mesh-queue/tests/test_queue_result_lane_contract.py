@@ -329,13 +329,31 @@ def test_failed_pc_result_stays_terminal_and_pending_lookup_reports_reason(tmp_p
     assert status == 200 and body["status"] == "failed"
     assert queue_db.execute("SELECT state FROM oracle_mesh_dispatch WHERE dispatch_id=?",
                             (dispatch_id,)).fetchone()[0] == "failed"
-    # The dispatch path issues this status-only update at the next PC step.
-    asyncio.run(store.update_claw_run_status(fixture.OWNER, fixture.RUN, "running"))
-    assert fixture._run_row(d1)["status"] == "failed"
+    # Before the turn ends the run stays running even though the command failed.
+    assert fixture._run_row(d1)["status"] == "running"
+    # The pending result reports the reason while the turn is still open.
+    response = asyncio.run(claw_routes.claw_pending_result(fixture._pending_request(fixture.RUN, store)))
+    result = json.loads(response.body)["result"]
+    assert response.status_code == 200
+    assert result["status"] == "result_unconfirmed"
+    assert result["reason"] == "pc_result_unconfirmed"
+    assert fixture._run_row(d1)["status"] == "running"
+    # The turn ends: the queue reports the dispatch as expired.
+    queue_db.execute("UPDATE oracle_mesh_dispatch SET expires_at='2026-01-01T00:00:00.000Z' "
+                     "WHERE run_id=?", (fixture.RUN,))
+    queue_db.execute("UPDATE queue_background_dispatch SET turn_ends_at='2026-01-01T00:00:00.000Z' "
+                     "WHERE dispatch_id IN (SELECT dispatch_id FROM oracle_mesh_dispatch "
+                     "WHERE run_id=?)", (fixture.RUN,))
+    queue_db.commit()
+    # After the turn ends the pending result closes the run as failed.
     response = asyncio.run(claw_routes.claw_pending_result(fixture._pending_request(fixture.RUN, store)))
     result = json.loads(response.body)["result"]
     assert response.status_code == 200
     assert result["status"] == "failed" and result["reason"] == "pc_read_failed"
+    assert fixture._run_row(d1) == {"status": "failed", "result_summary": "pc_read_failed"}
+    # A later PC step cannot reopen the failed run.
+    asyncio.run(store.update_claw_run_status(fixture.OWNER, fixture.RUN, "running"))
+    assert fixture._run_row(d1)["status"] == "failed"
     d1.close()
     old_d1.close()
     queue_db.close()

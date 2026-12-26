@@ -21,7 +21,8 @@ from .auth_routes import auth_ready, current_user_id
 from .journal_host import ensure_journal_visible
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
-from .chat_pc_front import chat_pc_front, pressed_pc_tools, reserved_session_denial
+from .chat_pc_choice import ask_note, begin_pc_turn, pending_question, sent_once
+from .chat_pc_front import _as_chat_stream, chat_pc_front, pressed_pc_tools, reserved_session_denial
 from .native_calendar_intent import try_native_calendar_chat
 from .native_calendar_turn import calendar_turn, external_calendar_answers
 from .claw_automation_scheduler_state import automation_schedule_note
@@ -37,8 +38,8 @@ from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOL
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
 from .chat_attachment_links import keep_saved_turn
-from .chat_attachment_dispatch import grounded_for_followup, stream_with_followup
-from .chat_attachment_followup import bind_followup, followup_context
+from .chat_attachment_dispatch import complete_with_followup, grounded_for_followup, stream_with_followup
+from .chat_attachment_followup import bind_followup
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming
 from .identity_call_map import link_run
@@ -1058,13 +1059,9 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
     if getattr(auto_plan, "error", None) is not None:
         grounding_notice = grounding_fallback_fields(auto_plan.error)
     if auto_plan is not None and auto_plan.prepared is not None:
+        # prepared.context already carries the additional_system_context handed
+        # to prepare(), including the verified PC state; do not append it again.
         reference_context = auto_plan.prepared.context
-        # The auto-grounding plan replaces the context it was handed; the
-        # verified PC state must still reach this model call (#5015).
-        if pc_work_result:
-            reference_context = (
-                reference_context + "\n\n" if reference_context else ""
-            ) + pc_work_result
 
     client: B14Client = request.app.state.b14_client
     timing.mark("grounding")
@@ -1139,7 +1136,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     stream = stream_with_followup(request, uid, client, _close_stream,
         messages,
         skill=skill,
-        additional_system_context=join_system_context(reference_context, pc_note, connector_note, automation_note, card_guide),
+        additional_system_context=join_system_context(reference_context, pc_note, ask_note(request), connector_note, automation_note, card_guide),
         **({"tools": turn_tools, "tool_choice": tool_choice} if turn_tools else {}),
     )
     timing.mark("lane")
@@ -1158,6 +1155,14 @@ def _api_chat_stream_response(body_iterator, background=None):
         background=background,
     )
 
+def _note_stream_turn_metrics(request, raw, conversation_id, messages, reference_context, auto_plan):
+    from .orchestration_routes import note_turn_metrics
+
+    turn_evidence = _public_evidence(auto_plan.prepared.evidence) if auto_plan is not None and auto_plan.prepared is not None else []
+    note_turn_metrics(request, raw, conversation_id=conversation_id, messages=messages, context=reference_context, evidence=turn_evidence)
+    return turn_evidence
+
+
 async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     intake_response, intake_values = await _api_chat_stream_intake(request, timing)
     if intake_response is not None: return intake_response
@@ -1173,6 +1178,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context = preflight_values
     front_response = await chat_pc_front(request, uid=uid, raw=raw, messages=sent_messages, stored_messages=messages, user_text=latest_user_text, conversation_id=conversation_id, store=store, project_turn=browser_project_id is not None, timing=timing)
     if front_response is not None: return front_response
+    pc_turn = await begin_pc_turn(request, uid=uid, store=store, raw=raw, messages=messages, user_text=latest_user_text, conversation_id=conversation_id, eligible=browser_project_id is None and declared_util_scope(raw) is None)
+    if pc_turn.reply is not None: return _as_chat_stream(JSONResponse(pc_turn.reply), timing)
+    messages, latest_user_text = pc_turn.messages, pc_turn.user_text
     calendar_response, util_scope, google_connector_turn = await _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id)
     if calendar_response is not None: return calendar_response
     await record_util_for_request(request, util_scope)
@@ -1180,14 +1188,13 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     skill_error, skill_use, reference_context = await maybe_chat_skill_context(request, raw, latest_user_text, reference_context)
     if skill_error is not None:
         return skill_error
-    from .orchestration_routes import note_turn_metrics
-    turn_evidence = _public_evidence(auto_plan.prepared.evidence) if auto_plan is not None and auto_plan.prepared is not None else []
-    note_turn_metrics(request, raw, conversation_id=conversation_id, messages=messages, context=reference_context, evidence=turn_evidence)
+    turn_evidence = _note_stream_turn_metrics(request, raw, conversation_id, messages, reference_context, auto_plan)
     bind_followup(request, conversation_id, effective_project_id)
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, card_guide=declared_card_guide(raw))
 
+        latest_user = pc_turn.said or latest_user
         answer_sources = turn_sources(drive_sources, turn_evidence)
         guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id, assistant_sources=answer_sources, notice_language=request_language(request))  # #9673
 
@@ -1369,6 +1376,16 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             timing.set_outcome("error")
                             yield _public_sse("error", await _fail("chat_pc_tool_unsupported", started=bool(answer_parts), message="요청한 PC 도구를 실행할 수 없습니다."))
                             return
+                        if (asked := pending_question(request)) is not None:
+                            # 어느 PC인지 정해지지 않았다. PC 일을 시작하지 않고 묻는다.
+                            timing.set_outcome("completed")
+                            yield _public_sse("delta", {"delta": asked})
+                            try:
+                                fields = {"conversation_id": await guard.success(asked, retry=True)}
+                            except Exception as exc:
+                                fields = answer_not_saved(request, exc, stage="pc_question")
+                            yield _public_sse("done", {"done": True, "turn_status": "needs_confirmation", **fields})
+                            return
                         from .chat_pc_tool_turn import chat_pc_tool_frames
                         from .orchestration_routes import _answer_budget_seconds, _model_first_done_fields
                         from .pc_action_context import build_pc_action_context
@@ -1383,6 +1400,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         # dropped connection recovers this turn's verified result through the
                         # existing owner-scoped GET (#5567) instead of resubmitting the PC turn.
                         lane_run_id = raw.get("pc_run_id") or _new_lane_run_id()
+                        lane_run_id = pc_turn.run_id or lane_run_id  # 물음 하나는 정해진 번호로 한 번만 이어진다.
                         link_run(lane_run_id)
                         reset_wait_reason()
 
@@ -1391,14 +1409,14 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                         live_answer = PcLiveAnswer()
                         async with aclosing(chat_pc_tool_frames(
-                            execute_chat_pc_drive_lane(
+                            sent_once(pc_turn, conversation_id, execute_chat_pc_drive_lane(
                                 request,
-                                user_text=latest_user_text,
+                                user_text=pc_turn.said or latest_user_text,
                                 execution_user_text=execution_user_text,
                                 skill=skill,
                                 model_id=selected_model,
                                 conversation_id=conversation_id,
-                                device_id=raw.get("device_id"),
+                                device_id=pc_turn.device_id or raw.get("device_id"),
                                 run_id=lane_run_id,
                                 conversation_messages=messages,
                                 pc_action_context=build_pc_action_context(
@@ -1410,10 +1428,12 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     ),
                                 ),
                                 selected_tool=selected_tool,
+                                **({"tool_arguments": given} if (given := getattr(tool_call, "arguments", None)) else {}),
                                 declared_plan=declared_plan,
                                 result_wait_seconds=_answer_budget_seconds(request, timing),
                                 live_answer=live_answer,
-                            ),
+                                **({"card_guide": guide} if (guide := declared_card_guide(raw)) else {}),
+                            )),
                             request=request, tool_name=selected_tool, run_id=lane_run_id, progress=progress,
                             answer_started=answer_started, guard=guard, store=store, uid=uid, timing=timing,
                             done_fields=tool_done,
@@ -1742,10 +1762,11 @@ async def api_chat(request: Request) -> JSONResponse:
                         request.app.state.b14_catalog_source,
                     )
                     client = apply_guard_to_client(client, guard)
-                    return await client.complete(
+                    return await complete_with_followup(
+                        request, uid, conversation_id, effective_project_id, attachments, client,
                         messages,
                         skill=skill,
-                        additional_system_context=await followup_context(request, uid, conversation_id, effective_project_id, messages, reference_context, attachments),
+                        additional_system_context=reference_context,
                         attachments=image_attachments,
                     )
 

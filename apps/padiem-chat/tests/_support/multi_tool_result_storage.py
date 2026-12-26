@@ -144,11 +144,13 @@ def _store(connection: sqlite3.Connection) -> D1HistoryStore:
 
 def _stage_run(connection: sqlite3.Connection, *, run_id: str = RUN,
                action: str = "pc_files_query", status: str = "pending") -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     connection.execute(
         "INSERT INTO claw_run_history (id,user_id,run_id,channel,action,title,status,"
         "created_at,updated_at,conversation_id,workspace_id) "
-        "VALUES (?,?,?,'web',?,'title',?,'2026-10-21','2026-10-21',?,?)",
-        ("rh_" + run_id[-8:], OWNER, run_id, action, status, CONVERSATION, WORKSPACE),
+        "VALUES (?,?,?,'web',?,'title',?,?,?,?,?)",
+        ("rh_" + run_id[-8:], OWNER, run_id, action, status, now, now,
+         CONVERSATION, WORKSPACE),
     )
     connection.commit()
 

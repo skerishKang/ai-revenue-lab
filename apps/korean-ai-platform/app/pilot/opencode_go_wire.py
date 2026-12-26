@@ -14,11 +14,12 @@ import math
 import re
 import time
 import uuid
-from typing import Any, AsyncIterator
+from typing import Any, AsyncGenerator
 
 import httpx
 
 from .provider_timeout_diagnostics import timeout_phase_of
+from .provider_http import finish_sse, provider_client
 from .b14_timeout_policy import (
     ProviderAttemptTimeout,
     build_provider_http_timeout,
@@ -525,9 +526,10 @@ def _mask_vendor_body(text: str, headers: dict[str, str]) -> str:
 async def _go_vendor_diagnostic(
     response: httpx.Response, *, upstream_model: str, session_id: str | None,
     wire: str, headers: dict[str, str], started_at: float | None = None,
-) -> dict[str, Any]:
-    """Read a bounded error prefix for server logs; never alter the public error."""
+) -> tuple[dict[str, Any], str]:
+    """Read once. Keep refusal text separate from the log-only diagnostic."""
     raw = bytearray()
+    refusal_text = ""
     try:
         async for block in iter_provider_response_bytes(
             response,
@@ -536,8 +538,14 @@ async def _go_vendor_diagnostic(
             raw.extend(block[:_VENDOR_BODY_BYTES - len(raw)])
             if len(raw) == _VENDOR_BODY_BYTES:
                 break
-        message = _mask_vendor_body(
-            raw.decode("utf-8", errors="replace"), headers)
+        if response.status_code in (400, 413):
+            message = "[omitted by diagnostic policy]"
+            # At the prefix boundary we cannot rule out a missing suffix.
+            if len(raw) < _VENDOR_BODY_BYTES:
+                refusal_text = raw.decode("utf-8")
+        else:
+            message = _mask_vendor_body(
+                raw.decode("utf-8", errors="replace"), headers)
     except ProviderAttemptTimeout:
         raise
     except Exception:
@@ -551,7 +559,7 @@ async def _go_vendor_diagnostic(
         "upstream_model": upstream_model,
         "vendor_path": _go_vendor_path(wire),
         "session_header_kind": "minted" if session_id is None else "conversation",
-    }
+    }, refusal_text
 
 
 async def _raise_go_vendor_error(
@@ -559,12 +567,12 @@ async def _raise_go_vendor_error(
     wire: str, headers: dict[str, str], started_at: float | None = None,
 ) -> None:
     from .platform import _raise_upstream_error
-    diagnostic = await _go_vendor_diagnostic(
+    diagnostic, refusal_text = await _go_vendor_diagnostic(
         response, upstream_model=upstream_model, session_id=session_id,
         wire=wire, headers=headers, started_at=started_at,
     )
     try:
-        _raise_upstream_error(response.status_code, "opencode-go", headers=response.headers)
+        _raise_upstream_error(response.status_code, "opencode-go", refusal_text, headers=response.headers)
     except PilotError as exc:
         # PilotError.to_dict and both HTTP gateways serialize only their
         # original public fields. This attribute is server-log-only.
@@ -610,9 +618,12 @@ async def call_go_model(*, model_id: str, upstream_model: str,
     start = time.monotonic()
     vendor_status = 0
     try:
-        async with httpx.AsyncClient(timeout=build_provider_http_timeout(), transport=transport) as client:
+        url = _go_url(wire)
+        async with provider_client(
+            "opencode-go", url, timeout=build_provider_http_timeout(), transport=transport,
+        ) as client:
             resp, request_started = await send_provider_request(
-                client, "POST", _go_url(wire), headers=headers, json=body,
+                client, "POST", url, headers=headers, json=body,
             )
             async with aclosing(resp):
                 vendor_status = resp.status_code
@@ -895,7 +906,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                           messages: list[dict[str, Any]], session_id: str | None,
                           max_tokens: int | None = None, temperature: float | None = None,
                           tools: Any = None, tool_choice: Any = None,
-                          transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[StreamEvent]:
+                          transport: httpx.AsyncBaseTransport | None = None) -> AsyncGenerator[StreamEvent, None]:
     wire, body, h = prepare_go_request(model_id=model_id, upstream_model=upstream_model,
                                        messages=messages, session_id=session_id, max_tokens=max_tokens,
                                        temperature=temperature, streaming=True,
@@ -916,9 +927,12 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
     saw_end = False
     last_reason = None
     try:
-        async with httpx.AsyncClient(timeout=build_provider_http_timeout(), transport=transport) as client:
+        url = _go_url(wire)
+        async with provider_client(
+            "opencode-go", url, timeout=build_provider_http_timeout(), transport=transport,
+        ) as client:
             resp, request_started = await send_provider_request(
-                client, "POST", _go_url(wire), headers=headers, json=body,
+                client, "POST", url, headers=headers, json=body,
             )
             async with aclosing(resp):
                 if not 200 <= resp.status_code < 300:
@@ -958,6 +972,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                                         tool_stream.finish_reason, streamed=True
                                     )
                                 saw_end = True
+                                await finish_sse(resp)
                                 yield StreamEvent(
                                     done=True, finish_reason=tool_stream.finish_reason,
                                 )
@@ -966,6 +981,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                                 if not saw_text:
                                     raise UpstreamEmptyAnswer(last_reason, streamed=True)
                                 saw_end = True
+                                await finish_sse(resp)
                                 yield StreamEvent(done=True)
                                 return
                             raise MalformedUpstreamResponse()
@@ -978,6 +994,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                                 yield event
                             if tool_stream.done:
                                 saw_end = True
+                                await finish_sse(resp)
                                 yield StreamEvent(
                                     done=True, finish_reason=tool_stream.finish_reason,
                                 )
@@ -994,6 +1011,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                             if not saw_text:
                                 raise UpstreamEmptyAnswer(last_reason, streamed=True)
                             saw_end = True
+                            await finish_sse(resp)
                             yield StreamEvent(done=True)
                             return
     except ProviderAttemptTimeout as exc:

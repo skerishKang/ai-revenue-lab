@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 from bisect import insort
+from dataclasses import dataclass
 
 from . import documents
 from .attachments import max_attachments_per_message
@@ -53,7 +54,7 @@ def _size(text):
 
 
 async def _read(files, uid, fid, size, can_include, remaining):
-    meta = await files.read_owner_attachment_meta(uid, fid, include_extracted=True)
+    meta = await files.read_owner_attachment_meta(uid, fid, include_extracted=can_include)
     if not meta or meta.get("size_bytes") != size or meta.get("media_type") not in ACCEPTED_MEDIA:
         return None
     name = _safe_name(meta.get("name"))
@@ -76,7 +77,7 @@ async def _read(files, uid, fid, size, can_include, remaining):
     return name, block if _size(block) <= remaining else None
 
 
-async def _collect(files, uid, linked, attachments, room):
+async def _collect(files, uid, linked, attachments, room, names_only):
     current = set(attachment_ids_from(attachments))
     limit = max_attachments_per_message()
     count = len(attachments)
@@ -85,7 +86,8 @@ async def _collect(files, uid, linked, attachments, room):
         if fid in current:
             continue
         try:
-            item = await _read(files, uid, fid, size, limit is None or count < limit, room)
+            can_include = not names_only and (limit is None or count < limit)
+            item = await _read(files, uid, fid, size, can_include, room)
         except Exception as exc:
             log_swallowed_failure(_LOG, event="chat_attachment_followup", stage="read", exc=exc)
             continue
@@ -111,7 +113,7 @@ def _fit(items, room):
     while missing:
         notice = _UNREAD + json.dumps([name for _, name in missing], ensure_ascii=False)
         if used + _size(notice) <= room:
-            return [block for _, block in selected] + [notice]
+            return [block for _, block in selected] + [notice], bool(selected)
         if not selected:
             # Even names can exceed the remaining transport space. Never clip
             # a name into a different filename or exceed the existing budget.
@@ -121,7 +123,15 @@ def _fit(items, room):
         entry, block = selected.pop()
         insort(missing, entry)
         used -= _size(block) + _size(_SEPARATOR)
-    return [block for _, block in selected]
+    return [block for _, block in selected], bool(selected)
+
+
+@dataclass(frozen=True)
+class PreparedContext:
+    context: str | None
+    # Set only if a whole restored body actually survived fitting. A retry
+    # may name these documents, never ones linked after the original read.
+    retry_ids: frozenset[str] = frozenset()
 
 
 def bind_followup(request, cid, project_id):
@@ -129,36 +139,39 @@ def bind_followup(request, cid, project_id):
     request.state.attachment_followup_scope = (cid, project_id)
 
 
-async def stream_followup_context(request, uid, messages, context):
+async def stream_followup_context(request, uid, messages, context, *, names_for=None):
     scope = getattr(getattr(request, "state", None), "attachment_followup_scope", None)
     if scope is None:
-        return context
+        return PreparedContext(context)
     cid, project_id = scope
     # Stream intake rejects current attachments. Recheck links on every round.
-    return await followup_context(request, uid, cid, project_id, messages, context, ())
+    return await followup_context(request, uid, cid, project_id, messages, context, (), names_for=names_for)
 
 
-async def followup_context(request, uid, cid, project_id, messages, context, attachments):
+async def followup_context(request, uid, cid, project_id, messages, context, attachments, *, names_for=None):
+    original = PreparedContext(context)
     db = getattr(getattr(request.app.state, "history_store", None), "db", None)
     if not uid or not cid or db is None:
-        return context
+        return original
     try:
         files = chat_attachment_store(request)
         if files is None:
-            return context
+            return original
         linked = await _linked(db, uid, cid, project_id)
+        if names_for is not None:
+            linked = {fid: size for fid, size in linked.items() if fid in names_for}
         if not linked:
-            return context
+            return original
         history = sum(_size(message["content"]) for message in messages)
         room = min(documents.MAX_ATTACHMENTS_CONTEXT_TOTAL_BYTES, MAX_MODEL_CONTEXT_BYTES - history)
         if context:
             room -= _size(context) + _size(_SEPARATOR)
         if room <= 0:
-            return context
+            return original
         while linked:
-            found = await _collect(files, uid, linked, attachments, room)
+            found = await _collect(files, uid, linked, attachments, room, names_for is not None)
             if not found:
-                return context
+                return original
             # Recheck ownership and cleanup claims after every object-store pass.
             # Reallocate slots and bytes only on a strictly smaller original set.
             live = await _linked(db, uid, cid, project_id)
@@ -166,9 +179,12 @@ async def followup_context(request, uid, cid, project_id, messages, context, att
             if len(retained) < len(linked):
                 linked = retained
                 continue
-            parts = _fit(found.values(), room)
-            return _SEPARATOR.join(filter(None, [context, *parts])) if parts else context
-        return context
+            parts, has_body = _fit(found.values(), room)
+            if not parts:
+                return original
+            return PreparedContext(_SEPARATOR.join(filter(None, [context, *parts])),
+                                   frozenset(found) if has_body else frozenset())
+        return original
     except Exception as exc:
         log_swallowed_failure(_LOG, event="chat_attachment_followup", stage="lookup", exc=exc)
-        return context
+        return original

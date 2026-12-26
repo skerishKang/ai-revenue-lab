@@ -171,10 +171,11 @@ def prerender_activity(data: dict) -> str:
         ) + "</div>" if paragraphs else ""
         rows.append(
             f'<li class="activity-item" id="{_e(activity_id)}">'
+            f'<a class="activity-link" href="#{_e(activity_id)}">'
             f'<div class="item-date">{_e(item["date"])}'
             f'<span class="item-tag">{_e(item["tag"])}</span></div>'
             f'<div class="item-title">{_e(item["title"])}'
-            '<span class="item-more" aria-hidden="true">자세히 ›</span></div>'
+            '<span class="item-more" aria-hidden="true">자세히 ›</span></div></a>'
             '<noscript>'
             + body_html
             + (f'<div class="activity-terms">{activity_terms(data, item)}</div>' if activity_terms(data, item) else "")

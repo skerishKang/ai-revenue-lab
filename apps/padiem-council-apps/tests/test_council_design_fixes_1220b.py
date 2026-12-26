@@ -315,16 +315,16 @@ def test_saved_list_390_keeps_date_whole_and_clamps_long_title_with_title_attr(u
                     assert m["scrollWidth"] <= width, (width, m)
                     assert len(m["rows"]) == 2, (width, m)
                     expected_titles = [
-                        LONG_SPEECH_NAME.replace(".txt", "").replace("_2026-12-20", ""),
-                        VERY_LONG_SPEECH_NAME.replace(".txt", "").replace("_2026-12-20", ""),
+                        VERY_LONG_SPEECH_NAME.removeprefix("축사_").replace(".txt", "").replace("_2026-12-20", ""),
+                        LONG_SPEECH_NAME.removeprefix("축사_").replace(".txt", "").replace("_2026-12-20", ""),
                     ]
-                    expected_files = [LONG_SPEECH_NAME, VERY_LONG_SPEECH_NAME]
+                    expected_files = [VERY_LONG_SPEECH_NAME, LONG_SPEECH_NAME]
                     for idx, row in enumerate(m["rows"]):
                         assert row["titleAttr"] == expected_files[idx], (width, row)
                         assert row["titleText"] == expected_titles[idx], (width, row)
                         assert row["titleAttr2"] == expected_files[idx], (width, row)
                         assert row["dateText"] == "2026-12-20", (width, row)
-                        assert row["countText"] == ("356자" if idx == 0 else "588자"), (width, row)
+                        assert row["countText"] == ("588자" if idx == 0 else "356자"), (width, row)
                         assert row["wordBreak"] == "keep-all", (width, row)
                         assert row["titleWordBreak"] == "keep-all", (width, row)
                         assert row["dateWhiteSpace"] == "nowrap", (width, row)

@@ -1262,7 +1262,7 @@ const SCENARIOS = {
     await B.ctx.window.PadiemCouncilApps.init();
     await sleep(80);
     const archiveB = find(B, "councilMeetingArchive");
-    const openLabels = archiveB.querySelectorAll(".council-book-open").map((b) => text(b));
+    const openLabels = archiveB.querySelectorAll(".council-book-open").map((b) => deepText(b));
     const recordChecks = archiveB.querySelectorAll(".council-book-check").length;
     const recordLabels = archiveB.querySelectorAll("li button")
       .map((b) => text(b)).filter((value) => value.indexOf("활동집 - ") !== 0);
@@ -1286,7 +1286,7 @@ const SCENARIOS = {
     await C.ctx.window.PadiemCouncilApps.init();
     await sleep(80);
     const openLabelsC = find(C, "councilMeetingArchive").querySelectorAll(".council-book-open")
-      .map((b) => text(b));
+      .map((b) => deepText(b));
 
     return {
       generatedChars: generated.length,

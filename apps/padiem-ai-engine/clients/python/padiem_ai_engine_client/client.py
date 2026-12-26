@@ -102,6 +102,7 @@ _ORCHESTRATION_ALLOWED = _EXECUTION_ALLOWED | frozenset(
         "pc_action_context",
         "pc_delegation",
         "pc_gateway",
+        "pc_first_decision",
         "agent_plan",
         "tool_arguments",
         "recovery_policy",
@@ -239,6 +240,7 @@ ORCHESTRATION_FIELD_PARITY = MappingProxyType(
         "pc_action_context": "PC_ROLE_EVIDENCE_ONLY",
         "pc_delegation": "PC_OWNER_SETTINGS_ONLY",
         "pc_gateway": "PC_SERVER_EXTERNAL_SOURCE_ONLY",
+        "pc_first_decision": "PC_READ_STEP_PROPOSAL_ONLY",
         "recovery_policy": "SUPPORTED_AND_MAPPED",
         "max_retries": "SUPPORTED_AND_MAPPED",
         "require_evidence": "SUPPORTED_AND_MAPPED",
@@ -432,6 +434,31 @@ def _pc_tools_context(data, app_id):
         or len(set(scopes)) != len(scopes)):
         raise PadiemAiEngineClientError("invalid_engine_request", "PC tools scopes are invalid")
     return {"device_id": value["device_id"], "allowed_scopes": list(scopes)}
+
+
+#: Parity copy of padiem_ai_core.pc_first_decision: this client carries no shared package.
+_PC_FIRST_DECISION_ARGUMENTS = {
+    "claw.pc.query_drives": frozenset(),
+    "claw.pc.list_files": frozenset({"path"}),
+    "claw.pc.search_files": frozenset({"path", "query"}),
+    "claw.pc.read_file": frozenset({"path"}),
+}
+
+
+def _pc_first_decision(data: Mapping[str, Any], app_id: str) -> dict[str, Any]:
+    """One read step the Chat server proposes for its own canonical PC plan."""
+    value, plan = data["pc_first_decision"], data.get("agent_plan")
+    arguments = value.get("arguments") if isinstance(value, Mapping) else None
+    if (app_id != "padiem-chat" or "pc_gateway" in data or "pc_tools" in data or "declared_plan" in data
+            or not isinstance(plan, Mapping) or plan.get("agent_id") != "agent:padiem:chat-pc-query@1"
+            or not isinstance(value, Mapping) or set(value) != {"tool_id", "arguments"}
+            or not isinstance(value["tool_id"], str) or value["tool_id"] not in _PC_FIRST_DECISION_ARGUMENTS
+            or not isinstance(arguments, Mapping)
+            or set(arguments) != _PC_FIRST_DECISION_ARGUMENTS[value["tool_id"]]
+            or any(not isinstance(item, str) or not item.strip() or not item.isprintable()
+                   for item in arguments.values())):
+        raise PadiemAiEngineClientError("invalid_engine_request", "PC first decision is invalid")
+    return {"tool_id": value["tool_id"], "arguments": dict(arguments)}
 
 
 def _pc_action_context(value: Any) -> list[dict[str, Any]]:
@@ -950,6 +977,8 @@ def _run_payload(app_id: str, request: Any, *, allowed: frozenset[str]) -> dict[
             payload["pc_gateway"] = gateway
         except (TypeError, ValueError):
             raise PadiemAiEngineClientError("invalid_engine_request", "PC gateway request is invalid") from None
+    if "pc_first_decision" in data:
+        payload["pc_first_decision"] = _pc_first_decision(data, app_id)
     if "execution_context" in data:
         payload["execution_context"] = _execution_context(data["execution_context"])
     if "decision" in data:

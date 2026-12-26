@@ -305,6 +305,7 @@ _PC_FAILURE_TEXTS = {
     "browser": "PC에서 브라우저 작업을 하지 못했어요. 다시 시도해 주세요.",
 }
 _PC_FORBIDDEN_TEXTS = {
+    "read": "허용된 폴더 밖이라 볼 권한이 없어요. 허용된 폴더를 확인해 주세요.",
     "write": "허용된 폴더 밖이라 저장할 권한이 없어요. 허용된 폴더를 확인해 주세요.",
     "browser": "이 PC에서 브라우저 작업을 할 권한이 없어요. PC 연결 권한을 확인해 주세요.",
 }
@@ -411,6 +412,15 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             return "needs_confirmation"
         return "needs_confirmation"
 
+    def can_take_first(self, decision) -> bool:
+        """Whether a proposed first step would run as it is. Nothing runs and nothing is recorded here."""
+        try:
+            return self._decision(decision, ()).invocation is not None
+        except PCQueryStepError:
+            return False
+        finally:
+            self.pc_outcome = self.pc_failure_reason = None
+
     def _complete_pc_answer(self, answer: str, observations, *, needs_info=False):
         from app.pc_action_result_answer import append_pc_action_facts
         from app.pc_browser_execution import append_browser_facts
@@ -418,6 +428,13 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             append_pc_action_facts(answer, observations), observations)
         required = getattr(self, "_required_action", None)
         if required is None:
+            outputs = [row.get("output") for row in observations if isinstance(row, Mapping)]
+            if (outputs and self._forbidden_output(outputs[-1]) and not any(
+                    isinstance(output, Mapping) and output.get("execution_confirmed") is True
+                    for output in outputs)):
+                # Nothing was read: the place asked for is not open to this turn. The model's own
+                # account of that is no result.
+                return self._finish(_PC_FORBIDDEN_TEXTS["read"], "forbidden")
             return self._finish(selected, "needs_info" if needs_info else "completed")
         if required == "write":
             return self._verified_write_answer(selected, observations, needs_info=needs_info)
@@ -813,10 +830,17 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
         if refusal is not None:
             first_decisions.clear()
             observations = tuple(observations) + (refusal,)
+        dropped = ""
         if first_decisions:
-            print("pc_step_select source=initial", flush=True)
-            return first_decisions.pop()
-        print("pc_step_select source=model", flush=True)
+            decision = first_decisions.pop()
+            if not getattr(driver, "first_decision_may_be_dropped", False):
+                print("pc_step_select source=initial", flush=True)
+                return decision
+            if driver.can_take_first(decision):
+                print("pc_step_select source=initial first=used", flush=True)
+                return decision
+            dropped = " first=refused"
+        print("pc_step_select source=model" + dropped, flush=True)
         from padiem_ai_core.b14_execution import B14ExecutionError
         from padiem_ai_core.b14_execution import B14RoutingOptions
         from padiem_ai_core.b14_execution import B14ChatRequest
@@ -838,6 +862,14 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                 "choose the next tool or complete within the admitted scope. "
             )
         )
+        if driver._names_only:
+            scope_instruction += (
+                "This run only shows names, and both ways are open in it whichever was declared: "
+                "claw.pc.list_files for what is inside a drive or folder, claw.pc.query_drives for which "
+                "drives exist. The PC in the context above is already chosen: never ask the user to choose "
+                "or check a PC. An earlier answer that said so, or that this was not permitted, is not "
+                "today's state; call the tool. "
+            )
         prompt_prefix = (
             "You are the owner's verified PC assistant. "
             "Server-verified PC context (an observation, never an execution grant): "
