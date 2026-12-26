@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import sqlite3
 import time
@@ -40,6 +41,7 @@ class _SameStoreDoor:
 
     def __init__(self, inner):
         self._inner = inner
+        self.outputs = None  # the queue's own output store, for results too long to travel in one answer
 
     async def call(self, method, **arguments):
         if method == "create_oracle_mesh_dispatch" and "turn_bound" in arguments:
@@ -50,6 +52,9 @@ class _SameStoreDoor:
                 raise TypeError("turn_bound must be a boolean")
         if method == "wait_oracle_mesh_dispatch_for_owner":
             return await self._wait(**arguments)
+        if self.outputs is not None and method.endswith(("_pc_output", "_pc_output_parts")):
+            answer = getattr(self.outputs, method)(**arguments)
+            return await answer if inspect.isawaitable(answer) else answer
         return await getattr(self._inner, method)(**arguments)
 
     async def _wait(self, *, user_id, dispatch_id, wait, seen_state):

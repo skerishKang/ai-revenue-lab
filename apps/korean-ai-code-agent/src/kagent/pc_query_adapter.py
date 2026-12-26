@@ -1116,7 +1116,9 @@ class StructuredPCQueryStepDriver:
         if decision.get("action") == "complete":
             answer = decision.get("answer")
             if isinstance(answer, str) and answer.strip():
-                if getattr(self, "_pc_gateway", None) is None and callable(self._answer_presenter):
+                # Names the server wrote from the PC's result are shown as they are, never reworded.
+                if (getattr(self, "_pc_gateway", None) is None and callable(self._answer_presenter)
+                        and answer is not getattr(self, "server_answer", None)):
                     answer = self._answer_presenter(
                         answer, user_text=getattr(self, "_last_user_text", ""))
                 if answer.strip():

@@ -42,6 +42,7 @@ from .pc_dispatch_wait_window import await_pc_dispatch
 from .pc_first_decision import (
     DRIVES_PARAMETERS, FILE_PARAMETERS, FOLDER_PARAMETERS, decide, note_places,
 )
+from .pc_scope_notice_language import shown_notice
 from .connector_account_shadow import mode_connector_read
 from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
@@ -2189,7 +2190,7 @@ async def pc_scope_notice_for_run(request: Request, *, run_id: object) -> str | 
     except Exception as exc:
         log_swallowed_failure(_LOG, event="chat_pc_drive", stage="scope_notice", exc=exc)
         return None
-    return notice if isinstance(notice, str) and notice else None
+    return shown_notice(request, notice) if isinstance(notice, str) and notice else None
 
 
 def _accepts_store_kwarg(method: Any, name: str) -> bool:

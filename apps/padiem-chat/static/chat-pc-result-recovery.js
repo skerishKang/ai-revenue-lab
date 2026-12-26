@@ -48,7 +48,10 @@
           "/api/claw/runs/" + encodeURIComponent(runId) + "/pending-result",
           {
             method: "GET",
-            headers: {Accept: "application/json"},
+            headers: {
+              Accept: "application/json",
+              "Accept-Language": root.__padiemLocale && root.__padiemLocale.getCurrent && root.__padiemLocale.getCurrent() === "en" ? "en" : "ko"
+            },
             cache: "no-store",
             credentials: "same-origin",
             signal: signal
