@@ -1649,6 +1649,7 @@ async def execute_chat_pc_drive_lane(
     declared_plan: Any = None,
     selected_tool: str | None = None,
     result_wait_seconds: float | None = None,
+    live_answer: Any = None,
 ) -> tuple[str, str | None] | None:
     """Run the lane and return ``(answer, conversation_id)``.
 
@@ -1671,6 +1672,8 @@ async def execute_chat_pc_drive_lane(
     The lane waits that long for the first orchestration result and, when it
     expires, answers with the fixed PC notice while the PC work continues.
     ``None`` keeps the older unbounded wait for callers that carry no budget.
+
+    ``live_answer`` (pc_live_answer) is given the answer of a read-only turn while it is written.
     """
     from .orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationError
 
@@ -1843,7 +1846,7 @@ async def execute_chat_pc_drive_lane(
         device_id=device_id, additional_system_context=additional_context,
         run_id=client_run_id, agent_plan=agent_plan,
         pc_action_context=pc_action_context,
-        result_wait_seconds=result_wait_seconds,
+        result_wait_seconds=result_wait_seconds, live_answer=live_answer,
     )
 
 
@@ -1865,6 +1868,7 @@ async def _execute_chat_pc_files_lane(
     agent_plan: Mapping[str, Any],
     pc_action_context: Any = None,
     result_wait_seconds: float | None = None,
+    live_answer: Any = None,
 ) -> tuple[str, str | None]:
     """Stage and run the model-selected plan on the Chat product.
 
@@ -1923,7 +1927,9 @@ async def _execute_chat_pc_files_lane(
         else user_text
     )
     from .conversation_model_options import turn_dispatch_kwargs
+    from .pc_live_answer import PcAnswerCut, reads_only
 
+    live = live_answer if live_answer is not None and reads_only(agent_plan) else None
     try:
         completed, outcome = await await_pc_dispatch(
             bridge.start(
@@ -1942,10 +1948,13 @@ async def _execute_chat_pc_files_lane(
                                    [{"role": "user", "content": user_text}]),
                 pc_delegation=pc_delegation,
                 **turn_dispatch_kwargs(request),
+                **({"on_text": live.push} if live is not None else {}),
             ),
             wait_seconds=result_wait_seconds,
         )
     except B62OrchestrationError as exc:
+        if live is not None and live.started:
+            raise PcAnswerCut from exc
         if exc.code == PC_WORK_FAILED_CODE:
             return await _failed_pc_lane_outcome(
                 request, store, uid=uid, run_id=lane_run_id,
@@ -1976,6 +1985,9 @@ async def _execute_chat_pc_files_lane(
         raise ChatPCDriveError(
             "chat_pc_engine_unavailable", exc.user_message, exc.status_code, cause=exc.code,
         ) from exc
+    if live is not None and live.started and not (completed and live.begins(outcome.answer)):
+        # The text on the screen is the beginning of the saved answer, or no answer is saved.
+        raise PcAnswerCut
     if not completed:
         # A Chat response window is not a PC execution verdict. An owner-scoped
         # dispatch (or an unreadable correlation) may still deliver its verified

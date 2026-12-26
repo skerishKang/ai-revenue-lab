@@ -8,6 +8,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping
+from contextlib import aclosing
 from typing import Any
 
 from starlette.requests import Request
@@ -1367,6 +1368,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         from .chat_pc_tool_turn import chat_pc_tool_frames
                         from .orchestration_routes import _answer_budget_seconds, _model_first_done_fields
                         from .pc_action_context import build_pc_action_context
+                        from .pc_live_answer import PcLiveAnswer
 
                         execution_user_text = next(
                             (item["content"] for item in reversed(policy.messages)
@@ -1382,7 +1384,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         def tool_done(*, saved_id, **state):
                             return _model_first_done_fields(saved_id, grounding_notice, turn_evidence, **state)
 
-                        async for name, value in chat_pc_tool_frames(
+                        live_answer = PcLiveAnswer()
+                        async with aclosing(chat_pc_tool_frames(
                             execute_chat_pc_drive_lane(
                                 request,
                                 user_text=latest_user_text,
@@ -1404,13 +1407,16 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 selected_tool=selected_tool,
                                 declared_plan=declared_plan,
                                 result_wait_seconds=_answer_budget_seconds(request, timing),
+                                live_answer=live_answer,
                             ),
                             request=request, tool_name=selected_tool, run_id=lane_run_id, progress=progress,
                             answer_started=answer_started, guard=guard, store=store, uid=uid, timing=timing,
                             done_fields=tool_done,
                             scope_notice=lambda: pc_scope_notice_for_run(request, run_id=lane_run_id),
-                        ):
-                            yield _public_sse(name, value)
+                            live=live_answer,
+                        )) as frames:
+                            async for name, value in frames:
+                                yield _public_sse(name, value)
                         return
 
                 except ChatRuntimeError as exc:

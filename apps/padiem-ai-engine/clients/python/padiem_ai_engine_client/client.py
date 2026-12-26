@@ -14,7 +14,7 @@ import ipaddress
 import json
 import re
 from types import MappingProxyType
-from typing import Any, AsyncIterator, Mapping, Protocol
+from typing import Any, AsyncIterator, Callable, Mapping, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from .orchestration_stream import EngineNdjsonContractError, EngineStreamError, decode_orchestration_ndjson
@@ -1441,11 +1441,49 @@ class PadiemAiEngineClient:
             "reason": reason,
         }
 
-    async def orchestrate(self, request: Mapping[str, Any]) -> dict[str, Any]:
-        body = await self._post(
-            ENGINE_ORCHESTRATE_PATH,
-            _run_payload(self.app_id, request, allowed=_ORCHESTRATION_ALLOWED),
+    async def orchestrate(
+        self, request: Mapping[str, Any], *, on_text: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """One orchestration result; ``on_text`` is given its answer while it is written, if it is."""
+        payload = _run_payload(self.app_id, request, allowed=_ORCHESTRATION_ALLOWED)
+        open_request = getattr(self._transport, "open_request", None)
+        if on_text is not None and callable(open_request):
+            return await self._orchestrate_shown(open_request, payload, on_text)
+        return self._orchestration(await self._post(ENGINE_ORCHESTRATE_PATH, payload))
+
+    async def _orchestrate_shown(
+        self, open_request: Any, payload: Mapping[str, Any], on_text: Callable[[str], None],
+    ) -> dict[str, Any]:
+        """The same request, accepting text before the result.
+
+        The Engine decides: an answer with nothing to show ahead, a refusal, and an Engine that does
+        not know the offer all come back as the ordinary JSON response of this same request.
+        """
+        response = await open_request(
+            method="POST", url=f"{ENGINE_INTERNAL_ORIGIN}{ENGINE_ORCHESTRATE_PATH}",
+            headers={**self._headers(), "Accept": "application/x-ndjson"},
+            body=json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"),
         )
+        if isinstance(response, EngineTransportResponse):
+            return self._orchestration(_json_body(response))
+        result: dict[str, Any] = {}
+        try:
+            async for record in decode_orchestration_ndjson(response.chunks):
+                if "text_delta" in record:
+                    on_text(record["text_delta"]["delta"])
+                elif "orchestration" in record:
+                    result = record["orchestration"]
+        except EngineStreamError as exc:
+            raise PadiemAiEngineClientError(exc.code, str(exc)) from exc
+        except EngineNdjsonContractError as exc:
+            raise PadiemAiEngineClientError(
+                "invalid_engine_stream", "Engine streaming contract failed",
+                metadata={"reason": exc.code, "record_kind": exc.record_kind},
+            ) from exc
+        return dict(result)
+
+    @staticmethod
+    def _orchestration(body: Mapping[str, Any]) -> dict[str, Any]:
         orchestration = body.get("orchestration")
         if body.get("ok") is not True or not isinstance(orchestration, Mapping):
             raise PadiemAiEngineClientError(

@@ -291,7 +291,13 @@ GEOMETRY = """() => {
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
   const chip = document.querySelector("#composerForm .composer-tier-trigger");
   const range = document.createRange();
-  const words = [...chip.children].slice(0, 2).map((el) => { range.selectNodeContents(el); return box(range); });
+  const words = [...chip.children].slice(0, 2).map((el) => {
+    range.selectNodeContents(el);
+    const word = box(range);
+    const own = box(el);
+    if (getComputedStyle(el).overflowX === "visible") return word;
+    return { ...word, left: Math.max(word.left, own.left), right: Math.min(word.right, own.right) };
+  });
   return { menu: box(document.getElementById("voiceModeMenu")), form: box(document.getElementById("composerForm")),
            pc: box(document.getElementById("composerPcStatus")), chip: box(chip),
            mic: box(document.getElementById("voiceMicButton")), words };
@@ -302,6 +308,10 @@ GEOMETRY = """() => {
 def test_the_voice_menu_stays_in_the_card_and_the_chip_words_stay_apart(browser, site, width, height):
     with voice_page(browser, site, width=width, height=height) as chat:
         chat.page.click("#voiceWaveformButton")
+        chat.page.wait_for_function(
+            "() => document.getElementById('voiceModeMenu')?.hidden === false"
+            " && document.getElementById('voiceWaveformButton')?.getAttribute('aria-expanded') === 'true'",
+            timeout=5000)
         seen = chat.page.evaluate(GEOMETRY)
         menu, form = seen["menu"], seen["form"]
         assert menu["left"] >= form["left"] and menu["right"] <= form["right"] + 0.5, seen

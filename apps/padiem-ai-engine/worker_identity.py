@@ -1347,7 +1347,7 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
             pc_query_step_driver_factory=(
                 (lambda model_id, model_policy, task_type, optimize_for, tool_arguments=None, initial_decision=None:
                     build_live_pc_query_driver(
-                        b14_client=b14_client, model_id=model_id,
+                        b14_client=b14_client, b14_stream_client=b14_stream_client, model_id=model_id,
                         model_policy=model_policy, task_type=task_type,
                         optimize_for=optimize_for,
                         service=chat_service, request_factory=Request,

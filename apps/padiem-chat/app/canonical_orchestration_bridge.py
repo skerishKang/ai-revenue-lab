@@ -7,7 +7,7 @@ replaced with a freshly resolved Shared Control Plane canonical subject.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 import re
 from typing import Any, Protocol
@@ -143,6 +143,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         conversation_options: ConversationTurnOptions | None = None,
+        on_text: Callable[[str], None] | None = None,
     ):
         resolved_subject_id = await self._resolve_engine_subject(user_id)
         if subject_id is not None and subject_id != resolved_subject_id:
@@ -171,6 +172,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
                 pc_gateway=pc_gateway,
                 timeout_seconds=timeout_seconds,
                 **({"conversation_options": conversation_options} if conversation_options is not None else {}),
+                **({"on_text": on_text} if on_text is not None else {}),
             )
         finally:
             self._current_engine_subject.reset(token)
