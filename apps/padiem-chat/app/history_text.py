@@ -90,7 +90,9 @@ def _expire_stale_confirmation_cards_rule(moment: datetime) -> tuple[str, list[A
     calling owner and no bound. The condition and the target value live here
     and only here.
     """
-    actions = sorted(PC_CONFIRMATION_CARD_ACTIONS)
+    actions = sorted(PC_CONFIRMATION_CARD_ACTIONS | frozenset({
+        "pc_drive_query", "pc_files_query", "pc_browser_query",
+    }))
     placeholders = ",".join("?" for _ in actions)
     condition = f"status=? AND action IN ({placeholders}) AND created_at<?"
     values = [STATUS_AWAITING_CONFIRMATION, *actions, _confirmation_card_cutoff(moment)]

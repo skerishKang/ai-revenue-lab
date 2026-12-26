@@ -138,7 +138,7 @@ LABEL_MAX_CHARS = 80
 # both space read-only polls by 2 seconds. It spaces GETs and never ends the wait, so
 # it is not a deadline.
 POLL_INTERVAL_SECONDS = 2.0
-UNANSWERED_STATUSES = frozenset({"pending", "running"})
+UNANSWERED_STATUSES = frozenset({"pending", "running", "waiting_approval"})
 TERMINAL_FAILURE_STATUSES = frozenset({"failed", "cancelled"})
 #: #82: how long this MONITOR is willing to wait for an answer. Standard 1 keeps the
 #: PC's own work free of any ceiling — the dispatch this canary started stays alive,

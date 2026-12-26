@@ -2039,7 +2039,21 @@ async def claw_pending_result(request: Request) -> JSONResponse:
                     "result_unconfirmed_reason"
                 ) in ("pc_dispatch_expired", "pc_result_unconfirmed"):
                     uncertainty = queue_state["result_unconfirmed_reason"]
-                    status = "result_unconfirmed"
+        if status in ("pending", "running"):
+            from .history_pc_run_state import settle_open_pc_run
+
+            closed_status = await settle_open_pc_run(history, user_id=uid, run_id=run_id)
+            if closed_status is not None:
+                fresh = await history.get_claw_run(uid, run_id)
+                if isinstance(fresh, dict):
+                    row = fresh
+                status = (
+                    "result_unconfirmed"
+                    if uncertainty is not None and closed_status == "failed"
+                    else closed_status
+                )
+            elif uncertainty is not None:
+                status = "result_unconfirmed"
         result = {"run_id": run_id, "conversation_id": cid, "status": status}
         if uncertainty is not None:
             result["reason"] = uncertainty
@@ -2187,6 +2201,18 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     # away lands in the conversation that started it — without the user doing
     # anything and without any caller choosing a destination.
     await _reconcile_local_runner_runs(request, uid, runs)
+
+    from .history_pc_run_state import settle_open_pc_run
+
+    for run in runs:
+        if not isinstance(run, dict) or run.get("status") not in ("pending", "running"):
+            continue
+        run_id = run.get("run_id")
+        if not isinstance(run_id, str) or not run_id:
+            continue
+        closed = await settle_open_pc_run(history_store, user_id=uid, run_id=run_id)
+        if closed is not None:
+            run["status"] = closed
 
     return JSONResponse({"ok": True, "runs": runs, "has_more": has_more}, status_code=200, headers=_NO_STORE_HEADERS)
 

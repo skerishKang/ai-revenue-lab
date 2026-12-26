@@ -160,6 +160,9 @@ async def chat_pc_tool_frames(
                 kept = {"conversation_id": cid} if cid is not None else {}
                 if staged:
                     guard.settled = True
+                    from .history_pc_run_state import fail_open_pc_run
+
+                    await fail_open_pc_run(store, user_id=uid, run_id=run_id)
                 else:
                     await guard.fail(COPY_GENERIC)
                     kept = guard.failure_fields

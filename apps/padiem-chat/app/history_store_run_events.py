@@ -179,8 +179,10 @@ class RunEventStore(StoreCore):
             # completed keeps that terminal: a late command result never
             # reopens it.
             self.db.prepare(
-                "UPDATE claw_run_history SET status=CASE WHEN status='failed' THEN status ELSE ? END, updated_at=?, "
-                "result_summary=CASE WHEN status='failed' AND result_summary='pc_read_failed' "
+                "UPDATE claw_run_history SET status=CASE WHEN status IN ('failed','cancelled','timed_out') "
+                "THEN status ELSE ? END, updated_at=?, "
+                "result_summary=CASE WHEN status IN ('cancelled','timed_out') THEN result_summary "
+                "WHEN status='failed' AND result_summary='pc_read_failed' "
                 "THEN result_summary ELSE ? END "
                 "WHERE id=? AND status != 'completed' "
                 "AND EXISTS (SELECT 1 FROM messages WHERE id=? AND conversation_id=?)"
@@ -260,8 +262,10 @@ class RunEventStore(StoreCore):
         now = _now_iso()
         bounded_summary = summary[:MAX_RUN_RESULT_SUMMARY_CHARS]
         statements = [self.db.prepare(
-            "UPDATE claw_run_history SET status=?, updated_at=?, "
-            f"result_summary=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL WHEN ? = 'pc_read_failed' AND ? = 'failed' THEN ? "
+            "UPDATE claw_run_history SET status=CASE WHEN status IN ('cancelled','timed_out') "
+            "THEN status ELSE ? END, updated_at=?, "
+            f"result_summary=CASE WHEN status IN ('cancelled','timed_out') THEN result_summary "
+            f"WHEN {RUN_TEXT_CLEARED} THEN NULL WHEN ? = 'pc_read_failed' AND ? = 'failed' THEN ? "
             "WHEN result_summary IS NULL THEN ? ELSE result_summary END "
             "WHERE id=? AND status != 'completed'"
         ).bind(status, now, bounded_summary, status, bounded_summary, bounded_summary, str(owned.get("id")))]
@@ -439,8 +443,10 @@ class RunEventStore(StoreCore):
         now = _now_iso()
         statements = [
             self.db.prepare(
-                "UPDATE claw_run_history SET status=?, updated_at=?, "
-                f"result_summary=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END "
+                "UPDATE claw_run_history SET status=CASE WHEN status IN ('cancelled','timed_out') "
+                "THEN status ELSE ? END, updated_at=?, "
+                f"result_summary=CASE WHEN status IN ('cancelled','timed_out') THEN result_summary "
+                f"WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END "
                 "WHERE id=? AND (result_summary IS NULL OR result_summary=?)"
             ).bind(status, now, summary[:MAX_RUN_RESULT_SUMMARY_CHARS], str(owned.get("id")), summary[:MAX_RUN_RESULT_SUMMARY_CHARS]),
             # The message insert carries the SAME guard as the run update, so a

@@ -564,6 +564,12 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
     )
     if command_scope is not None and receipt.status_code == 200:
         await _after_result(history_store, dispatch, outcome=outcome, summary=summary, output=command_output)
+        from .history_pc_run_state import settle_open_pc_run
+
+        await settle_open_pc_run(
+            history_store, user_id=dispatch["user_id"], run_id=dispatch["run_id"],
+            require_turn_ended=True,
+        )
     return receipt
 
 
@@ -588,6 +594,12 @@ async def _finish_what_follows(history_store, dispatch, *, outcome, summary, out
     if (isinstance(run, dict) and is_multi_command_action(run.get("action"))
             and run.get("status") in ("pending", "running")):
         await _after_result(history_store, dispatch, outcome=outcome, summary=summary, output=output)
+        from .history_pc_run_state import settle_open_pc_run
+
+        await settle_open_pc_run(
+            history_store, user_id=dispatch["user_id"], run_id=dispatch["run_id"],
+            require_turn_ended=True,
+        )
 
 
 async def follow_stored_result(history_store: Any, *, user_id: str, dispatch_id: str, tool_call_ref: Any) -> None:
@@ -613,6 +625,11 @@ async def follow_stored_result(history_store: Any, *, user_id: str, dispatch_id:
         str(dispatch["termination"]) if code is None else f"{dispatch['termination']}/{code}")
     await _after_result(history_store, {**dispatch, "tool_call_ref": tool_call_ref},
                         outcome=dispatch["state"], summary=summary, output=output)
+    from .history_pc_run_state import settle_open_pc_run
+
+    await settle_open_pc_run(
+        history_store, user_id=user_id, run_id=run["run_id"], require_turn_ended=True,
+    )
 
 
 async def _page_request_of(history, dispatch):
