@@ -158,8 +158,9 @@ class _NoRules:
 
 def _stand_in(command, disk):
     """PC의 셸이 없는 곳에서 이어쓰기 하나를 같은 답으로 대신한다."""
-    texts = [base64.b64decode(part).decode() for part in re.findall(r"FromBase64String\('([^']*)'\)", command)]
-    target, added = texts[0], texts[-1].encode()
+    found = (re.search(r"\$%s = [^;]*?FromBase64String\('([^']*)'\)" % name, command) for name in ("target", "payload"))
+    target, added = (base64.b64decode(one[1]) for one in found)
+    target = target.decode()
     path = disk / Path(target).name
     path.write_bytes((path.read_bytes() if path.exists() else b"") + added)
     raw = path.read_bytes()
