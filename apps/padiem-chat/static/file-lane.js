@@ -18,6 +18,11 @@
     return Number.isSafeInteger(file?.size) && file.size > 0 &&
       (file.size >= AUTO_BYTES || needsBinaryLane) && Object.hasOwn(TYPES, kind);
   }
+  function keepsText(file) {
+    const kind = extension(file);
+    return ["txt", "md", "csv"].includes(kind) && Number.isSafeInteger(file?.size) &&
+      file.size >= 1 && file.size < AUTO_BYTES; // tier-limit-keep: 3 빈 파일은 글로 읽지 않고 파일 레인 경계는 AUTO_BYTES 다
+  }
   async function available() {
     try {
       const response = await fetch("/api/files/capabilities", {credentials: "same-origin", cache: "no-store"});
@@ -97,5 +102,5 @@
       });
     });
   });
-  window.PadiemFileLane = Object.freeze({AUTO_BYTES, shouldUse, isBinary, available, pending, upload});
+  window.PadiemFileLane = Object.freeze({AUTO_BYTES, shouldUse, keepsText, isBinary, available, pending, upload});
 })();
