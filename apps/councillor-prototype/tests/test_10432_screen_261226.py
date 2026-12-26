@@ -104,8 +104,17 @@ def left_edge(page, control):
     rect = control.bounding_box()
     x = round(rect['x'])
     y = round(rect['y'] + rect['height'] / 2)
+    if x < 8:
+        # The phone footer starts 5px from the edge. A negative clip would
+        # truncate the strip and shift the indices. Sample the top edge instead.
+        clip = {'x': round(rect['x'] + rect['width'] / 2), 'y': round(rect['y']) - 8,
+                'width': 1, 'height': 16}
+        pixels = image.open(BytesIO(page.screenshot(clip=clip))).convert('RGB')
+        assert pixels.size == (1, 16)
+        return [pixels.getpixel((0, i)) for i in range(16)]
     clip = {'x': x - 8, 'y': y, 'width': 16, 'height': 1}
     pixels = image.open(BytesIO(page.screenshot(clip=clip))).convert('RGB')
+    assert pixels.size == (16, 1)
     return [pixels.getpixel((i, 0)) for i in range(pixels.width)]
 
 
@@ -224,3 +233,117 @@ def test_10441_header_edges(site, width):
         assert body['x'] == (width - body['width']) / 2
         assert abs(logo['x'] - body['x']) <= 1
         assert abs(buttons['x'] + buttons['width'] - body['x'] - body['width']) <= 1
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_review_filter_fill(site, width, theme):
+    with screen(site, 'activity', width, theme) as page:
+        search, category = page.locator('#activitySearch, #activityFilter').evaluate_all(
+            'fields => fields.map(e => getComputedStyle(e).backgroundColor)'
+        )
+        assert category == search != 'rgba(0, 0, 0, 0)', (category, search)
+
+
+@pytest.mark.parametrize('width', WIDTHS)
+@pytest.mark.parametrize('large', [False, True])
+def test_review_footer_text_and_hit_boxes(site, width, large):
+    with screen(site, 'index', width) as page:
+        if large:
+            page.locator('#textSizeToggle').click()
+        assert (page.locator('html').get_attribute('data-text-size') == 'large') == large
+        boxes, actual, original = page.locator('.footer-nav').evaluate('''nav => {
+            nav.scrollIntoView({block: 'center'});
+            const anchors = [...nav.querySelectorAll('a')];
+            const boxes = anchors.map(a => {
+                const {left, right, top, bottom} = a.getBoundingClientRect();
+                const hit = [left + 1, (left + right) / 2, right - 1].every(x =>
+                    [top + 1, (top + bottom) / 2, bottom - 1].every(y =>
+                        document.elementFromPoint(x, y)?.closest('a') === a));
+                return [left, right, top, bottom, hit];
+            });
+            const text = () => anchors.map(a => {
+                const range = document.createRange();
+                range.selectNodeContents(a);
+                const {left, right, top} = range.getBoundingClientRect();
+                return [left, right, top - nav.closest('footer').getBoundingClientRect().top];
+            });
+            const current = text();
+            // Reference: the original 20px gaps between natural-width labels.
+            nav.style.columnGap = '20px';
+            for (const a of anchors) {
+                a.style.minWidth = 'auto';
+                a.style.marginInline = '0';
+            }
+            return [boxes, current, text()];
+        }''')
+        assert len(boxes) == 7
+        for i, (x, right, y, bottom, hit) in enumerate(boxes):
+            assert hit and right - x >= 44 and bottom - y >= 44, (i, boxes[i])
+            for left, end, top, low, _ in boxes[:i]:
+                assert right <= left or end <= x or bottom <= top or low <= y, (i, boxes)
+        for i, (label, reference) in enumerate(zip(actual, original)):
+            assert all(abs(a - b) <= 2 for a, b in zip(label, reference)), (i, label, reference)
+            if i and boxes[i][2] == boxes[i - 1][2]:
+                assert abs(label[0] - actual[i - 1][1] - 20) <= 2, (i, actual)
+
+
+def _outline_ratio(page, box, offset):
+    image = pytest.importorskip('PIL.Image')
+    x, y, w, h = (int(value + 0.5) for value in box)
+    # An outer ring can fall behind the header or outside the viewport.
+    samples = [(x + w // 2, y - offset - 1, 0, -1),
+               (x - offset - 1, y + h // 2, -1, 0),
+               (x + w + offset, y + h // 2, 1, 0),
+               (x + w // 2, y + h + offset, 0, 1)]
+    viewport = page.viewport_size
+    for cx, cy, dx, dy in samples:
+        if not (4 <= cx < viewport['width'] - 4 and 4 <= cy < viewport['height'] - 4):
+            continue
+        if cy < 60 and y >= 60:
+            continue
+        clip = {'x': cx - 4, 'y': cy - 4, 'width': 9, 'height': 9}
+        pixels = image.open(BytesIO(page.screenshot(clip=clip))).convert('RGB')
+        ratio = contrast(pixels.getpixel((4, 4)), pixels.getpixel((4 + 2 * dx, 4 + 2 * dy)))
+        if ratio > 1.05:
+            return ratio
+    return 1.0
+
+
+def _tab_contrasts(page):
+    results = []
+    for _ in range(240):
+        page.keyboard.press('Tab')
+        step = page.evaluate('''() => {
+            const e = document.activeElement;
+            if (e === document.body) return null;
+            if (e.tagName === 'VIDEO' && !e.matches(':focus-visible')) return 'native';
+            e.scrollIntoView({block: 'center', behavior: 'instant'});
+            const {x, y, width, height} = e.getBoundingClientRect();
+            const style = getComputedStyle(e);
+            const label = e.closest('.mobile-tabbar') ? 'tab:' + e.textContent.trim() :
+                e.id || e.className || e.tagName;
+            return [label, e.matches(':focus-visible'), parseFloat(style.outlineWidth),
+                    [x, y, width, height], parseInt(style.outlineOffset)];
+        }''')
+        if step is None:
+            return results
+        if step == 'native':
+            continue
+        label, visible, thickness, box, offset = step
+        assert visible and thickness >= 2, step
+        results.append((label, _outline_ratio(page, box, offset)))
+    pytest.fail('Tab did not leave the page')
+
+
+@pytest.mark.parametrize('name', PAGES)
+@pytest.mark.parametrize('width', [390, 1440])
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_review_all_tab_outlines(site, name, width, theme):
+    with screen(site, name, width, theme) as page:
+        page.set_viewport_size({'width': width, 'height': 900})
+        results = _tab_contrasts(page)
+        assert results and sum(label.startswith('tab:') for label, _ in results) == (5 if width == 390 else 0)
+        if name == 'activity':
+            assert page.locator('.activity-item').first.get_attribute('id') in dict(results)
+        assert not [(label, round(ratio, 3)) for label, ratio in results if ratio < 3]

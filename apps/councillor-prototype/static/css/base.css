@@ -41,6 +41,8 @@
   --fs-body: 16px;
   --fs-label: 14px;
   --tap: 44px;
+  /* 바닥글의 한글 한 자 폭. 글씨 크기에 따라 누름 영역의 여백도 달라진다. */
+  --footer-glyph: 0.8643em;
   /* Both families are self-hosted (static/fonts/). The webfont family is named
      first so a locally installed copy can never take over the rendering. */
   --font: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;

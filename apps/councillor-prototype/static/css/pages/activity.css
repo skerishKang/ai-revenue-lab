@@ -4,7 +4,7 @@
 
 .activity-toolbar select {
   min-height: var(--tap); padding: 10px 14px; border-radius: var(--radius-sm);
-  border: 1px solid var(--input-border); background: var(--bg-soft);
+  border: 1px solid var(--input-border); background: var(--input-bg);
   color: var(--text); font: inherit; font-size: var(--fs-body);
 }
 
@@ -41,7 +41,7 @@
 .activity-item:hover { background: var(--bg-soft); }
 
 /* 목록의 둥근 모서리 밖으로 나간 초점선은 잘리므로 안쪽에 그린다. */
-[data-theme="dark"] .activity-item:focus-visible { outline-offset: -4px; }
+.activity-item:focus-visible { outline-offset: -4px; }
 
 .activity-item > noscript { display: none; }
 

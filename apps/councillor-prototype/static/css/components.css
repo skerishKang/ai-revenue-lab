@@ -184,6 +184,11 @@ html[data-text-size="large"] .icon-text-large { display: none; }
   color: rgba(245, 241, 232, 0.8); text-decoration: none; font-size: var(--fs-body);
 }
 
+/* 홈과 미디어는 글자보다 넓어진 누름 영역만 양쪽 간격에 나눠 넣는다. */
+.footer-nav a:first-child { margin-inline: min(0px, (var(--footer-glyph) - var(--tap)) / 2); }
+
+.footer-nav a[href^="./media"] { margin-inline: min(0px, (3 * var(--footer-glyph) - var(--tap)) / 2); }
+
 .site-footer :focus-visible { outline-color: var(--outlined-control-contrast); }
 
 .footer-nav a:hover { color: var(--paper); text-decoration: underline; }
@@ -246,6 +251,8 @@ html[data-text-size="large"] .icon-text-large { display: none; }
     border-top: 2px solid transparent;
   }
 .mobile-tabbar a.active { color: var(--accent-2-text); border-top-color: var(--accent-text); font-weight: 700; }
+/* 바닥글 위에서도 흰 탭 바탕 안에 초점선이 보이도록 한다. */
+[data-theme="light"] .mobile-tabbar a:focus-visible { outline-offset: -5px; }
 /* The fixed bar must not cover the footer's last line. The band below the footer
      reserves one tab stop; the bar's own hairline top border can still overlap the
      footer's bottom padding edge by 1px, which leaves the note text ~19px clear. */body { padding-bottom: calc(var(--tap) + env(safe-area-inset-bottom, 0px)); }
