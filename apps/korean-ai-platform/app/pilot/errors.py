@@ -216,14 +216,23 @@ class UpstreamClientError(PilotError):
     (502 ``upstream_client_error``) is unchanged.
     """
 
-    def __init__(self, upstream_status: int = 400, *, reason: str | None = None) -> None:
+    def __init__(self, upstream_status: int = 400, *, reason: str | None = None,
+                 request_rejected: bool = False) -> None:
         self.upstream_status = upstream_status
         self.reason = reason or f"upstream_http_{upstream_status}"
+        self.request_rejected = request_rejected
         super().__init__(
             code="upstream_client_error",
             message=f"Provider가 요청을 거부했습니다 (upstream HTTP {upstream_status}).",
             status_code=502,
         )
+
+
+def request_refusal_fields(error: PilotError) -> dict[str, bool]:
+    """A final request rejection, not a diagnosis of token usage or a quota failure."""
+    if isinstance(error, UpstreamClientError) and error.request_rejected:
+        return {"request_rejected": True}
+    return {}
 
 
 class UpstreamResponseTooLarge(PilotError):

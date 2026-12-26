@@ -404,6 +404,38 @@ def test_stream_the_last_candidate_returns_its_own_error(monkeypatch):
     assert response.json()["error"]["code"] == "upstream_client_error"
 
 
+@pytest.mark.parametrize(("status", "body", "rejected"), [
+    (400, '{"error":{"code":"context_length_exceeded"}}', True),
+    (413, '{"error":{"message":"request too large"}}', True),
+    (400, '', False),
+    (413, '{"error":', False),
+    (400, '{}', False),
+    (413, '{}', False),
+    (400, '{"error":{"type":"insufficient_quota"}}', False),
+    (413, '{"error":{"code":"quota_exceeded"}}', False),
+    (402, '{}', False),
+    (404, '{}', False),
+])
+def test_exhausted_request_refusal_is_explicit_on_both_surfaces(client, monkeypatch, status, body, rejected):
+    _setup(monkeypatch)
+
+    async def complete(**kwargs):
+        plat._raise_upstream_error(status, "example", body)
+
+    async def stream(**kwargs):
+        plat._raise_upstream_error(status, "example", body)
+        yield StreamEvent(done=True)  # pragma: no cover
+
+    monkeypatch.setattr(plat, "call_platform_chat_completions", complete)
+    with _stream_client(monkeypatch, stream) as streaming:
+        for response in (_post(client), _stream_post(streaming)):
+            assert response.status_code == 502
+            error = response.json()["error"]
+            assert error["code"] == "upstream_client_error"
+            assert error.get("request_rejected", False) is rejected
+            assert "upstream_insufficient_quota" not in response.text
+
+
 def test_stream_a_failure_after_the_first_visible_token_stays_terminal(monkeypatch):
     _setup(monkeypatch)
     calls: list[str] = []

@@ -74,12 +74,13 @@ class PcRunRecordsStore:
 
     def _statements(self, user_id, ids):
         kinds = ",".join("?" * len(_CONTENT_FREE_OPERATIONS))
+        # +user_id keeps the member guard but stops SQLite choosing the user_id index, so the lookup follows dispatch_id.
         calls = ("SELECT tool_call_ref FROM oracle_mesh_dispatch "
-                 "WHERE tool_call_ref IS NOT NULL AND user_id=? AND " + _IDS)
+                 "WHERE tool_call_ref IS NOT NULL AND +user_id=? AND " + _IDS)
         return [
             self.db.prepare(sql).bind(*values) for sql, values in (
-                ("DELETE FROM pc_search_cursor WHERE user_id=? AND (tool_call_ref IN (" + calls + ") "
-                 "OR tool_call_ref IN (SELECT tool_call_ref || ? FROM (" + calls + ")))",
+                ("DELETE FROM pc_search_cursor WHERE user_id=? AND tool_call_ref IN (" + calls
+                 + " UNION ALL SELECT tool_call_ref || ? FROM (" + calls + "))",
                  (user_id, user_id, ids, _SEARCH_ID_ROW, user_id, ids)),
                 ("DELETE FROM oracle_mesh_page_result WHERE " + _IDS, (ids,)),
                 ("UPDATE queue_background_dispatch SET job_operation_json=NULL WHERE " + _IDS
@@ -91,6 +92,6 @@ class PcRunRecordsStore:
                 ("UPDATE oracle_mesh_dispatch SET state='failed', termination='cancelled' "
                  "WHERE user_id=? AND state='pending' AND nonce_sha256 IS NULL AND " + _IDS, (user_id, ids)),
                 ("UPDATE oracle_mesh_dispatch SET command_text=NULL, path_relative='deleted', "
-                 "file_path='deleted', evidence_ref=NULL WHERE user_id=? AND " + _IDS, (user_id, ids)),
+                 "file_path='deleted', evidence_ref=NULL WHERE +user_id=? AND " + _IDS, (user_id, ids)),
             )
         ]

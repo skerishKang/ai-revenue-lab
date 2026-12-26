@@ -39,6 +39,8 @@ from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_cont
 from .harness_stream_round import consume_first_visible, round_failure
 from .chat_answer_end import finished_answer_frames
 from .chat_attachment_links import keep_saved_turn
+from .chat_attachment_dispatch import complete_with_followup, grounded_for_followup, stream_with_followup
+from .chat_attachment_followup import bind_followup
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming, ended_in_error
 from .identity_call_map import link_run
@@ -430,7 +432,7 @@ async def _connector_tool_lane(
         result_json, await connector_result_context_chars(request, uid))
     result_context = "[connector:" + tool_name + " 결과]\n" + result_json
 
-    follow = client.stream_text_auto(
+    follow = stream_with_followup(request, uid, client, _close_stream,
         messages,
         skill=skill,
         additional_system_context=(
@@ -1196,7 +1198,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     # context and is never offered a PC tool, so it can neither be deferred
     # nor handed to the PC lane. Connector READ tools join the same
     # declaration only when the bounded grant check said "granted".
-    stream = client.stream_text_auto(
+    stream = stream_with_followup(request, uid, client, _close_stream,
         messages,
         skill=skill,
         additional_system_context=join_system_context(reference_context, pc_note, ask_note(request), connector_note, automation_note, card_guide),
@@ -1217,6 +1219,14 @@ def _api_chat_stream_response(body_iterator, background=None):
         },
         background=background,
     )
+
+def _note_stream_turn_metrics(request, raw, conversation_id, messages, reference_context, auto_plan):
+    from .orchestration_routes import note_turn_metrics
+
+    turn_evidence = _public_evidence(auto_plan.prepared.evidence) if auto_plan is not None and auto_plan.prepared is not None else []
+    note_turn_metrics(request, raw, conversation_id=conversation_id, messages=messages, context=reference_context, evidence=turn_evidence)
+    return turn_evidence
+
 
 async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     intake_response, intake_values = await _api_chat_stream_intake(request, timing)
@@ -1243,9 +1253,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     skill_error, skill_use, reference_context = await maybe_chat_skill_context(request, raw, latest_user_text, reference_context)
     if skill_error is not None:
         return skill_error
-    from .orchestration_routes import note_turn_metrics
-    turn_evidence = _public_evidence(auto_plan.prepared.evidence) if auto_plan is not None and auto_plan.prepared is not None else []
-    note_turn_metrics(request, raw, conversation_id=conversation_id, messages=messages, context=reference_context, evidence=turn_evidence)
+    turn_evidence = _note_stream_turn_metrics(request, raw, conversation_id, messages, reference_context, auto_plan)
+    bind_followup(request, conversation_id, effective_project_id)
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, card_guide=declared_card_guide(raw))
@@ -1681,7 +1690,8 @@ async def api_chat(request: Request) -> JSONResponse:
                         request.app.state.b14_catalog_source,
                     )
                     client = apply_guard_to_client(client, guard)
-                    return await client.complete(
+                    return await complete_with_followup(
+                        request, uid, conversation_id, effective_project_id, attachments, client,
                         messages,
                         skill=skill,
                         additional_system_context=reference_context,
@@ -1689,7 +1699,7 @@ async def api_chat(request: Request) -> JSONResponse:
                     )
 
                 if auto_decision is not None and auto_decision.requires_search:
-                    grounded: GroundedChatService = request.app.state.grounded_chat
+                    grounded: GroundedChatService = grounded_for_followup(request, uid, conversation_id, effective_project_id, messages, attachments)
                     try:
                         result = await grounded.complete(
                             messages,
@@ -1712,7 +1722,7 @@ async def api_chat(request: Request) -> JSONResponse:
                     if auto_decision is not None:
                         result.update(auto_grounding_skip_fields(auto_decision))
             else:
-                grounded = request.app.state.grounded_chat
+                grounded = grounded_for_followup(request, uid, conversation_id, effective_project_id, messages, attachments)
                 result = await grounded.complete(
                     messages,
                     skill=skill,
