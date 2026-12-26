@@ -524,15 +524,25 @@
     return button;
   }
 
+  // 날짜를 읽을 수 없는 글은 서버 역순의 자리에 두고, 날짜가 있는 자리끼리만
+  // 정렬한다. 두 기준을 한 비교 함수에 섞으면 세 글의 순서가 순환할 수 있다.
+  function newestSavedFiles(files) {
+    const rows = files.map((file) => ({ file, time: Date.parse(file.updated_at || file.created_at) }));
+    const dated = rows.filter((row) => Number.isFinite(row.time)).sort((a, b) => b.time - a.time);
+    let next = 0;
+    return rows.reverse().map((row) => Number.isFinite(row.time) ? dated[next++].file : row.file);
+  }
+
   function addPagedSavedRows(container, list, files, render) {
+    const sorted = newestSavedFiles(files);
     let count = 0;
     let more = null;
     const grow = () => {
-      const next = files.slice(count, count + 10);
+      const next = sorted.slice(count, count + 10);
       next.forEach((file) => list.appendChild(render(file)));
       count += next.length;
       if (more && more.parentNode) more.parentNode.removeChild(more);
-      if (count < files.length) {
+      if (count < sorted.length) {
         more = el("button", "council-saved-more", "더 보기");
         more.type = "button";
         more.addEventListener("click", grow);
@@ -3133,8 +3143,6 @@
     return prompt;
   }
 
-  // #10344 1: 도구를 닫거나 다른 도구로 가면 활동집의 확인할 곳을 지운다(refreshArchive 가 등록).
-  let resetBookChecks = null;
   const meetingModule = (() => {
     let pcSection = null;
 
@@ -3327,7 +3335,6 @@
         // photo roster never belongs here either. The stored kind decides the
         // family; documents from before kinds existed keep the name rule.
         const meetingFiles = files.filter(isMeetingFile).filter(sameCountry);
-        const bookFiles = files.filter(isBookFile);
         const meetingMeta = {};
         for (const file of meetingFiles) {
           const content = await fetchProjectFile(pid, file.id);
@@ -3583,12 +3590,14 @@
         const bookNotesList = el("div", "council-book-notes-list");
         bookNotes.appendChild(bookNotesList);
         arc.appendChild(bookNotes);
-        function renderBookNotes(lines) {
+        function renderBookChecks(lines, message = "") {
           bookNotesList.replaceChildren();
           (lines || []).forEach((line) => bookNotesList.appendChild(el("p", null, line)));
           bookNotes.hidden = !(lines && lines.length);
+          factResult.textContent = message;
+          factResult.hidden = !message;
         }
-        resetBookChecks = () => renderBookNotes([]);
+
 
         function refreshBookSave() {
           bookSave.disabled = bookBusy || bookFailed || !String(bookOutput.value || "").trim();
@@ -3623,9 +3632,7 @@
               contents.push("[기록: " + data.file.name + "]\n" + data.file.content);
             }
             setNotice(bookNotice, "활동집 초안을 만드는 중…", "busy");
-            factResult.textContent = "";
-            factResult.hidden = true;
-            renderBookNotes([]);
+            renderBookChecks([]);
             stage = "generate";
             const answer = await apiChat(buildBookPrompt(contents), "meeting", (partial) => {
               setResultValue(bookOutput, splitBookDraft(partial).body);
@@ -3648,9 +3655,7 @@
               factMessage = "원문 대조를 하지 못했습니다. 사실관계를 직접 확인해 주세요";
             }
             setResultValue(bookOutput, final.body);
-            renderBookNotes(final.notes);
-            factResult.textContent = factMessage;
-            factResult.hidden = !factMessage;
+            renderBookChecks(final.notes, factMessage);
             bookResult.hidden = false;
             bookFailed = false;
             finishGeneration(bookNotice, bookResult);
@@ -3717,30 +3722,23 @@
           }
           const saved = outcome.file;
           setNotice(bookNotice, "");
-          // The list is refreshed from the server, which rebuilds the archive -
-          // including this editor - so the draft the user just saved is written
-          // back and the confirmation lands on the node that is actually on screen.
-          await refreshArchive(arc);
-          const current = document.getElementById("councilBookOutput");
-          const currentResult = document.getElementById("councilBookResult");
-          const currentSave = document.getElementById("councilBookSave") || bookSave;
-          if (current && currentResult) {
-            current.value = text;
-            currentResult.hidden = false;
-            // #10201 1: the rebuilt editor starts with an empty draft, so its
-            // save button is disabled until the restored text is accounted for.
-            if (currentSave) currentSave.disabled = !String(current.value || "").trim();
-          }
-          currentSave.textContent = "저장됨";
-          setTimeout(() => { currentSave.textContent = "활동집 저장"; }, 1500);
+          // 저장된 활동집 목록만 갱신해 초안과 확인 글, 원문 대조 결과를 함께 유지한다.
+          bookSave.textContent = "저장됨";
+          setTimeout(() => { bookSave.textContent = "내 기록에 저장"; }, 1500);
+          renderBookList(await listProjectFiles(pid));
           // querySelectorAll returns a NodeList, which has no .find.
           const opened = Array.from(arc.querySelectorAll(".council-book-open"))
             .find((b) => String(b.textContent).indexOf(saved.name) === 0);
           if (opened) opened.setAttribute("aria-current", "true");
         });
 
-        if (bookFiles.length) {
-          const bookSec = el("div", "council-book-list");
+        const bookSec = el("div", "council-book-list");
+        arc.appendChild(bookSec);
+        function renderBookList(records) {
+          const bookFiles = newestSavedFiles(records.filter(isBookFile));
+          bookSec.replaceChildren();
+          bookSec.hidden = !bookFiles.length;
+          if (!bookFiles.length) return;
           bookSec.appendChild(el("h3", null, "저장된 활동집"));
           const bookUl = document.createElement("ul");
           bookFiles.forEach((f) => {
@@ -3761,7 +3759,7 @@
               // 저장된 파일 자체는 건드리지 않는다(다시 저장할 때만 새 파일).
               const stored = splitBookDraft(content);
               setResultValue(bookOutput, stored.body);
-              renderBookNotes(stored.notes);
+              renderBookChecks(stored.notes);
               bookFailed = false;
               setNotice(bookNotice, "");
               refreshBookSave();
@@ -3771,8 +3769,8 @@
             bookUl.appendChild(li);
           });
           bookSec.appendChild(bookUl);
-          arc.appendChild(bookSec);
         }
+        renderBookList(files);
       }
 
       // The archive and the stored-book list load when the tool opens, the same
@@ -4193,7 +4191,6 @@
       const opened = MODULES[tool];
       if (opened && typeof opened.onOpen === "function") opened.onOpen();
     }
-    if (tool !== "meeting" && typeof resetBookChecks === "function") resetBookChecks();
     paintWorkspace(tool || null);
     return session.selected;
   }
