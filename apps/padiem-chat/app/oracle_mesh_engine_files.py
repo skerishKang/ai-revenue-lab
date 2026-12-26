@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -105,6 +106,26 @@ def _log_pc_files_identity(metrics: dict, started: float) -> None:
         (device[:6] if isinstance(device, str) else "-") or "-",
         tool, ms,
     )
+
+
+async def _engine_dispatch_status_read(reader, history_store, *, uid, dispatch_id, payload):
+    """Read one dispatch, or wait for the queue result when the Engine asked to wait."""
+    wait = payload.get("wait")
+    if wait is not None:
+        waiter = getattr(history_store, "wait_oracle_mesh_dispatch_for_owner", None)
+        if callable(waiter):
+            from .queue_store_proxy import QueueUnavailable
+            try:
+                row = await waiter(
+                    user_id=uid, dispatch_id=dispatch_id, wait=wait,
+                    seen_state=payload.get("seen_state", "pending"),
+                )
+            except QueueUnavailable as refused:
+                if refused.status_code != 400:
+                    raise
+            else:
+                return row, True
+    return await reader(user_id=uid, dispatch_id=dispatch_id), False
 
 
 def _listed_folder_fields(dispatch, roots):
@@ -224,7 +245,9 @@ async def _engine_pc_files_call(
     if not callable(reader):
         return _error(503, "oracle_mesh_unconfigured")
     try:
-        dispatch = await reader(user_id=uid, dispatch_id=dispatch_id)
+        dispatch, waited = await _engine_dispatch_status_read(
+            reader, history_store, uid=uid, dispatch_id=dispatch_id, payload=payload,
+        )
     except Exception:
         return _error(503, "oracle_mesh_dispatch_unavailable")
     kind = dispatch.get("kind") if isinstance(dispatch, dict) else None
@@ -289,7 +312,7 @@ async def _engine_pc_files_call(
                 # only reader of this response.
                 **folder,
             },
-        })
+        }, headers={"x-padiem-pc-status-wait": "1"} if waited else None)
     # A command result is ready only after a clean terminal row. A read keeps
     # its verified body on a failed row too (the executor's bounded
     # PADIEM_PC_FILE_ERROR marker), so the Engine can surface the same error
@@ -950,10 +973,20 @@ async def _engine_pc_files_call_verify(
         expected = {"subject_id", "run_id", "device_id", "mode", "output", "source", "tool_call_ref"}
     elif mode in ("command_status", "result"):
         expected = {"subject_id", "run_id", "dispatch_id", "mode"}
+        if mode == "command_status" and "wait" in payload:
+            optional = {"wait", "seen_state"}
     else:
         return _error(400, "claw_engine_files_invalid_body"), {}
     if not (expected <= set(payload) <= expected | optional):
         return _error(400, "claw_engine_files_invalid_body"), {}
+    if requested_mode == "command_status" and "wait" in payload:
+        wait = payload.get("wait")
+        seen = payload.get("seen_state", "pending")
+        if (isinstance(wait, bool) or not isinstance(wait, (int, float))
+                or not math.isfinite(float(wait)) or wait <= 0
+                or not isinstance(seen, str)
+                or seen not in ("pending", "received", "store_failed", "done", "failed")):
+            return _error(400, "claw_engine_files_invalid_body"), {}
     if not all(
         isinstance(payload.get(name), str) and 0 < len(payload[name]) <= 512
         for name in ("subject_id", "run_id")
@@ -1101,11 +1134,19 @@ async def _engine_pc_files_call_verify(
     }
 
 
+def _files_wait_protocol(response: JSONResponse) -> JSONResponse:
+    """Tell the Engine this Chat knows the optional result-wait status request."""
+    if response.status_code == 200:
+        response.headers["x-padiem-pc-wait-protocol"] = "1"
+    return response
+
+
 async def oracle_mesh_engine_claw_files_call(request: Request) -> JSONResponse:
     metrics: dict = {}
     started = time.monotonic()
     try:
-        return await _engine_pc_files_call(request, product="claw", metrics=metrics)
+        return _files_wait_protocol(
+            await _engine_pc_files_call(request, product="claw", metrics=metrics))
     finally:
         _log_pc_files_identity(metrics, started)
 
@@ -1115,6 +1156,7 @@ async def oracle_mesh_engine_chat_files_call(request: Request) -> JSONResponse:
     metrics: dict = {}
     started = time.monotonic()
     try:
-        return await _engine_pc_files_call(request, product="chat", metrics=metrics)
+        return _files_wait_protocol(
+            await _engine_pc_files_call(request, product="chat", metrics=metrics))
     finally:
         _log_pc_files_identity(metrics, started)

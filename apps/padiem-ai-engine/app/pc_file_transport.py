@@ -69,6 +69,83 @@ _PC_FILES_POLL_SECONDS_CAP = 1.0
 _PC_FILES_JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 
 
+#: Whether this Chat endpoint knows the optional result-wait status request, and
+#: whether its latest command_status answer really waited in the queue.
+_PC_WAIT_PROTOCOL: ContextVar[bool] = ContextVar("pc_wait_protocol", default=False)
+_PC_STATUS_WAITED: ContextVar[bool] = ContextVar("pc_status_waited", default=False)
+
+
+def _reset_pc_wait_state() -> None:
+    _PC_WAIT_PROTOCOL.set(False)
+    _PC_STATUS_WAITED.set(False)
+
+
+def _pc_wait_protocol_seen() -> bool:
+    return _PC_WAIT_PROTOCOL.get()
+
+
+def _pc_status_wait_honored() -> bool:
+    return _PC_STATUS_WAITED.get()
+
+
+def _pc_status_wait_payload(dispatch_id: str, wait_seconds: float | None,
+                            seen_state: str) -> dict[str, Any]:
+    if wait_seconds is None or wait_seconds <= 0:
+        return {"dispatch_id": dispatch_id}
+    return {"dispatch_id": dispatch_id, "wait": float(wait_seconds),
+            "seen_state": seen_state}
+
+
+async def _pc_files_wait_pause(
+    *, honored: bool, seen_state: str, row_state: Any,
+    requested_wait: float | None, started_at: float,
+    wait_deadline: float | None, poll_seconds: float,
+    clock: Any, sleep: Any,
+) -> float:
+    """Pause with the existing poll interval after an early same-state wait answer.
+
+    A queue that is stopping answers a wait at once with the same state. Without
+    a pause the handler would ask again without rest. A changed state answers
+    without a pause so the next wait starts at once. The interval grows with the
+    existing status ladder, capped by the existing poll cap, and never passes the
+    handler deadline.
+    """
+    if not honored or row_state not in ("pending", "received") or row_state != seen_state:
+        return poll_seconds
+    if requested_wait is None or clock() - started_at >= requested_wait:
+        return poll_seconds
+    delay = poll_seconds
+    if wait_deadline is not None:
+        remaining = wait_deadline - clock()
+        if remaining < delay:
+            delay = remaining
+    if delay > 0:
+        await sleep(delay)
+    return min(poll_seconds + poll_seconds, _PC_FILES_POLL_SECONDS_CAP)
+
+
+def _files_response_header(response: Any, name: str) -> str:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return ""
+    getter = getattr(headers, "get", None)
+    if not callable(getter):
+        return ""
+    try:
+        value = getter(name)
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    if not isinstance(value, str):
+        return ""
+    if value:
+        return value
+    try:
+        value = getter(name.lower())
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    return value if isinstance(value, str) else ""
+
+
 def _pc_files_wait_seconds() -> float | None:
     """Administrator requests have no product deadline; members keep the configured first wait."""
     state = PC_QUERY_RUN_SCOPE.get()
@@ -303,6 +380,8 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
         headers=headers,
         body=body.decode(),
     )
+    if mode == "command_status":
+        _PC_STATUS_WAITED.set(False)
     try:
         response = await service.fetch(request.js_object)
         status = int(response.status)
@@ -336,6 +415,11 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
              if stage == "pc_files_path_invalid"
              else "PC file operation was denied or failed; no fallback execution"),
         )
+    if mode == "command_status":
+        _PC_STATUS_WAITED.set(
+            _files_response_header(response, "x-padiem-pc-status-wait") == "1")
+    if _files_response_header(response, "x-padiem-pc-wait-protocol") == "1":
+        _PC_WAIT_PROTOCOL.set(True)
     if mode == "command_status" and isinstance(state, dict):
         row = data.get("dispatch")
         if isinstance(row, dict) and row.get("list_drive_verified") is True:

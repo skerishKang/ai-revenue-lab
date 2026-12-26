@@ -85,6 +85,7 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
     "get_oracle_mesh_dispatch_for_owner",
+    "wait_oracle_mesh_dispatch_for_owner",
     "mark_oracle_mesh_store_failed",
     "oldest_pending_oracle_mesh_dispatch",
     "oracle_mesh_dispatch_cancellation",
@@ -401,9 +402,12 @@ class QueueStoreClient:
         del probe
         timeout_seconds = (FINISH_PC_OUTPUT_TIMEOUT_SECONDS if method == "finish_pc_output"
                            else self._timeout)
-        waiting = method == "take_pc_helper_job" and arguments.get("wait", 0)
+        waited = (arguments.get("wait", 0)
+                  if method in ("take_pc_helper_job", "wait_oracle_mesh_dispatch_for_owner") else 0)
+        waiting = (isinstance(waited, (int, float)) and not isinstance(waited, bool)
+                   and waited > 0)
         if waiting:
-            timeout_seconds = waiting + self._timeout
+            timeout_seconds = waited + self._timeout
         client_options: dict[str, Any] = {
             "timeout": httpx.Timeout(self._timeout, connect=3.0),
             "follow_redirects": False,
@@ -604,6 +608,7 @@ class QueueBackedDriveStore:
 #: Reads whose rows arrive already scoped to one owner, so they may carry the handle.
 _OWNER_SCOPED_ROW_READS = frozenset({
     "consume_oracle_mesh_dispatch", "consume_oracle_mesh_image_receipt", "get_oracle_mesh_dispatch_for_owner",
+    "wait_oracle_mesh_dispatch_for_owner",
     "get_oracle_mesh_dispatch_pin", "get_oracle_mesh_run_correlation",
     "get_oracle_mesh_run_command",
 })

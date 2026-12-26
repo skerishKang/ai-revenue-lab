@@ -62,6 +62,7 @@ DISPATCH_METHODS = frozenset({
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
     "get_oracle_mesh_dispatch_for_owner",
+    "wait_oracle_mesh_dispatch_for_owner",
     "mark_oracle_mesh_store_failed",
     "oldest_pending_oracle_mesh_dispatch",
     "oracle_mesh_dispatch_cancellation",
@@ -176,6 +177,7 @@ READ_PATH_METHODS = frozenset({
     "link_for",
     "get_pc_output_dispatch_for_owner",
     "get_oracle_mesh_dispatch_for_owner",
+    "wait_oracle_mesh_dispatch_for_owner",
     "get_oracle_mesh_dispatch_pin",
     "get_oracle_mesh_run_command",
     "consume_oracle_mesh_dispatch",
@@ -398,8 +400,9 @@ def make_internal_handler(*, state: Any, service_secret: str,
         _release_transaction(state, facts)
         try:
             result = method(**arguments)
-            if name == "take_pc_helper_job" and arguments.get("wait"):
-                # #9124: this one call may wait for a job; nothing is claimed for a caller who left.
+            if ((name == "take_pc_helper_job" and arguments.get("wait"))
+                    or (name == "wait_oracle_mesh_dispatch_for_owner" and arguments.get("wait"))):
+                # #9124/#261226: these calls may wait; nothing is done for a caller who left.
                 result = await answer_while_connected(request, result, watch_stop=False)
             elif hasattr(result, "__await__"):
                 result = await result

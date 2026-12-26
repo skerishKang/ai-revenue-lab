@@ -101,6 +101,7 @@ from pc_page_store import PcPageStore, PAGE_METHODS
 from pc_search_cursor_store import PcSearchCursorStore, SEARCH_CURSOR_CLEANUP_METHODS, SEARCH_CURSOR_METHODS
 from pc_helper_report_store import PcHelperReportStore, HELPER_REPORT_METHODS
 from pc_helper_door_store import HELPER_DOOR_METHODS, PcHelperDoorStore
+from pc_result_waiting import DispatchResults
 from pc_helper_job_store import HELPER_JOB_METHODS, PcHelperJobStore
 from pc_helper_command_store import HELPER_RESULT_METHODS, PcHelperCommandStore
 from pc_helper_status_store import HELPER_STATUS_METHODS, PcHelperStatusStore
@@ -368,6 +369,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         pc_device_keys_enabled=pc_device_keys,
     )
     app.state.history_store = QueueHistoryStore(database, run_ownership=_forwarded_run_ownership)
+    app.state.history_store.result_waiters = DispatchResults()
     if executor_wake:
         # A poll that waits is answered when the line moves, not at its next look (executor_line).
         app.state.history_store.executor_line = ExecutorLine()

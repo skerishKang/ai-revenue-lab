@@ -39,4 +39,9 @@ async def settle_turn_ended(store, *, dispatch_id=None) -> int:
     if dispatch_id is not None:
         sql += " AND dispatch_id=?"
         values.append(dispatch_id)
-    return _changed_rows(await store.db.prepare(sql).bind(*values).run())
+    changed = _changed_rows(await store.db.prepare(sql).bind(*values).run())
+    if changed:
+        wake = getattr(store, "_wake_result_waiters", None)
+        if callable(wake):
+            wake()
+    return changed
