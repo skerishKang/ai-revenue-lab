@@ -115,7 +115,7 @@ def prerender_home(data: dict) -> dict:
         + _media_card(
             m,
             "col-item",
-            f'{_img(m["thumb"], "col-thumb", "(max-width: 900px) 120px, 60px", 120, 90)}'
+            f'{_img(m["thumb"], "col-thumb", "120px", 120, 90)}'
             f'<div><p class="col-item-title">{_e(m["title"])}</p>'
             f'<p class="col-item-meta">{_e(m["kind"])}</p></div>',
         )
@@ -187,6 +187,7 @@ def prerender_activity(data: dict) -> str:
 
 def prerender_media(data: dict) -> str:
     tiles = [m for m in data["media"]["tiles"] if m.get("thumb")]
+    sizes = "(max-width: 600px) 100vw, (max-width: 1100px) 50vw, 33vw"
     cards = []
     for m in tiles:
         notes = "".join(f"<li>{_e(note)}</li>" for note in (m.get("notes") or []))
@@ -194,7 +195,7 @@ def prerender_media(data: dict) -> str:
             '<div class="media-card">' + _media_card(
                 m,
                 "media-tile",
-                f'{_img(m["thumb"], "tile-thumb", "(max-width: 760px) 50vw, 33vw", 640, 480, m.get("title", ""))}'
+                f'{_img(m["thumb"], "tile-thumb", sizes, 640, 480, m.get("title", ""))}'
                 f'<div class="tile-kind">{_e(m["kind"])}</div>'
                 f'<div class="tile-title">{_e(m["title"])}</div>'
                 f'<ul class="tile-notes">{notes}</ul>',

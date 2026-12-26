@@ -29,6 +29,7 @@ from .generic_task_shared import (
     WireDepth, _error_fields, extract_first_json_object, free_rank_stream_kwargs,
 )
 from . import tool_channel
+from .provider_http import ConnectionNote
 from .errors import PilotError
 from .generic_task import select_generic_tool
 
@@ -219,6 +220,7 @@ class FormalFreeGenericTaskClient:
             http_status: int | None = None
             tool_call = None
             wire_tools = None
+            connection = ConnectionNote()
             try:
                 if tools:
                     try:
@@ -227,10 +229,11 @@ class FormalFreeGenericTaskClient:
                         pass  # Unsupported ranks can still produce ordinary text.
                     else:
                         wire_tools = tools
-                text, first_token, meta = await self._stream_rank(
-                    call, current, primary, wire_messages, attempt_started,
-                    walk_deadline, first_byte_seconds, depth, rank, wire_tools,
-                    send if publish is not None and response_schema is None else None)
+                with connection:
+                    text, first_token, meta = await self._stream_rank(
+                        call, current, primary, wire_messages, attempt_started,
+                        walk_deadline, first_byte_seconds, depth, rank, wire_tools,
+                        send if publish is not None and response_schema is None else None)
                 finish_reason = meta.get("finish_reason")
                 completion_tokens = meta.get("completion_tokens")
                 if wire_tools:
@@ -292,7 +295,7 @@ class FormalFreeGenericTaskClient:
             logger.warning(
                 "generic_task_attempt rank=%d outcome=%s first_token_ms=%s elapsed_ms=%d "
                 "error_type=%s error_code=%s http_status=%s finish_reason=%s "
-                "completion_tokens=%s reasoning_effort=%s",
+                "completion_tokens=%s reasoning_effort=%s connection=%s",
                 rank, outcome, first_token, elapsed_value,
                 error_type or "none", error_code or "none",
                 http_status if http_status is not None else "none",
@@ -300,7 +303,7 @@ class FormalFreeGenericTaskClient:
                 completion_tokens
                 if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool)
                 else "none",
-                reasoning_label,
+                reasoning_label, connection.value,
             )
             if outcome == "success":
                 if publish is not None and not published:

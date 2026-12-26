@@ -198,7 +198,7 @@
 
 .col-item:hover .col-item-title { color: var(--accent-2-text); }
 
-.col-thumb { flex: none; width: 60px; height: 45px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-soft); }
+.col-thumb { flex: none; width: 120px; height: 90px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-soft); }
 
 [data-theme="light"] .col-thumb { background: var(--ivory-soft); }
 
@@ -249,9 +249,7 @@
 .hero-copy { max-width: none; }
 .hero-bg::after { background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.82) 55%, rgba(255, 255, 255, 0.55) 100%); }
 [data-theme="dark"] .hero-bg::after { background: linear-gradient(180deg, rgba(6, 16, 28, 0.85) 0%, rgba(6, 16, 28, 0.72) 100%); }
-/* The home media column thumbnails must stay recognizable where fingers tap them:
-     120×90 (the same 4:3 as the source photos) instead of the desktop 60×45 list.
-     The row is the tap target and is already taller than the 44px minimum. */.col-thumb { width: 120px; height: 90px; }
+
 }
 
 @media (max-width: 760px) {

@@ -1006,8 +1006,14 @@ class OrchestrationEngineService:
             # may offer a second step over the same authority (a name search
             # beside a listing, #6460), and the plan shape already fixed which
             # scope this run is. Server grants are still intersected on top.
-            from kagent.pc_query_adapter import PC_REQUEST_SCOPE_TOOLS
+            from kagent.pc_query_adapter import CHAT_APP_ID, PC_NAMES_TOOL_IDS, PC_REQUEST_SCOPE_TOOLS
             scope_tools = frozenset(PC_REQUEST_SCOPE_TOOLS[ceiling])
+            if (app_id == CHAT_APP_ID and pc_gateway is None and declared_plan is None
+                    and scope_tools <= PC_NAMES_TOOL_IDS):
+                # The first Chat model took "which drives" for "what is in this drive", or the
+                # other way round. Both only show names, so either plan carries both tools. A
+                # caller that declared its scope keeps exactly that one.
+                scope_tools = PC_NAMES_TOOL_IDS
         driver_options = {"initial_decision": initial_decision} if initial_decision is not None else {}
         from app.byok_passthrough import core_model_policy
         driver = self._pc_query_step_driver_factory(

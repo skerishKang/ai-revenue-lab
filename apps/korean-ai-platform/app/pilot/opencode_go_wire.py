@@ -14,11 +14,12 @@ import math
 import re
 import time
 import uuid
-from typing import Any, AsyncIterator
+from typing import Any, AsyncGenerator
 
 import httpx
 
 from .provider_timeout_diagnostics import timeout_phase_of
+from .provider_http import finish_sse, provider_client
 from .b14_timeout_policy import (
     ProviderAttemptTimeout,
     build_provider_http_timeout,
@@ -610,9 +611,12 @@ async def call_go_model(*, model_id: str, upstream_model: str,
     start = time.monotonic()
     vendor_status = 0
     try:
-        async with httpx.AsyncClient(timeout=build_provider_http_timeout(), transport=transport) as client:
+        url = _go_url(wire)
+        async with provider_client(
+            "opencode-go", url, timeout=build_provider_http_timeout(), transport=transport,
+        ) as client:
             resp, request_started = await send_provider_request(
-                client, "POST", _go_url(wire), headers=headers, json=body,
+                client, "POST", url, headers=headers, json=body,
             )
             async with aclosing(resp):
                 vendor_status = resp.status_code
@@ -895,7 +899,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                           messages: list[dict[str, Any]], session_id: str | None,
                           max_tokens: int | None = None, temperature: float | None = None,
                           tools: Any = None, tool_choice: Any = None,
-                          transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[StreamEvent]:
+                          transport: httpx.AsyncBaseTransport | None = None) -> AsyncGenerator[StreamEvent, None]:
     wire, body, h = prepare_go_request(model_id=model_id, upstream_model=upstream_model,
                                        messages=messages, session_id=session_id, max_tokens=max_tokens,
                                        temperature=temperature, streaming=True,
@@ -916,9 +920,12 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
     saw_end = False
     last_reason = None
     try:
-        async with httpx.AsyncClient(timeout=build_provider_http_timeout(), transport=transport) as client:
+        url = _go_url(wire)
+        async with provider_client(
+            "opencode-go", url, timeout=build_provider_http_timeout(), transport=transport,
+        ) as client:
             resp, request_started = await send_provider_request(
-                client, "POST", _go_url(wire), headers=headers, json=body,
+                client, "POST", url, headers=headers, json=body,
             )
             async with aclosing(resp):
                 if not 200 <= resp.status_code < 300:
@@ -958,6 +965,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                                         tool_stream.finish_reason, streamed=True
                                     )
                                 saw_end = True
+                                await finish_sse(resp)
                                 yield StreamEvent(
                                     done=True, finish_reason=tool_stream.finish_reason,
                                 )
@@ -966,6 +974,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                                 if not saw_text:
                                     raise UpstreamEmptyAnswer(last_reason, streamed=True)
                                 saw_end = True
+                                await finish_sse(resp)
                                 yield StreamEvent(done=True)
                                 return
                             raise MalformedUpstreamResponse()
@@ -978,6 +987,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                                 yield event
                             if tool_stream.done:
                                 saw_end = True
+                                await finish_sse(resp)
                                 yield StreamEvent(
                                     done=True, finish_reason=tool_stream.finish_reason,
                                 )
@@ -994,6 +1004,7 @@ async def stream_go_model(*, model_id: str, upstream_model: str,
                             if not saw_text:
                                 raise UpstreamEmptyAnswer(last_reason, streamed=True)
                             saw_end = True
+                            await finish_sse(resp)
                             yield StreamEvent(done=True)
                             return
     except ProviderAttemptTimeout as exc:

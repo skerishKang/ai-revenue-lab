@@ -56,6 +56,7 @@ from starlette.responses import JSONResponse
 from .auth import SESSION_COOKIE, decode_session_claims, sidless_session_cutoff_passed
 from .config import session_local_verify_enabled, session_user_row_check_enabled
 from .login_session_cookies import clear_refused_cookies, clearing_send
+from .identity_call_map import identity_stage
 from .request_timing import measure
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -631,7 +632,8 @@ class SessionRevocationGuardMiddleware:
                         async def load():
                             started_at = time.perf_counter() if timed else None
                             try:
-                                session = await resolve(session_id=canonical_session_id)
+                                with identity_stage('login' if timed else 'keepwarm'):
+                                    session = await resolve(session_id=canonical_session_id)
                             finally:
                                 if started_at is not None:
                                     record_login_timing(
@@ -930,7 +932,7 @@ class SessionRevocationGuardMiddleware:
                     SESSION_COOKIE_DUPLICATED_MESSAGE,
                 ), scope, duplicated)(scope, receive, send)
                 return
-        with measure('auth'):
+        with measure('auth'), identity_stage('login'):
             verdict = await self.resolve_verdict(scope)
         # Stage 1 shadow (#7078): record-only comparison. Never judges.
         try:
