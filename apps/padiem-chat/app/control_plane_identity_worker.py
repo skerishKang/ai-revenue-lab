@@ -727,7 +727,8 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
         await generation.read_current(_store(), generation.IDENTITY_SUBJECT_MAPPING)
         cached = _product_user_cache_get(product_id, canonical_subject_id)
         if cached is not None:
-            cache_hit("resolve_product_user_for_subject", product_id)
+            cache_hit("resolve_product_user_for_subject", product_id,
+                      {"product_id": product_id, "canonical_subject_id": canonical_subject_id})
             return cached
         product_user_id = await self.resolve_product_user_for_subject_uncached(
             product_id=product_id, canonical_subject_id=canonical_subject_id)
