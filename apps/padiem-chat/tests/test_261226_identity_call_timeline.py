@@ -232,6 +232,24 @@ async def test_a_question_that_was_left_closes_its_line_and_its_run(caplog):
     assert rows[0][6] >= rows[0][5] and not metrics._open_runs
 
 
+@pytest.mark.parametrize("ending", [None, RuntimeError, asyncio.CancelledError], ids=["answered", "failed", "left"])
+async def test_no_ending_leaves_a_question_in_the_open_runs(ending):
+    async def question():
+        metrics.link_run(OTHER_RUN)
+        metrics.link_run(RUN)
+        assert list(metrics._open_runs) == [run_hash(RUN)]
+        if ending is not None:
+            raise ending
+        return "답"
+
+    if ending is None:
+        assert (await request(CHAT, question)).json() == "답"
+    else:
+        with pytest.raises(ending):
+            await request(CHAT, question)
+    assert not metrics._open_runs
+
+
 @pytest.mark.parametrize("broken", ["write", "build", "number"])
 async def test_a_timeline_that_cannot_be_told_changes_nothing(monkeypatch, caplog, broken):
     caplog.set_level(logging.INFO)

@@ -87,6 +87,9 @@ STATEFUL_GLOBALS = {
     ("document_read_process.py", "_idle"),
     ("identity_cache_metrics.py", "_counts"),
     ("identity_cache_metrics.py", "_rpc_counts"),
+    # #261226 판정: 지금 도는 질문을 그 PC 실행 번호로 찾는 기록용 표. 요청이 끝나면 지운다. 판정에 쓰지 않고,
+    # 워커마다 따로 있어도 된다(다른 워커의 콜백은 자기 줄을 따로 남긴다).
+    ("identity_call_map.py", "_open_runs"),
     # #9053: the 60 s connector-grade memory, deliberately per worker (a stale
     # answer only lasts one minute and no cross-worker write is added for it).
     ("member_grade_access.py", "_PC_TOOL_LIMITS_CACHE"),
