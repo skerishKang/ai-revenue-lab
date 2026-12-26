@@ -8,6 +8,7 @@ Every wait leaves the registry empty when it ends or its caller goes away.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import sqlite3
@@ -57,22 +58,29 @@ def _dispatch_id(number: int) -> str:
     return "dsp_" + format(number, "032x")
 
 
-def _stage(connection, number, *, user=OWNER, state_name="pending", nonce=None):
+def _stage(connection, number, *, user=OWNER, state_name="pending", nonce=None,
+           expires_at="2099-01-01T00:00:00.000Z", operation=None):
     dispatch_id = _dispatch_id(number)
     connection.execute(
         "INSERT INTO oracle_mesh_dispatch (dispatch_id, user_id, run_id, command_id, "
         "tool_request_ref, request_id, revision_ref, evidence_ref, request_fingerprint, "
         "account_ref, workspace_ref, device_id, binding_ref, node_ref, root_ref, "
-        "path_relative, file_path, kind, state, expires_at, created_at, nonce_sha256) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "path_relative, file_path, kind, command_text, state, expires_at, created_at, nonce_sha256) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             dispatch_id, user, "run-%d" % number, "cmd-%d" % number,
             "tool-%d" % number, "req-%d" % number, "rev-%d" % number,
             "evid-%d" % number, "fp-%d" % number, "acct-1", "ws-1", "device-1",
-            "bind-1", "node-ABC", "C:", "p.txt", "C:/p.txt", "command", state_name,
-            "2099-01-01T00:00:00.000Z", "2026-12-26T00:00:00.000Z", nonce,
+            "bind-1", "node-ABC", "C:", "p.txt", "C:/p.txt", "command", "echo",
+            state_name, expires_at, "2026-12-26T00:00:00.000Z", nonce,
         ),
     )
+    if operation is not None:
+        connection.execute(
+            "INSERT INTO queue_background_dispatch (dispatch_id, background, job_operation_json) "
+            "VALUES (?,?,?)",
+            (dispatch_id, 0, json.dumps(operation, sort_keys=True)),
+        )
     return dispatch_id
 
 
@@ -321,3 +329,79 @@ def test_a_queue_told_to_stop_answers_the_current_state_and_leaves_nothing(monke
 
     state, elapsed, left = asyncio.run(run())
     assert state == "pending" and elapsed < 0.5 and left == 0
+
+
+def test_a_state_change_without_a_wake_signal_is_seen_within_two_seconds():
+    async def run():
+        app = _sqlite_app()
+        connection = app.state.queue_database.connection
+        dispatch_id = _stage(connection, 11)
+        request, task = await _started(app, dispatch_id)
+        started = time.monotonic()
+        connection.execute(
+            "UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?",
+            (dispatch_id,),
+        )
+        result = _result(await asyncio.wait_for(task, 2))
+        return result["state"], time.monotonic() - started, len(_registry(app))
+
+    state, elapsed, left = asyncio.run(run())
+    assert state == "done" and elapsed < 2.0 and left == 0
+
+
+def test_an_expired_page_is_seen_without_a_wake_signal_within_two_seconds():
+    async def run():
+        app = _sqlite_app()
+        connection = app.state.queue_database.connection
+        expires_at = (
+            datetime.now(timezone.utc) + timedelta(seconds=0.4)
+        ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        dispatch_id = _stage(
+            connection, 12, expires_at=expires_at,
+            operation={"op": "output_page", "job_id": _dispatch_id(999),
+                       "offset": 0, "length": 4},
+        )
+        request, task = await _started(app, dispatch_id)
+        started = time.monotonic()
+        result = _result(await asyncio.wait_for(task, 2))
+        row = connection.execute(
+            "SELECT state, termination FROM oracle_mesh_dispatch WHERE dispatch_id=?",
+            (dispatch_id,),
+        ).fetchone()
+        return (result["state"], result.get("termination"),
+                time.monotonic() - started, tuple(row), len(_registry(app)))
+
+    state, termination, elapsed, row, left = asyncio.run(run())
+    assert (state, termination) == ("failed", "page_expired")
+    assert row == ("failed", "page_expired")
+    assert elapsed < 2.0 and left == 0
+
+
+class _FlakyInputs:
+    def __init__(self):
+        self.attempts = 0
+        self.discarded = []
+
+    async def discard_command(self, command_text):
+        self.attempts += 1
+        if self.attempts == 1:
+            raise OSError("input still in use")
+        self.discarded.append(command_text)
+
+
+def test_a_failed_input_cleanup_is_retried_by_the_next_cancel():
+    async def run():
+        app = _sqlite_app()
+        store = _store(app)
+        inputs = _FlakyInputs()
+        store.shell_inputs = inputs
+        dispatch_id = _stage(app.state.queue_database.connection, 13)
+        first = await store.cancel_oracle_mesh_dispatches_for_run(
+            user_id=OWNER, run_id="run-13")
+        second = await store.cancel_oracle_mesh_dispatches_for_run(
+            user_id=OWNER, run_id="run-13")
+        return first, second, inputs.attempts, inputs.discarded
+
+    first, second, attempts, discarded = asyncio.run(run())
+    assert (first, second) == (1, 0)
+    assert attempts == 2 and discarded == ["echo"]

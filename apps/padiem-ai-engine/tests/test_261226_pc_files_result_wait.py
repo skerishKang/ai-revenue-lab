@@ -158,6 +158,7 @@ def test_a_fresh_list_asks_to_wait_and_shows_received_progress(monkeypatch):
 def test_the_wait_request_never_passes_the_handler_deadline(monkeypatch):
     clock = _Clock()
     statuses = []
+    sleeps = []
 
     async def fake_call(**kwargs):
         mode = kwargs["mode"]
@@ -172,20 +173,21 @@ def test_the_wait_request_never_passes_the_handler_deadline(monkeypatch):
             return _status("pending")
         raise AssertionError("unexpected mode " + str(mode))
 
-    async def no_sleep(_seconds):
-        raise AssertionError("an honoured wait must not sleep")
+    async def record_sleep(seconds):
+        sleeps.append(seconds)
 
     monkeypatch.setattr(pc_file_handler, "_signed_files_call", fake_call)
     monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 5.0)
     monkeypatch.setattr(pc_file_handler, "_pc_files_wait_seconds", lambda: 5.0)
     monkeypatch.setattr(pc_file_handler, "time",
                         SimpleNamespace(monotonic=clock.monotonic, time=time.time))
-    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(asyncio, "sleep", record_sleep)
 
     result = asyncio.run(_file_handler()({"path": "."}))
     assert result["status"] == "running"
     assert [payload["wait"] for payload in statuses] == [5.0, 3.0, 1.0]
     assert all(0 < payload["wait"] <= 5.0 for payload in statuses)
+    assert sleeps == [0.5, 1.0]
 
 
 def test_old_chat_without_the_wait_protocol_keeps_the_old_poll(monkeypatch):
@@ -347,6 +349,96 @@ def test_search_with_an_old_queue_falls_back_to_the_old_sleep_ladder(monkeypatch
     assert result["count"] == 1
     assert "wait" in statuses[0]
     assert all("wait" not in payload for payload in statuses[1:])
+    assert sleeps == [0.5]
+
+
+@pytest.mark.parametrize("kind", ["list", "search"])
+def test_immediate_same_state_wait_answers_pause_between_asks(monkeypatch, kind):
+    clock = _Clock()
+    statuses = []
+    sleeps = []
+    module = pc_file_handler if kind == "list" else pc_file_search
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        clock.now += seconds
+
+    async def fake_call(**kwargs):
+        mode = kwargs["mode"]
+        if mode == "dispatch":
+            pc_file_transport._PC_WAIT_PROTOCOL.set(True)
+            return _dispatch_result()
+        if mode == "command_status":
+            if len(statuses) >= 10:
+                raise AssertionError("the handler asked again without a pause")
+            payload = dict(kwargs["payload"])
+            statuses.append(payload)
+            pc_file_transport._PC_WAIT_PROTOCOL.set(True)
+            pc_file_transport._PC_STATUS_WAITED.set("wait" in payload)
+            return _status("pending")
+        raise AssertionError("unexpected mode " + str(mode))
+
+    monkeypatch.setattr(module, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 2.0)
+    if hasattr(module, "_pc_files_wait_seconds"):
+        monkeypatch.setattr(module, "_pc_files_wait_seconds", lambda: 2.0)
+    monkeypatch.setattr(module, "time",
+                        SimpleNamespace(monotonic=clock.monotonic, time=time.time))
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    handler = _file_handler() if kind == "list" else _search_handler()
+    arguments = {"path": "."} if kind == "list" else {"query": "notes"}
+    result = asyncio.run(handler(arguments))
+    assert result["status"] == "running"
+    assert len(statuses) <= 4
+    assert sleeps == [0.5, 1.0, 0.5]
+
+
+@pytest.mark.parametrize("kind", ["list", "search"])
+def test_a_received_change_after_a_wait_is_asked_again_without_a_pause(monkeypatch, kind):
+    clock = _Clock()
+    statuses = []
+    call_times = []
+    sleeps = []
+    module = pc_file_handler if kind == "list" else pc_file_search
+    answers = ["pending", "received", "done"]
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        clock.now += seconds
+
+    async def fake_call(**kwargs):
+        mode = kwargs["mode"]
+        if mode == "dispatch":
+            pc_file_transport._PC_WAIT_PROTOCOL.set(True)
+            return _dispatch_result()
+        if mode == "command_status":
+            call_times.append(clock.now)
+            payload = dict(kwargs["payload"])
+            statuses.append(payload)
+            pc_file_transport._PC_WAIT_PROTOCOL.set(True)
+            pc_file_transport._PC_STATUS_WAITED.set("wait" in payload)
+            return _status(answers.pop(0))
+        if mode == "result":
+            return _list_result() if kind == "list" else _search_result()
+        raise AssertionError("unexpected mode " + str(mode))
+
+    monkeypatch.setattr(module, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 10.0)
+    if hasattr(module, "_pc_files_wait_seconds"):
+        monkeypatch.setattr(module, "_pc_files_wait_seconds", lambda: 10.0)
+    monkeypatch.setattr(module, "time",
+                        SimpleNamespace(monotonic=clock.monotonic, time=time.time))
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    handler = _file_handler() if kind == "list" else _search_handler()
+    arguments = {"path": "."} if kind == "list" else {"query": "notes"}
+    result = asyncio.run(handler(arguments))
+    assert (result.get("ok") is True if kind == "list" else result["count"] == 1)
+    assert [payload.get("seen_state") for payload in statuses] == [
+        "pending", "pending", "received",
+    ]
+    assert call_times == [1000.0, 1000.5, 1000.5]
     assert sleeps == [0.5]
 
 

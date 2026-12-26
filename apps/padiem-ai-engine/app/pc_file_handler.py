@@ -31,6 +31,7 @@ from .pc_file_transport import (
     _pc_files_queued,
     _pc_files_resume_dispatch,
     _pc_files_running,
+    _pc_files_wait_pause,
     _pc_files_wait_seconds,
     _pc_page_response_wait_seconds,
     _pc_progress_emitter,
@@ -210,6 +211,8 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
         poll_seconds = 0.5
         while True:
             asked_wait = False
+            wait_requested = None
+            wait_started = 0.0
             if first_round:
                 first_round = False
                 payload = {"dispatch_id": dispatch_id}
@@ -218,7 +221,10 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 wait_for = float(PC_FILES_WAIT_SECONDS) if remaining is None else remaining
                 payload = _pc_status_wait_payload(dispatch_id, wait_for, seen_state)
                 asked_wait = "wait" in payload
-                if not asked_wait:
+                if asked_wait:
+                    wait_requested = float(payload["wait"])
+                    wait_started = time.monotonic()
+                else:
                     wait_supported = False
             else:
                 # #6919: never sleep past the deadline. The idle gap before
@@ -325,7 +331,14 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
             if wait_deadline is not None and time.monotonic() >= wait_deadline:
                 return _pc_files_running(dispatch_id, path, tool_id)
             if honored and row.get("state") in ("pending", "received"):
-                seen_state = row["state"]
+                state_now = row["state"]
+                poll_seconds = await _pc_files_wait_pause(
+                    honored=honored, seen_state=seen_state, row_state=state_now,
+                    requested_wait=wait_requested, started_at=wait_started,
+                    wait_deadline=wait_deadline, poll_seconds=poll_seconds,
+                    clock=time.monotonic, sleep=asyncio.sleep,
+                )
+                seen_state = state_now
                 continue
             if honored and row.get("state") == "store_failed":
                 wait_supported = False

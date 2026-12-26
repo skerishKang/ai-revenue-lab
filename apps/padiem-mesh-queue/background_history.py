@@ -289,8 +289,13 @@ class QueueHistoryStore(D1HistoryStore):
             ).bind(user_id, run_id).all()
             for row in rows:
                 self._wake_result_waiters(row["dispatch_id"])
-                if self.shell_inputs is not None:
-                    await self._discard_shell_input(row)
+        if self.shell_inputs is not None:
+            rows = await self.db.prepare(
+                "SELECT command_text FROM oracle_mesh_dispatch "
+                "WHERE user_id=? AND run_id=? AND termination='cancelled'"
+            ).bind(user_id, run_id).all()
+            for row in rows:
+                await self._discard_shell_input(row)
         return stopped
 
     async def create_oracle_mesh_dispatch(self, *, background=False, job_operation=None,
@@ -557,7 +562,10 @@ class QueueHistoryStore(D1HistoryStore):
         The waiter is entered before the row is read, so a transition that happens
         just before this call is read and returned at once. Terminal states answer at
         once; a change from ``seen_state`` (such as ``received``) answers at once too.
-        The wait is bounded by the helper jobs door's existing hold time.
+        While waiting it wakes on a state change and also reads the row once after each
+        existing ``STOP_LOOK`` check, so a missed notification still answers promptly
+        without short-interval polling. The wait is bounded by the helper jobs door's
+        existing hold time.
         """
         if (isinstance(wait, bool) or not isinstance(wait, (int, float))
                 or not math.isfinite(float(wait)) or wait < 0):
@@ -591,14 +599,16 @@ class QueueHistoryStore(D1HistoryStore):
                     return await self.get_oracle_mesh_dispatch_for_owner(
                         user_id=user_id, dispatch_id=dispatch_id,
                     )
-                woken = await waiter.wake_within(min(left, STOP_LOOK))
+                await waiter.wake_within(min(left, STOP_LOOK))
                 if server_stopping():
                     return row
-                if not woken:
-                    continue
                 row = await self.get_oracle_mesh_dispatch_for_owner(
                     user_id=user_id, dispatch_id=dispatch_id,
                 )
+                if not isinstance(row, dict):
+                    return row
+                if deadline - clock() <= 0:
+                    return row
             return row
         finally:
             waiters.leave(dispatch_id, waiter)

@@ -1,10 +1,11 @@
 """Requests in the queue that wait for one PC result to move (#261226).
 
 A status read that asks to wait is answered when the dispatch row changes state or
-when its time is up. Nothing reads the database while it waits: the queue is one
-process and every result transition happens in it, so the transition wakes the
-waiting request. Several requests may wait for the same dispatch; all of them wake.
-A wait that is cancelled or that ends leaves nothing behind.
+when its time is up. The wait is event-driven: a state transition wakes it, and after
+each existing STOP_LOOK check it reads the row once again so a missed notification
+still answers promptly without short-interval polling. Several requests may wait for
+the same dispatch; all of them wake. A wait that is cancelled or that ends leaves
+nothing behind.
 """
 from __future__ import annotations
 

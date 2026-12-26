@@ -96,6 +96,34 @@ def _pc_status_wait_payload(dispatch_id: str, wait_seconds: float | None,
             "seen_state": seen_state}
 
 
+async def _pc_files_wait_pause(
+    *, honored: bool, seen_state: str, row_state: Any,
+    requested_wait: float | None, started_at: float,
+    wait_deadline: float | None, poll_seconds: float,
+    clock: Any, sleep: Any,
+) -> float:
+    """Pause with the existing poll interval after an early same-state wait answer.
+
+    A queue that is stopping answers a wait at once with the same state. Without
+    a pause the handler would ask again without rest. A changed state answers
+    without a pause so the next wait starts at once. The interval grows with the
+    existing status ladder, capped by the existing poll cap, and never passes the
+    handler deadline.
+    """
+    if not honored or row_state not in ("pending", "received") or row_state != seen_state:
+        return poll_seconds
+    if requested_wait is None or clock() - started_at >= requested_wait:
+        return poll_seconds
+    delay = poll_seconds
+    if wait_deadline is not None:
+        remaining = wait_deadline - clock()
+        if remaining < delay:
+            delay = remaining
+    if delay > 0:
+        await sleep(delay)
+    return min(poll_seconds + poll_seconds, _PC_FILES_POLL_SECONDS_CAP)
+
+
 def _files_response_header(response: Any, name: str) -> str:
     headers = getattr(response, "headers", None)
     if headers is None:
