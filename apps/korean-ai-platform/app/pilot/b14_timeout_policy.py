@@ -21,6 +21,7 @@ import httpx
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 from .provider_timeout_diagnostics import timeout_phase_of
+from .provider_http import mark_connection
 
 FIRST_BYTE_TIMEOUT_ENV = "BUSINESS14_FIRST_BYTE_TIMEOUT_SECONDS"
 ATTEMPT_TIMEOUT_ENV = "BUSINESS14_ATTEMPT_TIMEOUT_SECONDS"
@@ -247,7 +248,9 @@ async def send_provider_request(
     """
     policy = get_timeout_policy()
     started_at = time.monotonic()
+    kwargs.setdefault("timeout", client.timeout)
     request = client.build_request(method, url, **kwargs)
+    mark_connection(request)
     first_byte_seconds = effective_first_byte_seconds(policy)
     if final_stream_first_token_seconds() is not None:
         # #10202: the last streaming candidate waits the generous streaming
