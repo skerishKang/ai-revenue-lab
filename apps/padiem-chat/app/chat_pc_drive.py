@@ -1422,12 +1422,14 @@ def _conversation_history(messages: Any, user_text: str) -> tuple[dict[str, str]
 
 def _conversation_transcript(messages: Any) -> str:
     """The prior turns as plain text for the Engine system context."""
+    from .pc_repeat_context import fold_repeated_lists
+
     history = _conversation_history(messages, "")
     if not history:
         return ""
     return "\n".join(
         ("User: " if item["role"] == "user" else "Assistant: ") + item["content"]
-        for item in history
+        for item in fold_repeated_lists(history)
     )
 
 
