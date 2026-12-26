@@ -138,7 +138,7 @@ def _home_search(page, base_url, query):
     page.goto(base_url + "index.html", wait_until="load")
     page.fill(".home-search-input", query)
     page.click(".home-search-go")
-    page.wait_for_url(lambda url: "activity.html" in url and "scope=all" in url)
+    page.wait_for_url(lambda url: "/activity" in url and "activity.html" not in url and "scope=all" in url)
     page.wait_for_function("() => document.querySelectorAll('#activityList .activity-item[id]').length > 0")
     page.wait_for_timeout(200)
 

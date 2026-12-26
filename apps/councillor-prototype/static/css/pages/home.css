@@ -84,7 +84,7 @@
 .hero-name-sub { color: var(--accent-2-text); }
 
 .hero-lead {
-  margin: 0 0 20px; max-width: 44ch;
+  margin: 0 0 20px; max-width: 26.2109375em;
   font-size: var(--fs-body); line-height: 1.62;
   color: var(--navy-soft);
 }
