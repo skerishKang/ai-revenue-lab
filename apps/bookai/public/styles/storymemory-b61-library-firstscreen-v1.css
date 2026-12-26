@@ -32,11 +32,12 @@
 @media(min-width:901px){
   #library .scene-meta,#library .collection-stamp{display:none}
   #library .lib-head::after{content:none;display:none}
-  /* 서재 상단의 오늘 칩은 항상 ⋯ 왼쪽에 12px 여유를 둔다. */
+  /* 서재 상단의 오늘 칩은 ⋯ 왼쪽에 14px 여유를 둔다. 로그인 동그라미가 있으면 그 왼쪽으로 14px 더 물린다. */
   #library #todayEntry{
     display:flex;visibility:visible;opacity:1;pointer-events:auto;
-    top:28px;left:auto;right:128px;
+    top:28px;left:auto;right:86px;
   }
+  #library:has(.bookai-account-dot) #todayEntry{right:132px}
 }
 #libOverflow{
   position:absolute;top:28px;right:28px;z-index:96;
@@ -48,7 +49,7 @@
 }
 #libOverflow:hover{color:#f4ecdf;border-color:rgba(239,226,210,.3)}
 .lib-overflow-menu{
-  position:absolute;top:68px;right:28px;z-index:95;
+  position:absolute;top:80px;right:28px;z-index:95;
   display:none;flex-direction:column;align-items:stretch;gap:2px;
   width:256px;max-width:calc(100vw - 32px);padding:8px;
   border:1px solid rgba(239,226,210,.22);border-radius:14px;
@@ -150,7 +151,9 @@
 #library .book-rig[data-motif="bible"] .book-reading-state{
   z-index:30;transform:translateZ(82px);top:-46px;
 }
-#library .book-rig[data-motif="bible"].selected .book-reading-state{top:-30px}
+/* #10462: 고른 성경 책의 상태 표는 책 표지 위에 겹치지 않고 바로 위에 뜬다.
+   3D 겹침 순서에 기대지 않아야 표가 표지 뒤로 숨지 않는다. */
+#library .book-rig[data-motif="bible"].selected .book-reading-state{top:-44px;z-index:40}
 @media(min-width:721px) and (max-width:900px) and (orientation:portrait){
   #library .shelf-wrap{bottom:182px}
   #library .lib-bottom{grid-template-columns:minmax(0,1fr) auto;column-gap:14px}
@@ -187,7 +190,7 @@
   #libOverflow{display:flex}
   .lib-overflow-menu .motion-control{display:block!important}
   /* The overflow panel opens downward, clear of TODAY. */
-  .lib-overflow-menu{top:68px}
+  .lib-overflow-menu{top:80px}
 
   /* --- Hero block drops below the top-right controls --- */
   #library .lib-head{margin-top:44px}
