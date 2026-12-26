@@ -108,6 +108,7 @@
     "test_10034_chat_remaining_batch31_swallowed_failure.py": "NO_MODEL",
     "test_261224_first_question_kept.py": "B14_MANAGED",
     "test_261224_kept_and_truthful_together.py": "B14_MANAGED",
-    "test_9673_orchestration_partial_save.py": "B14_MANAGED"
+    "test_9673_orchestration_partial_save.py": "B14_MANAGED",
+    "test_attachment_refusal_261226.py": "B14_MANAGED"
   }
 }
