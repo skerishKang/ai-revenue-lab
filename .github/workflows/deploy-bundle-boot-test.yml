@@ -42,6 +42,7 @@ jobs:
   b14-bundle-boot:
     name: B14 bundle-only boot (deploy.sh staging list)
     runs-on: ubuntu-latest
+    timeout-minutes: 80
     steps:
       - name: Checkout PR head
         uses: actions/checkout@v4
@@ -100,6 +101,7 @@ jobs:
   chat-bundle-boot:
     name: Chat bundle-only boot (install.sh staging list)
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
       - name: Checkout PR head
         uses: actions/checkout@v4
@@ -145,6 +147,7 @@ jobs:
   p01-bundle-boot:
     name: P01 bundle-only boot (stage_code.sh + vendored core)
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
       - name: Checkout PR head
         uses: actions/checkout@v4

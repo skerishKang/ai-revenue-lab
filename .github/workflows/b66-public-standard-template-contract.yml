@@ -34,6 +34,7 @@ jobs:
   owner-private-template-source-contract:
     name: owner-private-template-source-contract
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -47,6 +47,7 @@ jobs:
   dom-sink-audit:
     # Runner comes from the repository variable; empty keeps the hosted image.
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
+    timeout-minutes: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,6 +69,7 @@ jobs:
 
   static-origin-audit:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
+    timeout-minutes: 1
     steps:
       - uses: actions/checkout@v4
       - name: Materialize complete self-hosted checkout
@@ -87,6 +89,7 @@ jobs:
 
   browser-persistence-audit:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
+    timeout-minutes: 1
     steps:
       - uses: actions/checkout@v4
       - name: Materialize complete self-hosted checkout
