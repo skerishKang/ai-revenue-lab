@@ -338,7 +338,8 @@ async function loadBibleBlocks(onProgress,signal,options){
   function startIndexPrefetch(){
     try{
       prefetchScheduled=false;
-      if(preloadedBlocksPromise||prefetchSkipped()||!readerPassageReady())return;
+      // 사용자가 먼저 검색을 시작했다면 같은 조각을 배경에서 다시 요청하지 않는다.
+      if(searchController||preloadedBlocksPromise||prefetchSkipped()||!readerPassageReady())return;
       var run=(async function(){
         var blocks=await loadBibleBlocks(null,null,{lanes:1});
         await buildPrefetchedIndex(blocks);

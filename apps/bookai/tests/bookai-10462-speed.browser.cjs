@@ -61,11 +61,17 @@ test('서재와 고전에서 색인 0개, 성경에서 검색',{timeout:45000},a
   assert.deepEqual(index,[],'기대값: 고전 색인 0개');
   await p.evaluate(()=>setReaderContext({kind:'bible',volume:'고린도전서',chapter:14,book:'성경'}));
   await p.waitForSelector('#readerPageBody [data-source-locator*="1CO:14:"]');
+  // 검색 중 유휴 작업이 시작돼도 같은 자료를 두 번 받지 않아야 한다.
+  await p.route('**/search-index/shard-*.json',async route=>{
+    await new Promise(resolve=>setTimeout(resolve,1150));
+    await route.continue();
+  });
   await p.click('#bibleSearchPanel summary');
   await p.fill('#bibleSearchInput','태초에');
   await p.press('#bibleSearchInput','Enter');
   await p.waitForSelector('.bible-search-result');
   assert.equal(index.length,13,'기대값: 목록 1개와 조각 12개만 요청');
+  assert.equal(new Set(index).size,13,'기대값: 중복 주소 0개');
 });
 test('손님 5분, 다른 창 로그인과 복귀',{timeout:35000},async t=>{
   const p=await open(t);
