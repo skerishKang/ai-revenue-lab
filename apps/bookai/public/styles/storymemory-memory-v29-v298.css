@@ -859,7 +859,28 @@
   display:none;
   margin:3px 0 12px;
 }
-.global-memory-overview.show{display:block}
+.memory-rail .global-memory-overview.show{display:block}
+#reader .memory-rail :is(.rail-rule-label,.user-memory-main b,.user-memory-main small,.annotation-entry small,.annotation-entry b,.annotation-entry span,.memory-scope-toggle button,.global-context-preview small,.global-context-preview b,.annotation-memory-entry small,.annotation-memory-entry b,.memory-search-wrap button){
+  font-size:12px;line-height:1.45;letter-spacing:normal;
+}
+#reader .memory-rail :is(button,input,.pill){min-height:44px;min-width:44px}
+#reader .memory-rail :is(.memory-search-wrap,.user-memory-entry,.annotation-memory-entry){height:auto}
+#reader .memory-rail :is(.user-memory-main,.annotation-entry-main){min-width:0;overflow-wrap:anywhere}
+#reader .memory-rail .memory-search-wrap input{min-width:0;flex:1}
+#reader .memory-rail .annotation-entry-actions{flex-wrap:wrap}
+#reader .memory-rail .memory-search-wrap{display:flex;align-items:center}
+#reader .memory-rail .memory-filter-nav{row-gap:6px}
+#reader .memory-rail :is(.user-memory-main p,.global-memory-stat span,.global-context-main strong,.global-context-main small,.global-context-counts i,.global-context-preview button,.global-view-toggle button,.memory-provenance-row span,.memory-section-head button,.annotation-entry-actions button,.user-memory-actions button){
+  font-size:12px;line-height:1.45;letter-spacing:normal;
+}
+#reader .memory-rail .global-context-counts{flex-wrap:wrap;gap:4px}
+#reader .memory-rail .global-context-main{height:auto;flex-wrap:wrap}
+#reader .ai-panel #voiceStatus{font-size:12px}
+@media(max-width:768px){
+  #reader .memory-rail :is(#newFreeNote,#cancelMemoryNote){
+    width:44px;height:44px;padding:0;white-space:normal;line-height:1.3;word-break:keep-all;
+  }
+}
 .global-memory-summary{
   display:grid;
   grid-template-columns:repeat(3,1fr);

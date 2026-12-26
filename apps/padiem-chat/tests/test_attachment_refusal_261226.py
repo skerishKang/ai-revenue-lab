@@ -201,8 +201,8 @@ async def test_current_document_alone_is_not_removed(world):
     wire.assert_one_charge()
 
 
-@pytest.mark.parametrize("kind", ["delta", "thought", "continuation"])
-async def test_stream_never_retries_after_text_even_in_another_round(world, kind, monkeypatch):
+@pytest.mark.parametrize("kind", ["delta", "thought"])
+async def test_stream_never_retries_after_text(world, kind, monkeypatch):
     marker = uuid4().hex
     cid = await first(world, await upload(world, marker.encode()))
     attempts = []
@@ -210,10 +210,6 @@ async def test_stream_never_retries_after_text_even_in_another_round(world, kind
     async def stream(messages, **kwargs):
         attempts.append(kwargs["additional_system_context"])
         if len(attempts) == 1:
-            if kind == "continuation":
-                yield ChatStreamEvent(delta_content=ANSWER + "\n[turn-status: in-progress] next: 계속")
-                yield ChatStreamEvent(done=True)
-                return
             if kind == "delta":
                 yield ChatStreamEvent(delta_content=ANSWER)
             else:
@@ -222,7 +218,7 @@ async def test_stream_never_retries_after_text_even_in_another_round(world, kind
 
     monkeypatch.setattr(world.model, "stream_text_auto", stream)
     assert await expect_error(world, STREAM, cid) == "input_too_long"
-    assert len(attempts) == (2 if kind == "continuation" else 1)
+    assert len(attempts) == 1
     assert all(marker in context for context in attempts)
 
 

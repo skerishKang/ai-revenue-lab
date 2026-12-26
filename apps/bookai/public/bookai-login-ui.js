@@ -30,6 +30,7 @@
     if(bold)bold.textContent=authenticated?'PADIEM':'기기 저장';
     if(detail)detail.textContent=authenticated?'파디엠 계정으로 로그인됨':'로그인 없이 이 기기에서 읽을 수 있습니다.';
     copy.textContent=authenticated?'파디엠 계정으로 로그인했습니다.':'기록은 이 기기에 저장됩니다. Google 계정으로 로그인할 수 있습니다.';
+    if(!authenticated)copy.textContent+=' 로그인하면 파디엠 계정에도 저장됩니다.';
     primary.disabled=false;
   }
   /* #8804: 로그인 직후 짧은 알림과 머리줄 계정 동그라미. */
@@ -99,6 +100,9 @@
   primary.addEventListener('click',async event=>{
     event.stopImmediatePropagation();event.preventDefault();
     if(!authenticated){
+      primary.disabled=true;
+      try{if(await refreshSession())return;}
+      finally{primary.disabled=false;}
       /* #8804: 로그인은 bookai.padiem.net 에서만 동작한다. pages.dev 미리보기 주소에서는 그쪽으로 보낸다. */
       try{sessionStorage.setItem('bookaiLoginStarted','1');}catch(_){}
       if(/(^|\.)pages\.dev$/.test(location.hostname))location.assign(LOGIN_ORIGIN);

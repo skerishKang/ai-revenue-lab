@@ -54,6 +54,22 @@
   function scriptName(script){
     return script.getAttribute('src')||'inline';
   }
+  // 다운로드만 앞당긴다. 실행과 오류 처리는 계속 runScript 한 곳에서 맡는다.
+  function preloadScripts(scripts){
+    if(!document.head)return;
+    const known=new Set(Array.from(document.head.querySelectorAll('link[rel=preload][as=script]'),link=>link.href));
+    for(const item of scripts){
+      if(!item.src||known.has(item.src))continue;
+      const hint=document.createElement('link');
+      hint.rel='preload';
+      hint.as='script';
+      hint.href=item.src;
+      if(item.crossOrigin!==null)hint.crossOrigin=item.crossOrigin;
+      if(item.integrity)hint.integrity=item.integrity;
+      document.head.append(hint);
+      known.add(item.src);
+    }
+  }
   async function runScript(old) {
     const script=document.createElement('script');
     for(const attr of old.attributes)if(!['type','data-bookai-script'].includes(attr.name))script.setAttribute(attr.name,attr.value);
@@ -68,9 +84,22 @@
   window.BookAIReady=(async()=>{
     deadlineTimer=setTimeout(()=>reveal('timeout'),BOOT_TIMEOUT_MS);
     try{
+      const selector='script[data-bookai-script]';
+      const scripts=document.querySelectorAll(selector);
+      try{preloadScripts(scripts);}
+      catch(error){console.warn('bookai_preload_unavailable',error.name);}
       try{await BookAILocalDB.init();}
       catch(error){console.error('bookai_storage_failed',error&&error.message||error);}
-      for(const script of [...document.querySelectorAll('script[data-bookai-script]')]){
+      // 부팅 태그 뒤에 선언되는 탐색 스크립트까지 포함한 뒤 원래 문서 순서로 실행한다.
+      if(document.readyState==='loading'){
+        await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+      }
+      const ordered=Array.from(document.querySelectorAll(selector));
+      if(ordered.length!==scripts.length){
+        try{preloadScripts(ordered);}
+        catch(error){console.warn('bookai_preload_unavailable',error.name);}
+      }
+      for(const script of ordered){
         try{await runScript(script);}
         catch(error){console.error('bookai_script_failed',scriptName(script),error&&error.message||error);}
       }

@@ -34,7 +34,7 @@
   /* 1. ··· overflow menu: MOTION + shelf ORDER live here, not in primary chrome. */
   var btn=document.createElement('button');
   btn.type='button';btn.id='libOverflow';
-  btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-label','라이브러리 설정');
+  btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-label','서재 설정');
   btn.textContent='···';
   var menu=document.createElement('div');
   menu.className='lib-overflow-menu';menu.id='libOverflowMenu';
@@ -108,7 +108,8 @@
     var book=BOOKS[selected];
     if(!book)return;
     var s=storyMemoryBookReadingState(book);
-    open.textContent=s.state==='reading'?'이어서 읽기':s.state==='complete'?'다시 읽기':'읽기 시작';
+    open.textContent=storyMemoryPendingBook(book.title)?'준비 중':
+      s.state==='reading'?'계속 읽기':s.state==='complete'?'다시 읽기':'읽기 시작';
     open.dataset.readingState=s.state;
   }
   if(typeof storyMemorySyncLibraryContinueCard==='function'){

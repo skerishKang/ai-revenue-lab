@@ -520,7 +520,7 @@ def test_the_dist_build_contains_only_site_assets(built_dist):
         assert not name.endswith((".md", ".py")), f"{name} is documentation or tooling"
         assert "__pycache__" not in name, name
     top = {name.split("/")[0] for name in files}
-    assert top == set(REQUIRED_HTML) | set(ROOT_ASSETS) | {"static"}, f"unexpected top-level entry: {top}"
+    assert top == set(REQUIRED_HTML) | set(ROOT_ASSETS) | {"static", "v", "_headers"}, f"unexpected top-level entry: {top}"
 
 
 def test_the_dist_build_resolves_the_configured_base_url(built_dist):

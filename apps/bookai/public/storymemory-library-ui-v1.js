@@ -84,8 +84,8 @@ function renderLibrary(){
  document.getElementById('libCounter').textContent=String(selected+1).padStart(2,'0')+' / '+String(BOOKS.length).padStart(2,'0');
  document.getElementById('libTitle').textContent=BOOKS[selected].title;
  document.getElementById('libNote').textContent=BOOKS[selected].note;
- document.getElementById('libProgressText').textContent=BOOKS[selected].title==='성경'?'최근 읽음 · 오늘':'라이브러리 항목';
- document.getElementById('libProgressBar').style.width=(BOOKS[selected].title==='성경'?'38%':(18+selected*7)+'%');
+ document.getElementById('libProgressText').textContent='읽기 전';
+ document.getElementById('libProgressBar').style.width='0%';
  document.documentElement.style.setProperty('--scene-accent',BOOKS[selected].foil);
  document.getElementById('selectedEditionNo').textContent=String(selected+1).padStart(2,'0');
   document.getElementById('materialNote').textContent=MATERIALS[BOOKS[selected].motif]||'';
@@ -141,9 +141,10 @@ function renderTodayHome(){
   document.getElementById('todayRecallCount').textContent=String(due.length);
   document.getElementById('todayEntryCount').textContent=String(due.length);
   const recallPreview=document.getElementById('todayRecallPreview');
-  const memoryTotal=__smUserMemories.length+__smAnnotations.length;
+  const memoryTotal=__smUserMemories.length+storyMemoryAllMarks().length;
   const recallBtn=document.getElementById('todayRecallBtn');
   const allMemoryBtn=document.getElementById('todayAllMemoryBtn');
+  const D=text=>{try{return typeof storyMemoryDisplayText==='function'?storyMemoryDisplayText(text):text}catch(_){return text}};
   if(memoryTotal===0){
     recallPreview.innerHTML='<strong>아직 기억이 없습니다. 읽다가 표시하거나 메모를 남기면 여기에 모입니다.</strong>';
     document.getElementById('todayRecallCopy').textContent='';
@@ -156,7 +157,8 @@ function renderTodayHome(){
     allMemoryBtn.hidden=false;
     if(due.length){
       const item=due[0];
-      recallPreview.innerHTML=`<b>다음 기억 · ${escapeHtml(item.title)}</b><strong>${escapeHtml(item.cue||item.prompt)}</strong><small>${escapeHtml(item.context)}</small>`;
+      /* #10538: 오늘 화면의 복습 미리보기도 표시할 때만 부호·옛 이름을 바꾼다. */
+      recallPreview.innerHTML=`<b>다음 기억 · ${escapeHtml(D(item.title))}</b><strong>${escapeHtml(D(item.cue||item.prompt))}</strong><small>${escapeHtml(D(item.context))}</small>`;
       document.getElementById('todayRecallCopy').textContent=`지금 떠올릴 기억 ${due.length}개가 있습니다. 먼저 기억하고, 그 다음 원문을 확인합니다.`;
     }else{
       recallPreview.innerHTML='<b>복습 완료</b><strong>오늘의 복습을 마쳤습니다.</strong><small>새 기억이 쌓이면 복습 목록이 다시 만들어집니다.</small>';
@@ -175,7 +177,7 @@ function renderTodayHome(){
       const b=document.createElement('button');
       b.type='button';b.className='today-memory-row';
       b.style.setProperty('--today-accent',m.accent);
-      b.innerHTML=`<i></i><div><b>${escapeHtml(m.title)}</b><span>${escapeHtml(m.body)}</span></div><small>${escapeHtml(m.kind)}</small>`;
+      b.innerHTML=`<i></i><div><b>${escapeHtml(D(m.title))}</b><span>${escapeHtml(D(m.body))}</span></div><small>${escapeHtml(D(m.kind))}</small>`;
       b.onclick=m.jump;
       list.append(b);
     });
@@ -191,7 +193,7 @@ function renderTodayHome(){
       const vis=progressVisual(r.progress||{});
       const b=document.createElement('button');
       b.type='button';b.className='today-thread-card';
-      b.innerHTML=`<div><strong>${escapeHtml(r.context)}</strong><span>${escapeHtml(vis.label)} · 기억 ${__smUserMemories.filter(m=>m.context===r.context).length}</span></div><b>→</b>`;
+      b.innerHTML=`<div><strong>${escapeHtml(D(r.context))}</strong><span>${escapeHtml(D(vis.label))} · 기억 ${__smUserMemories.filter(m=>m.context===r.context).length}</span></div><b>→</b>`;
       b.onclick=()=>openStoredMemoryContext(r.context);
       thread.append(b);
     });
@@ -225,7 +227,7 @@ function morphVolumeToPaper(v,b){
  volumeTransitioning=true;
  document.querySelectorAll('.volume').forEach(x=>x.classList.toggle('on',x===b));
  selectedVolume=v;
- selectedChapter=v==='고린도전서'?3:1;
+ selectedChapter=selectedReadingChapter(v);
 
  document.getElementById('chapterTitle').textContent=v;
  document.getElementById('volumeFocusTitle').textContent=v;
@@ -307,7 +309,9 @@ function renderChapters(n){
  else track.style.setProperty('--ring-angle','0deg');
  for(let i=1;i<=n;i++){
    const d=chapterDelta(i);
-   if(Math.abs(d)<=3){
+   // 첫 장과 끝에서도 같은 일곱 장 범위를 유지하고 선택한 장은 가운데 둔다.
+   const center=Math.max(4,Math.min(selectedChapter,n-3));
+   if(Math.abs(i-center)<=3){
      const st=document.createElement('button');
      st.className='chapter-stack'+(i===selectedChapter?' on':'');
      st.style.border='0';st.style.background='transparent';st.style.padding='0';
@@ -481,7 +485,7 @@ function __smChapterCtaLabel(volume,chapter,count){
    const row=bibleVolumeResumeRecord(volume);
    if(!row)return chapter+'장 읽기';
    const completed=Boolean(row.completed||row.isComplete);
-   const lastChapter=Math.max(1,Number(row.bibleChapter||row.chapter)||1);
+   const lastChapter=storyMemoryBiblePosition(row).chapter;
    if(completed)return chapter+'장 다시 읽기';
    if(lastChapter===chapter)return chapter+'장 이어읽기';
    return chapter+'장 읽기';

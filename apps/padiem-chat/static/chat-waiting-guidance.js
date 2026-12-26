@@ -12,6 +12,8 @@
   const WAITING_GUIDANCE_LONGER_AFTER_MS = 20000; // tier-limit-keep: 3 받는 쪽 한계 — 화면 대기 구간이 바뀌는 표시 상한
 
   const active = new Map();
+  // 화면에는 올라갔지만 아직 서버로 떠나지 않은 질문.
+  const unsentTurns = new WeakSet();
 
   function localeText(key) {
     const text = window.__padiemLocale?.text?.(key);
@@ -24,6 +26,9 @@
 
   function phraseKeyFor(state, elapsedMs) {
     if (state.retry) return "chat-waiting-retry";
+    if (unsentTurns.has(state.article)) {
+      return elapsedMs >= WAITING_GUIDANCE_LONGER_AFTER_MS ? "chat-waiting-unsent" : "chat-waiting-preparing";
+    }
     if (elapsedMs >= WAITING_GUIDANCE_LONGER_AFTER_MS) return "chat-waiting-longer";
     if (elapsedMs >= WAITING_GUIDANCE_THINKING_AFTER_MS) return "chat-waiting-thinking";
     return "chat-waiting-preparing";
@@ -70,6 +75,7 @@
 
   function start(article) {
     if (!article || active.has(article)) return;
+    unsentTurns.add(article);
     const state = {
       article,
       startedAt: Date.now(),
@@ -98,5 +104,9 @@
     if (state) stopState(state, true);
   }
 
-  window.PadiemWaitingGuidance = Object.freeze({ start, stop, noteRetry });
+  window.PadiemWaitingGuidance = Object.freeze({
+    start, stop, noteRetry,
+    noteSent: (article) => { unsentTurns.delete(article); },
+    unsent: (article) => unsentTurns.has(article),
+  });
 })();

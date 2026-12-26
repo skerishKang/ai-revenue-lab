@@ -24,7 +24,8 @@ test('#8781 확정 메뉴 이름·기본 순서',()=>{
  const ui=read('storymemory-b61-library-firstscreen-v1.js');
  const html=read('index.html');
  assert.match(ui,/motionText\.textContent='책장 넘기는 속도'/);
- assert.match(html,/책장 순서 · <b>기본<\/b>/);
+ assert.match(html,/<span class="sm-menu-label">책장 순서<\/span>/);
+ assert.match(html,/<span class="sm-menu-state">기본<\/span>/);
 });
 test('#8781 성경 책 표지만 작은 표 유지, 12px 이상',()=>{
  const css=read('styles/storymemory-v329-library-state.css');

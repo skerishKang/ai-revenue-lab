@@ -63,7 +63,9 @@
   function open(){
     if(!root.BookAISession?.isAuthenticated())return;
     account=root.BookAISession.getAccountId();confirm.checked=false;notice='';deleted=false;finished=false;
-    doc.body.classList.remove('auth-gate-open');byId('authGateSheet')?.setAttribute('aria-hidden','true');
+    doc.body.classList.remove('auth-gate-open');
+    byId('authGateSheet')?.setAttribute('inert','');
+    byId('authGateSheet')?.setAttribute('aria-hidden','true');
     render();dialog.showModal();cancel.focus();
   }
   async function finish(){

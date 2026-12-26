@@ -172,8 +172,21 @@
   }
   root.addEventListener('bookai-session', sessionChanged);
   root.addEventListener('bookai-storage-change', () => schedule());
-  root.addEventListener('online', reconnect);
-  root.addEventListener('pageshow', reconnect);
+  function syncSignedIn(){
+    if(root.BookAISession?.isAuthenticated())return reconnect();
+  }
+  // 다른 창에서 로그인한 경우에도 복귀 시에는 계정을 다시 확인한다.
+  let returning=null;
+  function onReturn(){
+    if(root.document?.hidden||returning)return;
+    returning=reconnect().finally(()=>{returning=null;});
+  }
+  root.addEventListener('online',syncSignedIn);
+  root.addEventListener('pageshow',event=>{
+    if(event.persisted)onReturn();
+  });
+  root.addEventListener('focus',onReturn);
+  root.document?.addEventListener?.('visibilitychange',onReturn);
   async function pause(){
     paused=true;epoch++;rerun=false;clearTimeout(timer);timer=null;controller?.abort();
     if(running)await running;
@@ -186,7 +199,8 @@
     if (note && !note.hidden) note.hidden = true;
   }
   ready.then(() => {
-    setInterval(reconnect, 30000); sessionChanged();
+    setInterval(syncSignedIn, 30000);
+    sessionChanged();
     root.setTimeout(() => {
       if (lastResult.state === 'synced' || !account() || navigator.onLine === false) return;
       const note = root.document?.getElementById?.('bookaiBootSyncNote');

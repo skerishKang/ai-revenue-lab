@@ -52,6 +52,7 @@ from padiem_ai_core.agent_profile_adapter import (
 )
 from padiem_ai_core.agent_runtime import AgentStepContext, AgentStepDecision
 from padiem_ai_core.contracts import ApprovalPolicy, ToolSideEffect, ToolSpec
+from padiem_ai_core.pc_command_ending import WITH_OUTPUT, brought_output
 from padiem_ai_core.pc_device_identity import (
     PC_DEVICE_ID_PATTERN, PC_MESH_NODE_ID_PATTERN, is_pc_device_id,
 )
@@ -474,12 +475,9 @@ def make_query_drives_handler(*, service, request_factory, secret, endpoint_url:
                     raise ToolHandlerError("pc_query_output_missing", "Verified PC output is unavailable")
                 termination = final.get("termination")
                 exit_code = final.get("exit_code")
-                if termination not in ("exited", "no_exit_code", "output_too_large"):
+                if termination not in WITH_OUTPUT:
                     raise ToolHandlerError("pc_query_execution_failed", "PC executor reported failure")
-                if exit_code is None:
-                    if termination not in ("no_exit_code", "output_too_large"):
-                        raise ToolHandlerError("pc_query_output_missing", "Verified PC outcome is incomplete")
-                elif isinstance(exit_code, bool) or not isinstance(exit_code, int):
+                if not brought_output(termination, exit_code):
                     raise ToolHandlerError("pc_query_output_missing", "Verified PC outcome is incomplete")
                 result = {"dispatch_id": dispatch_id, "output": final["output"],
                     "result_sha256": final.get("result_sha256"), "execution_confirmed": True,

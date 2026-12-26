@@ -1330,6 +1330,7 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
             approval_decision_verifier=AuthenticatedFirstPartyApprovalDecisionVerifier(),
             tool_binding_resolver=tool_binding_resolver,
             admission_adapter=admission_adapter,
+            usage_receipt_outbox=legacy_worker._binding_value(env, "USAGE_RECEIPT_OUTBOX"),
             desktop_step_driver_factory=(
                 (lambda model_id, model_policy, task_type, optimize_for,
                         tool_arguments=None:

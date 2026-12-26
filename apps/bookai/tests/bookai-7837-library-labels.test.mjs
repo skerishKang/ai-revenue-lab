@@ -52,8 +52,9 @@ test('배수와 정렬 키는 그대로다', () => {
   assert.match(html, /storymemory\.motionFactor/);
   assert.match(html, /function __smMotionDuration\(ms\)\{return Math\.round\(ms\*__smMotionFactor\)\}/);
   assert.match(html, /storymemory\.libraryOrder\.v1/);
-  assert.match(html, /정렬 · <b>최근순<\/b>/);
-  assert.match(html, /책장 순서 · <b>기본<\/b>/);
+  assert.match(html, /<span class="sm-menu-label">책장 순서<\/span>/);
+  assert.match(html, /const stateText=__smLibraryOrderMode==='recent'\?'최근순':'기본';/);
+  assert.doesNotMatch(html, /' · 최근순'|' · 기본'/);
 });
 
 test('#6476 사용자에게 보이는 SM·AI 약호는 한국어로 바뀐다', () => {

@@ -129,6 +129,6 @@ test('#8781 확정된 서재 메뉴 문구 표시',async()=>{
    speed:document.querySelector('#motionToggle span')?.textContent.trim(),
    order:document.querySelector('#libraryOrderToggle')?.textContent.replace(/\s+/g,' ').trim()
   }));
-  assert.equal(o.speed,'책장 넘기는 속도');assert.equal(o.order,'책장 순서 · 기본');
+  assert.equal(o.speed,'책장 넘기는 속도');assert.equal(o.order,'책장 순서 기본');
  }finally{await page.close();}
 });

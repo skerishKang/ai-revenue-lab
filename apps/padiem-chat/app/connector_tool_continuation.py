@@ -23,6 +23,7 @@ import uuid
 
 from starlette.requests import Request
 
+from .chat_stream_timing import ended_in_error
 from .chat_connector_tools import (
     CONNECTOR_TOOL_BINDINGS,
     GMAIL_CREATE_DRAFT_TOOL_NAME,
@@ -230,7 +231,7 @@ async def emit_paused_connector_tool_sse(
             latest_user=latest_user,
         )
     except Exception:
-        timing.set_outcome("error")
+        ended_in_error(timing, "connector_pause_failed")
         emit_stage_event(
             stage="chat.connector_tools.execute",
             outcome="error",

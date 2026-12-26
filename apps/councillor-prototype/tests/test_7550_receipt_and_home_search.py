@@ -149,7 +149,7 @@ def test_the_home_search_lands_in_the_existing_searches(browser, base_url):
         page.goto(base_url + "index.html", wait_until="load")
         page.fill(".home-search-input", "주차")
         page.click(".home-search-go")
-        page.wait_for_url(lambda url: "activity.html" in url and "q=" in url)
+        page.wait_for_url(lambda url: "/activity" in url and "activity.html" not in url and "q=" in url)
         # Navigation can finish before the activity data and row links are ready.
         page.wait_for_selector('#activityList[data-activity-ready="true"]', timeout=6000)
         # The page's own search control carries the forwarded query and the
@@ -163,7 +163,7 @@ def test_the_home_search_lands_in_the_existing_searches(browser, base_url):
         page.goto(base_url + "index.html", wait_until="load")
         page.fill(".home-search-input", "조례")
         page.click(".home-search-go")
-        page.wait_for_url(lambda url: "activity.html" in url and "q=" in url)
+        page.wait_for_url(lambda url: "/activity" in url and "activity.html" not in url and "q=" in url)
         page.wait_for_selector("#combinedPolicyList a")
         assert "조례" in page.locator("#combinedPolicyList").inner_text()
         page.goto(base_url + "policy.html?q=조례", wait_until="load")
@@ -206,13 +206,13 @@ def test_the_home_search_works_without_scripts(browser, base_url):
         page.goto(base_url + "index.html", wait_until="load")
         page.fill(".home-search-input", "주차")
         page.click(".home-search-go")
-        page.wait_for_url(lambda url: "activity.html" in url and "q=" in url)
+        page.wait_for_url(lambda url: "/activity" in url and "activity.html" not in url and "q=" in url)
         assert "주차" in unquote(page.url)
 
         page.goto(base_url + "index.html", wait_until="load")
         page.fill(".home-search-input", "조례")
         page.click(".home-search-go")
-        page.wait_for_url(lambda url: "activity.html" in url and "q=" in url and "scope=all" in url)
+        page.wait_for_url(lambda url: "/activity" in url and "activity.html" not in url and "q=" in url and "scope=all" in url)
         assert "조례" in unquote(page.url)
     finally:
         page.close()

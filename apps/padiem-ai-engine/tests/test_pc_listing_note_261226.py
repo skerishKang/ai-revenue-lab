@@ -59,6 +59,16 @@ def test_other_values_show_only_the_type_name():
     )
 
 
+def test_an_ending_we_know_is_named_and_any_other_is_not():
+    for word in ("exited", "no_exit_code", "output_too_large", "not_executed", "timed_out", "cancelled", "no_reply", "bad_reply"):
+        assert f" termination={word} " in listing_note(PLAIN, None, obs({**OUTPUT, "termination": word}))
+    for word in ("no_exit_code ", "NO_EXIT_CODE", "보고서.docx", ""):
+        assert " termination=str " in listing_note(PLAIN, None, obs({**OUTPUT, "termination": word}))
+    assert " termination=list " in listing_note(PLAIN, None, obs({**OUTPUT, "termination": ["exited"]}))
+    assert "page_unproven" not in listing_note(PLAIN, None, obs(OUTPUT))
+    assert " page_unproven=True " in listing_note(PLAIN, None, obs({**OUTPUT, "page_unproven": True}))
+
+
 def test_names_paths_pc_and_question_never_appear():
     question = "D드라이브에서 고객 계약서 비밀 목록 보여줘"
     long_text = "아주 긴 글이 반복됩니다 " * 80

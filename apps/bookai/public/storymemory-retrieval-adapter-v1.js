@@ -332,11 +332,14 @@ async function loadInCeilingBlocksUnbounded(workKey, staticAdapter){
     var ordinals=[currentOrdinal];
     if(currentOrdinal-1>=1) ordinals.push(currentOrdinal-1);
     var blocks=[];
-    for(var oi=0;oi<ordinals.length;oi++){
-      var u=manifestUnitByOrdinal(manifest, ordinals[oi]);
-      if(!u) continue;
-      var bundle=null;
-      try{ bundle=await staticAdapter.loadUnit({workKey:workKey, unitOrdinal:u.unit_ordinal}); }catch(_){ return null; }
+    // 이미 허용된 현재 단위와 바로 앞 단위만 함께 받고 본래 순서대로 조립한다.
+    const units=ordinals.map(ordinal=>manifestUnitByOrdinal(manifest,ordinal)).filter(Boolean);
+    const bundles=await Promise.all(units.map(unit=>staticAdapter.loadUnit({
+      workKey:workKey,unitOrdinal:unit.unit_ordinal
+    })));
+    for(var oi=0;oi<units.length;oi++){
+      var u=units[oi];
+      var bundle=bundles[oi];
       var unit=(bundle&&bundle.unit)?bundle.unit:null;
       if(!unit) continue;
       var passages=(unit&&Array.isArray(unit.passages))?unit.passages:[];

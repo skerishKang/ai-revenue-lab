@@ -42,7 +42,8 @@ test('#8781-2 한글 책 이름과 자료 서재 안내에 낱말 단위 줄바�
 test('#8781-3 SEMANTIC POSITION 제거 및 확정된 서재 문구 유지',()=>{
  const html=read('index.html');
  assert.match(html,/\.filter\(part=>part && part!=='SEMANTIC POSITION'\)/);
- assert.match(html,/책장 순서 · <b>기본<\/b>/);
+ assert.match(html,/<span class="sm-menu-label">책장 순서<\/span>/);
+ assert.match(html,/<span class="sm-menu-state">기본<\/span>/);
  const lib=read('storymemory-b61-library-firstscreen-v1.js');
  assert.match(lib,/책장 넘기는 속도/);
 });

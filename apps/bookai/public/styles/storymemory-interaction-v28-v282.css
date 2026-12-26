@@ -139,16 +139,16 @@
     line-height:.96!important;
   }
   .sel-note{
-    max-width:180px!important;
+    max-width:100%;
     margin-top:5px!important;
-    font-size:8.5px!important;
+    font-size:12px;
     line-height:1.45!important;
   }
   .sel-progress{
     margin-top:7px!important;
   }
   .sel-progress span{
-    font-size:6.5px!important;
+    font-size:12px;
   }
   .lib-actions{
     gap:6px!important;
@@ -161,7 +161,7 @@
   .open-btn{
     height:40px!important;
     padding-inline:17px!important;
-    font-size:9px!important;
+    font-size:12px;
   }
 
   /* ---------- Reader: mobile reading proportions ---------- */
@@ -203,7 +203,7 @@
     font-size:7px!important;
   }
   .verse{
-    font-size:16.5px!important;
+    font-size:18px;
     line-height:1.82!important;
     margin-bottom:13px!important;
     letter-spacing:-.012em!important;

@@ -10,8 +10,34 @@ cap while the turn-end continuation loop re-enters it per round.
 from __future__ import annotations
 
 import asyncio
+import logging
+from typing import Any, NamedTuple
 
 from .b14_client import ChatRuntimeError
+from .chat_stream_timing import ended_in_error
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
+
+
+class RoundFailure(NamedTuple):
+    """글이 오기 전에 끝난 차례: 화면 오류 코드, 문구, 글이 있었는지, 기록에 남길 갈래."""
+
+    code: str
+    message: str | None
+    started: bool
+    ending: str
+
+
+def round_failure(held: dict[str, Any], *, started: bool) -> RoundFailure | None:
+    """What a round that never reached its first text ended with, or None."""
+    if (error := held.get("error")) is not None:
+        return RoundFailure(error.code, error.user_message, started, "model_refused")
+    if held.get("generic_error"):
+        return RoundFailure("upstream_route_error", "답변을 불러오지 못했습니다. 다시 시도해 주세요.", False, "model_call_broke")
+    if held.get("empty"):
+        return RoundFailure("empty_upstream_answer", None, started, "empty_answer")
+    return None
 
 
 async def consume_first_visible(stream, timing, held, marks):
@@ -25,17 +51,18 @@ async def consume_first_visible(stream, timing, held, marks):
         try:
             event = await anext(stream)
         except StopAsyncIteration:
-            timing.set_outcome("error")
+            ended_in_error(timing, "empty_answer")
             held["empty"] = True
             return
         except ChatRuntimeError as exc:
-            timing.set_outcome("error")
+            ended_in_error(timing, "model_refused")
             held["error"] = exc
             return
         except asyncio.CancelledError:
             raise
-        except Exception:
-            timing.set_outcome("error")
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="harness_stream_round", stage="first_event", exc=exc)
+            ended_in_error(timing, "model_call_broke")
             held["generic_error"] = True
             return
         candidate = getattr(event, "tool_call", None)
@@ -59,6 +86,6 @@ async def consume_first_visible(stream, timing, held, marks):
             timing.mark("first_token")
             return
         if event.done:
-            timing.set_outcome("error")
+            ended_in_error(timing, "empty_answer")
             held["empty"] = True
             return
