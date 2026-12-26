@@ -188,7 +188,7 @@ EXPECTED = {
     ("/api/mcp", "ready"): (PC, 3),
     ("/api/mcp", "no_pc"): (PC, 3),
     ("/api/mcp", "repair"): ({**PC, "owner_scope": 2, "ensure": 1}, 5),
-    ("/internal/chat/engine-pc-files", "ready"): ({**LOGIN, "owner_scope": 1}, 4),
+    ("/internal/chat/engine-pc-files", "ready"): ({**LOGIN, "owner_scope": 1}, 3),
     ("/api/voice/identity", "ready"): (LOGIN, 2),
     ("/api/claw/local-access/devices", "ready"): ({**LOGIN, "auth_session": 1, "owner_scope": 1}, 4),
     ("/api/claw/local-access/devices", "no_pc"): ({**LOGIN, "auth_session": 1, "owner_scope": 1}, 4),

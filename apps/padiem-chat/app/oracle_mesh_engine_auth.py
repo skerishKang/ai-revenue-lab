@@ -181,11 +181,28 @@ async def _engine_login_owner(
         return uid, bridged.auth_session, None
     if not callable(getattr(identity, "resolve_current_auth_session", None)):
         return None, None, _error(503, "claw_engine_identity_unavailable")
-    try:
-        session = await identity.resolve_current_auth_session(
+    # The product identity above is b62; the connector owner scope is the
+    # shared B54 canonical session (#5088). Resolve the same bridge the Claw
+    # signed lane uses instead of handing the b62 product session to the
+    # owner-scope lookup.
+    from padiem_control_plane.b54_identity_bridge import (
+        resolve_current_b54_canonical_session as resolve_b54_session,
+    )
+
+    async def product_session():
+        return await identity.resolve_current_auth_session(
             product_id="b62", product_user_id=uid,
         )
-    except Exception:
+
+    # Both sessions are needed and neither read uses the other's answer, so they
+    # are asked together. Both are still judged below, in the same order and with
+    # the same refusal; a cancelled read is raised, never turned into a refusal.
+    session, bridged = await asyncio.gather(
+        product_session(), resolve_b54_session(identity, uid), return_exceptions=True)
+    for answer in (session, bridged):
+        if isinstance(answer, BaseException) and not isinstance(answer, Exception):
+            raise answer
+    if isinstance(session, Exception):
         return None, None, _error(401, "canonical_session_required")
     from datetime import datetime as _dt
     from datetime import timezone as _tz
@@ -197,19 +214,9 @@ async def _engine_login_owner(
         or not session.tenant_id
     ):
         return None, None, _error(401, "canonical_session_required")
-    # The product identity above is b62; the connector owner scope is the
-    # shared B54 canonical session (#5088). Resolve the same bridge the Claw
-    # signed lane uses instead of handing the b62 product session to the
-    # owner-scope lookup.
-    from padiem_control_plane.b54_identity_bridge import (
-        resolve_current_b54_canonical_session as resolve_b54_session,
-    )
-    try:
-        bridged = await resolve_b54_session(identity, uid)
-    except Exception:
-        return None, None, _error(401, "canonical_session_required")
     if (
-        bridged is None
+        isinstance(bridged, Exception)
+        or bridged is None
         or bridged.auth_session.subject.subject_id != subject_id
         or not bridged.auth_session.tenant_id
     ):
