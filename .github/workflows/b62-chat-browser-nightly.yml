@@ -291,10 +291,12 @@ jobs:
                   header = parts[i].strip()
                   header = re.sub(r"^ERROR at (setup|teardown) of ", "", header)
                   sections[header] = first_error(parts[i + 1])
-              for match in re.finditer(r"(?m)^FAILED (\S+)", text):
+              for match in re.finditer(r"(?m)^(?:FAILED|ERROR) (\S+)", text):
                   node = match.group(1)
                   last = node.split("::")[-1]
                   first = sections.get(last) or sections.get(last.split("[")[0], "")
+                  if any(node == seen for seen, _ in failures):
+                      continue
                   failures.append((node, first))
 
           if failures:
