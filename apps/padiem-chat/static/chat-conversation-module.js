@@ -905,10 +905,11 @@
     const content = article.querySelector(".assistant-content");
     const typing = content.querySelector(".typing");
     if (typing) typing.remove();
+    const cancelledCopy = deps.uiT(window.PadiemWaitingGuidance?.unsent?.(article) ? "answer-cancelled-unsent" : "generation-cancelled-copy");
     article.querySelector("[data-runtime-label]").textContent = deps.uiT("generation-cancelled");
     window.PadiemChatLifecycle?.applyRuntimeLabel?.(article, deps.uiT("generation-cancelled"), "status");
     if (clawGeneralRequest) {
-      content.appendChild(buildRetryBox(deps.uiT("generation-cancelled-copy"), article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, deps.uiT("regenerate")));
+      content.appendChild(buildRetryBox(cancelledCopy, article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, deps.uiT("regenerate")));
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.CANCELLED);
       revealErrorState(article);
       return;
@@ -923,7 +924,7 @@
     const note = document.createElement("p");
     note.className = "reference-note partial-answer-notice";
     note.setAttribute("role", "status");
-    note.textContent = deps.uiT(partialText ? "partial-answer-stopped" : "generation-cancelled-copy");
+    note.textContent = partialText ? deps.uiT("partial-answer-stopped") : cancelledCopy;
     content.appendChild(note);
     const actions = document.createElement("div");
     const regenerateBox = buildRetryBox("", article, retryMessages, retrySkill, null, retryContext, false, deps.uiT("regenerate"), null, true);

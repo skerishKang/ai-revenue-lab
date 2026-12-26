@@ -195,7 +195,9 @@
     const epoch = ownerEpoch;
     if (!loaded) {
       // 한 번도 못 읽은 계정만 지금처럼 설정을 먼저 기다린다.
-      if (!(await refreshSetting()) || signal?.aborted) return skip();
+      const setting = refreshSetting(), untilStopped = signal && window.PadiemAuthStatusRead?.untilStopped;
+      const usable = await (untilStopped ? untilStopped(setting, signal, () => { loading = null; }) : setting);
+      if (!usable || signal?.aborted) return skip();
       if (owner() !== id || ownerEpoch !== epoch) return skip();
     }
     if (!allowReference || hasSavedSkills === false) return skip();

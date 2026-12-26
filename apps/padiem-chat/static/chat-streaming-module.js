@@ -651,7 +651,7 @@
   function cancelActiveStream() {
     if (!deps.inFlight || !deps.activeRequestController || !deps.activeRequestArticle) return;
     deps.activeRequestCancelReason = "user_cancel";
-    const runId = deps.activeClawRunId;
+    const runId = deps.activeClawRunId, unsent = window.PadiemWaitingGuidance?.unsent?.(deps.activeRequestArticle);
     if (runId) {
       // The stop is a server-side fact, not only a dropped stream: the server
       // records the stop time and refuses any PC action created after it, so
@@ -669,7 +669,7 @@
         .catch(() => deps.setNote(deps.uiT("pc-stop-failed"), "status"));
     }
     deps.activeRequestController.abort();
-    if (!runId) deps.setNote(deps.uiT("answer-cancelled-note"), "error");
+    if (!runId) deps.setNote(deps.uiT(unsent ? "answer-cancelled-unsent" : "answer-cancelled-note"), "error");
   }
   async function requestAnswer(outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest, explicitRetry = false, continuationRequest = null) {
     // #9591 2단계: 이어 받기는 새 턴이 아니라 이미 보이는 부분 답에 붙인다.
@@ -691,7 +691,6 @@
     // #5559: the status card is the one status surface of this turn. It is
     // rendered from the first moment, so the reader sees the real state while
     // the answer is still being produced.
-    window.PadiemChatLifecycle?.recordTaskEvent?.(article, "request_sent");
     window.PadiemChatLifecycle?.renderTaskStatus?.(article);
     deps.renderTyping(article);
     window.PadiemWaitingGuidance?.start?.(article);
@@ -699,7 +698,8 @@
       // #5222: wait for the account's tier restore to settle before the tier
       // is read, so a request never leaves with a tier that was not verified
       // for this account yet.
-      await window.PadiemTierSelection?.ready?.();
+      await window.PadiemTierSelection?.ready?.(controller.signal);
+      controller.signal.throwIfAborted();
       const payload = { messages: outboundMessages, tier: deps.selectedProductTier(), skill };
       if (contextSnapshot.historyReference?.id) payload.history_reference = contextSnapshot.historyReference.id;
       if (clawGeneralRequest || contextSnapshot?.product === "claw") payload.product = "claw";
@@ -734,7 +734,7 @@
               article, outboundMessages, contextSnapshot, controller.signal,
             ) || { mode: "off" }
           : { mode: "off" };
-        if (controller.signal.aborted) return false;
+        controller.signal.throwIfAborted();
         contextSnapshot.accountSkillChoice = choice;
         payload.account_skill = choice.mode === "select"
           ? { mode: "select", skill_id: choice.skill_id }
@@ -783,6 +783,8 @@
       // Chat keeps its existing completed-attachment request unchanged; a Claw
       // submit stays on the canonical P01 Engine lane and never falls back to
       // the standalone direct-B14 /api/chat route (#3539).
+      window.PadiemWaitingGuidance?.noteSent?.(article);
+      window.PadiemChatLifecycle?.recordTaskEvent?.(article, "request_sent");
       if (attachments) {
         const completedOk = await deps.requestCompletedAnswer(article, payload, outboundMessages, attachment, contextSnapshot, controller.signal);
         if (completedOk) {

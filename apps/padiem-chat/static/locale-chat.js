@@ -11,6 +11,7 @@
       "chat-waiting-preparing": "답을 준비하고 있어요",
       "chat-waiting-thinking": "생각하고 있어요",
       "chat-waiting-longer": "조금 더 걸리고 있어요",
+      "chat-waiting-unsent": "질문을 아직 보내지 못했어요. 취소하면 다시 보낼 수 있어요",
       "chat-waiting-retry": "다른 모델로 다시 시도하고 있어요",
       "internal-tool-hidden": "[내부 도구]",
       "quote-map-title": "양식 칸 확인",
@@ -242,6 +243,7 @@
       "stream-done-duplicate": "AI 스트리밍 완료 신호가 중복되었습니다.",
       "stream-incomplete": "AI 스트리밍 답이 완료되지 않았습니다. 다시 시도해 주세요.",
       "answer-cancelled-note": "답변 만들기를 취소했습니다. 받은 부분은 대화에 저장됩니다.",
+      "answer-cancelled-unsent": "질문을 보내기 전에 취소했어요. ‘다시 만들기’를 누르면 보낼 수 있어요.",
       "model-unavailable-retrying": "선택한 AI 모델을 사용할 수 없어 기본 모델로 다시 시도하고 있습니다.",
     },
     en: {
@@ -251,6 +253,7 @@
       "chat-waiting-preparing": "Preparing your answer",
       "chat-waiting-thinking": "Thinking",
       "chat-waiting-longer": "Still working on it",
+      "chat-waiting-unsent": "Your question has not been sent yet. Cancel to send it again",
       "chat-waiting-retry": "Trying another model",
       "internal-tool-hidden": "[internal tool hidden]",
       "quote-map-title": "Review form cells",
@@ -482,6 +485,7 @@
       "stream-done-duplicate": "The streaming completion signal was duplicated.",
       "stream-incomplete": "The streaming answer did not complete. Please try again.",
       "answer-cancelled-note": "Answer generation cancelled. The part received so far is saved in the conversation.",
+      "answer-cancelled-unsent": "Cancelled before your question was sent. Choose Generate again to send it.",
       "model-unavailable-retrying": "The selected AI model is unavailable; retrying with the default model.",
     }
   };
