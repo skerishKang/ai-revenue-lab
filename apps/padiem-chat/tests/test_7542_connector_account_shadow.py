@@ -151,8 +151,9 @@ async def test_shadow_disagreements_and_failures_leave_original_response_unchang
     if change=="exception":binding.error=RuntimeError(PRIVATE+SID+TENANT)
     async def call(authority,_request):assert await read(authority,"workspace")=="private-workspace"
     await in_request(binding,call);await settled()
-    output=capsys.readouterr().out+caplog.text
-    assert output.strip()=="connector_account_shadow method=workspace reason="+reason+" latency=lt100ms"
+    journal=capsys.readouterr().out;output=journal+caplog.text
+    assert journal.strip()=="connector_account_shadow method=workspace reason="+reason+" latency=lt100ms"
+    assert {record.name for record in caplog.records}<={"padiem_chat.identity_rpc_client"}
     assert all(value not in output for value in (PRIVATE,SID,TENANT,"private-other"))
 
 

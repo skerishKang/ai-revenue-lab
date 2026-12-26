@@ -21,7 +21,7 @@ from .auth_routes import auth_ready, current_user_id
 from .journal_host import ensure_journal_visible
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
-from .chat_pc_choice import ask_note, begin_pc_turn, pending_question
+from .chat_pc_choice import ask_note, begin_pc_turn, pending_question, sent_once
 from .chat_pc_front import _as_chat_stream, chat_pc_front, pressed_pc_tools, reserved_session_denial
 from .native_calendar_intent import try_native_calendar_chat
 from .native_calendar_turn import calendar_turn, external_calendar_answers
@@ -40,6 +40,7 @@ from .harness_stream_round import consume_first_visible
 from .chat_attachment_links import keep_saved_turn
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming
+from .identity_call_map import link_run
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
 from .config import Settings
@@ -1395,6 +1396,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         # existing owner-scoped GET (#5567) instead of resubmitting the PC turn.
                         lane_run_id = raw.get("pc_run_id") or _new_lane_run_id()
                         lane_run_id = pc_turn.run_id or lane_run_id  # 물음 하나는 정해진 번호로 한 번만 이어진다.
+                        link_run(lane_run_id)
                         reset_wait_reason()
 
                         def tool_done(*, saved_id, **state):
@@ -1402,7 +1404,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                         live_answer = PcLiveAnswer()
                         async with aclosing(chat_pc_tool_frames(
-                            execute_chat_pc_drive_lane(
+                            sent_once(pc_turn, conversation_id, execute_chat_pc_drive_lane(
                                 request,
                                 user_text=pc_turn.said or latest_user_text,
                                 execution_user_text=execution_user_text,
@@ -1425,7 +1427,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 result_wait_seconds=_answer_budget_seconds(request, timing),
                                 live_answer=live_answer,
                                 **({"card_guide": guide} if (guide := declared_card_guide(raw)) else {}),
-                            ),
+                            )),
                             request=request, tool_name=selected_tool, run_id=lane_run_id, progress=progress,
                             answer_started=answer_started, guard=guard, store=store, uid=uid, timing=timing,
                             done_fields=tool_done,

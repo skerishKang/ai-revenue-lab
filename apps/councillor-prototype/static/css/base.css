@@ -30,6 +30,8 @@
   --text: #f5f1e8;
   --muted: #b8b3a6;
   --border: rgba(245, 241, 232, 0.14);
+  --input-border: #9aabc1;
+  --input-bg: var(--bg-soft);
   --outlined-control-contrast: #7cc0ea;
   --radius: 14px;
   --radius-sm: 8px;
@@ -39,6 +41,8 @@
   --fs-body: 16px;
   --fs-label: 14px;
   --tap: 44px;
+  /* 바닥글의 한글 한 자 폭. 글씨 크기에 따라 누름 영역의 여백도 달라진다. */
+  --footer-glyph: 0.8643em;
   /* Both families are self-hosted (static/fonts/). The webfont family is named
      first so a locally installed copy can never take over the rendering. */
   --font: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
@@ -56,6 +60,8 @@
   --text: #0b1a2e;
   --muted: #546078;
   --border: rgba(11, 26, 46, 0.12);
+  --input-border: #64748b;
+  --input-bg: var(--paper);
   --accent-text: #004884;
   --accent-2-text: #00609c;
 }
@@ -101,7 +107,7 @@ main { flex: 1 0 auto; }
 /* [hidden] has to win over component display rules, or the activity list/detail
    toggle shows both panels at once. */[hidden] { display: none !important; }
 
-:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--accent-2-text); outline-offset: 3px; }
 
 /* ── sections ─────────────────────────────────────────────────────────── */.section { padding: 32px var(--gutter); background: var(--bg); }
 

@@ -1913,6 +1913,8 @@ async def _execute_chat_pc_files_lane(
             "conversation_not_found", "대화를 찾을 수 없습니다.", 404,
         ) from exc
     except Exception as exc:
+        # Two requests with one run id: the later one finds the row the other has just staged.
+        await _refuse_existing_client_run_id(store, uid=uid, client_run_id=run_id)
         raise ChatPCDriveError(
             "chat_pc_store_unavailable",
             "대화 기록을 현재 사용할 수 없습니다.",

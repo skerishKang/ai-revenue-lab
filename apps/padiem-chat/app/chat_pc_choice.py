@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -21,7 +21,7 @@ NO_PC_ON = {
 }
 #: 카드를 그리는 쪽(a2ui-renderer.js)이 받는 선택지 수와 글자 수.
 CARD_OPTIONS = range(2, 6 + 1)
-CARD_LABEL_CHARS = 40
+CARD_LABEL_CHARS = 40  # tier-limit-keep: 3 카드를 그리는 쪽이 받는 단추 글자 길이. 넘는 이름은 글로 묻는다
 _COPY = {
     "ko": {
         "card": "PC를 고르면 그 PC에서 이어서 할게요.", "text": "아래에서 PC 이름을 적어 주시면 이어서 할게요.",
@@ -151,6 +151,20 @@ async def _already_sent(turn, store, *, uid, conversation_id, pcs, said) -> dict
     return {"answer": answer, "conversation_id": conversation_id, "turn_status": "complete"}
 
 
+async def sent_once(turn: PcTurn, conversation_id: str | None, call: Awaitable[Any]) -> Any:
+    """같은 물음에 두 화면이 동시에 답하면 하나만 일한다. 늦은 쪽에는 오류 대신 이미 보냈다고 알린다."""
+    from .chat_pc_drive import _lane_outcome
+    from .chat_pc_errors import ChatPCDriveError
+
+    try:
+        return await call
+    except ChatPCDriveError as exc:
+        if turn.run_id is None or exc.code != "chat_pc_run_id_conflict":
+            raise
+        return _lane_outcome(_COPY[turn.language]["sent"], conversation_id,
+                             turn_status="needs_confirmation", pc_outcome="needs_info")
+
+
 async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
     """이 차례의 PC. 하나로 정해지지 않으면 물을 것을 남기고 None을 돌려준다."""
     from .pc_device_pairing_store import link_named_in
@@ -251,5 +265,6 @@ def _card(names: Sequence[str], notes: Sequence[str]) -> dict:
 
 
 __all__ = [
-    "PROMPTS", "PcTurn", "ask_note", "begin_pc_turn", "is_pc_question", "pending_question", "settle_turn_pc",
+    "PROMPTS", "PcTurn", "ask_note", "begin_pc_turn", "is_pc_question", "pending_question", "sent_once",
+    "settle_turn_pc",
 ]

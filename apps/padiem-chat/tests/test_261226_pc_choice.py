@@ -55,7 +55,9 @@ def test_the_same_choice_twice_runs_once(monkeypatch, tmp_path, together):
         _, first = await member.say(ASK)
         press = dict(text=NAMES[DESK], conversation=first["conversation_id"])
         if together:
-            await asyncio.gather(member.say(**press), member.say(**press))
+            answers = await asyncio.gather(member.say(**press), member.say(**press))
+            assert sorted(answer for answer, _ in answers) == sorted([FOUND, "이 선택은 이미 보냈어요. 앞의 결과를 확인해 주세요."])
+            assert {last["done"] for _, last in answers} == {True}
         else:
             await member.say(**press)
             answer, _ = await member.say(**press)

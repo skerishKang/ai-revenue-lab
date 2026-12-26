@@ -47,13 +47,27 @@ def _sync_directory(path: Path) -> None:
 
 def write_output_state(path: Path, value: dict) -> None:
     """Publish a small receipt or checkpoint after its contents reach disk."""
+    _replace_state(path, value, sync=True)
+    _sync_directory(path.parent)
+
+
+def write_output_note(path: Path, value: dict) -> None:
+    """Publish a small state file that can be made again, without waiting for the disk.
+
+    A process that stops still finds it whole. Losing power can lose it or leave it unreadable,
+    so nothing may be answered as stored on its word, and a reader takes an unreadable one as absent.
+    """
+    _replace_state(path, value, sync=False)
+
+
+def _replace_state(path: Path, value: dict, *, sync: bool) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False)
         stream.flush()
-        os.fsync(stream.fileno())
+        if sync:
+            os.fsync(stream.fileno())
     os.replace(temporary, path)
-    _sync_directory(path.parent)
 
 
 _WIN_LOCK_WAIT_SECONDS = 9.0  # tier-limit-keep: 3 existing nine one-second retry waits before failure
@@ -517,8 +531,12 @@ class OutputStore:
 
     def commit_staged(self, staged: Path, *, handle: str, owner: str, source: str,
                       size: int, sha256: str, defer_metadata: bool = False,
-                      timings: dict | None = None) -> dict:
-        """Verify and durably publish the body before any deferred metadata."""
+                      timings: dict | None = None, already_durable: bool = False) -> dict:
+        """Verify and durably publish the body before any deferred metadata.
+
+        A body found already published may be there because the sync after its rename failed or
+        never ran, so its folder is synced again unless the caller knows that sync ended well.
+        """
         if self.auto_cleanup:
             self.cleanup()
         path = self._path(handle, owner)
@@ -532,9 +550,11 @@ class OutputStore:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.utime(staged, None)
             os.replace(staged, path)
+        if not published or not already_durable:
             started = time.perf_counter()
             _sync_directory(path.parent)
-            _sync_directory(staged.parent)
+            if not published:
+                _sync_directory(staged.parent)
             if timings is not None:
                 timings["fsync_ms"] = (time.perf_counter() - started) * 1000.0
         if not defer_metadata:
@@ -543,7 +563,14 @@ class OutputStore:
 
     def write_metadata(self, handle: str, *, owner: str, source: str) -> None:
         """Write publication metadata separately from the already durable body."""
-        write_output_state(self._path(handle, owner).with_suffix(".json"), {"source": source})
+        write_output_note(self._path(handle, owner).with_suffix(".json"), {"source": source})
+
+    def published_size(self, handle: str, *, owner: str) -> int | None:
+        """Bytes of a published body, or None when there is none."""
+        try:
+            return self._path(handle, owner).stat().st_size
+        except FileNotFoundError:
+            return None
 
     def read_bytes(self, handle: str, *, owner: str, offset: int, length: int) -> bytes:
         """Read raw bytes in the caller's bounded window."""
