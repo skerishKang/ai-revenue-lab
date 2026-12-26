@@ -1097,20 +1097,17 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
         return False
     try:
         session, _subject_id, workspace_id = await _resolve_chat_owner(request, uid)
-        from .pc_work_context import (
-            SAVED_SELECTION_SELECTED,
-            read_saved_device_selection,
-            resolve_pc_work_context,
-        )
+        from .pc_work_context import read_saved_device_selection, resolve_pc_work_context
 
         selection = await read_saved_device_selection(
             request, owner_id=uid, workspace_id=workspace_id,
         )
-        device_id = (
-            selection.device_id
-            if selection.status == SAVED_SELECTION_SELECTED
-            else None
-        )
+        from .chat_pc_choice import pending_question, settle_turn_pc
+
+        device_id = await settle_turn_pc(request, uid=uid, saved=selection)
+        if pending_question(request) is not None:
+            # Which PC is still open: a selected tool is answered with that question, never run.
+            return True
         pc_context = await resolve_pc_work_context(
             request, owner_id=uid, workspace_id=workspace_id,
             session_id=getattr(session, "session_id", None),
@@ -1651,6 +1648,7 @@ async def execute_chat_pc_drive_lane(
     selected_tool: str | None = None,
     result_wait_seconds: float | None = None,
     live_answer: Any = None,
+    card_guide: str = "",
 ) -> tuple[str, str | None] | None:
     """Run the lane and return ``(answer, conversation_id)``.
 
@@ -1839,6 +1837,8 @@ async def execute_chat_pc_drive_lane(
     additional_context = pc_work_text if not transcript else (
         pc_work_text + "\n\nRecent conversation:\n" + transcript
     )
+    if card_guide:
+        additional_context += "\n\n" + card_guide
     return await _execute_chat_pc_files_lane(
         request, store=store, uid=uid, subject_id=subject_id,
         workspace_id=workspace_id, user_text=user_text,

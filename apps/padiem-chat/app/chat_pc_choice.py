@@ -1,0 +1,255 @@
+"""어느 PC에서 할지 정해지지 않은 차례에 서버가 묻고, 고른 PC에서 앞의 질문을 한 번 잇는다.
+
+PC의 목록과 이름은 언제나 이 회원의 연결에서 읽는다. 모델이 쓴 이름은 쓰지 않는다. 화면이 카드를 그리면
+이미 있는 선택지 카드로, 그리지 않으면 같은 내용을 글로 묻는다. 고른 PC는 저장된 대화에서 다시 읽으므로
+따로 적어 두지 않는다. 이름은 어느 PC인지만 정하고 권한은 주지 않는다. 실행할 때의 확인은 모두 그대로다.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+#: 저장된 대화에서 이 물음을 알아보는 첫 줄이기도 하다.
+PROMPTS = {"ko": "어느 PC에서 할까요?", "en": "Which PC should I use?"}
+NO_PC_ON = {
+    "ko": "지금 켜져 있는 PC가 없어요. PC를 켠 다음 다시 물어봐 주세요.",
+    "en": "None of your PCs is on right now. Turn one on and ask again.",
+}
+#: 카드를 그리는 쪽(a2ui-renderer.js)이 받는 선택지 수와 글자 수.
+CARD_OPTIONS = range(2, 6 + 1)
+CARD_LABEL_CHARS = 40
+_COPY = {
+    "ko": {
+        "card": "PC를 고르면 그 PC에서 이어서 할게요.", "text": "아래에서 PC 이름을 적어 주시면 이어서 할게요.",
+        "off": "꺼져 있는 PC: ", "gone": "‘{name}’은(는) 지금 꺼져 있어요.",
+        "unclear": "이름이 없거나 같아서 고를 수 없는 PC: {names}. 내 컴퓨터에서 별명을 붙이면 고를 수 있어요.",
+        "nameless": "이름 없는 PC", "sent": "이 선택은 이미 보냈어요. 앞의 결과를 확인해 주세요.",
+        "moved": "이제 이 대화의 PC 작업은 ‘{name}’에서 할게요.",
+    },
+    "en": {
+        "card": "Pick a PC and I will continue there.", "text": "Type one of these PC names and I will continue there.",
+        "off": "PCs that are off: ", "gone": "“{name}” is off right now.",
+        "unclear": "PCs that cannot be picked because the name is missing or shared: {names}. "
+                   "Give them an alias in My Computer.",
+        "nameless": "Unnamed PC", "sent": "This choice was already sent. Please check the result above.",
+        "moved": "From now on, PC work in this chat will use “{name}”.",
+    },
+}
+
+
+@dataclass(frozen=True, slots=True)
+class PcQuestion:
+    """물어야 할 때 서버가 아는 것: 켜진 PC와 꺼진 PC의 이름, 방금 고른 PC가 꺼졌으면 그 이름."""
+
+    on: tuple[str, ...]
+    off: tuple[str, ...] = ()
+    unclear: tuple[str, ...] = ()
+    gone: str | None = None
+
+
+@dataclass(slots=True)
+class PcTurn:
+    """한 차례에서 정해진 PC. ``question``이 있으면 실행하지 않고 묻는다."""
+
+    messages: list
+    user_text: str
+    said: str | None = None  # 회원이 실제로 보낸 글. 앞의 질문을 이을 때만 user_text와 다르다.
+    device_id: str | None = None
+    run_id: str | None = None
+    cards: bool = False
+    language: str = "ko"
+    screen_device: str | None = None
+    question: PcQuestion | None = field(default=None)
+    reply: dict | None = None
+
+
+def _key(value: Any) -> str:
+    return " ".join(value.casefold().split()) if isinstance(value, str) else ""
+
+
+def _pcs(links: Any) -> list[Mapping[str, Any]]:
+    return [link for link in links or () if isinstance(link, Mapping)
+            and isinstance(link.get("mesh_node_id"), str) and link.get("device_kind") in (None, "", "pc")]
+
+
+def _named(text: Any, pcs: Sequence[Mapping[str, Any]]) -> list[str]:
+    """글 전체가 PC의 이름(원래 이름 · 별명, 또는 그 가운데 하나)인 PC들."""
+    from .pc_device_pairing_store import name_tokens
+
+    said = _key(text)
+    if not said:
+        return []
+    whole = [pc["mesh_node_id"] for pc in pcs if _key(pc.get("label")) == said]
+    return whole or [pc["mesh_node_id"] for pc in pcs if said in name_tokens(pc.get("label"))]
+
+
+def is_pc_question(message: Any) -> bool:
+    return (isinstance(message, Mapping) and message.get("role") == "assistant"
+            and isinstance(message.get("content"), str)
+            and message["content"].startswith(tuple(PROMPTS.values())))
+
+
+async def begin_pc_turn(
+    request: Any, *, uid: str | None, store: Any, raw: Any, messages: list, user_text: str,
+    conversation_id: str | None, eligible: bool,
+) -> PcTurn:
+    """이 차례의 PC를 정할 준비를 한다. 회원이 물음에 PC 이름으로 답했으면 앞의 질문으로 바꿔 잇는다."""
+    from .pc_dispatch_wait_window import request_language
+    from .request_contract import declared_a2ui_cards
+
+    asked = raw.get("device_id") if isinstance(raw, Mapping) else None
+    turn = PcTurn(list(messages), user_text, cards=declared_a2ui_cards(raw), language=request_language(request),
+                  screen_device=asked if isinstance(asked, str) else None)
+    if not eligible or uid is None or store is None:
+        return turn
+    request.state.pc_turn = turn
+    before = messages[:-1]
+    questions = [at for at, message in enumerate(before) if is_pc_question(message)]
+    if not questions or conversation_id is None:
+        return turn
+    from .pc_work_context import linked_pc_targets
+
+    pcs = _pcs(await linked_pc_targets(request, uid))
+    names = {at: _named(message.get("content"), pcs) for at, message in enumerate(messages)
+             if at > questions[0] and message.get("role") == "user"}
+    earlier = [found[0] for at, found in names.items() if len(found) == 1 and at < len(before)]
+    turn.device_id = earlier[-1] if earlier else None
+    said = names.get(len(before), [])
+    if not said:
+        return turn
+    first = next((at for at in range(questions[-1] - 1, -1, -1)
+                  if before[at].get("role") == "user" and not _named(before[at].get("content"), pcs)), None)
+    if first is None:
+        return turn
+    # 물음 하나는 한 번만 이어진다. 번호가 물음마다 정해져 있어 두 번 눌러도, 두 화면에서 눌러도 같은 일이다.
+    run_id = "chat_pcq_" + hashlib.sha256(json.dumps(
+        ["pc_choice", uid, conversation_id, len(questions)]).encode()).hexdigest()[:32]
+    if await store.get_claw_run(uid, run_id) is not None:
+        turn.reply = await _already_sent(turn, store, uid=uid, conversation_id=conversation_id, pcs=pcs, said=said)
+        return turn
+    skipped = {first, *questions, *(at for at, found in names.items() if found)}
+    turn.messages = [message for at, message in enumerate(before) if at not in skipped] + [
+        {**messages[-1], "content": before[first]["content"]}]
+    turn.user_text, turn.said, turn.run_id = before[first]["content"], user_text, run_id
+    turn.device_id = said[0] if len(said) == 1 else None
+    return turn
+
+
+async def _already_sent(turn, store, *, uid, conversation_id, pcs, said) -> dict:
+    from .history import PRODUCT_SCOPE_CHAT
+
+    copy = _COPY[turn.language]
+    if len(said) != 1 or said[0] == turn.device_id:
+        return {"answer": copy["sent"], "conversation_id": conversation_id, "turn_status": "complete"}
+    name = next(pc["label"] for pc in pcs if pc["mesh_node_id"] == said[0])
+    answer = copy["moved"].format(name=name)
+    await store.append_exchange(uid, conversation_id, turn.user_text, answer, product_scope=PRODUCT_SCOPE_CHAT)
+    return {"answer": answer, "conversation_id": conversation_id, "turn_status": "complete"}
+
+
+async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
+    """이 차례의 PC. 하나로 정해지지 않으면 물을 것을 남기고 None을 돌려준다."""
+    from .pc_device_pairing_store import link_named_in
+    from .pc_work_context import (
+        SAVED_SELECTION_NONE, SAVED_SELECTION_SELECTED, SAVED_SELECTION_UNCONFIGURED,
+        _link_devices_with_presence, linked_pc_targets,
+    )
+
+    turn = getattr(getattr(request, "state", None), "pc_turn", None)
+    if saved.status == SAVED_SELECTION_SELECTED:
+        # 회원이 화면에서 골라 둔 PC가 앞선다. 방금 누른 PC와 다르면 실행하는 쪽이 거절한다.
+        if turn is not None and turn.said is None:
+            turn.device_id = None
+        return saved.device_id
+    if turn is None or saved.status not in (SAVED_SELECTION_NONE, SAVED_SELECTION_UNCONFIGURED):
+        return None
+    turn.question = None
+    pcs = _pcs(await linked_pc_targets(request, uid))
+    if len(pcs) < 2:
+        return None
+    ids = {pc["mesh_node_id"] for pc in pcs}
+    named = link_named_in(turn.user_text, pcs)
+    device_id = named or (turn.screen_device if turn.screen_device in ids else None) or turn.device_id
+    if named is not None or (device_id is not None and device_id == turn.screen_device):
+        turn.device_id = device_id
+        return device_id
+    devices = await _link_devices_with_presence(request, pcs, now=datetime.now(timezone.utc))
+    if devices is None:
+        return None
+    on = [device for device in devices if device.usable]
+    if any(device.device_id == turn.device_id for device in on):
+        return turn.device_id
+    if len(on) == 1 and turn.device_id is None:
+        turn.device_id = on[0].device_id
+        return turn.device_id
+    turn.question = _question(devices, gone=turn.device_id)
+    return None
+
+
+def _question(devices, *, gone: str | None) -> PcQuestion:
+    keys = [_key(device.name) for device in devices]
+    clear, unclear = [], []
+    for device, key in zip(devices, keys, strict=True):
+        if device.usable:
+            (clear if key and keys.count(key) == 1 else unclear).append(device.name or "")
+    return PcQuestion(
+        on=tuple(clear), unclear=tuple(unclear),
+        off=tuple(device.name or "" for device in devices if not device.usable),
+        gone=next((device.name for device in devices if device.device_id == gone and not device.usable), None))
+
+
+def ask_note(request: Any) -> str:
+    """모델이 어느 PC인지 스스로 묻거나 이름을 지어내지 않게 한다. 묻는 것은 서버다."""
+    if pending_question(request) is None:
+        return ""
+    return ("[PC 고르기] 어느 PC에서 할지 아직 정해지지 않았습니다. PC를 묻거나 고르거나 PC 이름을 적지 마세요. "
+            "PC 일이면 맞는 PC 도구를 부르세요. 어느 PC인지는 서버가 사용자에게 묻습니다.")
+
+
+def pending_question(request: Any) -> str | None:
+    """PC 도구가 골라졌지만 PC가 정해지지 않은 차례의 답. 물을 것이 없으면 None."""
+    turn = getattr(getattr(request, "state", None), "pc_turn", None)
+    if turn is None or turn.question is None:
+        return None
+    asked, language, copy = turn.question, turn.language, _COPY[turn.language]
+
+    def listed(names: tuple[str, ...]) -> str:
+        return ", ".join(name or copy["nameless"] for name in names)
+
+    if not asked.on and not asked.unclear:
+        return NO_PC_ON[language]
+    notes = ([copy["gone"].format(name=asked.gone)] if asked.gone else []) + (
+        [copy["off"] + listed(asked.off)] if asked.off else []) + (
+        [copy["unclear"].format(names=listed(asked.unclear))] if asked.unclear else [])
+    if (turn.cards and len(asked.on) in CARD_OPTIONS
+            and all(len(name) <= CARD_LABEL_CHARS for name in asked.on)):
+        card = json.dumps(_card(asked.on, [copy["card"], *notes]), ensure_ascii=False)
+        return f"{PROMPTS[language]}\n\n```a2ui\n{card}\n```"
+    lines = [PROMPTS[language], *([copy["text"], "", *("- " + name for name in asked.on), ""] if asked.on else []), *notes]
+    return "\n".join(lines).strip()
+
+
+def _card(names: Sequence[str], notes: Sequence[str]) -> dict:
+    parts, texts, buttons = [], [], []
+    for at, note in enumerate(notes):
+        texts.append(f"note_{at}")
+        parts.append({"id": f"note_{at}", "component": "Text", "text": note, **({"variant": "caption"} if at else {})})
+    for at, name in enumerate(names):
+        buttons.append(f"pc_{at}")
+        parts += [{"id": f"name_{at}", "component": "Text", "text": name},
+                  {"id": f"pc_{at}", "component": "Button", "child": f"name_{at}",
+                   "action": {"event": {"name": f"choose_pc_{at}", "userMessage": name}}}]
+    return {"version": "1.0", "createSurface": {
+        "surfaceId": "pc_choice_card", "catalogId": "padiem-chat-v1", "dataModel": {}, "components": [
+            {"id": "root", "component": "Card", "child": "box"},
+            {"id": "box", "component": "Column", "children": [*texts, "pcs"]},
+            {"id": "pcs", "component": "Row", "children": buttons}, *parts]}}
+
+
+__all__ = [
+    "PROMPTS", "PcTurn", "ask_note", "begin_pc_turn", "is_pc_question", "pending_question", "settle_turn_pc",
+]
