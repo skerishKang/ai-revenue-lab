@@ -61,7 +61,7 @@ Object.assign(SCENARIOS, {
 
     // 1) 옛 저장본을 연다 — 화면 표시는 정리, 서버 저장본은 그대로.
     const openBtn = s.root.querySelectorAll(".council-book-open")
-      .find((b) => String(b.textContent).indexOf(bookFile.name) === 0);
+      .find((b) => b.getAttribute("data-file-id") === String(bookFile.id));
     if (!openBtn) throw new Error("saved book row missing");
     await openBtn.dispatch("click");
     await sleep(80);
@@ -187,7 +187,7 @@ Object.assign(SCENARIOS, {
     stored("SNS_인스타그램_원래행사_2026-12-21.txt", "인스타 저장 본문", "text/plain", null, null, "sns");
     stored("원래 회의.txt", "회의 일시: 2026-12-01T10:00" + NL + NL + "원래 회의 본문",
       "text/plain", null, null, "meeting");
-    stored("활동집 - 2026년 10월 예전 원고.txt", "1. 옛 활동집 제목" + NL + NL + "책 본문",
+    const savedBook = stored("활동집 - 2026년 10월 예전 원고.txt", "1. 옛 활동집 제목" + NL + NL + "책 본문",
       "text/plain", null, null, "book");
     pcLinks = [{
       link_id: "pclink_" + "1".repeat(32), label: "내 PC", state: "active",
@@ -298,7 +298,7 @@ Object.assign(SCENARIOS, {
 
     // 6) 활동집 — 다시 열어도 첫 줄에서 제목.
     const openBook = s.root.querySelectorAll(".council-book-open")
-      .find((b) => String(b.textContent).indexOf("활동집 - 2026년 10월 예전 원고.txt") === 0);
+      .find((b) => b.getAttribute("data-file-id") === String(savedBook.id));
     await openBook.dispatch("click");
     await sleep(60);
     out.bookReopened = await grab(["councilBookDownloadHwpx"]);

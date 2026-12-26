@@ -417,7 +417,7 @@ def test_1_reopening_an_old_book_drops_the_previous_notes_and_shows_its_own_stra
         out = page.locator("#councilBookOutput").input_value()
         assert "근거 기록" not in out, out
         notes = _notes_text(page)
-        assert "가온동 준비 회의.txt" in notes, notes
+        assert notes.endswith("근거 기록: 가온동 준비 회의") and ".txt" not in notes, notes
         assert "행사 일시 확인" not in notes, notes
     finally:
         ctx.close()
@@ -569,13 +569,13 @@ def test_5_feedback_button_is_in_the_flow_at_the_end_of_the_content(browser, url
 
 
 @pytest.mark.parametrize("width", [621, 1280])
-def test_5_feedback_button_keeps_its_floating_place_above_621(browser, url, width):
+def test_5_feedback_button_uses_the_content_edge_below_1200(browser, url, width):
     ctx, page, _state = _open(browser, width=width)
     try:
         _tool(page, url, "sns")
         page.locator(".pf-cfb-open").wait_for(state="attached")
         m = page.evaluate(OVERLAP_JS)
-        assert m["position"] == "fixed", (width, m)
+        assert m["position"] == ("static" if width < 1200 else "fixed"), (width, m)
     finally:
         ctx.close()
 
