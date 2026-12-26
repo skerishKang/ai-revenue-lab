@@ -13,10 +13,10 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
+from _support.pc_http_boundary import RecordingModel, chat_request, sse_frames, stream_body
 
 from app import chat_pc_command as lane
-from app import orchestration_routes as routes
+from app import chat_routes as routes
 from app.chat_pc_note import (
     PC_NO_CONNECTION_TEXTS,
     PC_TOOLS_ABSENT_NOTE,
@@ -74,6 +74,9 @@ class _Store:
     def __init__(self) -> None:
         self.begun: list[dict] = []
         self.statuses: list[tuple] = []
+
+    async def append_exchange(self, *args, **kwargs):
+        return "chat_conversation_1"
 
     async def begin_chat_stream_turn(self, **fields):
         self.begun.append(dict(fields))
@@ -134,62 +137,10 @@ def test_a_failed_dispatch_settles_the_staged_run(monkeypatch) -> None:
 
 
 # --- the route: command lane first, verified sentence otherwise ----------
-class _Bridge:
-    ready = True
-
-    def __init__(self) -> None:
-        self.calls: list[dict] = []
-
-    async def start(self, **kwargs):
-        self.calls.append(dict(kwargs))
-        return SimpleNamespace(
-            conversation_id="chat_generic", user_text=kwargs.get("user_text"),
-            answer="일반 답변", orchestration={"status": "completed"},
-            decision_status="completed",
-        )
-
-    async def start_stream(self, **kwargs):  # pragma: no cover - JSON path only
-        self.calls.append(dict(kwargs))
-        yield {"event": dict(event_id="evt_1", run_id="engine_1", trace_id="trace_1",
-                             app_id="padiem-chat", kind="run_started", sequence=1)}
-
-
-def _request(payload: dict, bridge: _Bridge, *, store: _Store) -> Request:
-    request = Request({
-        "type": "http", "method": "POST", "path": "/api/orchestration",
-        "headers": [(b"content-type", b"application/json")],
-    })
-    request.scope["app"] = SimpleNamespace(
-        state=SimpleNamespace(
-            orchestration_bridge=bridge,
-            history_store=store,
-            usage_gate_enforced=False,
-            usage_gate=None,
-            settings=SimpleNamespace(runtime_mode="mock"),
-        )
-    )
-    request._body = json.dumps(payload).encode("utf-8")
-    return request
-
-
-def _call(request: Request):
-    async def run():
-        response = await routes.api_orchestration(request)
-        if hasattr(response, "body_iterator"):
-            body = b""
-            async for chunk in response.body_iterator:
-                body += chunk.encode() if isinstance(chunk, str) else chunk
-            return SimpleNamespace(status_code=response.status_code, body=body)
-        return response
-
-    return asyncio.run(run())
-
-
-def _install(monkeypatch, *, pc_context, connected: bool, dispatch=None) -> _Bridge:
+def _install(monkeypatch, *, pc_context, connected: bool) -> RecordingModel:
     import app.chat_pc_drive as chat_pc_drive
-    import app.chat_pc_command as chat_command
 
-    bridge = _Bridge()
+    bridge = RecordingModel()
 
     async def context(request, *, uid, requested_device_id=None, user_text=None):
         return pc_context
@@ -203,56 +154,44 @@ def _install(monkeypatch, *, pc_context, connected: bool, dispatch=None) -> _Bri
     monkeypatch.setattr(chat_pc_drive, "resolve_chat_pc_stream_context", context)
     monkeypatch.setattr(chat_pc_drive, "chat_pc_connection_available", connection)
     monkeypatch.setattr(chat_pc_drive, "chat_pc_connection_state", connection_state)
-    # The route's readiness guard requires the concrete bridge contract; these
-    # tests own the routing question, so they supply a ready bridge directly.
-    monkeypatch.setattr(routes, "_bridge", lambda request: bridge)
-    if dispatch is not None:
-        monkeypatch.setattr(chat_command, "dispatch_chat_pc_command", dispatch)
     monkeypatch.setattr(routes, "auth_ready", lambda request: True)
     monkeypatch.setattr(routes, "current_user_id", lambda request: "owner")
     return bridge
 
 
-def test_a_command_turn_dispatches_instead_of_answering_a_remote_ai_limit(monkeypatch) -> None:
-    seen: list[dict] = []
-
-    async def dispatch(request, **kwargs):
-        seen.append(dict(kwargs))
-        from starlette.responses import JSONResponse
-        return JSONResponse({"answer": "실행 중", "decision_status": "pc_command_pending",
-                             "pc_run_id": "chat_pcq_" + "a" * 32})
-
-    bridge = _install(monkeypatch, pc_context=CONTEXT, connected=True, dispatch=dispatch)
-    response = _call(_request({"messages": [{"role": "user", "content": COMMAND_TEXT}]},
-                              bridge, store=_Store()))
-
-    assert response.status_code == 200
-    assert json.loads(response.body)["decision_status"] == "pc_command_pending"
-    assert seen and seen[0]["command"] == "whoami"
-    assert seen[0]["pc_context"] == CONTEXT
-    assert bridge.calls == []
+def _send(text, model, store):
+    request = chat_request({"messages": [{"role": "user", "content": text}]}, store, model)
+    status, body = asyncio.run(stream_body(request))
+    assert status == 200, body
+    frames = sse_frames(body)
+    assert frames[-1][0] == "done", frames
+    return frames
 
 
-def test_without_a_verified_pc_the_same_command_gets_the_direct_no_pc_guidance(monkeypatch) -> None:
-    bridge = _install(monkeypatch, pc_context=None, connected=False)
-    response = _call(_request({"messages": [{"role": "user", "content": COMMAND_TEXT}]},
-                              bridge, store=_Store()))
+def test_a_command_turn_dispatches_instead_of_answering_a_remote_ai_limit(monkeypatch):
+    calls = _install_dispatch(monkeypatch)
+    model = _install(monkeypatch, pc_context=CONTEXT, connected=True)
+    store = _Store()
+    frames = _send(COMMAND_TEXT, model, store)
+    assert frames[-1][1]["decision_status"] == "pc_command_pending"
+    assert calls["command"] == "whoami"
+    assert calls["wire"]["device_id"] == DEVICE_ID
+    assert store.begun[0]["workspace_id"] == CONTEXT["workspace_id"]
+    assert model.calls == []
 
-    assert response.status_code == 200
-    body = json.loads(response.body)
-    assert body["answer"] == PC_NO_CONNECTION_TEXTS["ko"]
-    assert bridge.calls == []
-    assert "연결된 PC" in body["answer"]
+
+def test_without_a_verified_pc_the_same_command_gets_the_direct_no_pc_guidance(monkeypatch):
+    model = _install(monkeypatch, pc_context=None, connected=False)
+    frames = _send(COMMAND_TEXT, model, _Store())
+    answer = "".join(data["delta"] for name, data in frames if name == "delta")
+    assert answer == PC_NO_CONNECTION_TEXTS["ko"]
+    assert model.calls == []
+    assert "연결된 PC" in answer
 
 
-def test_a_connected_pc_without_tools_carries_the_connected_sentence(monkeypatch) -> None:
-    bridge = _install(monkeypatch, pc_context=None, connected=True)
-    response = _call(_request(
-        {"messages": [{"role": "user", "content": "내 컴퓨터 상태 알려줘"}]},
-        bridge, store=_Store(),
-    ))
-
-    assert response.status_code == 200
-    context = bridge.calls[0].get("additional_system_context") or ""
+def test_a_connected_pc_without_tools_carries_the_connected_sentence(monkeypatch):
+    model = _install(monkeypatch, pc_context=None, connected=True)
+    _send("내 컴퓨터 상태 알려줘", model, _Store())
+    context = model.calls[0].get("additional_system_context") or ""
     assert PC_TOOLS_CONNECTED_NOTE in context
     assert PC_TOOLS_ABSENT_NOTE not in context

@@ -90,7 +90,7 @@ def test_an_answer_that_says_it_is_unfinished_is_not_told_as_finished(monkeypatc
 
 def test_both_lanes_wait_for_the_same_time(monkeypatch):
     waits = []
-    for lane in ("work", "chat"):
+    for lane in ("handover", "chat"):
         with pytest.MonkeyPatch.context() as patch:
             lanes, _frames = run(patch, lane=lane)
             waits += lanes.waits
@@ -282,10 +282,9 @@ def test_a_refusal_and_a_cut_turn_are_summarized_too(monkeypatch, summaries):
     assert [line.get("code") for line in summaries()] == ["stream_cancelled", "http_429"]
 
 
-def test_the_work_lane_and_the_chat_lane_share_one_writer():
-    from app import chat_pc_tool_turn, orchestration_routes
+def test_the_chat_lane_uses_the_pc_tool_writer():
+    from app import chat_pc_tool_turn
     import inspect
 
-    assert "pc_tool_turn(" in inspect.getsource(orchestration_routes._model_first_ndjson)
     assert "pc_tool_turn(" in inspect.getsource(chat_pc_tool_turn.chat_pc_tool_frames)
     assert "chat_pc_tool_frames(" in inspect.getsource(chat_routes._api_chat_stream_body)

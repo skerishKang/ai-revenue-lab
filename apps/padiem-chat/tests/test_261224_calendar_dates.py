@@ -15,7 +15,7 @@ from app.native_calendar_intent import (
 from app.native_calendar_turn import calendar_turn
 
 THURSDAY = "2026-12-24T14:00"
-LANES = ["work", "chat", "completed"]
+LANES = ["chat", "completed"]
 
 
 @pytest.fixture
@@ -186,7 +186,7 @@ def test_reading_uses_the_same_dates(monkeypatch, text, days):
         assert (turn.op, turn.plan["args"]["start_date"], turn.plan["args"]["end_date"]) == ("read", *days)
 
 
-# ── 세 길 ─────────────────────────────────────────────────────────────────
+# ── 두 길 ─────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("lane", LANES)

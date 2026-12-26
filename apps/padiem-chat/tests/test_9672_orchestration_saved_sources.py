@@ -1,11 +1,4 @@
-"""#9672 후속: /api/orchestration으로 받은 근거 답의 출처가 저장에도 남는지.
-
-#9860은 chat_routes 스트림·Claw 경로만 출처를 저장했고, 실제 Chat 화면이
-보내는 /api/orchestration(orchestration_routes의 _save_terminal_history)은
-출처를 넘기지 않았다. 계약:
-
-  - 검색 근거가 붙은 답을 /api/orchestration으로 받으면, 대화 상세를
-    불러올 때 그 답에 같은 sources가 있다.
+"""#9672 채팅 스트림과 승인 이어가기에서 근거 답의 출처가 저장된다.
   - 승인 이어가기(resume)도 같은 계약을 지킨다.
   - 챗 스트림 종료(finish_chat_stream_turn)와 PC 레인 답 저장
     (_append_lane_answer)도 출처를 message에 남긴다.
@@ -13,7 +6,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from types import SimpleNamespace
 
@@ -22,6 +14,8 @@ from starlette.requests import Request
 
 from app import chat_pc_drive as lane
 from app import orchestration_routes as routes
+from _support.pc_http_boundary import RecordingModel, chat_request, sse_frames, stream_body
+from app import chat_routes
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
 from _support.b66_conversation_isolation import (
     D1Sqlite,
@@ -60,15 +54,6 @@ def _evidence() -> list:
 
 
 class _Bridge:
-    async def start(self, **fields):
-        return SimpleNamespace(
-            orchestration={"status": "completed"},
-            answer="서울 미세먼지는 [1]였습니다.",
-            decision_status="completed",
-            user_text=fields["user_text"],
-            conversation_id=None,
-        )
-
     async def resume(self, **fields):
         return SimpleNamespace(
             orchestration={"status": "completed"},
@@ -112,7 +97,7 @@ def _request(payload, store, bridge, auto_grounding):
     request = Request({
         "type": "http",
         "method": "POST",
-        "path": "/api/orchestration",
+        "path": "/api/orchestration/resume",
         "headers": [(b"content-type", b"application/json")],
     })
     request.scope["app"] = SimpleNamespace(
@@ -142,18 +127,18 @@ def _assistant_sources(detail) -> object:
 
 
 @pytest.mark.asyncio
-async def test_orchestration_grounded_answer_saves_sources(monkeypatch):
+async def test_chat_grounded_answer_saves_sources(monkeypatch):
     store, db = _store()
     try:
-        bridge = _Bridge()
-        grounding = _grounded()
-        _install(monkeypatch, store, bridge, grounding)
-        response = await routes.api_orchestration(_request(
-            {"messages": [{"role": "user", "content": QUESTION}]},
-            store, bridge, grounding,
-        ))
-        assert response.status_code == 200
-        body = json.loads(response.body)
+        monkeypatch.setattr(chat_routes, "auth_ready", lambda request: True)
+        monkeypatch.setattr(chat_routes, "current_user_id", lambda request: OWNER)
+        request = chat_request({"messages": [{"role": "user", "content": QUESTION}]},
+                               store, RecordingModel("서울 미세먼지는 [1]였습니다."))
+        request.app.state.auto_grounding = _grounded()
+        status, raw = await stream_body(request)
+        assert status == 200
+        name, body = sse_frames(raw)[-1]
+        assert name == "done"
         assert body["answer_status"] == "answered_with_evidence"
         assert len(body["evidence"]) == 1
         detail = await store.get_conversation(

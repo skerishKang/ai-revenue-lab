@@ -1,8 +1,6 @@
 """답변 시간 예산 답변 시간 예산: 앞단 60초 안에서 Chat이 먼저 한국어로 끝난다."""
 from __future__ import annotations
 
-import asyncio
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +17,6 @@ from app.orchestration_routes import (
     MIN_ANSWER_BUDGET_MS,
     _answer_budget_seconds,
 )
-from app.orchestration_stream import ndjson_answer
 from app.orchestration_timing import OrchestrationTiming
 
 
@@ -27,7 +24,7 @@ def _request(headers: dict[str, str] | None = None) -> Request:
     raw = [(b"content-type", b"application/json")]
     raw.extend((name.encode("latin-1"), value.encode("latin-1")) for name, value in (headers or {}).items())
     return Request({
-        "type": "http", "method": "POST", "path": "/api/orchestration",
+        "type": "http", "method": "POST", "path": "/api/chat/stream",
         "headers": raw, "query_string": b"",
     })
 
@@ -117,44 +114,3 @@ def test_non_finite_budget_is_refused_instead_of_widening():
 
 def test_timeout_copy_is_the_existing_korean_answer():
     assert ENGINE_TIMEOUT_MESSAGE == "AI 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
-
-
-class _StalledBridge:
-    def __init__(self) -> None:
-        self.buffered = 0
-        self.closed = False
-
-    async def start_stream(self, **kwargs):
-        try:
-            await asyncio.sleep(10)
-            yield {"result": None}
-        finally:
-            self.closed = True
-
-    async def start(self, **kwargs):
-        self.buffered += 1
-        raise AssertionError("a spent budget must not retry the buffered path")
-
-
-async def _collect_until_budget() -> tuple[list[dict], _StalledBridge]:
-    bridge = _StalledBridge()
-    frames = [
-        json.loads(chunk.decode("utf-8"))
-        async for chunk in ndjson_answer(
-            bridge=bridge,
-            stream_kwargs={},
-            buffered_kwargs={},
-            timing=OrchestrationTiming(),
-            on_completed=lambda result: {},
-            timeout_seconds=0.05,
-        )
-    ]
-    return frames, bridge
-
-
-def test_ndjson_stream_ends_with_upstream_timeout_when_budget_is_spent():
-    frames, bridge = asyncio.run(_collect_until_budget())
-    assert frames[0] == {"type": "meta", "stream": True}
-    assert frames[-1] == {"type": "error", "code": "upstream_timeout"}
-    assert bridge.buffered == 0
-    assert bridge.closed is True

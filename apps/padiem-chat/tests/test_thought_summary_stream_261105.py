@@ -1,15 +1,13 @@
 """#6907 2단계: thinking summary reaches the screen and never the answer.
 
 Stage 1 (B14) streams a thinking fragment on its own wire field. These tests
-pin the remaining contract: Chat projects it as its own event, the busier
-JSON path never grows one, and neither the answer, the saved turn, the export
+pin the remaining contract: Chat projects it as its own event. Neither the answer, the saved turn, the export
 surface nor the privacy boundary ever contains thinking text.
 """
 from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
 
 import httpx
 
@@ -19,12 +17,7 @@ from padiem_ai_core.execution_runtime import ExecutionRequest
 from app.b14_client import B14Client, ChatStreamEvent, ChatToolCall
 from app.byok_client import _anthropic_stream, _openai_stream
 from app.config import Settings
-import test_orchestration_stream_allowlist_261105 as allow
-from test_chat_stream_ttfb_first_frame_261105 import (
-    _app_with_client,
-    _collect_simple,
-    _payload,
-)
+from _support.turn_save import body as payload, chat_app, open_store, post, saved_turns, sign_in
 from _support.thought_stream import (
     capability_presentation_css,
     chat_routes_source,
@@ -32,7 +25,6 @@ from _support.thought_stream import (
     index_html,
     locale_source,
     message_lifecycle_source,
-    orchestration_routes_source,
     streaming_module_source,
     thought_panel_source,
     transport_source,
@@ -140,14 +132,22 @@ class _ThoughtStreamClient:
             self.closed = True
 
 
-def test_sse_shows_thought_before_the_answer_and_keeps_it_out_of_delta():
+def test_sse_shows_thought_before_the_answer_and_keeps_it_out_of_delta(monkeypatch):
+    sign_in(monkeypatch)
     client = _ThoughtStreamClient()
-    app = _app_with_client(client)
+    store, db = open_store()
+    try:
+        app = chat_app(store, client)
+        status, body = asyncio.run(post(app, "/api/chat/stream", payload(text="안녕")))
+        assert [[(role, text) for role, text, _ in turn] for turn in saved_turns(db)] == [
+            [("user", "안녕"), ("assistant", "답")]]
+    finally:
+        db.close()
+    assert [row for row in body.splitlines() if row.startswith("event:")] == [
+        "event: meta", "event: thought", "event: progress", "event: delta", "event: done"]
+    assert "생각" not in body.split("event: done", 1)[1]
 
-    collected = asyncio.run(_collect_simple(app, _payload()))
-    body = collected.body
-
-    assert collected.status == 200
+    assert status == 200
     assert body.index("event: thought") < body.index("event: delta") < body.index("event: done")
     thought = json.loads(body.split("event: thought\ndata: ", 1)[1].split("\n\n", 1)[0])
     delta = json.loads(body.split("event: delta\ndata: ", 1)[1].split("\n\n", 1)[0])
@@ -166,82 +166,14 @@ class _ThoughtAndToolStreamClient:
 
 
 def test_sse_keeps_thought_when_the_same_stream_event_requests_a_tool():
-    app = _app_with_client(_ThoughtAndToolStreamClient())
+    app = chat_app(None, _ThoughtAndToolStreamClient())
 
-    collected = asyncio.run(_collect_simple(app, _payload()))
-    body = collected.body
+    status, body = asyncio.run(post(app, "/api/chat/stream", payload(text="안녕")))
 
-    assert collected.status == 200
+    assert status == 200
     assert body.index("event: thought") < body.index("event: error")
     assert "도구를 준비합니다." in body
     assert "private-tool-call" not in body
-
-
-# ---------------------------------------------------------------------------
-# NDJSON orchestration route
-# ---------------------------------------------------------------------------
-class _ThoughtBridge:
-    ready = True
-
-    def __init__(self):
-        self.started = 0
-        self.streamed = 0
-
-    async def start(self, **kwargs):
-        self.started += 1
-        return SimpleNamespace(
-            answer="답",
-            orchestration={"events": [], "answer": "답"},
-            decision_status=None,
-            conversation_id="chat_json",
-            user_text=kwargs.get("user_text"),
-        )
-
-    async def start_stream(self, **kwargs):
-        self.streamed += 1
-        yield {"thought_delta": {"delta": "생각"}}
-        yield {"text_delta": {"delta": "답"}}
-        yield {
-            "result": SimpleNamespace(
-                answer="답",
-                orchestration={"events": [], "answer": "답"},
-                decision_status=None,
-                conversation_id="chat_stream",
-                user_text=kwargs.get("user_text"),
-            )
-        }
-
-
-def test_stream_off_keeps_the_json_path_and_never_shows_thought(monkeypatch):
-    monkeypatch.setattr(allow, "_Bridge", _ThoughtBridge)
-    allow._install(monkeypatch, allow.USER)
-
-    response = allow._call(
-        allow._request(uid=allow.USER, stream_enabled=False, accept="application/x-ndjson")
-    )
-
-    assert response.status_code == 200
-    assert response.media_type == "application/json"
-    body = json.loads(response.body)
-    assert body["answer"] == "답"
-    assert "생각" not in response.body.decode("utf-8")
-    assert "thought" not in response.body.decode("utf-8")
-
-
-def test_stream_on_carries_thought_as_its_own_frame_and_saves_the_clean_answer(monkeypatch):
-    monkeypatch.setattr(allow, "_Bridge", _ThoughtBridge)
-    allow._install(monkeypatch, allow.USER)
-
-    response = allow._call(
-        allow._request(uid=allow.USER, stream_enabled=True, accept="application/x-ndjson")
-    )
-
-    assert response.media_type == "application/x-ndjson"
-    frames = allow._ndjson_frames(response.body)
-    assert [frame["type"] for frame in frames] == ["meta", "thought", "progress", "delta", "done"]
-    assert frames[1] == {"type": "thought", "text": "생각"}
-    assert frames[3] == {"type": "delta", "text": "답"}
-    assert "생각" not in json.dumps(frames[-1], ensure_ascii=False)
 
 
 # ---------------------------------------------------------------------------
@@ -303,8 +235,9 @@ class _NoThoughtStreamClient:
 
 
 def test_a_model_without_a_thinking_summary_renders_no_panel():
-    collected = asyncio.run(_collect_simple(_app_with_client(_NoThoughtStreamClient()), _payload()))
-    body = collected.body
+    app = chat_app(None, _NoThoughtStreamClient())
+    status, body = asyncio.run(post(app, "/api/chat/stream", payload(text="안녕")))
+    assert status == 200
 
     assert "event: thought" not in body
     assert "event: thought_summary" not in body
@@ -349,9 +282,6 @@ def test_anthropic_wire_keeps_thinking_delta_apart_from_the_answer():
 
 def test_answer_accumulators_only_accept_answer_deltas():
     routes_source = chat_routes_source()
-    orchestration_source = orchestration_routes_source()
 
     assert "answer_parts.append(event.delta_content)" in routes_source
     assert "answer_parts.append(event.delta_thought" not in routes_source
-    assert "parts.append(event.delta_content)" in orchestration_source
-    assert "parts.append(event.delta_thought" not in orchestration_source

@@ -1,6 +1,6 @@
-"""작업 길과 채팅 길에 같은 PC 일을 시키는 시험 도구.
+"""이전 화면과 현재 화면에서 같은 PC 일을 시키는 시험 도구.
 
-저장소, 두 길의 처리 순서, PC 일을 남기고 기다리고 판정하는 코드는 실제 것이다. 모델과 엔진,
+저장소, 채팅 길의 처리 순서, PC 일을 남기고 기다리고 판정하는 코드는 실제 것이다. 모델과 엔진,
 PC로 나가는 마지막 한 걸음만 대역이다.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ from starlette.requests import Request
 from _support.lane_screen import CountingGate
 from _support.multi_tool_result_storage import _dispatch_arguments
 from _support.turn_save import (
-    ANSWER, OWNER, body, chat_app, open_store, orchestration_request, post, saved_turns, sign_in,
+    ANSWER, OWNER, body, chat_app, open_store, post, post_stream, saved_turns, sign_in,
 )
 from app import chat_pc_drive, chat_routes, claw_routes, orchestration_routes, pc_delegation_routes
 from app import oracle_mesh_read_return_routes as mesh_routes
@@ -196,7 +196,6 @@ class PcLanes:
         monkeypatch.setattr(chat_pc_drive, "resolve_chat_pc_stream_context", context)
         monkeypatch.setattr(chat_pc_drive, "execute_chat_pc_drive_lane", execute)
         monkeypatch.setattr(chat_pc_drive, "chat_pc_route_declares_tools", yes)
-        monkeypatch.setattr(orchestration_routes, "model_supports_pc_tools", lambda _model: True)
         monkeypatch.setattr(chat_routes, "_chat_pc_tools_for_turn", offered)
         monkeypatch.setattr(pc_delegation_routes, "load_pc_delegation", none)
         monkeypatch.setattr(mesh_routes, "dispatch_oracle_mesh_command_intent", dispatch)
@@ -208,32 +207,10 @@ class PcLanes:
         return app
 
     async def frames(self, lane, text=ASK, **extra):
-        """(상태 코드, [(신호, 값)]). 두 길의 신호를 같은 이름과 칸으로 맞춘다."""
-        payload = body(text=text, **extra)
-        if lane == "chat":
-            status, sent = await post(self.chat_state(), "/api/chat/stream", payload)
-            if not sent.startswith("event:"):
-                return status, [_whole(status, json.loads(sent))]
-            return status, _sse(sent)
-        request = orchestration_request(self.store, self.bridge, payload, model=self.model)
-        request.app.state.usage_gate_enforced, request.app.state.usage_gate = True, self.gate
-        response = await orchestration_routes.api_orchestration(request)
-        if not hasattr(response, "body_iterator"):
-            return response.status_code, [_whole(response.status_code, json.loads(response.body))]
-        chunks = [chunk if isinstance(chunk, str) else chunk.decode() async for chunk in response.body_iterator]
-        if chunks[0].startswith("event:"):
-            return 200, _sse("".join(chunks))
-        found = []
-        for value in map(json.loads, chunks):
-            kind = value.pop("type")
-            if kind == "delta":
-                value = {"delta": value["text"]}
-            elif kind == "error":
-                value["error"] = {"code": value.pop("code")}
-            elif kind == "progress":
-                value["type"] = "progress"
-            found.append((kind, value))
-        return 200, found
+        status, sent = await post_stream(self.chat_state(), lane, body(text=text, **extra))
+        if not sent.startswith("event:"):
+            return status, [_whole(status, json.loads(sent))]
+        return status, _sse(sent)
 
     async def send_to_pc(self, run_id=RUN):
         await self.store.create_oracle_mesh_dispatch(**{
@@ -259,18 +236,19 @@ class PcLanes:
         response = await claw_routes.claw_pending_result(request)
         return json.loads(response.body).get("result", {})
 
+    async def _decision(self, action, payload):
+        app = self.chat_state()
+        orchestration_routes.install_orchestration_routes(app, self.bridge)
+        status, text = await post(app, "/api/orchestration/" + action, payload)
+        return status, json.loads(text)
+
     async def decide(self, outcome="approved"):
-        request = orchestration_request(self.store, self.bridge, {
+        return await self._decision("resume", {
             "continuationRef": PAUSE["continuation_ref"], "pauseId": "pause_1", "outcome": outcome,
             "requiresTrustedDecision": True})
-        response = await orchestration_routes.api_orchestration_resume(request)
-        return response.status_code, json.loads(response.body)
 
     async def withdraw(self):
-        request = orchestration_request(
-            self.store, self.bridge, {"continuationRef": PAUSE["continuation_ref"]})
-        response = await orchestration_routes.api_orchestration_cancel(request)
-        return response.status_code, json.loads(response.body)
+        return await self._decision("cancel", {"continuationRef": PAUSE["continuation_ref"]})
 
     def sent_commands(self):
         return self.db.execute("SELECT COUNT(*) AS n FROM oracle_mesh_dispatch").fetchone()["n"]

@@ -1,6 +1,6 @@
-"""같은 질문을 답 만드는 네 길에 보내 남는 결과를 견준다. 모델은 모두 대역이다.
+"""같은 질문을 답 만드는 세 길에 보내 남는 결과를 견준다. 모델은 모두 대역이다.
 
-길: 작업(work, 화면처럼 넘기라는 답이면 채팅 길로 간다)·채팅(chat)·완성 답(completed)·
+길: 채팅(chat)·완성 답(completed)·
 이어서 받기(continue).
 
 ``RIGHT``는 길이 하나로 합쳐졌을 때의 결과다. 이미 정한 약속을 따르고, 정한 적이 없으면 남길 길인
@@ -77,12 +77,7 @@ STILL_DIFFERENT = {
     ("길이 한도에서 잘림", "completed"): (TAKEN_AS_COMPLETE, NO_CUT_SIGNAL),
     ("끝 신호 없이 멈춤", "completed"): ({**TAKEN_AS_COMPLETE, "answered": True}, NO_CUT_SIGNAL),
     ("저장이 한 번만 실패", "completed"): (NOTHING_SAVED, NO_SECOND_TRY),
-    ("덜 끝났다고 적은 답", "work"): ({"model_calls": 1}, NO_SELF_CONTINUE),
     ("덜 끝났다고 적은 답", "completed"): ({"model_calls": 1}, NO_SELF_CONTINUE),
-    ("저장소가 멈춤", "work"): (
-        {"runs": 0}, "작업 길은 저장하지 못한 답을 실행 기록에도 남기지 않는다"),
-    ("대화를 다시 열어 이어 물음", "work"): (
-        {"knows_earlier": False}, "작업 길은 앞 대화를 서버에서 읽지 않고 화면이 보낸 글만 믿는다"),
 }
 
 CASES = [

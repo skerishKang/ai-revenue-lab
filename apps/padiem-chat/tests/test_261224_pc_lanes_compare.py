@@ -1,11 +1,4 @@
-"""같은 PC 일을 작업 길과 채팅 길에 시키고 남는 결과를 견준다.
-
-``test_261224_answer_lanes_compare.py``와 같은 규칙이다. ``RIGHT``는 길이 하나로 합쳐졌을 때의
-결과이고, ``STILL_DIFFERENT``는 맞아서가 아니라 아직 고치지 않아서 다른 곳이다.
-
-- 목록에 없는 차이가 생기면 실패한다.
-- 목록에 있던 차이가 없어져도 실패한다. 그때는 그 줄을 지운다.
-"""
+"""이전 화면의 409 인계 뒤에도 바로 채팅할 때와 같은 PC 결과가 남는다."""
 from __future__ import annotations
 
 import asyncio
@@ -16,7 +9,7 @@ from _support.lane_screen import talk
 from _support.pc_tool_lanes import ASK, HANG, LISTED, PAUSE, PcLanes, RUN, event, kinds, tool_call
 from app.orchestration_bridge import B62OrchestrationError
 
-LANES = ("work", "chat")
+LANES = ("handover", "chat")
 COMMAND = "내 PC에서 `whoami` 실행해"
 CARD = "문서 초안입니다.\n내 PC에서 `Remove-Item C:/tmp/a.txt` 실행해"
 QUESTION, ANSWERED, FAILED = ["user:complete"], ["user:complete", "assistant:complete"], [
@@ -75,20 +68,6 @@ RIGHT = {
 }
 #: 두 번째 "네"는 명령이 아니라 보통 말이다. PC 일이 늘지 않는지만 견준다.
 ONLY = {"네를 두 번": {"sent_to_pc", "counted", "conversations", "says_done_while_open"}}
-
-TWO_CONVERSATIONS = "작업 길은 PC 일이 오류로 끝나면 같은 질문을 새 대화에 한 번 더 남긴다"
-TRUSTS_THE_ANSWER = "작업 길은 PC 명령이 남아 있는지 보지 않고 엔진의 답만으로 끝났다고 알린다"
-LEFT_AS_FAILED = "작업 길은 PC가 일하는 중에 받는 쪽이 떠나면 새 대화에 실패로 남긴다"
-
-#: (상황, 길): (지금 다른 칸, 까닭). 고치면 줄을 지운다. 새 차이를 여기에 더해 통과시키지 않는다.
-STILL_DIFFERENT = {
-    ("답은 왔지만 PC 명령이 남음", "work"): (
-        {"ended": "complete", "waiting": False, "names_run": False, "says_done_while_open": True,
-         "steps": ["tool_started", "tool_completed", "answer_started"]}, TRUSTS_THE_ANSWER),
-    ("엔진 오류", "work"): ({"conversations": 2, "saved": ANSWERED + FAILED}, TWO_CONVERSATIONS),
-    ("같은 요청을 다시 보냄", "work"): ({"conversations": 2, "saved": QUESTION + FAILED}, TWO_CONVERSATIONS),
-    ("받는 쪽이 떠남", "work"): ({"conversations": 2, "saved": QUESTION + FAILED}, LEFT_AS_FAILED),
-}
 
 CASES = [(situation, lane) for situation in RIGHT for lane in LANES]
 
@@ -157,26 +136,12 @@ def _right(situation):
 
 
 @pytest.mark.parametrize(("situation", "lane"), CASES)
-def test_a_lane_gives_the_right_result_or_is_on_the_list(situation, lane):
+def test_a_lane_gives_the_right_result(situation, lane):
     found, right = _observe(situation, lane), _right(situation)
     keys = ONLY.get(situation, found)
-    different = {key: found[key] for key in keys if found[key] != right[key]}
-    listed, reason = STILL_DIFFERENT.get((situation, lane), ({}, ""))
-    gone = sorted(set(listed) - set(different))
-    assert not gone, (
-        f"[{situation} / {lane}] 이제 같아진 칸: {gone}. STILL_DIFFERENT에서 지우세요. 적힌 까닭: {reason}")
-    assert different == listed, (
-        f"[{situation} / {lane}] 목록에 없는 차이입니다. 있어야 할 값: {({key: right[key] for key in different})}")
+    assert {key: found[key] for key in keys} == {key: right[key] for key in keys}
 
 
-def test_the_list_names_only_real_cases_with_a_reason():
-    assert set(STILL_DIFFERENT) <= set(CASES)
-    for (situation, _lane), (listed, reason) in STILL_DIFFERENT.items():
-        assert reason.strip()
-        assert listed and all(_right(situation)[key] != value for key, value in listed.items())
-
-
-def test_only_the_chat_lane_never_says_done_while_a_command_is_open():
-    """가장 중요한 약속. 목록에 적어 넘길 수 없다."""
+def test_the_chat_lane_never_says_done_while_a_command_is_open():
     for situation in RIGHT:
         assert not _observe(situation, "chat")["says_done_while_open"], situation

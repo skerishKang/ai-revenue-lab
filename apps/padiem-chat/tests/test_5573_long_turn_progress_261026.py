@@ -25,7 +25,6 @@ STREAM_JS = claw_static.sheet("chat-streaming-module.js")
 TRANSPORT = claw_static.sheet("chat-transport.js")
 STYLES = claw_static.sheet("capability-presentation.css")
 CHAT_ROUTES = claw_static.server_source("chat_routes")
-LIVE_EVENTS = claw_static.server_source("claw_live_events")
 ENGINE_SERVICE = claw_static.repo_source(
     "apps/padiem-ai-engine/app/orchestration_service.py"
 )
@@ -109,9 +108,8 @@ def test_the_stream_stays_open_with_a_comment_line_and_no_deadline():
     # The general lane is the one that needed it.
     assert "async for item in _stream_with_keepalive(stream):" in CHAT_ROUTES
     assert "yield SSE_KEEPALIVE" in CHAT_ROUTES
-    # The PC turn already had a heartbeat: the Engine emits one and Chat relays it.
+    # The PC turn already had a heartbeat: the Engine emits one.
     assert "PC_STREAM_HEARTBEAT_SECONDS = 10.0" in ENGINE_SERVICE
-    assert "heartbeat" in LIVE_EVENTS and 'if kind == "heartbeat":' in LIVE_EVENTS
     # A comment line is transport for the browser too: it is dropped, not shown.
     assert 'if (!line || line.startsWith(":")) return;' in TRANSPORT
 

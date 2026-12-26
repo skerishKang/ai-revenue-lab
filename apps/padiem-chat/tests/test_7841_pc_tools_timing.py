@@ -5,11 +5,8 @@
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 from app.orchestration_timing import OrchestrationTiming
-
-ROUTES = Path(__file__).resolve().parents[1] / "app" / "orchestration_routes.py"
 
 
 def test_both_counts_default_to_none_when_the_question_was_never_asked():
@@ -51,16 +48,3 @@ def test_only_numbers_and_none_can_ride_these_two_fields():
     line = timing.line()
 
     assert " pc_tools_offered=none tool_called=none " in line, line
-
-
-def test_the_route_records_the_count_it_offered_and_whether_one_was_requested():
-    source = ROUTES.read_text(encoding="utf-8")
-
-    # Offered: the model-first lane's own tool tuple, immediately after it exists.
-    offered = source.index("tools = pc_tools_for_context(pc_context, user_text)")
-    recorded = source.index("timing.set_pc_tools_offered(len(tools))")
-    assert 0 < recorded - offered < 400, (offered, recorded)
-    # Requested: both answer shapes mark 1 when the model named a tool and 0 when
-    # it answered in text, so the field can never be missing from a model-first turn.
-    assert source.count("timing.set_tool_called(1)") == 2
-    assert source.count("timing.set_tool_called(0)") == 2

@@ -2,7 +2,7 @@
 
 Both apps use the top-level ``app`` package. Each scenario runs in a child
 interpreter, with an isolated Engine import scope around its ASGI dispatch.
-Only HTTP authority/storage answers are fakes; the Chat route, host composition,
+Only HTTP authority/storage answers are fakes; the handover, host bridge,
 canonical resolver, Engine admission/Core and all wire transports run unchanged.
 No listener is opened and every external request uses MockTransport.
 """
@@ -36,7 +36,7 @@ def test_chat_p01_identity_roundtrip(scenario):
     # Product fail-closed guards must not hide a broken authority fixture.
     assert report["fixture_errors"] == []
     if scenario == "connected":
-        assert report["status"] == 200
+        assert report["handover"] == 409 and report["code"] is None
         assert report["answer"] == "합성 B14 답변"
         assert report["b14_calls"] == 1
         assert report["admission_subjects"] == ["subject:padiem:user:p01-roundtrip"]
@@ -291,10 +291,13 @@ async def _exercise(scenario):
         from app.config import Settings
         from app.control_plane_identity_worker import CloudflareControlPlaneIdentityAuthority
         from app.local_service_bridge import HttpRpcBinding
-        from app import local_cpython, orchestration_routes
-
-        # 작업 길의 몸통을 HTTP로 부른다. 자식 프로세스라 공용 도구 대신 여기서 문을 연다.
-        orchestration_routes.hand_over_every_start = orchestration_routes.api_orchestration
+        from app import local_cpython
+        from app.auth_routes import current_user_id
+        from app.orchestration_bridge import B62OrchestrationError
+        from app.chat_failed_turn import save_success_exchange
+        from app.model_policy import resolve_model_policy
+        from app.task_modes import get_task_mode
+        from starlette.requests import Request
 
         class History:
             async def append_exchange(self, user_id, *args, **kwargs):
@@ -338,14 +341,35 @@ async def _exercise(scenario):
             if scenario != "no_cookie":
                 headers["cookie"] = f"{SESSION_COOKIE}={create_session_token(settings, owner, canonical_session_id='session_test_a')}"
             async with original_client(transport=httpx.ASGITransport(app=chat), base_url="https://chat.example.invalid") as client:
-                response = await client.post("/api/orchestration", headers=headers, json={"messages": [{"role": "user", "content": "안녕"}]})
-            body = response.json()
+                messages = [{"role": "user", "content": "안녕"}]
+                response = await client.post("/api/orchestration", headers=headers, json={"messages": messages})
+            records["handover"] = response.status_code
+            code = response.json()["error"]["code"]
+            if scenario == "no_cookie":
+                records.update(status=response.status_code, code=code)
+            else:
+                assert response.status_code == 409 and code == "orchestration_not_applicable"
+                # The retired start handler no longer invokes P01. Exercise the actual
+                # host bridge port with the signed cookie, not a replacement route.
+                request = Request({"type": "http", "app": chat, "headers": response.request.headers.raw})
+                uid = current_user_id(request)
+                assert uid == owner
+                try:
+                    result = await bridge.start(
+                        user_id=uid, messages=messages, user_text=messages[0]["content"],
+                        skill=get_task_mode("auto"), model_id=resolve_model_policy(messages).model_id, conversation_id=None)
+                except B62OrchestrationError as exc:
+                    records.update(status=exc.status_code, code=exc.code)
+                else:
+                    records.update(answer=result.answer, code=None)
+                    await save_success_exchange(chat.state.history_store, uid, result.conversation_id,
+                                                result.user_text, result.answer)
             # Close the engine's cached SQLite connections before the temporary
             # directory is removed (Windows cannot unlink an open database).
             for binding in runtime._DATABASES.values():
                 binding.connection.close()
             runtime._DATABASES.clear()
-            return {**records, "status": response.status_code, "answer": body.get("answer"), "code": body.get("error", {}).get("code")}
+            return records
 
 
 if __name__ == "__main__":

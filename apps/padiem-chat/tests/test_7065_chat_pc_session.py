@@ -1,126 +1,16 @@
 """App session authority, confirmation and one-shot inputs without a real PC."""
 from __future__ import annotations
 
-from app import oracle_mesh_dispatch as mesh_dispatch
-
-import asyncio
 import base64
 import hashlib
 import json
-from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
 
 from app import chat_pc_session as lane
 from app import mcp_gateway_session as transport
 from _support.mcp_pc_session_rig import rig, UID, DEVICE, IDENTITY, call as mcp_call
-
-CID = "chat_" + "9" * 32
-
-
-@pytest.fixture
-def app_rig(rig, monkeypatch):
-    request, history, helper, queue = rig
-    request.app.state.settings.chat_pc_session_enabled = True
-    history.messages, history.notices = [], []
-    history.conversations = {CID, "chat_" + "8" * 32}
-    request.app.state.fixture_user = UID
-
-    async def verify(req):
-        return SimpleNamespace(session_id="session_fixture", tenant_id="workspace"), None
-
-    async def workspace(*args):
-        return "workspace"
-
-    async def conversation(uid, cid, **kwargs):
-        return {"id": cid} if uid == UID and cid in history.conversations else None
-
-    async def stage(**fields):
-        cid = fields["conversation_id"] or CID
-        history.runs[fields["run_id"]] = {**fields, "conversation_id": cid}
-        history.messages.append({"role": "user", "content": fields["user_text"], "conversation_id": cid})
-        return cid
-
-    async def begin(**fields):
-        return await stage(**fields)
-
-    async def record(**fields):
-        history.runs[fields["run_id"]] = {**fields, "created_at": datetime.now(timezone.utc).isoformat()}
-
-    async def run(uid, rid):
-        value = history.runs.get(rid)
-        return value if value and value["user_id"] == uid else None
-
-    async def recent(uid, **kwargs):
-        return [v for v in reversed(list(history.runs.values())) if v["user_id"] == uid]
-
-    async def context(uid, cid, **kwargs):
-        return {"messages": [m for m in history.messages if m["conversation_id"] == cid]}
-
-    async def private_turn(*, user_id, run_id):
-        row = await run(user_id, run_id)
-        if row is None:
-            return None
-        rows = [m for m in history.messages if m["conversation_id"] == row["conversation_id"]]
-        return rows[-1]["content"] if rows else None
-
-    async def consume(uid, rid, *, action):
-        value = await run(uid, rid)
-        if value and value.get("action") == action and value.get("status") == "waiting_approval":
-            value["status"] = "cancelled"
-            return True
-        return False
-
-    async def notice(**fields):
-        history.notices.append(fields)
-        return True
-
-    async def memory(method, *, ref, text=None):
-        if method == "take_desktop_text":
-            return await queue.take_desktop_text(ref=ref)
-        assert method == "deposit_desktop_text"
-        queue.values[ref] = text
-        return True
-
-    from app import auth_routes, claw_connector_enrollment_routes, oracle_mesh_read_return_routes
-    monkeypatch.setattr(claw_connector_enrollment_routes, "_verified_owner_request", verify)
-    monkeypatch.setattr(auth_routes, "current_user_id", lambda req: req.app.state.fixture_user)
-    monkeypatch.setattr(oracle_mesh_read_return_routes, "_dispatch_workspace_id", workspace)
-    monkeypatch.setattr(mesh_dispatch, "_dispatch_workspace_id", workspace)
-    monkeypatch.setattr(history, "record_chat_pc_drive_run", stage)
-    monkeypatch.setattr(history, "get_conversation", conversation, raising=False)
-    monkeypatch.setattr(history, "get_claw_run", run, raising=False)
-    monkeypatch.setattr(history, "begin_chat_stream_turn", begin, raising=False)
-    monkeypatch.setattr(history, "record_claw_run", record, raising=False)
-    monkeypatch.setattr(history, "list_recent_claw_runs", recent, raising=False)
-    monkeypatch.setattr(history, "get_conversation_model_context", context, raising=False)
-    monkeypatch.setattr(history, "read_pc_session_confirmation_turn", private_turn, raising=False)
-    monkeypatch.setattr(history, "consume_pc_command_confirmation", consume, raising=False)
-    monkeypatch.setattr(history, "append_step_result_message", notice, raising=False)
-    monkeypatch.setattr(queue, "call", memory)
-    return rig
-
-
-def turn(rig, text, *, cid=CID, **options):
-    response = asyncio.run(lane.handle_owner_turn(rig[0], user_text=text, conversation_id=cid,
-                                                  selected_device=DEVICE, **options))
-    return None if response is None else json.loads(response.body)
-
-
-def opened(rig):
-    result = turn(rig, "PC 세션 시작 `python`")
-    assert result["pc_session"]["ok"] is True, result
-    return result["pc_session"]["job_id"]
-
-
-def card(rig, job, **fields):
-    request = Request({"type": "http", "method": "POST", "path": lane.API_PATH,
-                       "headers": [(b"content-type", b"application/json")], "app": rig[0].app})
-    request._body = json.dumps({"conversation_id": CID, "op": "input", "job_id": job, **fields}).encode()
-    response = asyncio.run(lane.session_card_request(request))
-    return json.loads(response.body)
+from _support.pc_http_boundary import CID, app_rig, turn, opened, card
 
 
 def test_start_input_read_stop_and_reload_handle_use_shared_transport(app_rig):

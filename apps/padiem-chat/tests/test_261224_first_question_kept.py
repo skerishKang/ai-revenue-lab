@@ -1,6 +1,6 @@
 """첫 질문이 실패하거나 저장 순간에 끊겨도 질문과 만든 답이 남는지, 두 길에서 같이 본다.
 
-계약(작업 길 /api/orchestration, 채팅 길 /api/chat·/api/chat/stream):
+계약(채팅 길 /api/chat·/api/chat/stream):
 
 - 첫 질문이 실패하면 쓴 질문이 실패 표시와 함께 한 번 저장되고, 응답이 그 대화를 알려 준다.
 - 같은 질문을 다시 보내 성공하면 실패한 자리가 답으로 바뀐다. 대화를 알려 받지 못했어도 같다.
@@ -20,13 +20,11 @@ from _support.turn_save import (
     OWNER,
     PART,
     QUESTION,
-    ScriptedBridge,
     ScriptedModel,
     body,
     chat_app,
     last_sse,
     open_store,
-    orchestrate,
     post,
     questions,
     saved_turns,
@@ -35,7 +33,6 @@ from _support.turn_save import (
 from app.b14_client import ChatRuntimeError
 from app.chat_failed_turn import COPY_GENERIC
 from app.history_constants import PRODUCT_SCOPE_CHAT
-from app.orchestration_bridge import B62OrchestrationError
 
 DONE = (ANSWER, "done")
 KEPT = [[("user", QUESTION, "complete"), ("assistant", ANSWER, "complete")]]
@@ -50,29 +47,6 @@ def _refused():
     return ChatRuntimeError(502, "provider_error", "AI 연결에 실패했습니다.")
 
 
-def _engine_refused():
-    return B62OrchestrationError("engine_execution_failed", "실패했습니다.", status_code=502)
-
-
-async def _orchestration(store, script, conversation_id=None):
-    # 스트림이 첫 글자 전에 거절되면 완성 응답을 한 번 더 묻는다: 실패는 두 번 준비한다.
-    turns = [script, script] if isinstance(script[0], BaseException) else [script]
-    return await orchestrate(store, ScriptedBridge(*turns), body(conversation_id))
-
-
-async def _orchestration_json(store, script, conversation_id=None):
-    return await orchestrate(store, ScriptedBridge(script), body(conversation_id), ndjson=False)
-
-
-async def _model_first(store, script, conversation_id=None):
-    return await orchestrate(store, ScriptedBridge(), body(conversation_id), model=ScriptedModel(script))
-
-
-async def _model_first_json(store, script, conversation_id=None):
-    return await orchestrate(
-        store, ScriptedBridge(), body(conversation_id), model=ScriptedModel(script), ndjson=False)
-
-
 async def _chat_stream(store, script, conversation_id=None):
     _status, text = await post(chat_app(store, ScriptedModel(script)), "/api/chat/stream", body(conversation_id))
     return last_sse(text)[1]
@@ -84,20 +58,16 @@ async def _chat_completed(store, script, conversation_id=None):
 
 
 LANES = {
-    "orchestration-stream": (_orchestration, _engine_refused),
-    "orchestration-json": (_orchestration_json, _engine_refused),
-    "model-first-stream": (_model_first, _refused),
-    "model-first-json": (_model_first_json, _refused),
-    "chat-stream": (_chat_stream, _refused),
-    "chat-completed": (_chat_completed, _refused),
+    "chat-stream": _chat_stream,
+    "chat-completed": _chat_completed,
 }
 
 
 @pytest.mark.parametrize("lane", LANES)
 def test_failed_first_question_is_kept_and_the_reply_names_its_conversation(lane):
-    send, refusal = LANES[lane]
+    send = LANES[lane]
     store, db = open_store()
-    reply = asyncio.run(send(store, (refusal(),)))
+    reply = asyncio.run(send(store, (_refused(),)))
     assert saved_turns(db) == [[
         ("user", QUESTION, "complete"), ("assistant", COPY_GENERIC, "failed")]]
     saved = db.execute("SELECT id FROM conversations").fetchone()["id"]
@@ -106,10 +76,8 @@ def test_failed_first_question_is_kept_and_the_reply_names_its_conversation(lane
 
 @pytest.mark.parametrize("lane", LANES)
 def test_a_request_refused_before_any_answer_makes_no_conversation(lane):
-    send, refusal = LANES[lane]
-    refused = type(refusal())
-    error = (ChatRuntimeError(422, "tier_unavailable", "준비 중입니다.") if refused is ChatRuntimeError
-             else B62OrchestrationError("tier_unavailable", "준비 중입니다.", status_code=422))
+    send = LANES[lane]
+    error = ChatRuntimeError(422, "tier_unavailable", "준비 중입니다.")
     store, db = open_store()
     reply = asyncio.run(send(store, (error,)))
     assert saved_turns(db) == []
@@ -119,11 +87,11 @@ def test_a_request_refused_before_any_answer_makes_no_conversation(lane):
 @pytest.mark.parametrize("known", [True, False], ids=["told", "lost-reply"])
 @pytest.mark.parametrize("lane", LANES)
 def test_sending_the_failed_question_again_keeps_it_once(lane, known):
-    send, refusal = LANES[lane]
+    send = LANES[lane]
     store, db = open_store(queue_host=True)
 
     async def scenario():
-        await send(store, (refusal(),))
+        await send(store, (_refused(),))
         saved = db.execute("SELECT id FROM conversations").fetchone()["id"]
         return saved, await send(store, DONE, saved if known else None)
 
@@ -134,12 +102,12 @@ def test_sending_the_failed_question_again_keeps_it_once(lane, known):
 
 @pytest.mark.parametrize("lane", LANES)
 def test_failing_twice_keeps_the_question_once(lane):
-    send, refusal = LANES[lane]
+    send = LANES[lane]
     store, db = open_store()
 
     async def scenario():
-        await send(store, (refusal(),))
-        await send(store, (refusal(),))
+        await send(store, (_refused(),))
+        await send(store, (_refused(),))
 
     asyncio.run(scenario())
     assert questions(db) == [QUESTION]
@@ -147,7 +115,7 @@ def test_failing_twice_keeps_the_question_once(lane):
 
 @pytest.mark.parametrize("lane", LANES)
 def test_leaving_while_the_answer_is_being_saved_keeps_question_and_answer_once(lane):
-    send, _refusal = LANES[lane]
+    send = LANES[lane]
     store, db = open_store(HeldStore)
 
     async def scenario():
@@ -167,13 +135,13 @@ def test_leaving_while_the_answer_is_being_saved_keeps_question_and_answer_once(
 
 @pytest.mark.parametrize("lane", LANES)
 def test_leaving_while_the_failure_is_being_saved_still_keeps_the_question(lane):
-    send, refusal = LANES[lane]
+    send = LANES[lane]
     store, db = open_store(HeldStore)
     store.held_text = COPY_GENERIC
 
     async def scenario():
         store.saving, store.release = asyncio.Event(), asyncio.Event()
-        task = asyncio.ensure_future(send(store, (refusal(),)))
+        task = asyncio.ensure_future(send(store, (_refused(),)))
         await asyncio.wait_for(store.saving.wait(), timeout=10)
         task.cancel()
         await asyncio.sleep(0.02)
@@ -205,7 +173,7 @@ def test_leaving_a_completed_reply_before_the_answer_keeps_the_question():
 
 @pytest.mark.parametrize("lane", LANES)
 def test_a_finished_or_different_question_is_never_replaced(lane):
-    send, refusal = LANES[lane]
+    send = LANES[lane]
     store, db = open_store()
 
     async def scenario():

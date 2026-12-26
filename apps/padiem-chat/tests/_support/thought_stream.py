@@ -48,7 +48,3 @@ def message_lifecycle_source() -> str:
 
 def chat_routes_source() -> str:
     return (_APP / "chat_routes.py").read_text(encoding="utf-8")
-
-
-def orchestration_routes_source() -> str:
-    return (_APP / "orchestration_routes.py").read_text(encoding="utf-8")

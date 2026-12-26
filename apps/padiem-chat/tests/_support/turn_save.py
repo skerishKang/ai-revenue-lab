@@ -4,15 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from types import SimpleNamespace
 
 from padiem_ai_core.b14_execution import B14RouteMetadata
 from padiem_ai_core.b14_streaming import B14StreamEvent
-from starlette.requests import Request
 
 from _support.claw_general_routing import SIGNED_IN_USER_ID
 from _support.migrated_db_template import apply_copied_migrations
-from app import chat_routes, orchestration_routes
+from app import chat_routes, orchestration_routes, work_lane_handover
 from app.app_factory import create_app
 from app.config import Settings
 from app.d1_sqlite import SqliteD1
@@ -115,63 +113,16 @@ class ScriptedModel:
         return {"answer": text}
 
 
-class ScriptedBridge:
-    """작업 길의 엔진 대역. 조각을 흘리고 result로 끝난다."""
-
-    ready = True
-
-    def __init__(self, *turns):
-        self.turns = list(turns)
-        self.calls = 0
-
-    @staticmethod
-    def _result(text, fields):
-        return SimpleNamespace(
-            answer=text, conversation_id=fields.get("conversation_id"),
-            orchestration={"status": "completed"}, decision_status="completed",
-            user_text=fields["user_text"],
-        )
-
-    async def start_stream(self, **fields):
-        self.calls += 1
-        text = ""
-        for item in self.turns.pop(0):
-            if isinstance(item, BaseException):
-                raise item
-            if item == "hold":
-                await asyncio.Event().wait()
-            elif item == "done":
-                yield {"result": self._result(text, fields)}
-            else:
-                text += item
-                yield {"text_delta": {"delta": item}}
-
-    async def start(self, **fields):
-        self.calls += 1
-        text = ""
-        for item in self.turns.pop(0):
-            if isinstance(item, BaseException):
-                raise item
-            if item == "hold":
-                await asyncio.Event().wait()
-            elif item != "done":
-                text += item
-        return self._result(text, fields)
-
-
 def sign_in(monkeypatch) -> None:
     import app.chat_pc_drive as lane
 
     async def _no_pc(request, **_kwargs):
         return None
 
-    for module in (chat_routes, orchestration_routes, lane):
+    for module in (chat_routes, orchestration_routes, work_lane_handover, lane):
         monkeypatch.setattr(module, "auth_ready", lambda request: True)
         monkeypatch.setattr(module, "current_user_id", lambda request: OWNER)
     monkeypatch.setattr(lane, "resolve_chat_pc_stream_context", _no_pc)
-    monkeypatch.setattr(
-        orchestration_routes, "_bridge",
-        lambda request: request.app.state.orchestration_bridge)
 
 
 def chat_app(store, model):
@@ -221,32 +172,15 @@ async def post(app, path: str, payload: dict, *, headers=()):
     return status, b"".join(chunks).decode()
 
 
-def orchestration_request(store, bridge, payload, *, ndjson=True, model=None, headers=()):
-    fields = [(b"content-type", b"application/json"), *headers]
-    if ndjson:
-        fields.append((b"accept", b"application/x-ndjson"))
-    request = Request({
-        "type": "http", "method": "POST", "path": "/api/orchestration", "headers": fields})
-    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(
-        orchestration_bridge=bridge, orchestration_stream_enabled=ndjson,
-        model_first_enabled=model is not None, history_store=store,
-        usage_gate_enforced=False, usage_gate=None, b14_client=model,
-        b66_member_admin_store=SimpleNamespace(is_admin=False, runtime_access=None),
-        settings=SimpleNamespace(runtime_mode="mock"), auto_grounding=None,
-        central_model_policy_store=None, b14_catalog_source=None,
-    ))
-    request._body = json.dumps(payload).encode()
-    return request
-
-
-async def orchestrate(store, bridge, payload, **options) -> dict:
-    """작업 길 한 번. 마지막 줄(또는 JSON 본문)을 돌려준다."""
-    response = await orchestration_routes.api_orchestration(
-        orchestration_request(store, bridge, payload, **options))
-    if not hasattr(response, "body_iterator"):
-        return json.loads(response.body)
-    frames = [json.loads(chunk) async for chunk in response.body_iterator]
-    return frames[-1]
+async def post_stream(app, lane, payload):
+    """현재 화면은 바로 채팅하고, 이전 화면은 시작 주소에서 409를 받은 뒤 채팅한다."""
+    if lane == "handover":
+        orchestration_routes.install_orchestration_routes(app, getattr(app.state, "orchestration_bridge", None))
+        status, text = await post(app, "/api/orchestration", payload)
+        assert (status, json.loads(text)["error"]["code"]) == (409, "orchestration_not_applicable")
+    else:
+        assert lane == "chat"
+    return await post(app, "/api/chat/stream", payload)
 
 
 def last_sse(text: str) -> tuple[str, dict]:

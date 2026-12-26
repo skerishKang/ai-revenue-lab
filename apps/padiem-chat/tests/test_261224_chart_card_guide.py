@@ -80,10 +80,10 @@ def test_the_guide_asks_for_received_numbers_only_and_its_example_is_a_chart():
     assert len(chart["categories"]) == len(chart["series"][0]["values"])
 
 
-@pytest.mark.parametrize("route", ["chat_route_systems", "orchestration_route_systems"])
+@pytest.mark.parametrize("stream", [False, True], ids=["completed", "stream"])
 @pytest.mark.parametrize("question, expected", [("매출 추이를 그래프로", 1), ("표로 비교해줘", 0)])
-def test_both_routes_carry_the_guide_only_for_a_chart_question(monkeypatch, route, question, expected):
+def test_both_routes_carry_the_guide_only_for_a_chart_question(monkeypatch, stream, question, expected):
     systems = routes.run_in_thread(
-        lambda: getattr(routes, route)(monkeypatch, declared=True, question=question))
+        lambda: routes.chat_route_systems(monkeypatch, declared=True, question=question, stream=stream))
     assert systems and all(system.count(MAIL_CARD_GUIDE) == 1 for system in systems)
     assert all(system.count(CHART_CARD_GUIDE) == expected for system in systems)

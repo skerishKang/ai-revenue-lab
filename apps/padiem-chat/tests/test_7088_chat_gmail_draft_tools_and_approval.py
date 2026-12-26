@@ -55,11 +55,17 @@ from padiem_ai_core.tool_runtime import (
     ToolRuntime,
     ToolRuntimeError,
 )
-from test_browser_orchestration_lifecycle_contract import _run_node
 from _support.orchestration_lifecycle import message_lifecycle_source
 from _support.google_connector_ticket_bridge import cookie_for, settings
 
 ORIGIN = "https://chat.example.test"
+
+
+def _run_node(script):
+    import subprocess
+
+    result = subprocess.run(["node", "-"], input=script, encoding="utf-8", capture_output=True, check=True)
+    return json.loads(result.stdout)
 
 
 class _MemoryPauseStore:
@@ -829,4 +835,3 @@ console.log(JSON.stringify(PadiemChatOrchestrationUI.viewModel(orch)));
     assert resumed_model["valid"] is True
     assert resumed_model["terminal"] == "completed"
     assert engine_binding.provider_calls == [("POST", "/users/me/drafts")]
-

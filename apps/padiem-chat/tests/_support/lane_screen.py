@@ -1,14 +1,14 @@
-"""화면처럼 작업 길에 먼저 보내고 넘기라는 답이면 채팅 길에 보내는 시험 도구."""
+"""이전 화면처럼 작업 길에 먼저 보내고 넘기라는 답이면 채팅 길에 보내는 시험 도구."""
 from __future__ import annotations
 
 import json
 from datetime import datetime
 from types import SimpleNamespace
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 from _support.turn_save import (
-    ANSWER, OWNER, ScriptedBridge, ScriptedModel, chat_app, last_sse, open_store,
-    orchestration_request, post, sign_in,
+    ANSWER, OWNER, ScriptedModel, chat_app, last_sse, open_store, post, sign_in,
 )
 from app import (
     chat_connector_tools, claw_general_run_history, native_calendar_adapter, native_calendar_turn,
@@ -17,6 +17,7 @@ from app import (
 from app import history_reference as history_reference_module
 from app.calendar_store import D1CalendarStore
 from app.d1_sqlite import SqliteD1
+from app.orchestration_bridge import B62EngineOrchestrationBridge
 
 HANDED = "orchestration_not_applicable"
 
@@ -33,61 +34,51 @@ class CountingGate:
 
 
 class Screen:
-    """화면처럼 작업 길에 먼저 보내고, 넘기라는 답이면 같은 요청을 채팅 길에 보낸다."""
+    """이전 화면처럼 작업 길에 먼저 보내고, 넘기라는 답이면 같은 요청을 채팅 길에 보낸다."""
 
     def __init__(self):
         self.store, self.db = open_store()
         self.calendar = D1CalendarStore(SqliteD1(self.db))
         self.gate = CountingGate()
         self.model = ScriptedModel(*[(ANSWER, "done")] * 6)
-        self.bridge = ScriptedBridge(*[(ANSWER, "done")] * 6)
+        self.bridge = Mock(spec=B62EngineOrchestrationBridge, ready=True)
         self.lanes: list[str] = []
 
-    async def work(self, payload, *, ndjson=True, model=True):
-        request = orchestration_request(
-            self.store, self.bridge, payload, ndjson=ndjson, model=self.model if model else None)
-        state = request.app.state
-        state.calendar_store = self.calendar
-        state.usage_gate_enforced, state.usage_gate = True, self.gate
-        response = await orchestration_routes.api_orchestration(request)
-        if not hasattr(response, "body_iterator"):
-            return response.status_code, json.loads(response.body)
-        frames = [json.loads(chunk) async for chunk in response.body_iterator]
-        return response.status_code, frames[-1]
-
-    async def chat(self, payload):
+    def app(self):
         app = chat_app(self.store, self.model)
         app.state.calendar_store = self.calendar
         app.state.usage_gate_enforced, app.state.usage_gate = True, self.gate
-        return await post(app, "/api/chat/stream", payload)
+        orchestration_routes.install_orchestration_routes(app, self.bridge)
+        return app
+
+    async def work(self, payload, *, ndjson=True):
+        accept = b"application/x-ndjson" if ndjson else b"application/json"
+        status, text = await post(self.app(), "/api/orchestration", payload, headers=[(b"accept", accept)])
+        return status, json.loads(text)
+
+    async def chat(self, payload):
+        self.lanes.append("chat")
+        return await post(self.app(), "/api/chat/stream", payload)
 
     async def answer(self, lane, payload):
-        """한 길로 물어 답 글만 돌려준다. 작업 길이 넘기면 화면처럼 채팅 길에서 받는다."""
+        """채팅 스트림이나 완성 답에서 글만 돌려준다."""
         if lane == "completed":
             app = chat_app(self.store, self.model)
             app.state.calendar_store = self.calendar
             _status, text = await post(app, "/api/chat", payload)
             return json.loads(text)["answer"]
-        if lane == "work":
-            first = {key: value for key, value in payload.items() if key != "timezone"}
-            status, reply = await self.work(first, ndjson=False)
-            if status != 409:
-                return reply["answer"]
+        assert lane == "chat"
         _status, text = await self.chat(payload)
         return "".join(
             json.loads(line[6:]).get("delta", "") for line in text.splitlines() if line.startswith("data: "))
 
     async def send(self, payload):
-        # 화면은 시간대를 채팅 길에만 싣는다(static/chat-transport.js).
-        first = {key: value for key, value in payload.items() if key != "timezone"}
-        status, reply = await self.work(first)
-        if (reply.get("error") or {}).get("code") != HANDED:
-            self.lanes.append("work")
-            return reply
-        assert status == 409
-        assert (self.model.calls, self.bridge.calls) == (0, 0) or self.lanes
-        self.lanes.append("chat")
+        before = self.model.calls, len(self.bridge.mock_calls), self.gate.calls
+        status, reply = await self.work({key: value for key, value in payload.items() if key != "timezone"})
+        assert (status, reply["error"]["code"]) == (409, HANDED)
+        assert (self.model.calls, len(self.bridge.mock_calls), self.gate.calls) == before
         status, text = await self.chat(payload)
+        assert status == 200
         return last_sse(text)[1] if text.startswith("event:") else json.loads(text)
 
     def appointments(self):

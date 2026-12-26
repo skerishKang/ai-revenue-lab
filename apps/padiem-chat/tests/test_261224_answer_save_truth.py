@@ -20,13 +20,11 @@ from _support.turn_save import (
     BrokenStore,
     PART,
     QUESTION,
-    ScriptedBridge,
     ScriptedModel,
     body,
     chat_app,
     last_sse,
     open_store,
-    orchestrate,
     post,
     saved_turns,
     sign_in,
@@ -85,56 +83,41 @@ def _owner(monkeypatch):
         chat_continue_routes, "current_user_id", lambda request: chat_routes.current_user_id(request))
 
 
-async def _model_first(store, model, **options):
-    return await orchestrate(store, ScriptedBridge(), body(), model=model, **options)
-
-
-async def _model_first_json(store, model, **options):
-    return await _model_first(store, model, ndjson=False, **options)
-
-
 async def _chat_stream(store, model, headers=()):
     _status, text = await post(chat_app(store, model), "/api/chat/stream", body(), headers=headers)
     name, payload = last_sse(text)
     return {**payload, "frame": name}
 
 
-STREAMS = {"model-first": _model_first, "model-first-json": _model_first_json, "chat": _chat_stream}
-
-
 @pytest.mark.parametrize("cut", CUTS)
-@pytest.mark.parametrize("lane", STREAMS)
-def test_a_cut_answer_is_kept_as_partial_and_can_be_continued(lane, cut):
+def test_a_cut_answer_is_kept_as_partial_and_can_be_continued(cut):
     store, db = open_store()
     model = CutModel(CUTS[cut]())
-    reply = asyncio.run(STREAMS[lane](store, model))
+    reply = asyncio.run(_chat_stream(store, model))
     assert saved_turns(db) == PARTIAL
     assert reply["answer_incomplete"] is True
     assert reply["continuable"] is True
     assert reply["conversation_id"] == db.execute("SELECT id FROM conversations").fetchone()["id"]
     assert reply["turn_status"] == "incomplete"
     # 끝 신호가 없었으면 완료 신호를 보내지 않는다.
-    if lane != "model-first-json":
-        ended = cut in ("length", "max-tokens")
-        assert reply.get("frame", reply.get("type")) == ("done" if ended else "error")
-        assert reply.get("done", False) is ended
+    ended = cut in ("length", "max-tokens")
+    assert reply["frame"] == ("done" if ended else "error")
+    assert reply.get("done", False) is ended
     assert model.calls == 1
 
 
 @pytest.mark.parametrize("reason", [None, "stop"])
-@pytest.mark.parametrize("lane", STREAMS)
-def test_a_finished_answer_is_still_complete(lane, reason):
+def test_a_finished_answer_is_still_complete(reason):
     store, db = open_store()
-    reply = asyncio.run(STREAMS[lane](store, CutModel(reason)))
+    reply = asyncio.run(_chat_stream(store, CutModel(reason)))
     assert saved_turns(db) == [[("user", QUESTION, "complete"), ("assistant", PART, "complete")]]
     assert "answer_incomplete" not in reply
     assert "save_notice" not in reply
 
 
-@pytest.mark.parametrize("lane", STREAMS)
-def test_a_cut_answer_that_was_not_saved_does_not_offer_to_continue(lane):
+def test_a_cut_answer_that_was_not_saved_does_not_offer_to_continue():
     store, db = open_store(NoPartialStore)
-    reply = asyncio.run(STREAMS[lane](store, CutModel("length")))
+    reply = asyncio.run(_chat_stream(store, CutModel("length")))
     assert saved_turns(db) == []
     assert reply["answer_incomplete"] is True
     assert reply["continuable"] is False
@@ -177,7 +160,7 @@ async def _chat_completed(store, model, headers=()):
 
 
 @pytest.mark.parametrize("language", ["ko", "en"])
-@pytest.mark.parametrize("send", [_chat_stream, _chat_completed, _model_first])
+@pytest.mark.parametrize("send", [_chat_stream, _chat_completed])
 def test_an_answer_that_was_not_saved_says_so(send, language):
     store, db = open_store(BrokenStore)
     model = ScriptedModel((ANSWER, "done"))
