@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import sqlite3
@@ -14,13 +13,11 @@ from types import SimpleNamespace
 import pytest
 
 from app import empty_conversation_cleanup as ecc
-from app import orchestration_stream as os_
 from app import tus_chat_attachment as tca
 from app.account_cleanup_pending import CleanupPorts, drain, item_id
 from app.chat_attachment_links import attachment_object_keys
 from app.chat_failed_turn import (
     COPY_INTERRUPTED,
-    SAVE_FAILED_NOTICE_TEXTS,
     annotate_failed_messages,
 )
 from app.d1_sqlite import SqliteD1
@@ -414,75 +411,3 @@ async def test_status_stamp_success_also_saves_sources(caplog):
             [source], "msg_1", CONVERSATION, status="partial")
     assert [kind for kind, _ in status_store.calls] == ["status", "sources"]
     assert records(caplog, log) == []
-
-
-# --- 4. incomplete-save hook failure still carries save_notice ---------------
-
-class _TimeoutStream:
-    def __aiter__(self):
-        async def gen():
-            if False:
-                yield None
-            raise asyncio.TimeoutError()
-        return gen()
-
-    async def aclose(self):
-        return None
-
-
-async def _ndjson_frames(on_incomplete, *, notice_language=None):
-    bridge = SimpleNamespace(
-        start_stream=lambda **kwargs: _TimeoutStream(),
-        start=broken,
-    )
-    timing = SimpleNamespace(mark=lambda *args: None, emit=lambda: None)
-    return [
-        json.loads(chunk)
-        async for chunk in os_.ndjson_answer(
-            bridge=bridge, stream_kwargs={}, buffered_kwargs={},
-            timing=timing, on_completed=returns({}),
-            timeout_seconds=5, idle_seconds=5,
-            on_incomplete=on_incomplete,
-            notice_language=notice_language,
-        )
-    ]
-
-
-async def test_ndjson_incomplete_hook_success_is_unchanged(caplog):
-    async def hook(*args):
-        return {"save_notice": "saved-by-hook"}
-
-    log = os_._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        frames = await _ndjson_frames(hook)
-    assert frames[-1] == {
-        "type": "error", "code": "upstream_timeout",
-        "save_notice": "saved-by-hook",
-    }
-    assert records(caplog, log) == []
-
-
-async def test_ndjson_incomplete_hook_failure_logs_and_adds_save_notice(caplog):
-    async def hook(*args):
-        raise RuntimeError(BODY)
-
-    log = os_._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        frames = await _ndjson_frames(hook, notice_language="en")
-    assert frames[-1] == {
-        "type": "error", "code": "upstream_timeout",
-        "save_notice": SAVE_FAILED_NOTICE_TEXTS["en"],
-    }
-    assert BODY not in json.dumps(frames, ensure_ascii=False)
-    only_entry(caplog, log, event="orchestration_stream",
-               stage="incomplete_hook")
-
-
-async def test_ndjson_incomplete_hook_failure_defaults_to_korean_notice(caplog):
-    async def hook(*args):
-        raise RuntimeError(BODY)
-
-    log = os_._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        frames = await _ndjson_frames(hook)
-    assert frames[-1]["save_notice"] == SAVE_FAILED_NOTICE_TEXTS["ko"]

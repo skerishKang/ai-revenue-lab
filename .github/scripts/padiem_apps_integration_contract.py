@@ -31,7 +31,6 @@ CHAT = ROOT / "apps/padiem-chat"
 REQUEST_CONTRACT = CHAT / "app/request_contract.py"
 CHAT_ROUTES = CHAT / "app/chat_routes.py"
 CALENDAR_TURN = CHAT / "app/native_calendar_turn.py"
-WORK_LANE_HANDOVER = CHAT / "app/work_lane_handover.py"
 APP_FACTORY = CHAT / "app/app_factory.py"
 APP_FACTORY_AUTH = CHAT / "app/app_factory_routes_auth.py"
 APP_FACTORY_PROJECTS = CHAT / "app/app_factory_routes_projects.py"
@@ -191,7 +190,7 @@ def _calendar_branch_guarded() -> bool:
     `try_native_calendar_chat` classifies the text a second time without knowing the
     identifier, so the caller must keep the declared request out. The judgement lives in
     `native_calendar_turn.calendar_turn`: it refuses any declared scope before it reads
-    the text, the scope has no default, and all three lanes hand it the declared value.
+    the text. Both chat handlers must pass the declared scope without a default.
     """
 
     turn = next((node for node in ast.parse(_read(CALENDAR_TURN)).body
@@ -211,15 +210,38 @@ def _calendar_branch_guarded() -> bool:
             isinstance(node, ast.Return) for item in before for node in ast.walk(item)):
         return False
 
-    lanes = {node.name: node for node in ast.parse(_read(CHAT_ROUTES)).body
+    routes = ast.parse(_read(CHAT_ROUTES))
+    lanes = {node.name: node for node in routes.body
              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
              and (_calls(node, "calendar_turn") or _calls(node, "try_native_calendar_chat"))}
     if set(lanes) != {"_api_chat_stream_calendar", "api_chat"}:
         return False
-    return all(
+    # The streaming handler extracts the request and delegates calendar routing.
+    # Checking only the callee would miss a caller that discarded the work label.
+    stream = next((node for node in routes.body if isinstance(node, ast.AsyncFunctionDef)
+                   and node.name == "_api_chat_stream_body"), None)
+    helper = lanes["_api_chat_stream_calendar"]
+    parameters = [arg.arg for arg in helper.args.args]
+    if stream is None or "raw" not in parameters:
+        return False
+    calls = _calls(routes, helper.name)
+    if len(calls) != 1 or calls != _calls(stream, helper.name):
+        return False
+    bindings = [node for node in ast.walk(stream) if isinstance(node, ast.Name)
+                and node.id == "raw" and isinstance(node.ctx, ast.Store)]
+    if len(bindings) != 1 or not any(
+        isinstance(node, ast.Assign) and ast.unparse(node.value) == "intake_values"
+        and isinstance(node.targets[0], ast.Tuple) and node.targets[0].elts
+        and node.targets[0].elts[0] is bindings[0] and node.lineno < calls[0].lineno
+        for node in stream.body
+    ):
+        return False
+    arguments = dict(zip(parameters, calls[0].args))
+    raw = arguments.get("raw")
+    return isinstance(raw, ast.Name) and raw.id == "raw" and all(
         _judges_with_the_declared_scope(lane) and _enters_the_calendar_only_when_judged(lane)
         for lane in lanes.values()
-    ) and _judges_with_the_declared_scope(ast.parse(_read(WORK_LANE_HANDOVER)))
+    )
 
 
 def findings() -> list[str]:

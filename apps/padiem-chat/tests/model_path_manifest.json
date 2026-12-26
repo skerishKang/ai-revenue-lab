@@ -37,8 +37,8 @@
     "test_9577_stream_history_text.py": "B14_MANAGED",
     "test_9672_preinstruction_once.py": "B14_MANAGED",
     "test_7459_model_first_thought_fallback.py": "B14_MANAGED",
-    "test_7459_pc_confirmation_and_timeout.py": "B14_MANAGED",
-    "test_7890_chat_silence_end_to_end.py": "B14_MANAGED",
+    "test_4469_chat_orchestration_lane_search.py": "B14_MANAGED",
+    "test_7297_claw_server_contract.py": "B14_MANAGED",
     "test_7814_api_chat_table.py": "MOCK",
     "test_7814_api_chat_stream_table.py": "MOCK",
     "test_7814_api_chat_stream_2of3_table.py": "MOCK",
@@ -106,9 +106,8 @@
     "test_pc_helper_evidence_presence_load_261219.py": "NO_MODEL",
     "test_oracle_mesh_lane_status_presence_load_261219.py": "NO_MODEL",
     "test_10034_chat_remaining_batch31_swallowed_failure.py": "NO_MODEL",
-    "test_10261_pc_save_honesty.py": "B14_MANAGED",
     "test_261224_first_question_kept.py": "B14_MANAGED",
     "test_261224_kept_and_truthful_together.py": "B14_MANAGED",
-    "test_10290_model_first_json_error.py": "B14_MANAGED"
+    "test_9673_orchestration_partial_save.py": "B14_MANAGED"
   }
 }

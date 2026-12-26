@@ -22,10 +22,6 @@ from app.app_factory import create_app
 from app.auth import SESSION_COOKIE, create_session_token
 
 from _support import claw_general_routing as base
-import pytest
-from _support.work_lane_body import work_lane_body  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 
 class RecordingStore:
@@ -74,7 +70,9 @@ class _B14Mock:
 
     async def stream_text_auto(self, messages, **kwargs):
         self.streamed.append(messages)
-        return []
+        from app.b14_client import ChatStreamEvent
+        yield ChatStreamEvent(delta_content="Claw 스트림 답변")
+        yield ChatStreamEvent(done=True)
 
 
 @contextmanager
@@ -186,44 +184,9 @@ class _ThreadStore(RecordingStore):
 
 
 def test_direct_path_accepts_claw_surface_and_projects_claw_title_and_session_link():
-    from types import SimpleNamespace
-    from app.orchestration_bridge import B62EngineOrchestrationBridge
-    from app.orchestration_routes import install_orchestration_routes
-
-    class _Bridge(B62EngineOrchestrationBridge):
-        def __init__(self):
-            super().__init__(client=object(), store=object())
-
-        async def start(self, **kwargs):
-            return SimpleNamespace(
-                orchestration={"events": [], "approval_pause": None, "continuation_ref": None, "answer": "Claw 직행 답변"},
-                answer="Claw 직행 답변",
-                decision_status="completed",
-                user_text=kwargs.get("user_text"),
-                conversation_id=kwargs.get("conversation_id"),
-            )
-
-        async def start_stream(self, **kwargs):
-            yield {"text_delta": {"delta": "Claw 스트림 답변"}}
-            yield {
-                "result": SimpleNamespace(
-                    orchestration={"events": [], "approval_pause": None, "continuation_ref": None, "answer": "Claw 스트림 답변"},
-                    answer="Claw 스트림 답변",
-                    decision_status="completed",
-                    user_text=kwargs.get("user_text"),
-                    conversation_id=kwargs.get("conversation_id"),
-                )
-            }
-
     store = _ThreadStore()
     settings = base._settings()
     app = create_app(settings=settings, history_store=store)
-    install_orchestration_routes(
-        app,
-        _Bridge(),
-        stream_enabled=True,
-        stream_users=frozenset({base.SIGNED_IN_USER_ID}),
-    )
     app.state.b14_client = _B14Mock()
     token = create_session_token(settings, base.SIGNED_IN_USER_ID, canonical_session_id="session_test_a")
     with TestClient(app, base_url="https://chat.example.test") as client:
@@ -231,16 +194,15 @@ def test_direct_path_accepts_claw_surface_and_projects_claw_title_and_session_li
 
         # 1) Chat turn -> 'Chat: ' prefix, no Claw session link
         chat_res = client.post(
-            "/api/orchestration",
+            "/api/chat/stream",
             json={"messages": [{"role": "user", "content": "일반 채팅 질문"}], "tier": "free", "product": "chat"},
         )
         assert chat_res.status_code == 200, chat_res.text
 
-        # 2) Claw turn on /api/orchestration (NDJSON) -> 'Claw: ' prefix + linked session.conversation_id
+        # 2) Claw turn on /api/chat/stream (SSE) -> 'Claw: ' prefix + linked session.conversation_id
         claw_res = client.post(
-            "/api/orchestration",
+            "/api/chat/stream",
             json={"messages": [{"role": "user", "content": "Claw 오케스트레이션 질문"}], "tier": "free", "product": "claw"},
-            headers={"Accept": "application/x-ndjson"},
         )
         assert claw_res.status_code == 200, claw_res.text
 
@@ -268,7 +230,6 @@ def test_direct_path_accepts_claw_surface_and_projects_claw_title_and_session_li
 
 
 def test_claw_surface_allows_image_and_custom_input_on_direct_path():
-    import base64
     from app.byok_client import CustomProviderClient
     from app.byok_credentials import CUSTOM_PROVIDERS
     import httpx

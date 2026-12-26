@@ -5,7 +5,6 @@ import asyncio
 import importlib.util
 import sys
 import json
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +16,9 @@ from starlette.requests import Request
 from app import chat_pc_session as lane
 from app import claw_connector_enrollment_routes as owner_routes
 from app.config import ConfigError, Settings
-from test_7065_chat_pc_session import app_rig, opened, UID, DEVICE, CID
-from test_7065_pc_session_tools import rig
+from _support.pc_http_boundary import app_rig, opened, CID, card, turn
+from _support.mcp_pc_session_rig import rig, UID, DEVICE
+from _support.pc_http_boundary import RecordingModel, chat_request, sse_frames, stream_body
 from _support.connector_one_click import session as canonical_session
 from _support.confirmation_card import _fixture, UID as SQL_UID, WORKSPACE
 
@@ -191,33 +191,29 @@ def test_actual_api_mount_canonical_owner_and_origin_boundary(app_rig, monkeypat
     ("PC 세션 secret `fixture-private`", False, 422),
 ])
 def test_real_entry_hooks_never_fall_through_to_command_or_model(app_rig, monkeypatch, text, assistant, expected):
-    from app import orchestration_routes
-    from test_7165_chat_direct_pc_command import _Bridge
+    from app import chat_routes
     state = app_rig[0].app.state
     state.settings.runtime_mode = "mock"
+    state.project_file_store = None
     state.usage_gate_enforced = False
-    state.orchestration_bridge = _Bridge()
-    state.usage_gate = None
+    state.b14_client = RecordingModel()
     payload = {"messages": [{"role": "user", "content": text}],
                "conversation_id": CID, "device_id": DEVICE}
     if assistant:
         payload["messages"].append({"role": "assistant", "content": "previous generated answer"})
-    request = Request({"type": "http", "method": "POST", "path": "/api/chat",
-        "headers": [(b"content-type", b"application/json")], "app": app_rig[0].app})
-    request._body = json.dumps(payload).encode()
-    monkeypatch.setattr(orchestration_routes, "_bridge", lambda request: state.orchestration_bridge)
-    monkeypatch.setattr(orchestration_routes, "auth_ready", lambda request: True)
-    monkeypatch.setattr(orchestration_routes, "current_user_id", lambda request: UID)
+    request = chat_request(payload, app_rig[1], state.b14_client, app=app_rig[0].app)
+    monkeypatch.setattr(chat_routes, "auth_ready", lambda request: True)
+    monkeypatch.setattr(chat_routes, "current_user_id", lambda request: UID)
     async def forbidden(*args, **kwargs):
         raise AssertionError("session syntax reached the ordinary command lane")
     from app import chat_pc_command
     monkeypatch.setattr(chat_pc_command, "dispatch_chat_pc_command", forbidden)
-    response = asyncio.run(orchestration_routes.api_orchestration(request))
-    assert response.status_code == expected
-    assert not state.orchestration_bridge.calls
+    status, raw = asyncio.run(stream_body(request))
+    assert status == expected, raw
+    assert not state.b14_client.calls
     if expected == 200:
         assert len(app_rig[1].staged) == 1
-        assert b"pc_session" in response.body
+        assert sse_frames(raw)[-1][1]["pc_session"]["ok"] is True
     else:
         assert not app_rig[1].staged
 
@@ -252,32 +248,30 @@ def test_legacy_routes_refuse_session_text_before_model_or_history(app_rig, monk
 
 
 def test_connector_fallback_cannot_route_reserved_session_text_to_model(app_rig, monkeypatch):
-    from app import chat_connector_tools, orchestration_routes
-    from test_7165_chat_direct_pc_command import _Bridge
+    from app import chat_connector_tools, chat_routes
     state = app_rig[0].app.state
     state.settings.runtime_mode = "mock"
     state.usage_gate_enforced = False
     state.usage_gate = None
-    bridge = _Bridge()
-    monkeypatch.setattr(orchestration_routes, "_bridge", lambda request: bridge)
-    monkeypatch.setattr(orchestration_routes, "auth_ready", lambda request: True)
-    monkeypatch.setattr(orchestration_routes, "current_user_id", lambda request: UID)
+    state.project_file_store = None
+    state.b14_client = RecordingModel()
+    monkeypatch.setattr(chat_routes, "auth_ready", lambda request: True)
+    monkeypatch.setattr(chat_routes, "current_user_id", lambda request: UID)
     async def granted(*args, **kwargs):
         return True
     monkeypatch.setattr(chat_connector_tools, "connector_tools_granted_for_fallback", granted)
     monkeypatch.setattr(chat_connector_tools, "google_connector_intent", lambda text: True)
-    request = Request({"type": "http", "method": "POST", "path": "/api/orchestration",
+    request = Request({"type": "http", "method": "POST", "path": "/api/chat/stream",
         "headers": [(b"content-type", b"application/json")], "app": app_rig[0].app})
     request._body = json.dumps({"messages": [{"role": "user", "content": "PC 세션 시작 `echo Google Drive`"}],
                                "conversation_id": CID, "device_id": DEVICE}).encode()
-    response = asyncio.run(orchestration_routes.api_orchestration(request))
-    assert response.status_code == 200
-    assert json.loads(response.body)["pc_session"]["ok"] is True
-    assert not bridge.calls
+    status, raw = asyncio.run(stream_body(request))
+    assert status == 200, raw
+    assert sse_frames(raw)[-1][1]["pc_session"]["ok"] is True
+    assert not state.b14_client.calls
 
 
 def test_secret_confirmation_uses_actual_300_second_memory_expiry(app_rig, monkeypatch):
-    from test_7065_chat_pc_session import card, turn
     module = _queue_module("desktop_text_store")
     clock = [100.0]
     monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))

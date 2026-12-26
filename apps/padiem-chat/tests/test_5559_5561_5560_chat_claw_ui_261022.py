@@ -800,7 +800,7 @@ def test_the_turn_carries_the_status_card_from_the_first_moment(browser, server)
 
 @requires_browser
 def test_engine_progress_ndjson_frames_render_in_status_order(browser, server):
-    builder = ProgressFrameBuilder(clock=lambda: 10.0)
+    builder = ProgressFrameBuilder()
     frames = [
         builder.frame("run_started"),
         builder.frame("context_prepared"),

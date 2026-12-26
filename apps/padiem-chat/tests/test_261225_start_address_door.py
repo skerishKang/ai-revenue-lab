@@ -16,24 +16,24 @@ from _support.turn_save import ANSWER, QUESTION, body, chat_app, last_sse, post,
 from app import orchestration_routes, work_lane_handover
 
 START, STREAM = "/api/orchestration", "/api/chat/stream"
+CANCEL = {"continuationRef": PAUSE["continuation_ref"]}
 APPROVE = {"continuationRef": PAUSE["continuation_ref"], "pauseId": "pause_1", "outcome": "approved",
            "requiresTrustedDecision": True}
 
 
 def install(app, bridge=None):
-    orchestration_routes.install_orchestration_routes(app, bridge, stream_enabled=True, model_first_enabled=True)
+    orchestration_routes.install_orchestration_routes(app, bridge)
     return app
 
 
 @pytest.fixture
 def signed_in(monkeypatch):
-    """로그인한 회원으로 만든다. 다른 모듈의 로그인은 시험 도구가 맡는다."""
     monkeypatch.setattr(work_lane_handover, "auth_ready", lambda _request: True)
     monkeypatch.setattr(work_lane_handover, "current_user_id", lambda _request: "member")
 
 
 async def screen_sends(app, payload):
-    """화면이 하는 그대로: 시작 주소에 묻고, 넘기라는 답이면 같은 요청을 채팅 길에 보낸다."""
+    """이전 화면처럼: 시작 주소에 묻고, 넘기라는 답이면 같은 요청을 채팅 길에 보낸다."""
     status, text = await post(app, START, {**payload, "stream": True})
     assert (status, json.loads(text)["error"]["code"]) == (409, HANDED)
     return await post(app, STREAM, payload)
@@ -70,7 +70,7 @@ def test_a_member_is_handed_over_before_the_body_is_read(monkeypatch, signed_in,
     app.state.usage_gate_enforced, app.state.usage_gate = True, screen.gate
     assert call_without_a_body(app) == (409, HANDED)
     assert everything(screen.db) == before
-    assert (screen.gate.calls, screen.model.calls, screen.bridge.calls) == (0, 0, 0)
+    assert (screen.gate.calls, screen.model.calls, len(screen.bridge.mock_calls)) == (0, 0, 0)
 
 
 @pytest.mark.parametrize(("ready", "uid"), [(False, "member"), (True, None)], ids=["no-login", "signed-out"])
@@ -104,7 +104,7 @@ def test_an_ordinary_question_is_answered_and_kept_once(monkeypatch, signed_in):
     status, text = asyncio.run(screen_sends(screen_app(screen), body()))
     assert (status, last_sse(text)[0]) == (200, "done")
     assert saved_turns(screen.db) == [[("user", QUESTION, "complete"), ("assistant", ANSWER, "complete")]]
-    assert (screen.gate.calls, screen.model.calls, screen.bridge.calls) == (1, 1, 0)
+    assert (screen.gate.calls, screen.model.calls, len(screen.bridge.mock_calls)) == (1, 1, 0)
 
 
 def test_a_follow_up_stays_in_the_same_conversation(monkeypatch, signed_in):
@@ -128,7 +128,7 @@ def test_a_calendar_request_is_written_once(monkeypatch, signed_in):
     assert (status, last_sse(text)[0]) == (200, "done")
     assert len(screen.appointments()) == 1
     assert [role for role, *_rest in saved_turns(screen.db)[0]] == ["user", "assistant"]
-    assert screen.bridge.calls == 0
+    assert len(screen.bridge.mock_calls) == 0
 
 
 def test_a_pc_request_runs_once_and_is_counted_once(monkeypatch, signed_in):
@@ -163,12 +163,12 @@ def test_an_own_key_question_from_a_screen_that_was_not_refreshed_is_answered():
     assert kept == [("user", QUESTION), ("assistant", DEFAULT_ANSWER)]
 
 
-@pytest.mark.parametrize("lane", ["work", "chat"])
-def test_an_approval_paused_before_the_door_is_still_carried_on(monkeypatch, signed_in, lane):
+@pytest.mark.parametrize("lane", ["handover", "chat"])
+def test_a_paused_approval_is_carried_on_once(monkeypatch, signed_in, lane):
     lanes = PcLanes(monkeypatch, script=(None, PAUSE))
 
     async def scenario():
-        _status, frames = await lanes.frames(lane, pc_run_id=RUN)  # 문이 서기 전의 화면이 멈춘 일
+        _status, frames = await lanes.frames(lane, pc_run_id=RUN)
         assert frames[-1][0] == "orchestration_pause"
         app = install(lanes.chat_state(), lanes.bridge)
         return [await post(app, START + "/resume", APPROVE) for _again in range(2)]
@@ -183,9 +183,9 @@ def test_a_paused_approval_can_still_be_cancelled(monkeypatch, signed_in):
     lanes = PcLanes(monkeypatch, script=(None, PAUSE))
 
     async def scenario():
-        await lanes.frames("work", pc_run_id=RUN)
-        app = install(lanes.chat_state(), lanes.bridge)
-        return await post(app, START + "/cancel", {"continuationRef": PAUSE["continuation_ref"]})
+        status, frames = await lanes.frames("handover", pc_run_id=RUN)
+        assert (status, frames[-1][0]) == (200, "orchestration_pause")
+        return await post(install(lanes.chat_state(), lanes.bridge), START + "/cancel", CANCEL)
 
     status, _text = asyncio.run(scenario())
     assert (status, lanes.sent_commands(), lanes.runs()) == (200, 0, [("pc_files_query", "cancelled")])

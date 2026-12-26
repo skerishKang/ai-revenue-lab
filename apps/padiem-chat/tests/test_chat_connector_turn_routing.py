@@ -1,31 +1,10 @@
-"""Connector-intent turns reach the connector tool lane, not the search lane.
-
-Production measurement after the connector READ tools landed (#7096): the
-owner's "이번 주 구글 캘린더 일정 알려줘" and "구글 드라이브에서 최근 파일
-찾아줘" both ran on POST /api/orchestration and were answered by the web
-search grounding — the browser sends every signed-in, orchestration-ready
-turn to the orchestration lane first, so the connector tools declared on the
-main chat turn were never reached.
-
-These regressions pin the fixed routing:
-
-* an explicit Google name, or a broad calendar/drive read intent whose named
-  service is granted, is handed back to the main chat turn (409
-  ``orchestration_not_applicable``, the code the transport already falls back
-  on), where the same bounded grant check declares the tools;
-* a grant-less or unverified owner keeps the orchestration search path
-  byte-for-byte: the check answers False without widening anything;
-* without its own service grant, "일정" stays with the workspace-native
-  calendar and "드라이브" stays with the PC lane — the broad rules are
-  connection-gated.
-"""
+"""Connector intent, grants and connection guidance on the Chat stream."""
 
 from __future__ import annotations
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.final_share_source import locale_source, read
+from _support.final_share_source import read
 
-import asyncio
 import json
 import subprocess
 import os
@@ -37,9 +16,9 @@ import pytest
 from starlette.requests import Request
 
 from app import chat_connector_tools as tools_module
-from app import orchestration_routes as routes
 
-OWNER = "usr_" + "b" * 32
+from _support import pc_http_boundary as h
+
 CALENDAR_QUESTION = "이번 주 구글 캘린더 일정 알려줘"
 DRIVE_QUESTION = "구글 드라이브에서 최근 파일 찾아줘"
 SEARCH_QUESTION = "오늘 Meta의 최신 실적을 웹에서 확인해 줘"
@@ -119,130 +98,44 @@ async def test_the_fallback_guard_answers_true_only_for_a_granted_owner(monkeypa
     assert any("orchestration_fallback=False" in record.message for record in caplog.records)
 
 
-class _RecordingBridge:
-    """Records whether the turn reached the Engine search lane."""
+async def _stream(monkeypatch, text):
+    async def no_drive_documents(request, user_text):
+        return None, ()
 
-    def __init__(self) -> None:
-        self.requests: list[dict] = []
-
-    async def start(self, **fields):
-        self.requests.append({"user_text": fields.get("user_text")})
-        return SimpleNamespace(
-            orchestration={"status": "completed"},
-            answer="웹에서 확인했습니다.",
-            decision_status="completed",
-            user_text=fields.get("user_text"),
-            conversation_id="chat_" + "c" * 32,
-        )
-
-
-class _History:
-    async def get_conversation(self, user_id, conversation_id):
-        return None
-
-    async def append_exchange(self, *args, **kwargs):
-        return "chat_" + "s" * 32
-
-
-class _NoGrounding:
-    async def prepare(self, messages, *, skill, additional_system_context=None,
-                      explicit_search=False, util_scope=None):
-        return SimpleNamespace(prepared=None)
-
-
-def _install(monkeypatch) -> _RecordingBridge:
-    bridge = _RecordingBridge()
-    monkeypatch.setattr(routes, "_bridge", lambda request: bridge)
-    monkeypatch.setattr(routes, "auth_ready", lambda request: True)
-    monkeypatch.setattr(routes, "current_user_id", lambda request: OWNER)
-    return bridge
-
-
-def _request(payload: dict) -> Request:
-    request = Request({
-        "type": "http",
-        "method": "POST",
-        "path": "/api/orchestration",
-        "headers": [(b"content-type", b"application/json")],
-    })
-    request.scope["app"] = SimpleNamespace(
-        state=SimpleNamespace(
-            orchestration_bridge=bridge,
-            history_store=_History(),
-            usage_gate_enforced=False,
-            usage_gate=None,
-            b66_member_admin_store=SimpleNamespace(is_admin=False, runtime_access=None),
-            settings=SimpleNamespace(runtime_mode="mock"),
-            auto_grounding=_NoGrounding(),
-        )
-    )
-    request._body = json.dumps(payload).encode("utf-8")
-    return request
-
-
-def _payload(text: str) -> dict:
-    return {"messages": [{"role": "user", "content": text}]}
-
-
-bridge = None
+    monkeypatch.setattr("app.chat_routes.drive_general_grounding", no_drive_documents)
+    app, bridge, _ = h._wire(monkeypatch, selected=False, mesh_ready=False)
+    model = app.state.b14_client = h.RecordingModel(answer="답")
+    async with h._client(app) as client:
+        response = await client.post(
+            "/api/chat/stream", headers={"Origin": h.ORIGIN},
+            json={"messages": [{"role": "user", "content": text}], "timezone": "Asia/Seoul"})
+    assert response.status_code == 200, response.text
+    assert bridge.requests == []
+    frames = h.sse_frames(response.text)
+    assert [kind for kind, _ in frames if kind in {"done", "error"}] == ["done"], frames
+    answer = "".join(data["delta"] for kind, data in frames if kind == "delta")
+    offered = [[tool.name for tool in call.get("tools", ())] for call in model.calls]
+    return offered, answer
 
 
 @pytest.mark.asyncio
-async def test_a_granted_calendar_question_hands_back_to_the_main_turn(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={"drive": CONNECTED, "calendar": CONNECTED},
-        authority=True,
-        calendar_state="active",
-    )
-    response = await routes.api_orchestration(_request(_payload(CALENDAR_QUESTION)))
-
-    assert response.status_code == 409
-    body = json.loads(response.body)
-    assert body["error"]["code"] == "orchestration_not_applicable"
-    # The search lane never ran for this turn.
-    assert bridge.requests == []
-
-
-@pytest.mark.asyncio
-async def test_a_granted_drive_question_hands_back_to_the_main_turn(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={"drive": CONNECTED, "calendar": CONNECTED},
-        authority=True,
-        calendar_state="active",
-    )
-    response = await routes.api_orchestration(_request(_payload(DRIVE_QUESTION)))
-
-    assert response.status_code == 409
-    assert json.loads(response.body)["error"]["code"] == "orchestration_not_applicable"
-    assert bridge.requests == []
-
-
-@pytest.mark.asyncio
-async def test_a_granted_calendar_ask_hands_back_to_the_main_turn(monkeypatch):
-    """Granted 사용자의 '내일 일정 뭐야'가 커넥터 경로로 간다(도구 선언 전제)."""
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={"drive": _NOT_CONNECTED, "calendar": CONNECTED},
-        authority=True,
-        calendar_state="active",
-    )
-    response = await routes.api_orchestration(_request(_payload("내일 일정 뭐야")))
-
-    assert response.status_code == 409
-    assert json.loads(response.body)["error"]["code"] == "orchestration_not_applicable"
-    assert bridge.requests == []
-    # The same promotion drives the main turn's declaration decision.
+@pytest.mark.parametrize("text, expected", [
+    (CALENDAR_QUESTION, "calendar_read"), (DRIVE_QUESTION, "drive_read"),
+    ("이번 주 회의 몇 개야", "calendar_read"), ("드라이브에서 견적서 찾아줘", "drive_read"),
+    ("내일 일정 뭐야", "calendar_read"), ("지메일에서 중요 메일 검색해줘", "gmail_search"),
+])
+async def test_granted_question_offers_the_named_tool_on_the_main_turn(monkeypatch, text, expected):
+    service = expected.split("_")[0]
+    overrides = {name: CONNECTED if name == service else _NOT_CONNECTED
+                 for name in ("drive", "calendar", "gmail")}
+    _patch_truth(monkeypatch, overrides=overrides, authority=True,
+                 calendar_state="active" if service == "calendar" else None)
     assert await tools_module.google_connector_turn_for_text(
-        SimpleNamespace(), uid="u1", user_text="내일 일정 뭐야",
+        SimpleNamespace(), uid="u1", user_text=text,
     ) is True
+    offered, answer = await _stream(monkeypatch, text)
+    assert len(offered) == 1 and expected in offered[0]
+    assert answer == "답"
 
 
 def test_the_unavailable_note_states_the_miss_without_inventing():
@@ -252,95 +145,32 @@ def test_the_unavailable_note_states_the_miss_without_inventing():
 
 
 @pytest.mark.asyncio
-async def test_a_granted_gmail_question_hands_back_to_the_main_turn(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={"drive": _NOT_CONNECTED, "calendar": _NOT_CONNECTED, "gmail": CONNECTED},
-        authority=True,
-    )
-    response = await routes.api_orchestration(_request(_payload("지메일에서 중요 메일 검색해줘")))
-
-    assert response.status_code == 409
-    assert json.loads(response.body)["error"]["code"] == "orchestration_not_applicable"
-    assert bridge.requests == []
-
-
-@pytest.mark.asyncio
-async def test_an_unconnected_drive_question_gets_only_the_drive_connection_guidance(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={
-            "drive": _NOT_CONNECTED,
-            "calendar": _NOT_CONNECTED,
-            "gmail": _NOT_CONNECTED,
-        },
-        authority=True,
-    )
-    response = await routes.api_orchestration(_request(_payload(DRIVE_QUESTION)))
-
-    assert response.status_code == 200
-    body = json.loads(response.body)
-    assert body["answer"] == tools_module.GOOGLE_DRIVE_CONNECT_NOTE
-    assert "PC" not in body["answer"]
-    assert bridge.requests == []
-
-
-@pytest.mark.asyncio
-async def test_an_unconnected_gmail_question_gets_only_the_gmail_connection_guidance(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={
-            "drive": _NOT_CONNECTED,
-            "calendar": _NOT_CONNECTED,
-            "gmail": _NOT_CONNECTED,
-        },
-        authority=True,
-    )
-    response = await routes.api_orchestration(
-        _request(_payload("지메일에서 중요 메일 검색해줘"))
-    )
-
-    assert response.status_code == 200
-    body = json.loads(response.body)
-    assert body["answer"] == tools_module.GMAIL_CONNECT_NOTE
-    assert "PC" not in body["answer"]
-    assert bridge.requests == []
-
-
-@pytest.mark.asyncio
-async def test_a_grant_less_owner_keeps_the_orchestration_search_path(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    # No trusted authority: unverified answers False and the lane proceeds.
-    _patch_truth(monkeypatch, overrides={}, authority=False)
-    response = await routes.api_orchestration(_request(_payload(CALENDAR_QUESTION)))
-
-    assert response.status_code == 200
-    assert len(bridge.requests) == 1, "the search path answered the turn unchanged"
+@pytest.mark.parametrize("text, expected", [
+    (CALENDAR_QUESTION, tools_module.GOOGLE_CALENDAR_CONNECT_NOTE),
+    (DRIVE_QUESTION, tools_module.GOOGLE_DRIVE_CONNECT_NOTE),
+    ("지메일에서 중요 메일 검색해줘", tools_module.GMAIL_CONNECT_NOTE),
+])
+async def test_unconnected_question_gets_only_its_connection_guidance(monkeypatch, text, expected):
+    _patch_truth(monkeypatch, overrides={name: _NOT_CONNECTED for name in ("drive", "calendar", "gmail")},
+                 authority=True)
+    offered, answer = await _stream(monkeypatch, text)
+    assert answer == expected
+    assert "PC" not in answer
+    assert offered == []
 
 
 @pytest.mark.asyncio
 async def test_a_non_google_question_never_pays_the_grant_check(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
+    calls = []
 
-    calls: list[str] = []
-
-    async def _unexpected_check(request, *, uid):
+    async def unexpected(*args, **kwargs):
         calls.append("check")
-        return False
+        raise AssertionError("unexpected grant check")
 
-    monkeypatch.setattr(tools_module, "connector_tools_granted_for_fallback", _unexpected_check)
-    response = await routes.api_orchestration(_request(_payload(SEARCH_QUESTION)))
-
-    assert response.status_code == 200
-    assert calls == [], "the grant check is paid by connector-intent turns only"
+    monkeypatch.setattr(tools_module, "_bounded_grant_decision", unexpected)
+    offered, _ = await _stream(monkeypatch, SEARCH_QUESTION)
+    assert offered == [[]]
+    assert calls == []
 
 
 @pytest.mark.asyncio
@@ -623,63 +453,3 @@ async def test_the_fallback_guard_can_require_the_named_service(monkeypatch):
     assert await tools_module.connector_tools_granted_for_fallback(
         SimpleNamespace(), uid="u1", service="drive",
     ) is False
-
-
-@pytest.mark.asyncio
-async def test_a_granted_broad_calendar_question_hands_back_to_the_main_turn(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={"drive": CONNECTED, "calendar": CONNECTED},
-        authority=True,
-        calendar_state="active",
-    )
-    response = await routes.api_orchestration(_request(_payload(BROAD_CALENDAR_QUESTION)))
-
-    assert response.status_code == 409
-    assert json.loads(response.body)["error"]["code"] == "orchestration_not_applicable"
-    assert bridge.requests == []
-
-
-@pytest.mark.asyncio
-async def test_a_granted_broad_drive_question_hands_back_to_the_main_turn(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={"drive": CONNECTED, "calendar": CONNECTED},
-        authority=True,
-        calendar_state="active",
-    )
-    response = await routes.api_orchestration(_request(_payload(BROAD_DRIVE_QUESTION)))
-
-    assert response.status_code == 409
-    assert json.loads(response.body)["error"]["code"] == "orchestration_not_applicable"
-    assert bridge.requests == []
-
-
-@pytest.mark.asyncio
-async def test_a_broad_question_without_its_own_grant_keeps_the_search_path(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(
-        monkeypatch,
-        overrides={"drive": CONNECTED, "calendar": _NOT_CONNECTED},
-        authority=True,
-    )
-    response = await routes.api_orchestration(_request(_payload(BROAD_CALENDAR_QUESTION)))
-
-    assert response.status_code == 200
-    assert len(bridge.requests) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_broad_question_from_an_unconnected_owner_keeps_the_search_path(monkeypatch):
-    global bridge
-    bridge = _install(monkeypatch)
-    _patch_truth(monkeypatch, overrides={}, authority=False)
-    response = await routes.api_orchestration(_request(_payload(BROAD_CALENDAR_QUESTION)))
-
-    assert response.status_code == 200
-    assert len(bridge.requests) == 1

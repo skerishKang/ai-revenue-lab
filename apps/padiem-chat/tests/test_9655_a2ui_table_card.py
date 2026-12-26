@@ -2,7 +2,7 @@
 
 표 카드(Table)를 메일 카드와 같은 방식으로 확인한다. 렌더러가 머리줄·행을
 그리고 칸 안 HTML·링크·스크립트를 글자로만 보여 주는지, 행·열·칸 길이 상한을
-넘으면 카드를 그리지 않고 글 답만 남는지, chat_routes와 orchestration_routes
+넘으면 카드를 그리지 않고 글 답만 남는지, chat_routes
 두 경로 모두 MAIL_CARD_GUIDE(표 안내 포함)를 싣는지, 다섯 테마 1440·390에서
 문서가 넘치지 않는지를 본다. 모델은 부르지 않는다.
 """
@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from _support.a2ui_card_routes_261224 import (  # noqa: E402
-    chat_route_systems, orchestration_route_systems, run_in_thread,
+    chat_route_systems, run_in_thread,
 )
 
 SITE = HERE.parent / "static"
@@ -321,24 +321,10 @@ def test_guide_table_example_parses_and_draws():
     assert by_id["copy_button"]["action"]["functionCall"]["args"] == {"target": "cmp_table"}
 
 
-# ---- 두 경로: chat_routes · orchestration_routes (동작 확인) -------------------
-# 소스를 읽는 대신 두 경로를 실제로 구동해 합쳐진 시스템 문맥을 본다.
-# chat 경로는 인메모리 전송으로, orchestration 경로는 기록용 브리지로 확인한다.
-
-
 def test_chat_route_carries_the_guide_when_declared(monkeypatch):
     from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 
     on = run_in_thread(lambda: chat_route_systems(monkeypatch, declared=True))
     assert on and all(system.count(MAIL_CARD_GUIDE) == 1 for system in on)
     off = run_in_thread(lambda: chat_route_systems(monkeypatch, declared=False))
-    assert off and all(MAIL_CARD_GUIDE not in system for system in off)
-
-
-def test_orchestration_route_carries_the_guide_when_declared(monkeypatch):
-    from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
-
-    on = run_in_thread(lambda: orchestration_route_systems(monkeypatch, declared=True))
-    assert on and all(system.count(MAIL_CARD_GUIDE) == 1 for system in on)
-    off = run_in_thread(lambda: orchestration_route_systems(monkeypatch, declared=False))
     assert off and all(MAIL_CARD_GUIDE not in system for system in off)

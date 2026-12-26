@@ -13,8 +13,8 @@ import json
 import pytest
 
 from _support.turn_save import (
-    ANSWER, BrokenStore, HeldStore, PART, QUESTION, ScriptedBridge, ScriptedModel, body, chat_app,
-    last_sse, open_store, orchestrate, post, questions, saved_turns, sign_in,
+    ANSWER, BrokenStore, HeldStore, PART, QUESTION, ScriptedModel, body, chat_app,
+    last_sse, open_store, post, questions, saved_turns, sign_in,
 )
 from app import chat_continue_routes, chat_routes
 from app.b14_client import ChatRuntimeError, ChatStreamEvent
@@ -70,15 +70,6 @@ def _owner(monkeypatch):
         chat_continue_routes, "current_user_id", lambda request: chat_routes.current_user_id(request))
 
 
-async def _model_first(store, model, conversation_id=None):
-    return await orchestrate(store, ScriptedBridge(), body(conversation_id), model=model)
-
-
-async def _model_first_json(store, model, conversation_id=None):
-    return await orchestrate(
-        store, ScriptedBridge(), body(conversation_id), model=model, ndjson=False)
-
-
 async def _chat_stream(store, model, conversation_id=None):
     _status, text = await post(chat_app(store, model), "/api/chat/stream", body(conversation_id))
     return last_sse(text)[1]
@@ -90,20 +81,15 @@ async def _continue(store, model, conversation_id):
     return last_sse(text)[1]
 
 
-CUT_LANES = {"model-first": _model_first, "model-first-json": _model_first_json, "chat": _chat_stream}
-
-
 @pytest.mark.parametrize("known", [True, False], ids=["told", "lost-reply"])
 @pytest.mark.parametrize("ending", ["length", "silent"])
-@pytest.mark.parametrize("lane", CUT_LANES)
-def test_a_resent_question_cut_again_is_kept_once_and_can_be_finished(lane, ending, known):
-    send = CUT_LANES[lane]
+def test_a_resent_question_cut_again_is_kept_once_and_can_be_finished(ending, known):
     store, db = open_store()
 
     async def scenario():
-        first = await send(store, EndingModel(_refused()))
+        first = await _chat_stream(store, EndingModel(_refused()))
         assert saved_turns(db)[0][1] == ("assistant", COPY_GENERIC, "failed")
-        cut = await send(
+        cut = await _chat_stream(
             store, EndingModel((PART, ending)), first["conversation_id"] if known else None)
         assert saved_turns(db) == PARTIAL
         assert (cut["answer_incomplete"], cut["continuable"]) == (True, True)
@@ -116,29 +102,25 @@ def test_a_resent_question_cut_again_is_kept_once_and_can_be_finished(lane, endi
         ("user", QUESTION, "complete"), ("assistant", PART + REST, "complete")]]
 
 
-@pytest.mark.parametrize("lane", CUT_LANES)
-def test_a_cut_question_sent_again_and_answered_is_kept_once(lane):
-    send = CUT_LANES[lane]
+def test_a_cut_question_sent_again_and_answered_is_kept_once():
     store, db = open_store()
 
     async def scenario():
-        cut = await send(store, EndingModel(CUT))
-        return await send(store, EndingModel(DONE), cut["conversation_id"])
+        cut = await _chat_stream(store, EndingModel(CUT))
+        return await _chat_stream(store, EndingModel(DONE), cut["conversation_id"])
 
     reply = asyncio.run(scenario())
     assert "answer_incomplete" not in reply
     assert saved_turns(db) == [[("user", QUESTION, "complete"), ("assistant", ANSWER, "complete")]]
 
 
-@pytest.mark.parametrize("lane", CUT_LANES)
-def test_a_cut_answer_that_cannot_replace_the_failed_one_says_so(lane):
-    send = CUT_LANES[lane]
+def test_a_cut_answer_that_cannot_replace_the_failed_one_says_so():
     store, db = open_store(StuckRowStore)
 
     async def scenario():
-        first = await send(store, EndingModel(_refused()))
+        first = await _chat_stream(store, EndingModel(_refused()))
         store.stuck = True
-        return await send(store, EndingModel(CUT), first["conversation_id"])
+        return await _chat_stream(store, EndingModel(CUT), first["conversation_id"])
 
     reply = asyncio.run(scenario())
     assert questions(db) == [QUESTION]
@@ -148,18 +130,16 @@ def test_a_cut_answer_that_cannot_replace_the_failed_one_says_so(lane):
 
 
 @pytest.mark.parametrize("resent", [False, True], ids=["first", "resent"])
-@pytest.mark.parametrize("lane", CUT_LANES)
-def test_leaving_while_a_cut_answer_is_being_saved_keeps_it_once(lane, resent):
-    send = CUT_LANES[lane]
+def test_leaving_while_a_cut_answer_is_being_saved_keeps_it_once(resent):
     store, db = open_store(HeldStore)
     store.held_text = PART
 
     async def scenario():
         known = None
         if resent:
-            known = (await send(store, EndingModel(_refused())))["conversation_id"]
+            known = (await _chat_stream(store, EndingModel(_refused())))["conversation_id"]
         store.saving, store.release = asyncio.Event(), asyncio.Event()
-        task = asyncio.ensure_future(send(store, EndingModel(CUT), known))
+        task = asyncio.ensure_future(_chat_stream(store, EndingModel(CUT), known))
         await asyncio.wait_for(store.saving.wait(), timeout=10)
         task.cancel()
         await asyncio.sleep(0.02)
@@ -172,22 +152,6 @@ def test_leaving_while_a_cut_answer_is_being_saved_keeps_it_once(lane, resent):
 
 
 # ── 저장 실패 안내: 공용 저장 규칙을 쓰는 모든 길 ─────────────────────────
-
-
-async def _engine_stream(store):
-    return await orchestrate(store, ScriptedBridge((ANSWER, "done")), body())
-
-
-async def _engine_json(store):
-    return await orchestrate(store, ScriptedBridge((ANSWER, "done")), body(), ndjson=False)
-
-
-async def _work_stream(store):
-    return await _model_first(store, EndingModel(DONE))
-
-
-async def _work_json(store):
-    return await _model_first_json(store, EndingModel(DONE))
 
 
 async def _stream(store):
@@ -211,8 +175,6 @@ async def _own_key_stream(store):
 
 
 SAVING_LANES = {
-    "engine-stream": _engine_stream, "engine-json": _engine_json,
-    "model-first": _work_stream, "model-first-json": _work_json,
     "chat-stream": _stream, "chat-completed": _completed,
     "own-key": _own_key, "own-key-stream": _own_key_stream,
 }

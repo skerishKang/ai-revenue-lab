@@ -1,6 +1,6 @@
 """채팅 길의 PC 앞문. 어느 길로 몇 번을 보내도 PC 일은 한 번만 실행된다.
 
-실제 저장소와 두 길의 실제 처리 순서를 쓰고, PC로 나가는 마지막 한 걸음만 세는 대역이다.
+실제 저장소와 채팅 길의 실제 처리 순서를 쓰고, PC로 나가는 마지막 한 걸음만 세는 대역이다.
 """
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ import pytest
 from _support.lane_screen import CountingGate, talk
 from _support.mcp_pc_session_rig import DEVICE, rig  # noqa: F401
 from _support.turn_save import (
-    ANSWER, OWNER, ScriptedBridge, ScriptedModel, body, chat_app, last_sse, open_store,
-    orchestration_request, post, sign_in,
+    ANSWER, OWNER, ScriptedModel, body, chat_app, last_sse, open_store,
+    post, post_stream, sign_in,
 )
-from app import auth_routes, chat_attachment_pc_confirm, chat_pc_drive, chat_routes, orchestration_routes
+from app import auth_routes, chat_attachment_pc_confirm, chat_pc_drive, chat_routes, work_lane_handover
 from app import claw_connector_enrollment_routes, oracle_mesh_dispatch
 from app import oracle_mesh_read_return_routes as mesh_routes
 from app.chat_pc_command import CONFIRM_DECISION, PENDING_DECISION
@@ -26,7 +26,7 @@ CARD = "문서 초안입니다.\n내 PC에서 `Remove-Item C:/tmp/a.txt` 실행�
 CARD_COMMAND = "Remove-Item C:/tmp/a.txt"
 RUN = "chat_pcq_" + "a" * 32
 OTHER = "usr_" + "9" * 32
-LANES = ["work", "chat"]
+LANES = ["handover", "chat"]
 CONTEXT = {"workspace_id": "ws-front", "subject_id": "sub", "pc_tools": {
     "device_id": "device-1", "allowed_scopes": ["query_drives", "files", "files_list"]}}
 
@@ -54,26 +54,17 @@ class Front:
         monkeypatch.setattr(mesh_routes, "dispatch_oracle_mesh_command_intent", dispatch)
 
     def sign_in(self, user):
-        for module in (chat_routes, orchestration_routes, chat_pc_drive):
+        for module in (chat_routes, work_lane_handover, chat_pc_drive):
             self.monkeypatch.setattr(module, "current_user_id", lambda request: user)
 
     async def say(self, lane, text, *, conversation_id=None, messages=None, **extra):
         payload = body(conversation_id, text=text, **extra)
         if messages is not None:
             payload["messages"] = messages
-        if lane == "chat":
-            app = chat_app(self.store, self.model)
-            app.state.usage_gate_enforced, app.state.usage_gate = True, self.gate
-            status, answer = await post(app, "/api/chat/stream", payload)
-            return status, last_sse(answer)[1] if answer.startswith("event:") else json.loads(answer)
-        request = orchestration_request(self.store, ScriptedBridge(), payload, model=self.model)
-        request.app.state.usage_gate_enforced, request.app.state.usage_gate = True, self.gate
-        response = await orchestration_routes.api_orchestration(request)
-        if hasattr(response, "body_iterator"):
-            chunks = [chunk if isinstance(chunk, str) else chunk.decode() async for chunk in response.body_iterator]
-            text = "".join(chunks)
-            return 200, last_sse(text)[1] if text.startswith("event:") else json.loads(chunks[-1])
-        return response.status_code, json.loads(response.body)
+        app = chat_app(self.store, self.model)
+        app.state.usage_gate_enforced, app.state.usage_gate = True, self.gate
+        status, answer = await post_stream(app, lane, payload)
+        return status, last_sse(answer)[1] if answer.startswith("event:") else json.loads(answer)
 
     def commands(self):
         return [command for command, _counted in self.sent]
@@ -285,7 +276,7 @@ def test_the_answer_to_an_attachment_question_is_saved_once_by_its_own_rule(fron
 
 @pytest.fixture
 def sessions(front, rig, monkeypatch):  # noqa: F811
-    """실제 저장소와 두 길에 PC 세션 도우미 대역을 잇는다."""
+    """실제 저장소와 채팅 길에 PC 세션 도우미 대역을 잇는다."""
     request, history, helper, queue = rig
     settings = request.app.state.settings
     settings.chat_pc_session_enabled = True
@@ -351,6 +342,14 @@ def test_a_session_card_is_answered_once_across_lanes(front, sessions, asked, an
 
     asyncio.run(scenario())
     assert [name for name, _command, _counted in sessions] == ["pc_shell_start"]
+
+
+def test_a_reserved_session_precedes_the_calendar_and_skill(front, sessions):
+    skill = {"mode": "select", "skill_id": "skl_" + "a" * 32}
+    status, reply = asyncio.run(front.say("chat", "PC 세션 시작 `내일 오전 9시 치과 일정 등록해줘`", account_skill=skill))
+    assert (status, reply["decision_status"]) == (200, "pc_session")
+    assert sessions == [("pc_shell_start", "내일 오전 9시 치과 일정 등록해줘", 1)]
+    assert front.model.calls == 0
 
 
 def test_the_chat_lane_reads_and_stops_a_session_without_the_model(front, sessions):

@@ -1,4 +1,4 @@
-"""달력이 맡을 말과 모델이 답할 말의 표. 작업·채팅·완성 답 길이 같은 판단을 쓴다.
+"""달력이 맡을 말과 모델이 답할 말의 표. 채팅·완성 답 길이 같은 판단을 쓴다.
 
 - 자기 달력을 보자는 말과 일정을 등록하라는 말만 달력이 맡는다.
 - 되묻기에 답하면 앞 요청과 합쳐 등록까지 되고, 다른 이야기를 하면 모델이 답한다.
@@ -50,7 +50,7 @@ def judge(*lines):
     return calendar_turn(talk(*lines), timezone_name="Asia/Seoul", util_scope=None)
 
 
-@pytest.mark.parametrize("lane", ["work", "chat", "completed"])
+@pytest.mark.parametrize("lane", ["chat", "completed"])
 @pytest.mark.parametrize(("text", "expected"), TABLE)
 def test_every_lane_gives_the_same_answer_to_a_sentence(screen, lane, text, expected):
     assert asyncio.run(screen.answer(lane, body(text=text, **ZONE))) == expected
@@ -119,7 +119,7 @@ def test_a_range_answer_reads_the_calendar():
 
 
 @pytest.mark.parametrize("saved", [True, False], ids=["saved-conversation", "screen-history"])
-@pytest.mark.parametrize("lane", ["work", "chat", "completed"])
+@pytest.mark.parametrize("lane", ["chat", "completed"])
 def test_answering_and_sending_again_registers_one_appointment(screen, lane, saved):
     async def scenario():
         first = body(text=DENTIST, **ZONE, calendar_turn_id="turn-a")
@@ -147,5 +147,5 @@ def test_the_reply_lists_appointments_without_internal_words(screen):
 def test_a_connected_google_calendar_also_answers_after_the_range_question(screen, monkeypatch):
     google_calendar(monkeypatch, connected=True)
     payload = {"messages": talk("일정 보여줘", ASK_RANGE, "이번 주"), **ZONE}
-    assert asyncio.run(screen.answer("work", payload)) == ANSWER
+    assert asyncio.run(screen.answer("chat", payload)) == ANSWER
     assert screen.model.calls == 1

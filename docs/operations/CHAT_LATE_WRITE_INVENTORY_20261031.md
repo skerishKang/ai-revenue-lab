@@ -36,7 +36,7 @@ Google callback의 Control Plane 및 B54 세션은 외부 identity authority 호
 | Worker scheduled / 로컬 cron | automation store: `claw_occurrences`, `claw_runs`, `claw_proposals`; 출력 투영 `claw_task_alert`. history `claw_run_history` 및 push 실패 시 `claw_push_subscription` 삭제(아래 별도 행 참조) | 백그라운드 await | `worker.py:228`, `:256`, `:287`, `:331`, `:1048`-1050; `claw_automation_store.py:226`-258; `claw_automation_scheduled_execution.py:83`, `:113`-120; `claw_automation_projection_bridge.py:285`, `:328`; `claw_task_alert_store.py:43`, `:180`, `:240` |
 | WSS `/api/claw/connector/gateway/session` | Broker RPC `begin`·`finish`·`authorize`, 별도 Broker DO 권위; 해당 코드에서 Chat D1 표 미확인 | 장시간 연결 | `canonical_connector_gateway_source_composition.py:71`-80, `connector_gateway_websocket_session.py:100`-104, `:257`, `:285`, `:301` |
 | queue / 외부 producer | 진입점·대상·정지 절차 미확인 | 비동기 | 별도 queue 권위와 Chat D1 범위를 구분해 추적 필요 |
-| Claw streaming 작업 | `produce` → 실행 및 quota 환불; 구체적인 저장소·표 추적 필요 | `asyncio.create_task` | `claw_live_events.py:141`-147, `:182`, `dispatch_quota.py:49`-67 |
+| 이전 시작 주소의 스트리밍 작업 | 폐기됨 | 해당 없음 | `work_lane_handover.py`에서 로그인 확인 후 409 |
 
 ## 쓰기 정지 창에서 막거나 드레인할 경로 (확인된 일부)
 
@@ -64,7 +64,7 @@ Google callback의 Control Plane 및 B54 세션은 외부 identity authority 호
 | scheduled automation terminal | `project_terminal_scheduled_run_to_history` → `record_claw_run` | `claw_run_history` | cron 진행 중 await, 조건부 | `app/claw_automation_background_execution.py:557`-562, `app/claw_automation_history_bridge.py:196`-202, `app/history.py:1756`, `:1819`, `:1830` |
 | scheduled automation terminal push | `notify_terminal_run` → `deliver_inbox_push` → `unregister` | `claw_push_subscription` 삭제(404/410 시) | cron 진행 중 외부 push 응답 후 await | `app/claw_automation_background_execution.py:569`-579, `app/claw_automation_push_notification.py:122`, `app/claw_push_subscriptions.py:339`-391, `:273`-288 |
 
-WSS의 Broker는 기존 Durable Object 권위이며 COM2 새 skeleton은 동일 pairing/runtime을 SQLite storage에 감싼다(`apps/padiem-broker/service.py:1`-6, `:27`-30, `:131`-142). 이것은 WSS RPC별 저장 키의 완전한 목록은 아니다. 스트림은 완료 callback을 await하고 종료 시 producer를 취소·await한다(`app/claw_live_events.py:263`, `:277`-286). callback의 모든 대상과 취소 경합은 추가 확인이 필요하다.
+WSS의 Broker는 기존 Durable Object 권위이며 COM2 새 skeleton은 동일 pairing/runtime을 SQLite storage에 감싼다(`apps/padiem-broker/service.py:1`-6, `:27`-30, `:131`-142). 이것은 WSS RPC별 저장 키의 완전한 목록은 아니다. 이전 시작 주소의 생산자와 완료 콜백은 제거되었다.
 
 
 ## WSS Broker gateway 저장 대상 추가 추적

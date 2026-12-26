@@ -1,15 +1,12 @@
 """#10034: completed-answer and failed-turn save failures retry once and tell the user."""
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 
-from app import chat_failed_turn as failed_turn
 from app import orchestration_routes as routes
 from app.chat_failed_turn import (
     COPY_STALLED,
@@ -48,21 +45,6 @@ class _Store:
         return None
 
 
-class _Bridge:
-    def __init__(self, answer=ANSWER, conversation_id=None):
-        self.answer = answer
-        self.conversation_id = conversation_id
-
-    async def start(self, **fields):
-        return SimpleNamespace(
-            orchestration={"status": "completed"},
-            answer=self.answer,
-            decision_status="completed",
-            user_text=fields["user_text"],
-            conversation_id=self.conversation_id,
-        )
-
-
 def _request(store, *, headers=None):
     return SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(history_store=store)),
@@ -86,33 +68,19 @@ def _assert_log(record, *, event, stage):
     assert PRIVATE_BODY not in record.getMessage()
 
 
-async def _direct(request, bridge):
-    return await routes._answer_orchestration_direct(
-        request,
-        routes.OrchestrationTiming(),
-        bridge,
-        USER,
-        SimpleNamespace(messages=[], model_id="synthetic"),
-        None,
-        "질문",
-        None,
-        None,
-        None,
-        5.0,
-        {},
-        [],
+async def _save(request):
+    return await routes._save_terminal_history(
+        request, user_id=USER, conversation_id=CONVERSATION, user_text="질문", answer=ANSWER,
     )
 
 
 async def test_completed_answer_save_success_is_unchanged(caplog):
     store = _Store(["ok"])
     with caplog.at_level(logging.WARNING):
-        response = await _direct(_request(store), _Bridge(conversation_id=CONVERSATION))
-    assert response.status_code == 200
-    payload = json.loads(response.body)
-    assert payload["answer"] == ANSWER
-    assert payload["conversation_id"] == CONVERSATION
-    assert "save_notice" not in payload
+        saved = await _save(_request(store))
+    assert saved.conversation_id == CONVERSATION
+    assert not saved.notice_fields
+    assert store.calls[0]["answer"] == ANSWER
     assert len(store.calls) == 1
     assert _save_logs(caplog) == []
 
@@ -120,11 +88,10 @@ async def test_completed_answer_save_success_is_unchanged(caplog):
 async def test_completed_answer_first_failure_retries_and_succeeds(caplog):
     store = _Store(["fail", "ok"])
     with caplog.at_level(logging.WARNING):
-        response = await _direct(_request(store), _Bridge(conversation_id=CONVERSATION))
-    payload = json.loads(response.body)
-    assert payload["answer"] == ANSWER
-    assert payload["conversation_id"] == CONVERSATION
-    assert "save_notice" not in payload
+        saved = await _save(_request(store))
+    assert saved.conversation_id == CONVERSATION
+    assert not saved.notice_fields
+    assert all(call["answer"] == ANSWER for call in store.calls)
     assert len(store.calls) == 2
     assert _save_logs(caplog) == []
 
@@ -132,11 +99,10 @@ async def test_completed_answer_first_failure_retries_and_succeeds(caplog):
 async def test_completed_answer_two_failures_log_notice_and_keep_answer(caplog):
     store = _Store(["fail", "fail"])
     with caplog.at_level(logging.WARNING):
-        response = await _direct(_request(store), _Bridge(conversation_id=CONVERSATION))
-    payload = json.loads(response.body)
-    assert payload["answer"] == ANSWER
-    assert payload["conversation_id"] == CONVERSATION
-    assert payload["save_notice"] == SAVE_FAILED_NOTICE_TEXTS["ko"]
+        saved = await _save(_request(store))
+    assert saved.conversation_id == CONVERSATION
+    assert all(call["answer"] == ANSWER for call in store.calls)
+    assert saved.notice_fields == {"save_notice": SAVE_FAILED_NOTICE_TEXTS["ko"]}
     assert len(store.calls) == 2
     logs = _save_logs(caplog)
     assert len(logs) == 1
@@ -147,77 +113,10 @@ async def test_completed_answer_notice_uses_english_locale(caplog):
     store = _Store(["fail", "fail"])
     request = _request(store, headers={"accept-language": "en-US,en;q=0.9"})
     with caplog.at_level(logging.WARNING):
-        response = await _direct(request, _Bridge(conversation_id=CONVERSATION))
-    payload = json.loads(response.body)
-    assert payload["answer"] == ANSWER
-    assert payload["save_notice"] == SAVE_FAILED_NOTICE_TEXTS["en"]
-
-
-class _Event:
-    def __init__(self, *, delta=None, done=False):
-        self.tool_call = None
-        self.delta_thought = None
-        self.delta_content = delta
-        self.done = done
-
-
-class _Stream:
-    def __init__(self):
-        self.events = iter([_Event(delta=ANSWER), _Event(done=True)])
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        try:
-            return next(self.events)
-        except StopIteration:
-            raise StopAsyncIteration
-
-    async def aclose(self):
-        pass
-
-
-@asynccontextmanager
-async def _tier(*args, **kwargs):
-    yield
-
-
-async def test_completed_ndjson_two_failures_keep_answer_and_add_notice(monkeypatch, caplog):
-    store = _Store(["fail", "fail"])
-
-    async def open_stream(*args, **kwargs):
-        return _Stream()
-
-    monkeypatch.setattr(routes, "_model_first_open_stream", open_stream)
-    monkeypatch.setattr(routes, "chat_request_tier_context", _tier)
-    request = _request(store)
-    with caplog.at_level(logging.WARNING):
-        frames = []
-        async for chunk in routes._model_first_ndjson(
-            request,
-            timing=routes.OrchestrationTiming(),
-            raw={"tier": "free"},
-            messages=[],
-            skill=None,
-            policy=SimpleNamespace(model_id="synthetic"),
-            context=None,
-            tools=(),
-            uid=USER,
-            user_text="질문",
-            conversation_id=None,
-            store=store,
-            grounding_notice={},
-            grounded_evidence=[],
-            grounding_context=None,
-        ):
-            frames.append(json.loads(chunk))
-    delta = "".join(frame.get("text", "") for frame in frames if frame.get("type") == "delta")
-    done = next(frame for frame in frames if frame.get("type") == "done")
-    assert delta == ANSWER
-    assert done["save_notice"] == SAVE_FAILED_NOTICE_TEXTS["ko"]
+        saved = await _save(request)
     assert len(store.calls) == 2
-    assert len(_save_logs(caplog)) == 1
+    assert all(call["answer"] == ANSWER for call in store.calls)
+    assert saved.notice_fields == {"save_notice": SAVE_FAILED_NOTICE_TEXTS["en"]}
 
 
 async def test_failed_turn_save_success_is_unchanged(caplog):
@@ -270,15 +169,3 @@ async def test_failed_turn_notice_uses_english_locale_and_helper_contract(caplog
     with caplog.at_level(logging.WARNING):
         await guard.fail(COPY_STALLED)
     assert guard.save_notice_fields["save_notice"] == SAVE_FAILED_NOTICE_TEXTS["en"]
-
-
-async def test_incomplete_handler_returns_notice_fields_for_error_frame(caplog):
-    store = _Store(["fail", "fail"])
-    guard = TurnSaveGuard(store, USER, None, "질문", notice_language="ko")
-    handler = routes._incomplete_handler(guard)
-    with caplog.at_level(logging.WARNING):
-        extra = await handler("", "engine_execution_failed", False)
-    assert extra == {
-        "save_notice": SAVE_FAILED_NOTICE_TEXTS["ko"],
-    }
-

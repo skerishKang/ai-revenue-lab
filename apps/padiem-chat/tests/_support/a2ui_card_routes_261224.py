@@ -1,8 +1,4 @@
-"""Drives both Chat routes for real and returns the system context each one sent.
-
-The chat route uses an in-memory transport and the orchestration route a
-recording bridge, so no model is called.
-"""
+"""Inspect real chat and chat stream requests at the in-memory model transport."""
 from __future__ import annotations
 
 import json
@@ -29,7 +25,7 @@ def run_in_thread(factory):
     return outcome["value"]
 
 
-async def chat_route_systems(monkeypatch, *, declared, question="표로 비교해줘"):
+async def chat_route_systems(monkeypatch, *, declared, question="표로 비교해줘", stream=False):
     import httpx
     from app import chat_routes
     from app.auto_grounding import AutoGroundingService
@@ -68,6 +64,16 @@ async def chat_route_systems(monkeypatch, *, declared, question="표로 비교�
 
     async def b14_handler(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content))
+        if stream:
+            chunk = {
+                "id": "s", "object": "chat.completion.chunk", "model": DEFAULT_B14_MODEL_ID,
+                "choices": [{"index": 0, "delta": {"content": "답변입니다."}, "finish_reason": "stop"}],
+                "business14": {"request_id": "b14req_table_guide", "route_mode": "manual",
+                               "selected_provider": "Poolside", "selected_model": DEFAULT_B14_MODEL_ID,
+                               "fallback_used": False},
+            }
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content=b"data: " + json.dumps(chunk).encode() + b"\n\ndata: [DONE]\n\n")
         return httpx.Response(200, json={
             "choices": [{"message": {"role": "assistant", "content": "답변입니다."}}],
             "business14": {
@@ -93,8 +99,10 @@ async def chat_route_systems(monkeypatch, *, declared, question="표로 비교�
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://test") as client:
-            response = await client.post("/api/chat", json=payload)
+            response = await client.post("/api/chat/stream" if stream else "/api/chat", json=payload)
         assert response.status_code == 200, response.text
+        if stream:
+            assert "event: done" in response.text and "event: error" not in response.text
         systems = []
         for item in seen:
             systems += [m["content"] for m in item["messages"]
@@ -102,64 +110,3 @@ async def chat_route_systems(monkeypatch, *, declared, question="표로 비교�
         return systems
 
     return await run()
-
-
-async def orchestration_route_systems(monkeypatch, *, declared, question="표로 비교해줘"):
-    from types import SimpleNamespace
-
-    from starlette.requests import Request
-
-    from app import orchestration_routes as routes
-    import app.chat_pc_drive as drive
-
-    class _Bridge:
-        ready = True
-
-        def __init__(self):
-            self.started = []
-
-        async def start(self, **kwargs):
-            self.started.append(kwargs)
-            return SimpleNamespace(
-                answer="오케스트레이션 답변",
-                orchestration={"events": [], "answer": "오케스트레이션 답변"},
-                decision_status=None,
-                conversation_id="chat_" + "1" * 32,
-                user_text=kwargs.get("user_text"),
-            )
-
-    bridge = _Bridge()
-    monkeypatch.setattr(
-        routes, "_bridge", lambda request: request.app.state.orchestration_bridge)
-    monkeypatch.setattr(routes, "auth_ready", lambda request: True)
-    monkeypatch.setattr(
-        routes, "current_user_id", lambda request: "usr_" + "7" * 32)
-
-    async def _no_pc_context(request, *, uid, requested_device_id=None, user_text=None):
-        return None
-
-    monkeypatch.setattr(drive, "resolve_chat_pc_stream_context", _no_pc_context)
-    monkeypatch.delenv("PADIEM_CHAT_A2UI_CARDS_ENABLED", raising=False)
-    body = {"messages": [{"role": "user", "content": question}],
-            "tier": "free"}
-    if declared:
-        body["a2ui_cards"] = True
-    request = Request({
-        "type": "http", "method": "POST", "path": "/api/orchestration",
-        "headers": [(b"content-type", b"application/json")],
-    })
-    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(
-        orchestration_bridge=bridge,
-        orchestration_stream_enabled=False,
-        orchestration_stream_users=frozenset(),
-        model_first_enabled=False,
-        history_store=None,
-        usage_gate_enforced=False,
-        settings=SimpleNamespace(runtime_mode="mock"),
-    ))
-    request._body = json.dumps(body).encode("utf-8")
-    response = await routes.api_orchestration(request)
-    assert response.status_code == 200
-    assert bridge.started, "the direct orchestration lane must reach the bridge"
-    context = bridge.started[0].get("additional_system_context") or ""
-    return [context]

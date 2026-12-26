@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import httpx
@@ -20,7 +19,6 @@ from app.main import create_app
 
 import app.chat_pc_drive as lane
 import app.pc_work_context as pc_work_context
-from app import orchestration_routes as routes
 from app.history import HistoryForbidden
 
 CONVERSATION = "chat_" + "c" * 32
@@ -231,138 +229,6 @@ def test_lane_normal_save_keeps_plain_tuple_shape(monkeypatch):
     assert outcome.save_failed is False
     assert outcome.save_notice is None
     assert records == []
-
-
-class _ToolStream:
-    def __init__(self):
-        self.emitted = False
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        if self.emitted:
-            raise StopAsyncIteration
-        self.emitted = True
-        return SimpleNamespace(
-            tool_call=SimpleNamespace(name="files_list"),
-            delta_thought=None,
-            delta_content=None,
-            done=False,
-        )
-
-    async def aclose(self):
-        pass
-
-
-@asynccontextmanager
-async def _tier(*args, **kwargs):
-    yield
-
-
-async def _ndjson_frames(monkeypatch, outcome):
-    async def open_stream(*args, **kwargs):
-        return _ToolStream()
-
-    async def execute(*args, **kwargs):
-        return outcome
-
-    monkeypatch.setattr(routes, "_model_first_open_stream", open_stream)
-    monkeypatch.setattr(routes, "execute_model_first_tool", execute)
-    monkeypatch.setattr(routes, "chat_request_tier_context", _tier)
-    routes.reset_wait_reason()
-    try:
-        frames = []
-        async for chunk in routes._model_first_ndjson(
-            SimpleNamespace(headers={}),
-            timing=routes.OrchestrationTiming(),
-            raw={"pc_run_id": RUN, "tier": "free"},
-            messages=[],
-            skill=None,
-            policy=SimpleNamespace(model_id="synthetic"),
-            context=None,
-            tools=(SimpleNamespace(name="files_list"),),
-            uid="owner",
-            user_text="PC 파일 목록",
-            conversation_id=None,
-            store=None,
-            grounding_notice={},
-            grounded_evidence=[],
-            grounding_context=None,
-        ):
-            frames.append(json.loads(chunk))
-        return frames
-    finally:
-        routes.reset_wait_reason()
-
-
-def test_ndjson_done_carries_save_notice_and_keeps_answer(monkeypatch):
-    outcome = lane.ChatPCLaneOutcome(
-        ANSWER_MARKER, CONVERSATION, save_failed=True,
-    )
-    frames = asyncio.run(_ndjson_frames(monkeypatch, outcome))
-    delta = "".join(
-        frame.get("text", "") for frame in frames if frame.get("type") == "delta"
-    )
-    done = next(frame for frame in frames if frame.get("type") == "done")
-    assert delta == ANSWER_MARKER
-    assert done["save_notice"] == lane.SAVE_FAILED_NOTICE
-    assert done["conversation_id"] == CONVERSATION
-    assert done["turn_status"] == "complete"
-
-
-class _Guard:
-    def __init__(self):
-        self.settled = False
-
-    async def fail(self, *args, **kwargs):
-        pass
-
-    async def interrupt(self, *args, **kwargs):
-        pass
-
-
-async def test_json_response_carries_save_notice_and_keeps_answer(monkeypatch):
-    outcome = lane.ChatPCLaneOutcome(
-        ANSWER_MARKER, CONVERSATION, save_failed=True,
-    )
-
-    async def open_stream(*args, **kwargs):
-        return _ToolStream()
-
-    async def execute(*args, **kwargs):
-        return outcome
-
-    monkeypatch.setattr(routes, "_turn_guard", lambda *args, **kwargs: _Guard())
-    monkeypatch.setattr(routes, "_model_first_open_stream", open_stream)
-    monkeypatch.setattr(routes, "execute_model_first_tool", execute)
-    monkeypatch.setattr(routes, "chat_request_tier_context", _tier)
-    routes.reset_wait_reason()
-    try:
-        response = await routes._model_first_json(
-            SimpleNamespace(headers={}),
-            timing=routes.OrchestrationTiming(),
-            raw={"pc_run_id": RUN, "tier": "free"},
-            messages=[],
-            skill=None,
-            policy=SimpleNamespace(model_id="synthetic"),
-            context=None,
-            tools=(SimpleNamespace(name="files_list"),),
-            uid="owner",
-            user_text="PC 파일 목록",
-            conversation_id=None,
-            store=None,
-            grounding_notice={},
-            grounded_evidence=[],
-            grounding_context=None,
-        )
-    finally:
-        routes.reset_wait_reason()
-    payload = json.loads(response.body)
-    assert payload["answer"] == ANSWER_MARKER
-    assert payload["save_notice"] == lane.SAVE_FAILED_NOTICE
-    assert payload["conversation_id"] == CONVERSATION
-
 
 USER_ID = "usr_" + "4" * 32
 SSE_CONVERSATION = "chat_" + "1" * 32

@@ -252,7 +252,12 @@ def test_the_calendar_branch_guard_cannot_be_softened(tmp_path, monkeypatch) -> 
         ("CHAT_ROUTES", "calendar_turn(messages, timezone_name=timezone_name, util_scope=util_scope).op",
          "calendar_turn(messages, timezone_name=timezone_name, util_scope=None).op"),
         ("CHAT_ROUTES", "    util_scope = declared_util_scope(raw)\n", "    util_scope = None\n"),
-        ("WORK_LANE_HANDOVER", "util_scope=declared_util_scope(raw)", "util_scope=None"),
+        # The stream must pass the original request, not an empty scope carrier.
+        ("CHAT_ROUTES", "store, latest_user_text, raw, browser_project_id)\n",
+         "store, latest_user_text, {}, browser_project_id)\n"),
+        ("CHAT_ROUTES", "await _api_chat_stream_calendar(", "await bypass_calendar("),
+        ("CHAT_ROUTES", "    calendar_response, util_scope, google_connector_turn = await",
+         "    raw = {}\n    calendar_response, util_scope, google_connector_turn = await"),
         # one lane enters the calendar without the judgement
         ("CHAT_ROUTES", "    if needs_native_calendar and not native_read_moved_to_connector:\n",
          "    if calendar_store is not None and not native_read_moved_to_connector:\n"),

@@ -5,20 +5,19 @@ import json
 from types import SimpleNamespace
 
 from _support.turn_save import (
-    OWNER, QUESTION, ScriptedBridge, ScriptedModel, body, chat_app, last_sse, open_store,
-    orchestration_request, post, saved_turns, sign_in,
+    OWNER, QUESTION, ScriptedModel, body, chat_app, last_sse, open_store,
+    post, saved_turns, sign_in,
 )
 from app import (
     chat_continue_routes, chat_routes, claw_general_run_history, history_reference,
-    native_calendar_adapter, orchestration_routes,
+    native_calendar_adapter,
 )
 from app.b14_client import ChatRuntimeError, ChatStreamEvent
 from app.calendar_store import D1CalendarStore
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore
 
-LANES = ("work", "chat", "completed", "continue")
-HANDED = "orchestration_not_applicable"
+LANES = ("chat", "completed", "continue")
 FOOTER = "\n[턴상태: 완료]"
 UNFINISHED = "\n[턴상태: 진행중]"
 ANSWER = "끝까지 만든 답입니다"
@@ -114,19 +113,6 @@ class Lane:
         _status, text = await post(app, path, payload)
         return last_sse(text)[1] if text.startswith("event:") else json.loads(text)
 
-    async def _work(self, payload):
-        """화면처럼 작업 길에 먼저 보내고, 넘기라는 답이면 채팅 길에 보낸다."""
-        first = {key: value for key, value in payload.items() if key != "timezone"}
-        request = orchestration_request(self.store, ScriptedBridge(), first, model=self.model)
-        self._state(request.app.state)
-        response = await orchestration_routes.api_orchestration(request)
-        if hasattr(response, "body_iterator"):
-            return [json.loads(chunk) async for chunk in response.body_iterator][-1]
-        reply = json.loads(response.body)
-        if (reply.get("error") or {}).get("code") == HANDED:
-            return await self._post("/api/chat/stream", payload)
-        return reply
-
     async def cut_first(self) -> None:
         """이어서 받을 일부 답을 만들어 둔다. 여기까지는 세지 않는다."""
         self.model.turns.insert(0, (PART, "length"))
@@ -136,9 +122,7 @@ class Lane:
 
     async def send(self, text=QUESTION, **extra) -> dict:
         payload = body(text=text, **extra)
-        if self.name == "work":
-            self.reply = await self._work(payload)
-        elif self.name == "continue":
+        if self.name == "continue":
             known = self.db.execute("SELECT id FROM conversations").fetchone()["id"]
             self.reply = await self._post("/api/chat/continue", {"conversation_id": known})
         else:

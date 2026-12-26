@@ -1,19 +1,24 @@
-"""공용 시험 준비 — PC HTTP 경계(선택·스트림·클라이언트 공용).
-
-test_5573_pc_http_boundary가 들고 있던 공용 준비를 여기 옮겨
-시험끼리 import가 없게 한다(#8061).
-"""
+"""PC 선택·세션·채팅 스트림의 HTTP 경계 시험 준비."""
 from __future__ import annotations
 
-import httpx
+import asyncio
+import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
+
+import httpx
+import pytest
+from starlette.requests import Request
+
+from _support.mcp_pc_session_rig import UID, DEVICE as SESSION_DEVICE
+from app import chat_pc_session, oracle_mesh_dispatch as mesh_dispatch
 
 import app.chat_pc_drive as lane
 import app.pc_work_context as pc_work_context
 from app.auth import SESSION_COOKIE, create_session_token
 from app.config import Settings
 from app.main import create_app
-from app.orchestration_bridge import B62EngineOrchestrationBridge
+from app.orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationResult
 from app.orchestration_routes import install_orchestration_routes
 
 ORIGIN = "https://chat.example.test"
@@ -57,20 +62,14 @@ class _Store:
     async def get_user(self, user_id):
         return None
 
-    async def list_projects(self, user_id):
-        return []
-
-    async def get_conversation(self, user_id, conversation_id, *, product_scope):
-        return {"conversation_id": conversation_id}
-
-    async def append_exchange(
-        self, user_id, conversation_id, user_text, answer, *, product_scope,
-    ):
+    async def append_exchange(self, user_id, conversation_id, user_text, answer, **options):
         return conversation_id or ("chat_" + "n" * 32)
 
     async def record_chat_pc_drive_run(self, **fields):
         self._fail("record_chat_pc_drive_run")
         self.staged.append(fields)
+        if self.run_row is None:
+            self.run_row = {**fields, "conversation_id": "chat_" + "s" * 32}
         return "chat_" + "s" * 32
 
     async def get_claw_run(self, user_id, run_id):
@@ -106,40 +105,55 @@ class _Bridge(B62EngineOrchestrationBridge):
 
     async def start(self, **fields):
         self.requests.append(fields)
-        return type("Outcome", (), {
-            "answer": "ok", "public": {"answer": "ok"},
-            "conversation_id": "chat_" + "s" * 32,
-            "user_text": "request", "orchestration": {},
-            "decision_status": "complete",
-        })()
+        return B62OrchestrationResult({}, "ok", fields["user_text"], fields["conversation_id"], "complete")
 
 
-    async def start_stream(self, **fields):
-        from app.orchestration_bridge import B62OrchestrationResult
-        self.requests.append(fields)
-        events = [
-            {"event_id": "evt_1", "run_id": "run_1", "trace_id": "trace_1",
-             "app_id": "padiem-chat", "kind": "run_started", "sequence": 1},
-            {"event_id": "evt_2", "run_id": "run_1", "trace_id": "trace_1",
-             "app_id": "padiem-chat", "kind": "run_completed", "sequence": 2},
-        ]
-        yield {"event": events[0]}
-        yield {"text_delta": {"delta": "ok"}}
-        yield {"event": events[1]}
-        yield {"result": B62OrchestrationResult(
-            {"events": events, "approval_pause": None, "continuation_ref": None, "answer": "ok"},
-            "ok", fields["user_text"], fields["conversation_id"],
-        )}
+def chat_request(payload, store, model, *, app=None):
+    from _support.turn_save import chat_app
+
+    request = Request({"type": "http", "method": "POST", "path": "/api/chat/stream",
+                       "headers": [(b"content-type", b"application/json")],
+                       "app": app or chat_app(store, model)})
+    request._body = json.dumps(payload).encode()
+    return request
+
+
+async def stream_body(request):
+    from app.chat_routes import api_chat_stream
+
+    response = await api_chat_stream(request)
+    iterator = getattr(response, "body_iterator", None)
+    body = bytes(response.body) if iterator is None else b"".join([bytes(chunk) async for chunk in iterator])
+    return response.status_code, body
+
+
+def sse_frames(body):
+    from _support.turn_save import last_sse
+
+    text = body.decode() if isinstance(body, bytes) else body
+    return [last_sse(frame) for frame in text.split("\n\n") if frame.startswith("event:")]
+
+
+class RecordingModel:
+    def __init__(self, answer="ok", *, tool=None):
+        self.calls = []
+        self.answer = answer
+        self.tool = tool
+
+    async def stream_text_auto(self, messages, **options):
+        from app.b14_client import ChatStreamEvent, ChatToolCall
+        from app.model_policy import resolve_request_model_policy
+
+        self.calls.append(dict(messages=messages, policy=resolve_request_model_policy(messages), **options))
+        if self.tool:
+            yield ChatStreamEvent(tool_call=ChatToolCall(id="tc1", name=self.tool, arguments={}))
+        else:
+            yield ChatStreamEvent(delta_content=self.answer)
+            yield ChatStreamEvent(done=True)
 
 
 def _wire(monkeypatch, *, selected=True, devices=True, mesh_ready=True,
           tools_declared=True):
-    """A signed-in Chat turn over the real route, with each boundary faked.
-
-    ``selected``/``devices``/``mesh_ready`` drive the *real* verification chain
-    ``chat_pc_tools_available`` runs. Only the catalog read and the owner
-    session are replaced, because no live B14 or Control Plane is contacted.
-    """
     context = pc_work_context.PcWorkContext(
         broker_status="ready" if devices else "no_device",
         devices=(
@@ -160,33 +174,26 @@ def _wire(monkeypatch, *, selected=True, devices=True, mesh_ready=True,
 
     store = _Store()
     app = create_app(settings=_settings(), history_store=store)
-    install_orchestration_routes(app, None)
     bridge = _Bridge()
-    app.state.orchestration_bridge = bridge
+    install_orchestration_routes(app, bridge)
+    app.state.b14_client = RecordingModel(tool="files_list")
+
+    async def _state(request, **kwargs):
+        return lane.PC_CONNECTION_AVAILABLE if mesh_ready else lane.PC_CONNECTION_UNKNOWN
+
+    monkeypatch.setattr(lane, "chat_pc_connection_state", _state)
 
     async def _declares(request, model_id):
         return tools_declared
 
     async def _owner(request, uid):
-        return type("S", (), {"session_id": "sess_5573"})(), OWNER, "tenant-1"
+        return SimpleNamespace(session_id="sess_5573"), OWNER, "tenant-1"
 
     async def _grant(request, session, *, device_id=None, owner_ref=None):
         return True
 
     async def _read(request, *, owner_id, workspace_id):
-        if selected is True:
-            return type("Sel", (), {
-                "status": pc_work_context.SAVED_SELECTION_SELECTED,
-                "device_id": DEVICE,
-            })()
-        if selected is False:
-            return type("Sel", (), {
-                "status": pc_work_context.SAVED_SELECTION_UNAVAILABLE,
-                "device_id": None,
-            })()
-        return type("Sel", (), {
-            "status": pc_work_context.SAVED_SELECTION_NONE, "device_id": None,
-        })()
+        return SimpleNamespace(status=context.saved_selection_status, device_id=context.selected_device_id)
 
     async def _resolve(request, **kwargs):
         return context
@@ -226,118 +233,117 @@ async def _post(app, text, *, device_id=None, pc_run_id=None):
         body["pc_run_id"] = pc_run_id
     async with _client(app) as client:
         return await client.post(
-            "/api/orchestration", headers={"Origin": ORIGIN}, json=body,
+            "/api/chat/stream", headers={"Origin": ORIGIN}, json=body,
         )
 
 
-async def test_a_pc_capable_turn_uses_one_engine_stream_with_server_context(monkeypatch):
-    app, bridge, store = _wire(monkeypatch)
-    response = await _post(app, PC_TEXT, pc_run_id=PC_RUN)
-    assert response.status_code == 200, response.text
-    assert response.headers["content-type"].startswith("text/event-stream")
-    assert response.text.count("event: delta") == 1
-    assert response.text.count('"delta":"ok"') == 1
-    assert len(bridge.requests) == 1
-    assert bridge.requests[0]["pc_tools"] == {
-        "device_id": DEVICE, "allowed_scopes": ["query_drives", "browser", "files_list", "files"],
-    }
-    assert bridge.requests[0]["session_id"] == PC_RUN
-    assert store.staged == []
-    assert len(store.pending_turns) == len(store.answers) == 1
+CID = "chat_" + "9" * 32
 
 
-async def test_no_wording_decides_the_engine_pc_tools_offer(monkeypatch):
-    """#6686: only a turn that names PC work attaches the PC lane.
+@pytest.fixture
+def app_rig(rig, monkeypatch):
+    request, history, helper, queue = rig
+    request.app.state.settings.chat_pc_session_enabled = True
+    history.messages, history.notices = [], []
+    history.conversations = {CID, "chat_" + "8" * 32}
+    request.app.state.fixture_user = UID
 
-    A PC sentence carries its tools; an ordinary question keeps the plain
-    Engine turn (no tools, no PC-lane Engine admission), so a general question
-    can never fail on the PC boundary.
-    """
-    app, bridge, store = _wire(monkeypatch)
-    response = await _post(app, PC_TEXT, pc_run_id=PC_RUN)
-    assert response.status_code == 200, response.text
-    assert response.headers["content-type"].startswith("text/event-stream")
-    assert len(bridge.requests) == 1
-    assert bridge.requests[0]["pc_tools"]["device_id"] == DEVICE
-    # A user turn receipt is not a PC run. Only an actual signed tool
-    # callback can promote one; an ordinary text answer stages none.
-    assert store.staged == []
+    async def verify(req):
+        return SimpleNamespace(session_id="session_fixture", tenant_id="workspace"), None
 
-    plain_app, plain_bridge, _plain_store = _wire(monkeypatch)
-    response = await _post(plain_app, PLAIN_TEXT, pc_run_id=PC_RUN)
-    assert response.status_code == 200, response.text
-    assert len(plain_bridge.requests) == 1
-    assert "pc_tools" not in plain_bridge.requests[0]
+    async def workspace(*args):
+        return "workspace"
+
+    async def selected(req, *, owner_id, workspace_id):
+        assert (owner_id, workspace_id) == (UID, "workspace")
+        return SimpleNamespace(status="selected", device_id=SESSION_DEVICE)
+
+    monkeypatch.setattr("app.pc_work_context.read_saved_device_selection", selected)
+
+    async def conversation(uid, cid, **kwargs):
+        return {"id": cid} if uid == UID and cid in history.conversations else None
+
+    async def stage(**fields):
+        cid = fields["conversation_id"] or CID
+        history.runs[fields["run_id"]] = {**fields, "conversation_id": cid}
+        history.messages.append({"role": "user", "content": fields["user_text"], "conversation_id": cid})
+        return cid
+
+    async def begin(**fields):
+        return await stage(**fields)
+
+    async def record(**fields):
+        history.runs[fields["run_id"]] = {**fields, "created_at": datetime.now(timezone.utc).isoformat()}
+
+    async def run(uid, rid):
+        value = history.runs.get(rid)
+        return value if value and value["user_id"] == uid else None
+
+    async def recent(uid, **kwargs):
+        return [v for v in reversed(list(history.runs.values())) if v["user_id"] == uid]
+
+    async def context(uid, cid, **kwargs):
+        return {"id": cid, "messages": [m for m in history.messages if m["conversation_id"] == cid]}
+
+    async def private_turn(*, user_id, run_id):
+        row = await run(user_id, run_id)
+        if row is None:
+            return None
+        rows = [m for m in history.messages if m["conversation_id"] == row["conversation_id"]]
+        return rows[-1]["content"] if rows else None
+
+    async def consume(uid, rid, *, action):
+        value = await run(uid, rid)
+        if value and value.get("action") == action and value.get("status") == "waiting_approval":
+            value["status"] = "cancelled"
+            return True
+        return False
+
+    async def notice(**fields):
+        history.notices.append(fields)
+        return True
+
+    async def memory(method, *, ref, text=None):
+        if method == "take_desktop_text":
+            return await queue.take_desktop_text(ref=ref)
+        assert method == "deposit_desktop_text"
+        queue.values[ref] = text
+        return True
+
+    from app import auth_routes, claw_connector_enrollment_routes, oracle_mesh_read_return_routes
+    monkeypatch.setattr(claw_connector_enrollment_routes, "_verified_owner_request", verify)
+    monkeypatch.setattr(auth_routes, "current_user_id", lambda req: req.app.state.fixture_user)
+    monkeypatch.setattr(oracle_mesh_read_return_routes, "_dispatch_workspace_id", workspace)
+    monkeypatch.setattr(mesh_dispatch, "_dispatch_workspace_id", workspace)
+    monkeypatch.setattr(history, "record_chat_pc_drive_run", stage)
+    monkeypatch.setattr(history, "get_conversation", conversation, raising=False)
+    monkeypatch.setattr(history, "get_claw_run", run, raising=False)
+    monkeypatch.setattr(history, "begin_chat_stream_turn", begin, raising=False)
+    monkeypatch.setattr(history, "record_claw_run", record, raising=False)
+    monkeypatch.setattr(history, "list_recent_claw_runs", recent, raising=False)
+    monkeypatch.setattr(history, "get_conversation_model_context", context, raising=False)
+    monkeypatch.setattr(history, "read_pc_session_confirmation_turn", private_turn, raising=False)
+    monkeypatch.setattr(history, "consume_pc_command_confirmation", consume, raising=False)
+    monkeypatch.setattr(history, "append_step_result_message", notice, raising=False)
+    monkeypatch.setattr(queue, "call", memory)
+    return rig
 
 
-async def test_route_capability_is_left_to_the_engine_without_a_classifier_call(monkeypatch):
-    app, bridge, store = _wire(monkeypatch, tools_declared=False)
-    calls = []
-    async def forbidden(*args, **kwargs):
-        calls.append(1)
-        raise AssertionError("No Chat classification/model request permitted")
-    monkeypatch.setattr(lane, "chat_pc_route_declares_tools", forbidden)
-    monkeypatch.setattr(lane, "execute_chat_pc_drive_lane", forbidden)
-    # The turn names PC work; the entry check (route declares tools) belongs
-    # to the Chat lane and stays unconsulted here — the Engine stream carries
-    # the server-authored context with no Chat classification call.
-    response = await _post(app, PC_TEXT, pc_run_id=PC_RUN)
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/event-stream")
-    assert len(bridge.requests) == 1 and calls == []
-    assert bridge.requests[0]["pc_tools"]["device_id"] == DEVICE
-    assert store.staged == []
+def turn(rig, text, *, cid=CID, **options):
+    response = asyncio.run(chat_pc_session.handle_owner_turn(rig[0], user_text=text, conversation_id=cid,
+                                                  selected_device=SESSION_DEVICE, **options))
+    return None if response is None else json.loads(bytes(response.body))
 
 
-async def test_an_unreadable_saved_target_withholds_the_entry(monkeypatch):
-    """A selection that cannot be read is fail-closed: no tools, no PC run.
-
-    The old surface answered this with a 503 refusal of the PC turn. Entry now
-    belongs to the model, so this route keeps answering the turn in text and
-    never executes on a target it cannot verify.
-    """
-    app, bridge, store = _wire(monkeypatch, selected=False)
-    response = await _post(app, PC_TEXT)
-
-    assert response.status_code == 200, response.text
-    # The ordinary Engine turn ran, and it carried no PC plan and no target.
-    assert len(bridge.requests) == 1
-    assert "agent_plan" not in bridge.requests[0]
-    assert "tool_arguments" not in bridge.requests[0]
-    assert store.staged == []
+def opened(rig):
+    result = turn(rig, "PC 세션 시작 `python`")
+    assert result is not None and result["pc_session"]["ok"] is True, result
+    return result["pc_session"]["job_id"]
 
 
-async def test_a_mesh_only_account_is_not_asked_to_register_a_pc(monkeypatch):
-    """Native registration stays optional: no Broker device still defers."""
-    app, bridge, store = _wire(monkeypatch, devices=False)
-    response = await _post(app, LIST_ONLY)
-
-    assert response.status_code == 200, response.text
-    assert bridge.requests[0]["pc_tools"]["device_id"] == DEVICE
-    assert store.staged == []
-
-
-async def test_no_verified_target_at_all_keeps_the_ordinary_engine_turn(monkeypatch):
-    """No device and no Mesh target: the turn stays a plain Engine answer."""
-    app, bridge, store = _wire(
-        monkeypatch, selected=None, devices=False, mesh_ready=False,
-    )
-    response = await _post(app, PC_TEXT)
-
-    assert response.status_code == 200, response.text
-    assert len(bridge.requests) == 1
-    assert store.staged == []
-
-
-async def test_a_browser_target_and_handle_are_never_a_plan(monkeypatch):
-    """A browser-selected device or recovery handle grants nothing on this surface."""
-    app, bridge, store = _wire(monkeypatch)
-    response = await _post(
-        app, PC_TEXT, device_id=OTHER_DEVICE, pc_run_id=PC_RUN,
-    )
-
-    assert response.status_code == 200, response.text
-    # A stale target cannot silently execute against a different saved PC.
-    assert "pc_tools" not in bridge.requests[0]
-    assert store.pending_turns == []
-    assert store.staged == []
+def card(rig, job, **fields):
+    request = Request({"type": "http", "method": "POST", "path": chat_pc_session.API_PATH,
+                       "headers": [(b"content-type", b"application/json")], "app": rig[0].app})
+    request._body = json.dumps({"conversation_id": CID, "op": "input", "job_id": job, **fields}).encode()
+    response = asyncio.run(chat_pc_session.session_card_request(request))
+    return json.loads(bytes(response.body))

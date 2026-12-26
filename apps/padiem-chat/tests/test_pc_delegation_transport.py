@@ -15,9 +15,9 @@ from kagent.p01_adapter import P01AdapterError, P01RequestFactory
 from kagent.p01_orchestration_client import P01EngineOrchestrationClient
 from kagent.p01_run_flow import create_claw_run
 
-import test_5015_orchestration_pc_lane as native
-import test_5484_canonical_subject_engine_admission as canonical
-from _support.chat_pc_drive import _Bridge, _request
+from _support import pc_transport as canonical
+from _support.chat_pc_drive import _request
+from _support.pc_http_boundary import OWNER, _wire, sse_frames
 
 
 DEVICE = "dev_" + "a" * 32
@@ -82,25 +82,30 @@ def test_chat_bridge_and_sdk_preserve_delegation_without_prompt_changes(
     ({"version": 1, "rules": []}, {"version": 1, "rules": []}),
     (RuntimeError("settings unavailable"), {"version": 1, "available": False, "rules": []}),
 ])
-def test_native_chat_loads_authenticated_owner_settings(monkeypatch, stored, expected):
-    bridge = native._install(monkeypatch, native._Lane(), pc_entry=True)
+async def test_native_chat_loads_authenticated_owner_settings(monkeypatch, stored, expected):
+    app, bridge, _ = _wire(monkeypatch)
     loader = AsyncMock(side_effect=stored) if isinstance(stored, Exception) else AsyncMock(return_value=stored)
-    request = native._request({"messages": [{"role": "user", "content": "파일 정리해 줘"}]}, bridge)
-    request.app.state.pc_delegation_store = SimpleNamespace(load=loader)
-    response = native._call(request)
-    assert response.status_code == 200
-    loader.assert_awaited_once_with("owner")
-    assert bridge.calls[0]["pc_delegation"] == expected
+    app.state.pc_delegation_store = SimpleNamespace(load=loader)
+    response = await canonical.post_stream(app, {
+        "messages": [{"role": "user", "content": "파일 정리해 줘"}],
+    })
+    assert response.status_code == 200, response.text
+    assert sse_frames(response.text)[-1][0] == "done", response.text
+    loader.assert_awaited_once_with(OWNER)
+    handoff, = bridge.requests
+    assert handoff["pc_delegation"] == expected
 
 
-def test_browser_delegation_is_not_accepted_as_engine_authority(monkeypatch):
-    bridge = native._install(monkeypatch, native._Lane(), pc_entry=True)
-    request = native._request({
+async def test_browser_delegation_is_not_accepted_as_engine_authority(monkeypatch):
+    app, bridge, store = _wire(monkeypatch)
+    response = await canonical.post_stream(app, {
         "messages": [{"role": "user", "content": "파일 정리해 줘"}],
         "pc_delegation": POLICY,
-    }, bridge)
-    assert native._call(request).status_code == 422
-    assert bridge.calls == []
+    })
+    assert response.status_code == 422
+    assert app.state.b14_client.calls == []
+    assert bridge.requests == []
+    assert store.staged == []
 
 
 def test_legacy_chat_loads_owner_policy_in_the_shared_pc_handoff(monkeypatch):

@@ -12,7 +12,7 @@ from app.local_engine_transport import LocalEngineTransportError
 from app.pc_resume import NO_ANSWER_TEXT
 from padiem_ai_engine_client import PadiemAiEngineClientError
 
-LANES = pytest.mark.parametrize("lane", ["work", "chat"])
+LANES = pytest.mark.parametrize("lane", ["handover", "chat"])
 DOWN = PadiemAiEngineClientError("engine_http_error", "down", status=503)
 SLOW = PadiemAiEngineClientError("upstream_timeout", "slow", retryable=True)
 QUESTION = ("user", ASK, "complete")

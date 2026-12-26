@@ -151,6 +151,7 @@ def test_disconnect_while_stalled_saves_partial_answer():
 
     bodies, rows = asyncio.run(scenario())
     assert any(b"event: delta" in chunk for chunk in bodies)
+    assert b"event: done" not in b"".join(bodies)
     assert client.closed is True
     assert rows == [("user", USER_TEXT), ("assistant", "부분 답변")]
     assert db.execute("SELECT status FROM messages WHERE role='assistant'").fetchone()[0] == "partial"

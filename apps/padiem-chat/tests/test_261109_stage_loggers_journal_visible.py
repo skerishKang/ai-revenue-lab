@@ -3,8 +3,7 @@
 The serving CPython host configures no logging, so application INFO records
 were created and then dropped. #7239 fixed the queue marker and #7243 the
 result marker; this pins the shared ``journal_host`` helper and proves one
-line per logger — the eight that now share it plus the five the audit found
-without it — lands on stderr when the host configured nothing.
+line per logger — the remaining stage hooks — lands on stderr when the host configured nothing.
 
 The last test proves one implementation: every module's hook is the shared
 helper, so a new stage line cannot arrive half-configured.
@@ -33,14 +32,10 @@ STAGE_LOGGERS = {
         "app.queue_store_proxy", "pc_queue_call"),
     "app.oracle_mesh_read_return_routes": (
         "app.oracle_mesh_read_return_routes", "pc_result"),
-    "padiem_chat.orchestration_stream": (
-        "app.orchestration_stream", "orchestration_stream_fallback"),
     "app.shared_profile_provision": (
         "app.shared_profile_provision", "shared_login_account_cross_check"),
     "padiem_chat.request": (
         "app.mcp_gateway_dispatch", "mcp_tool_audit"),
-    "padiem_chat.pc_correlation": (
-        "app.orchestration_routes", "pc_chat"),
 }
 
 

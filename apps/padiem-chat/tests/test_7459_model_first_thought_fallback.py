@@ -1,18 +1,17 @@
 """#7459 6-(1): B14 owns the declared tier roster, so Chat never retries a second model.
 
 A thought fragment may still precede a B14 failure or empty answer; the turn
-then ends with the bounded error (or ``model_first_empty``) from the single
+then ends with the bounded error (or ``empty_upstream_answer``) from the single
 B14 dispatch instead of substituting another model from a Chat-side list."""
 from __future__ import annotations
 
 import asyncio
-import json
 from types import SimpleNamespace
 
-from starlette.requests import Request
+from _support.pc_http_boundary import chat_request, sse_frames, stream_body
 
 import app.central_model_route_runtime as route_runtime
-from app import orchestration_routes as routes
+from app import chat_routes as routes
 from app.b14_client import ChatRuntimeError, ChatStreamEvent
 from app.central_model_final_dispatch_guard import FinalDispatchDenied
 from app.model_policy import current_request_route_model, current_request_tier_id
@@ -79,42 +78,14 @@ class _Store:
         self.saved.append((user_text, answer))
         return "chat_7459_saved"
 
-
-def _make_request(payload, *, stream: bool, b14):
-    headers = [(b"content-type", b"application/json")]
-    if stream:
-        headers.append((b"accept", b"application/x-ndjson"))
-    req = Request({"type": "http", "method": "POST", "path": "/api/orchestration", "headers": headers})
-    req.scope["app"] = SimpleNamespace(
-        state=SimpleNamespace(
-            orchestration_bridge=SimpleNamespace(ready=True),
-            orchestration_stream_enabled=stream,
-            model_first_enabled=True,
-            history_store=_Store(),
-            usage_gate_enforced=False,
-            usage_gate=None,
-            b14_client=b14,
-            auto_grounding=None,
-            central_model_policy_store="policy-store",
-            b14_catalog_source="catalog-source",
-            settings=SimpleNamespace(runtime_mode="b14"),
-        )
-    )
-    req._body = json.dumps(payload).encode("utf-8")
-    return req
+def _make_request(payload, *, b14):
+    return chat_request(payload, _Store(), b14)
 
 
-def _run_request(req):
-    async def _go():
-        res = await routes.api_orchestration(req)
-        if hasattr(res, "body_iterator"):
-            body = b""
-            async for chunk in res.body_iterator:
-                body += chunk.encode() if isinstance(chunk, str) else chunk
-            return SimpleNamespace(status_code=res.status_code, body=body, media_type=res.media_type)
-        return res
-
-    return asyncio.run(_go())
+def _run_request(request):
+    status, raw = asyncio.run(stream_body(request))
+    assert status == 200, raw
+    return sse_frames(raw)
 
 
 def _setup_tier_and_auth(monkeypatch, *, fallback_id=FALLBACK_MODEL):
@@ -127,7 +98,6 @@ def _setup_tier_and_auth(monkeypatch, *, fallback_id=FALLBACK_MODEL):
 
     monkeypatch.setattr(conv_options, "verified_member_grade", _member_grade_is_max)
 
-    monkeypatch.setattr(routes, "_bridge", lambda r: SimpleNamespace(ready=True))
     monkeypatch.setattr(routes, "auth_ready", lambda r: True)
     monkeypatch.setattr(routes, "current_user_id", lambda r: "usr_" + "c" * 32)
 
@@ -166,7 +136,7 @@ def _setup_tier_and_auth(monkeypatch, *, fallback_id=FALLBACK_MODEL):
     )
 
 
-def test_7459_ndjson_no_chat_retry_when_stream_fails_after_thought(monkeypatch):
+def test_7459_stream_no_chat_retry_when_stream_fails_after_thought(monkeypatch):
     _setup_tier_and_auth(monkeypatch)
     guarded_models = []
 
@@ -189,25 +159,24 @@ def test_7459_ndjson_no_chat_retry_when_stream_fails_after_thought(monkeypatch):
         ]
     )
     req = _make_request(
-        {"messages": [{"role": "user", "content": "지금 연결됨?"}], "tier": "max", "stream": 1},
-        stream=True,
+        {"messages": [{"role": "user", "content": "지금 연결됨?"}], "tier": "max"},
         b14=b14,
     )
     res = _run_request(req)
-    frames = [json.loads(raw) for raw in res.body.splitlines() if raw.strip()]
+    frames = res
 
-    assert [f["type"] for f in frames] == ["meta", "thought", "error"]
-    assert frames[2]["code"] == "provider_server_error"
-    assert frames[1]["text"] == "1차 후보가 생각 중입니다."
+    assert [name for name, _ in frames] == ["meta", "thought", "error"]
+    assert frames[2][1]["error"]["code"] == "provider_server_error"
+    assert frames[1][1]["text"] == "1차 후보가 생각 중입니다."
     assert [c["route_model"] for c in b14.calls] == [PRIMARY_MODEL]
     assert guarded_models == [PRIMARY_MODEL]
 
 
-def test_7459_ndjson_and_json_no_chat_retry_when_primary_ends_empty_after_thought(monkeypatch):
+def test_7459_stream_no_chat_retry_when_primary_ends_empty_after_thought(monkeypatch):
     _setup_tier_and_auth(monkeypatch)
     monkeypatch.setattr(routes, "create_guard_from_request", lambda *a, **kw: asyncio.sleep(0))
 
-    # NDJSON: 생각만 내보내고 빈 답변으로 종료된 경우
+    # SSE: 생각만 내보내고 빈 답변으로 종료된 경우
     b14_stream = _SequentialB14(
         [
             [ChatStreamEvent(delta_thought="생각만 하고 종료"), ChatStreamEvent(done=True)],
@@ -216,17 +185,16 @@ def test_7459_ndjson_and_json_no_chat_retry_when_primary_ends_empty_after_though
     )
     stream_res = _run_request(
         _make_request(
-            {"messages": [{"role": "user", "content": "질문"}], "tier": "max", "stream": 1},
-            stream=True,
+            {"messages": [{"role": "user", "content": "질문"}], "tier": "max"},
             b14=b14_stream,
         )
     )
-    frames = [json.loads(raw) for raw in stream_res.body.splitlines() if raw.strip()]
-    assert [f["type"] for f in frames] == ["meta", "thought", "error"]
-    assert frames[2]["code"] == "model_first_empty"
+    frames = stream_res
+    assert [name for name, _ in frames] == ["meta", "thought", "error"]
+    assert frames[2][1]["error"]["code"] == "empty_upstream_answer"
     assert len(b14_stream.calls) == 1
 
-    # JSON: 생각만 내보내고 실패한 경우
+    # SSE: 생각만 내보내고 실패한 경우
     b14_json = _SequentialB14(
         [
             [
@@ -239,12 +207,11 @@ def test_7459_ndjson_and_json_no_chat_retry_when_primary_ends_empty_after_though
     json_res = _run_request(
         _make_request(
             {"messages": [{"role": "user", "content": "질문"}], "tier": "max"},
-            stream=False,
             b14=b14_json,
         )
     )
-    assert json_res.status_code == 502
-    assert json.loads(json_res.body)["error"]["code"] == "upstream_execution_failed"
+    assert [name for name, _ in json_res] == ["meta", "thought", "error"]
+    assert json_res[-1][1]["error"]["code"] == "upstream_execution_failed"
     assert len(b14_json.calls) == 1
 
 
@@ -293,13 +260,12 @@ def test_7459_never_retries_after_answer_delta_or_on_dispatch_guard_denial(monke
     )
     partial_res = _run_request(
         _make_request(
-            {"messages": [{"role": "user", "content": "질문"}], "tier": "max", "stream": 1},
-            stream=True,
+            {"messages": [{"role": "user", "content": "질문"}], "tier": "max"},
             b14=b14_partial,
         )
     )
-    partial_frames = [json.loads(raw) for raw in partial_res.body.splitlines() if raw.strip()]
-    assert [f["type"] for f in partial_frames] == ["meta", "progress", "delta", "error"]
+    partial_frames = partial_res
+    assert [name for name, _ in partial_frames] == ["meta", "progress", "delta", "error"]
     assert len(b14_partial.calls) == 1
 
     # 2) FinalDispatchDenied는 권한/정책 거부이므로 폴백 후보로 우회하지 않는다.
@@ -311,11 +277,10 @@ def test_7459_never_retries_after_answer_delta_or_on_dispatch_guard_denial(monke
     )
     denied_res = _run_request(
         _make_request(
-            {"messages": [{"role": "user", "content": "질문"}], "tier": "max", "stream": 1},
-            stream=True,
+            {"messages": [{"role": "user", "content": "질문"}], "tier": "max"},
             b14=b14_denied,
         )
     )
-    denied_frames = [json.loads(raw) for raw in denied_res.body.splitlines() if raw.strip()]
-    assert [f["type"] for f in denied_frames] == ["meta", "error"]
+    denied_frames = denied_res
+    assert [name for name, _ in denied_frames] == ["meta", "error"]
     assert len(b14_denied.calls) == 1

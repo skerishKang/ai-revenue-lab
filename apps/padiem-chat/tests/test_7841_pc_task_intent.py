@@ -12,11 +12,9 @@ from __future__ import annotations
 
 import inspect
 import re
-from pathlib import Path
 
 from app import chat_pc_drive
 
-ROUTES = Path(__file__).resolve().parents[1] / "app" / "orchestration_routes.py"
 
 #: 운영에서 실제로 문제가 된 문장. 쓰기 낱말이 부정으로만 등장한다.
 CANARY_SENTENCE = (
@@ -155,39 +153,6 @@ def test_the_predicate_keeps_its_two_shapers():
 
 # --- 3) 판정일 때만 강제 선택이 실린다 ----------------------------------------
 
-def test_the_router_asks_for_a_tool_only_on_a_clear_pc_turn():
-    source = ROUTES.read_text(encoding="utf-8")
-
-    assert "FORCED_REQUIRED = \"required\"" in source
-    start = source.index("tool_choice = \"auto\"")
-    pressed = source.index("tool_choice = \"required\"")
-    assert start < pressed, (start, pressed)
-    # 판정 함수 호출과 그 결과가 강제로 바뀌는 자리가 같은 블록 안에 있다.
-    block = source[start:pressed]
-    assert "if tools and pc_task_intent(" in block, block
-    assert "timing.set_forced(FORCED_REQUIRED)" in source
-
-
-def test_the_default_choice_stays_auto_so_other_turns_do_not_change():
-    source = ROUTES.read_text(encoding="utf-8")
-
-    # 세 함수(스트림 열기·JSON·NDJSON) 모두 기본값은 auto 다.
-    assert source.count('tool_choice: str = "auto"') == 3
-    # 도구가 없으면 선택을 싣지 않는다(종전과 같은 요청).
-    opener = source[source.index("async def _model_first_open_stream("):]
-    opener = opener[: opener.index("async def _answer_model_first(")]
-    assert "if tools:" in opener
-    assert opener.count("tool_choice=tool_choice") == 1
-
-
-def test_no_extra_question_is_asked_when_the_provider_takes_the_choice():
-    source = ROUTES.read_text(encoding="utf-8")
-
-    # 강제 선택을 지원하므로 같은 모델에 두 번 묻는 경로를 만들지 않는다.
-    assert "retry" not in source.split("_answer_model_first")[0][-400:]
-    assert source.count("set_forced(") == 1
-
-
 def test_the_forced_field_only_carries_the_three_names():
     from app.orchestration_timing import OrchestrationTiming
 
@@ -214,3 +179,17 @@ def test_the_write_denial_rule_is_one_matcher():
         "_PC_WRITE_DENIAL_EN_AFTER",
         "_PC_WRITE_DENIAL_EN_BEFORE",
     ], names
+
+def test_chat_requests_a_tool_only_for_clear_pc_work_without_competing_tools():
+    from types import SimpleNamespace
+    from app.chat_pc_front import pressed_pc_tools
+
+    request = SimpleNamespace(state=SimpleNamespace())
+    tools = (object(),)
+    for text, offered, others, expected in (
+        ("내 PC 바탕화면 파일 목록 보여줘", tools, (), "required"),
+        ("내 PC 바탕화면 파일 목록 보여줘", (), (), "auto"),
+        ("내 PC 바탕화면 파일 목록 보여줘", tools, (object(),), "auto"),
+        ("안녕하세요", tools, (), "auto"),
+    ):
+        assert pressed_pc_tools(request, offered, text, other_tools=others) == (offered, expected)

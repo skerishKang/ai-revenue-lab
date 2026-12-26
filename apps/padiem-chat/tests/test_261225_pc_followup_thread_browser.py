@@ -88,7 +88,7 @@ def live(monkeypatch):
         monkeypatch.setattr(module, "auth_ready", lambda request: True)
         monkeypatch.setattr(module, "current_user_id", lambda request: OWNER)
     app = chat_app(lanes.store, lanes.model)
-    install_orchestration_routes(app, lanes.bridge, stream_enabled=True, model_first_enabled=True)
+    install_orchestration_routes(app, lanes.bridge)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

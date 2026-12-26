@@ -30,7 +30,6 @@ pytestmark = pytest.mark.skipif(sync_playwright is None, reason="Playwright not 
 from app import chat_continue_routes as chat_continue_routes_module
 from app import chat_routes as chat_routes_module
 from app import conversation_routes as conversation_routes_module
-from app import orchestration_routes as orchestration_routes_module
 from app.config import Settings
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore
@@ -52,36 +51,6 @@ def _event(content=None, *, done=False):
         model="test-model", delta_content=content,
         route=B14RouteMetadata(route_mode="auto"), done=done,
     )
-
-
-class OrchBridge:
-    """orchestration NDJSON용 가짜 브리지: 첫 조각 뒤 시험이 풀 때까지 멈춘다."""
-
-    def __init__(self):
-        self.loop = None
-        self.gate = None
-        self.reached = 0
-        self.closed = False
-
-    async def start_stream(self, **kwargs):
-        self.loop = asyncio.get_running_loop()
-        self.gate = asyncio.Event()
-        try:
-            yield {"text_delta": {"delta": PARTIAL}}
-            self.reached += 1
-            await self.gate.wait()
-            yield {"result": SimpleNamespace(
-                answer=PARTIAL + " 완성",
-                conversation_id=kwargs.get("conversation_id"),
-                orchestration={"status": "completed"},
-                decision_status="completed",
-                user_text=kwargs.get("user_text") or QUESTION,
-            )}
-        finally:
-            self.closed = True
-
-    async def start(self, **kwargs):
-        raise AssertionError("buffered fallback must not run in this test")
 
 
 class ContinueProvider:
@@ -124,15 +93,11 @@ def _migrated_db():
 @pytest.fixture
 def live(monkeypatch):
     for module in (chat_routes_module, conversation_routes_module,
-                   chat_continue_routes_module, orchestration_routes_module):
+                   chat_continue_routes_module):
         monkeypatch.setattr(module, "auth_ready", lambda request: True)
         monkeypatch.setattr(module, "current_user_id", lambda request: USER_ID)
     db = _migrated_db()
-    bridge = OrchBridge()
-    monkeypatch.setattr(orchestration_routes_module, "_bridge", lambda request: bridge)
     app = create_app(Settings(runtime_mode="mock"))
-    orchestration_routes_module.install_orchestration_routes(
-        app, bridge, stream_enabled=True)
     provider = ContinueProvider()
     app.state.b14_client = provider
     app.state.history_store = D1HistoryStore(SqliteD1(db))
@@ -188,7 +153,7 @@ def _rows(db):
     ]
 
 
-def test_orchestration_stop_then_continue_completes_and_survives_reload(live, page):
+def test_chat_stop_then_continue_completes_and_survives_reload(live, page):
     page.goto(live.base + "/")
     page.wait_for_selector("#messageInput")
     page.wait_for_timeout(1200)

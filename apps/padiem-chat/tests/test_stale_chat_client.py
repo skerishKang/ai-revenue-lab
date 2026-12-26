@@ -1,28 +1,24 @@
 """An old browser gets a refresh instruction and cannot trigger recovery."""
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.transport_source import app_js, pc_recovery_js, read, streaming_module_js, transport_js
-import json
+from _support.transport_source import streaming_module_js, transport_js
 import subprocess
-from pathlib import Path
 
 import pytest
 from _support import pc_http_boundary as h
-from _support.work_lane_body import work_lane_body  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 
 @pytest.mark.asyncio
-async def test_real_orchestration_contract_and_other_unknowns(monkeypatch):
+async def test_real_chat_contract_and_other_unknowns(monkeypatch):
     app, bridge, _store = h._wire(monkeypatch)
+    model = app.state.b14_client = h.RecordingModel()
     base = {"messages": [{"role": "user", "content": "synthetic"}],
             "tier": "free", "skill": "auto", "pc_run_id": h.PC_RUN}
     async with h._client(app) as client:
         for extra in ({"mode": "auto"}, {"country": "kr"},
                       *({"skill": x} for x in ("explain", "write", "translate",
                                                 "summarize", "code", "brainstorm"))):
-            response = await client.post("/api/orchestration",
+            response = await client.post("/api/chat/stream",
                                          headers={"Origin": h.ORIGIN}, json={**base, **extra})
             assert response.status_code == 422
             assert response.json()["error"] == {
@@ -35,16 +31,17 @@ async def test_real_orchestration_contract_and_other_unknowns(monkeypatch):
                                          json={**base, "mode": "auto"})
             assert response.status_code == 422
             assert response.json()["error"]["code"] == "stale_chat_client"
-        assert bridge.requests == []
+        assert bridge.requests == [] and model.calls == []
         rejected = await client.get("/api/claw/runs/" + h.PC_RUN + "/pending-result")
         assert rejected.status_code == 404
-        unknown = await client.post("/api/orchestration", headers={"Origin": h.ORIGIN},
+        unknown = await client.post("/api/chat/stream", headers={"Origin": h.ORIGIN},
                                     json={**base, "unexpected": 1})
         assert unknown.status_code == 422
         assert unknown.json()["error"]["code"] == "invalid_request"
-        accepted = await client.post("/api/orchestration", headers={"Origin": h.ORIGIN}, json=base)
+        accepted = await client.post("/api/chat/stream", headers={"Origin": h.ORIGIN}, json=base)
         assert accepted.status_code == 200
-        assert len(bridge.requests) == 1
+        assert "event: done" in accepted.text and "event: error" not in accepted.text
+        assert len(model.calls) == 1 and bridge.requests == []
 
 
 def test_http_422_is_terminal_and_shows_refresh(tmp_path):

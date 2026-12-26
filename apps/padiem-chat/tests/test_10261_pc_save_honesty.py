@@ -13,8 +13,6 @@ from types import SimpleNamespace
 import pytest
 
 from app import chat_pc_drive as lane
-from app import orchestration_routes as routes
-from app.b14_client import ChatStreamEvent, ChatToolCall
 from app.chat_attachment_pc_paths import _pick_attachment_path
 from app.chat_attachment_pc_save import (
     ATTACHMENT_SAVE_NEED_CLARIFY,
@@ -710,42 +708,10 @@ def test_maybe_pc_save_response_does_not_take_transform_or_clarify_as_original(m
     assert saved == []
 
 
-class _B14:
-    def __init__(self, events):
-        self._events = list(events)
+def test_chat_failure_card_and_done_status_agree(monkeypatch):
+    from _support.pc_tool_lanes import PcLanes, kinds, tool_call
 
-    def stream_text_auto(self, messages, *, skill=None, additional_system_context=None, tools=(), tool_choice=None):
-        events = list(self._events)
-
-        class _Stream:
-            def __aiter__(self):
-                return self
-
-            async def __anext__(self):
-                if not events:
-                    raise StopAsyncIteration
-                return events.pop(0)
-
-            async def aclose(self):
-                return None
-
-        return _Stream()
-
-
-def test_model_first_ndjson_failure_card_and_done_status_agree(monkeypatch):
-    import app.pc_work_context as pc_context_module
-
-    async def _context(request, *, uid, requested_device_id=None, user_text=None):
-        return {
-            "pc_tools": {"device_id": DEVICE, "allowed_scopes": ["files_write"]},
-            "subject_id": SUBJECT, "workspace_id": WORKSPACE,
-        }
-
-    async def _supported(request, model_id):
-        return True
-
-    async def _no_pc_text(request, *, owner_id):
-        return None
+    pc = PcLanes(monkeypatch, events=(tool_call("files_write"),))
 
     async def _failed_lane(request, **kwargs):
         return lane.ChatPCLaneOutcome(
@@ -754,52 +720,13 @@ def test_model_first_ndjson_failure_card_and_done_status_agree(monkeypatch):
             turn_status="failed",
         )
 
-    monkeypatch.setattr(routes, "_bridge", lambda request: SimpleNamespace(ready=True))
-    monkeypatch.setattr(routes, "auth_ready", lambda request: True)
-    monkeypatch.setattr(routes, "current_user_id", lambda request: OWNER)
-    monkeypatch.setattr(lane, "resolve_chat_pc_stream_context", _context)
-    monkeypatch.setattr(lane, "chat_pc_route_declares_tools", _supported)
     monkeypatch.setattr(lane, "execute_chat_pc_drive_lane", _failed_lane)
-    monkeypatch.setattr(pc_context_module, "build_pc_work_context_text", _no_pc_text)
-
-    from starlette.requests import Request
-    req = Request({
-        "type": "http", "method": "POST", "path": "/api/orchestration",
-        "headers": [
-            (b"content-type", b"application/json"),
-            (b"accept", b"application/x-ndjson"),
-        ],
-    })
-    req.scope["app"] = SimpleNamespace(state=SimpleNamespace(
-        orchestration_bridge=SimpleNamespace(ready=True),
-        orchestration_stream_enabled=True,
-        model_first_enabled=True,
-        history_store=SimpleNamespace(),
-        usage_gate_enforced=False,
-        usage_gate=None,
-        b14_client=_B14([ChatStreamEvent(
-            tool_call=ChatToolCall(id="tc1", name="files_write", arguments={}),
-        )]),
-        auto_grounding=None,
-        settings=SimpleNamespace(runtime_mode="mock"),
-    ))
-    req._body = json.dumps({
-        "messages": [{"role": "user", "content": "PC에 메모.txt 저장해줘"}],
-        "tier": "plus", "device_id": DEVICE, "stream": 1,
-    }).encode("utf-8")
-
-    async def _call():
-        res = await routes.api_orchestration(req)
-        body = b""
-        async for chunk in res.body_iterator:
-            body += chunk.encode() if isinstance(chunk, str) else chunk
-        return [json.loads(line) for line in body.splitlines() if line.strip()]
-
-    frames = asyncio.run(_call())
-    kinds = [f.get("kind") for f in frames if f.get("type") == "progress"]
-    assert kinds == ["tool_started", "tool_failed"]
-    delta = "".join(f["text"] for f in frames if f.get("type") == "delta")
-    done = [f for f in frames if f.get("type") == "done"][-1]
+    status, frames = asyncio.run(pc.frames("chat", text="PC에 메모.txt 저장해줘"))
+    assert status == 200
+    assert kinds(frames) == ["tool_started", "tool_failed"]
+    delta = "".join(value["delta"] for name, value in frames if name == "delta")
+    assert frames[-1][0] == "done"
+    done = frames[-1][1]
     assert delta == lane.PC_WORK_FAILED_TEXTS["write"]
     assert done["turn_status"] == "failed"
     assert done["error_code"] == lane.PC_WORK_FAILED_CODE

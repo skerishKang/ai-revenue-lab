@@ -13,7 +13,7 @@ email login and, when the server answers 409 ``email_login_moved``, follows
 the same common login form the browser_shared_login flow drives. No new login
 method is invented here.
 
-The lane is the one the composer itself uses (#4469): ``POST /api/orchestration`` with
+The composer and scheduled check use ``POST /api/chat/stream`` with
 a client-minted ``chat_pcq_<32hex>`` run id, so the durable run row is addressable
 from the first instant. The wait is the #5983 read-back —
 ``GET /api/claw/runs/<run_id>/pending-result``. Two different waits are kept apart
@@ -543,8 +543,7 @@ def read_pc_turn_stream(opener, payload: dict, *, route: str = ORCHESTRATION) ->
         method="POST",
         data=data,
         headers={
-            # The screen's own Accept: the model-first lane answers NDJSON lines,
-            # and the legacy PC lane still answers SSE whatever this says.
+            # The composer uses SSE. Keep the explicit legacy probe separate.
             "Accept": "text/event-stream" if route == STREAM else NDJSON_ACCEPT,
             "Content-Type": "application/json",
             "User-Agent": "PADIEM-B62-pc-connector-canary/1.0",

@@ -17,9 +17,6 @@ from app.main import create_app
 from app.model_policy import current_request_route_model
 
 from _support.b66_conversation_isolation import D1Sqlite, OWNER, OTHER_OWNER, setup_database
-from _support.work_lane_body import work_lane_body  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("work_lane_body")  # 작업 길의 몸통을 HTTP로 부른다
 
 ORIGIN = "https://chat.test"
 OPTIONS = "/api/chat/conversation-options"
@@ -227,14 +224,9 @@ def test_admin_uses_the_model_limit_without_a_member_length_cap(scene):
     assert state.b14_client.calls[-1][1].administrator
 
 
-def test_stream_and_engine_intake_reject_before_dispatch(scene):
+def test_stream_intake_reject_before_dispatch(scene):
     client, state, _settings = scene
-    from app.orchestration_bridge import B62EngineOrchestrationBridge
-    from app.orchestration_routes import install_orchestration_routes
-
-    install_orchestration_routes(client.app, B62EngineOrchestrationBridge(client=object(), store=object()))
-    for route in ("/api/chat/stream", "/api/orchestration"):
-        response = _chat(client, "가" * 81, {"input_chars": 5000}, route=route)
-        assert response.status_code == 422, (route, response.text)
-        assert response.json()["error"]["code"] == "input_too_long"
+    response = _chat(client, "가" * 81, {"input_chars": 5000}, route="/api/chat/stream")
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "input_too_long"
     assert not state.b14_client.calls

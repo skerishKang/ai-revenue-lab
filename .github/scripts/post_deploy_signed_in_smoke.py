@@ -16,7 +16,7 @@ This step is the missing proof, in the order the browser actually walks it:
     /api/conversations
     /api/chat/stream one real signed-in turn, asked with ``--chat-route stream``
                      as both gate steps do. Without it the turn still goes to
-                     /api/orchestration, the lane that is being closed
+                     /api/orchestration, now a 409 handover only
 
 Any 5xx, any non-200 on a session read, a session that does not report itself
 authenticated, or an empty answer is a failure and the gate stays red. Like the
