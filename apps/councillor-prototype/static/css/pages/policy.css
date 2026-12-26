@@ -22,7 +22,7 @@
 
 #policyForumsTitle, #policyVideosTitle, .bill-search input {
   /* 칩으로 이동했을 때 고정 머리줄 아래에 초점 테두리까지 보이게 둔다. */
-  scroll-margin-top: 80px;
+  scroll-margin-top: calc(80px - var(--bar-offset));
 }
 
 /* 어둡게에서 검색 지우기(×)도 밝은 잉크로 그려 대비를 확보한다. */

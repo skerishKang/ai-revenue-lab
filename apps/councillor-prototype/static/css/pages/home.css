@@ -131,7 +131,9 @@
   gap: 24px; align-items: center;
 }
 
-.strip-item { display: flex; align-items: flex-start; gap: 12px; }
+.strip-item { display: flex; align-items: flex-start; gap: 12px; color: inherit; text-decoration: none; }
+
+.strip-item:hover .strip-title, .strip-item:focus .strip-title { text-decoration: underline; }
 
 .strip-icon {
   flex: none; width: 34px; height: 34px; border-radius: 50%;

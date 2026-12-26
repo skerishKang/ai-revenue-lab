@@ -155,7 +155,9 @@ function showActivityList(status) {
   showActivityStatus(status || "");
   const visible = Array.from(list.querySelectorAll(".activity-item[id]"))
     .filter((row) => row.id !== "activityEmpty" && !row.hidden).length;
+  document.getElementById("activityCount").hidden = false;
   renderCombinedPolicy(document.getElementById("activitySearch")?.value || "", visible);
+  syncActivityClear();
   if (!returning || status) return;
   const state = window.history.state;
   const link = document.getElementById(state?.returnId)?.querySelector(".activity-link");
@@ -187,6 +189,11 @@ function combinedSearchActive() {
   return new URLSearchParams(location.search).get("scope") === "all";
 }
 
+function syncActivityClear() {
+  const empty = document.getElementById("activityEmpty");
+  document.getElementById("activityClear").hidden = !empty || empty.hidden;
+}
+
 function renderActivities(filter = "all", query = "") {
   const list = document.getElementById("activityList");
   if (!list || !SITE) return;
@@ -200,22 +207,28 @@ function renderActivities(filter = "all", query = "") {
   ACTIVITIES.forEach((a) => {
     const row = document.getElementById(activityIdFor(a));
     const matches = (filter === "all" || a.tag === filter) &&
-      (!q || a.title.toLowerCase().includes(q) || (a.body || "").toLowerCase().includes(q));
+      (!q || a.title.toLowerCase().includes(q) || (a.body || "").toLowerCase().includes(q) ||
+        (a.date || "").includes(q));
     row.hidden = !matches;
     if (matches) count++;
   });
+  const summary = document.getElementById("activityCount");
+  const total = `${ACTIVITIES.length}건`;
+  summary.hidden = false;
+  summary.textContent = q || filter !== "all" ? `${total} 중 ${count}건` : total;
   let empty = document.getElementById("activityEmpty");
   if (!count && !empty) {
     empty = document.createElement("li");
     empty.id = "activityEmpty";
     empty.className = "activity-item";
-    empty.textContent = "검색 결과가 없습니다.";
+    empty.textContent = `검색 결과가 없습니다. 전체 ${total}.`;
     list.appendChild(empty);
   }
   // In the combined search the policy renderer owns the one empty line.
   if (empty) empty.hidden = count !== 0 || combinedSearchActive();
   showActivityStatus("");
   renderCombinedPolicy(query, count);
+  syncActivityClear();
 }
 
 function showDetail(a, options) {
@@ -233,6 +246,8 @@ function showDetail(a, options) {
   }
   document.title = a.title + activityListTitle.slice(activityListTitle.indexOf(" — "));
   list.hidden = true;
+  document.getElementById("activityCount").hidden = true;
+  document.getElementById("activityClear").hidden = true;
   detail.hidden = false;
   showActivityStatus("");
   document.getElementById("detailTitle").textContent = a.title;
@@ -261,6 +276,9 @@ function showDetail(a, options) {
   const href = /^(https?:\/\/|\.\/)/.test(rawHref) ? safeHref(rawHref) : "";
   link.href = href || "#";
   link.hidden = !href;
+  const label = document.getElementById(id).querySelector(".activity-link").dataset.sourceLabel;
+  link.firstChild.textContent = label;
+  link.setAttribute("aria-label", label + " (새 탭)");
   scrollToElement(detail, "start");
   const title = document.getElementById("detailTitle");
   if (title) {
@@ -310,7 +328,7 @@ function enhanceMediaCards(root = document) {
     card.setAttribute("role", "button");
     card.setAttribute("tabindex", "0");
     card.setAttribute("aria-haspopup", "dialog");
-    card.setAttribute("aria-label", card.dataset.mediaTitle + " 크게 보기");
+    card.setAttribute("aria-label", card.textContent.trim().replace(/\s+/g, " ") + " 크게 보기");
   });
   markExternalLinks();
 }
@@ -344,6 +362,23 @@ function renderBills(policy) {
   }
   if (block) block.hidden = false;
   // The bill groups and rows are prerendered; only the search is wired here.
+  const print = window.matchMedia("print");
+  let folded = [];
+  const syncPrint = (printing) => {
+    if (printing) {
+      for (const group of grid.querySelectorAll("details:not([open])")) {
+        folded.push(group);
+        group.open = true;
+      }
+    } else {
+      folded.forEach(group => { group.open = false; });
+      folded = [];
+    }
+  };
+  print.addEventListener("change", event => syncPrint(event.matches));
+  window.addEventListener("beforeprint", () => syncPrint(true));
+  window.addEventListener("afterprint", () => syncPrint(false));
+  if (print.matches) syncPrint(true);
   const search = document.getElementById("billSearch");
   if (!search) return;
   const status = document.getElementById("billSearchStatus");
@@ -446,6 +481,7 @@ function renderLightbox() {
   const title = document.getElementById("lightboxTitle");
   const link = document.getElementById("lightboxLink");
   const source = document.getElementById("lightboxSource");
+  document.getElementById("lightboxCount").textContent = `${lightboxIndex + 1} / ${lightboxItems.length}`;
   const date = document.getElementById("lightboxDate");
   if (date) {
     date.textContent = item.date || "";
@@ -469,10 +505,8 @@ function renderLightbox() {
   }
 }
 
-function openLightbox(index, trigger) {
-  const dialog = document.getElementById("mediaLightbox");
-  if (!dialog) return;
-  lightboxItems = Array.from(document.querySelectorAll("[data-media-thumb]"), (card) => {
+function readLightboxItems() {
+  return Array.from(document.querySelectorAll("[data-media-thumb]"), (card) => {
     // The card's existing date is a note, not a separate content field.
     const tile = MEDIA.find((entry) => entry.thumb === card.dataset.mediaThumb);
     const notes = Array.from(card.querySelectorAll(".tile-notes li"), (note) => note.textContent.trim());
@@ -481,11 +515,20 @@ function openLightbox(index, trigger) {
     return { thumb: card.dataset.mediaThumb, title: card.dataset.mediaTitle,
       url: card.dataset.mediaUrl, kind: card.dataset.mediaKind || "", date };
   });
+}
+
+function openLightbox(index, trigger) {
+  const dialog = document.getElementById("mediaLightbox");
+  if (!dialog) return;
+  lightboxItems = readLightboxItems();
   lightboxIndex = Math.max(0, Math.min(lightboxItems.length - 1, Number(index) || 0));
   lightboxTrigger = trigger || null;
   renderLightbox();
   if (typeof dialog.showModal === "function") dialog.showModal();
   else dialog.setAttribute("open", "");
+  const root = document.documentElement;
+  root.style.setProperty("--scrollbar-width", `${window.innerWidth - root.clientWidth}px`);
+  root.classList.add("lightbox-open");
   document.body.classList.add("lightbox-open");
   document.getElementById("lightboxClose")?.focus();
 }
@@ -494,9 +537,18 @@ function closeLightbox() {
   const dialog = document.getElementById("mediaLightbox");
   if (!dialog) return;
   if (typeof dialog.close === "function") dialog.close();
-  else dialog.removeAttribute("open");
+  else {
+    dialog.removeAttribute("open");
+    releaseLightbox();
+  }
+}
+
+function releaseLightbox() {
+  document.documentElement.classList.remove("lightbox-open");
+  document.documentElement.style.removeProperty("--scrollbar-width");
   document.body.classList.remove("lightbox-open");
-  if (lightboxTrigger && typeof lightboxTrigger.focus === "function") lightboxTrigger.focus();
+  lightboxTrigger?.focus({ preventScroll: true });
+  lightboxTrigger = null;
 }
 
 function stepLightbox(delta) {
@@ -510,14 +562,20 @@ function initTextSize() {
   const button = document.getElementById("textSizeToggle");
   if (!button) return;
   const large = () => document.documentElement.getAttribute("data-text-size") === "large";
-  button.setAttribute("aria-pressed", String(large()));
-  button.setAttribute("aria-label", large() ? "글씨 보통" : "글씨 크게");
+  const compact = window.matchMedia("(max-width: 620px)");
+  const sync = () => {
+    const isLarge = large();
+    const icon = isLarge ? "가− " : "가+ ";
+    button.setAttribute("aria-pressed", String(isLarge));
+    button.setAttribute("aria-label", (compact.matches ? icon : "") + (isLarge ? "글씨 보통" : "글씨 크게"));
+  };
+  sync();
+  compact.addEventListener("change", sync);
   button.addEventListener("click", () => {
     const next = !large();
     if (next) document.documentElement.setAttribute("data-text-size", "large");
     else document.documentElement.removeAttribute("data-text-size");
-    button.setAttribute("aria-pressed", String(next));
-    button.setAttribute("aria-label", next ? "글씨 보통" : "글씨 크게");
+    sync();
     try { localStorage.setItem("textSize", next ? "large" : "normal"); }
     catch (error) { /* 저장소를 못 써도 지금 화면은 바뀝니다. */ }
   });
@@ -584,14 +642,37 @@ function initLightbox() {
   document.getElementById("lightboxClose")?.addEventListener("click", closeLightbox);
   document.getElementById("lightboxPrev")?.addEventListener("click", () => stepLightbox(-1));
   document.getElementById("lightboxNext")?.addEventListener("click", () => stepLightbox(1));
-  dialog.addEventListener("click", (event) => { if (event.target === dialog) closeLightbox(); });
+  window.COUNCILLOR_DATA_READY.then((data) => {
+    if (data && dialog.open) {
+      lightboxItems = readLightboxItems();
+      renderLightbox();
+    }
+  });
+  let start;
+  dialog.addEventListener("touchstart", (event) => {
+    start = event.touches.length === 1 ? event.touches[0] : null;
+  }, { passive: true });
+  dialog.addEventListener("touchcancel", () => { start = null; });
+  dialog.addEventListener("touchend", (event) => {
+    if (!start) return;
+    const end = event.changedTouches[0];
+    const dx = end.clientX - start.clientX;
+    const dy = end.clientY - start.clientY;
+    start = null;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy)) {
+      if (event.cancelable) event.preventDefault();
+      stepLightbox(dx < 0 ? 1 : -1);
+    }
+  }, { passive: false });
+  dialog.addEventListener("click", (event) => {
+    if (event.target.matches("dialog, .lightbox-head, .lightbox-body, .lightbox-foot")) closeLightbox();
+  });
   dialog.addEventListener("keydown", (event) => {
     if (event.key === "ArrowLeft") { event.preventDefault(); stepLightbox(-1); }
     if (event.key === "ArrowRight") { event.preventDefault(); stepLightbox(1); }
   });
   dialog.addEventListener("close", () => {
-    document.body.classList.remove("lightbox-open");
-    if (lightboxTrigger && typeof lightboxTrigger.focus === "function") lightboxTrigger.focus();
+    if (!dialog.open) releaseLightbox();
   });
 }
 
@@ -619,6 +700,7 @@ function initTheme() {
   const root = document.documentElement;
   const sync = () => {
     const isDark = root.getAttribute("data-theme") === "dark";
+    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue("--bg").trim();
     btn.setAttribute("aria-label", isDark ? "밝게 보기" : "어둡게 보기");
     btn.setAttribute("aria-pressed", String(isDark));
   };
@@ -689,6 +771,12 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   if (search) search.addEventListener("input", renderFromControls);
   if (filter) filter.addEventListener("change", renderFromControls);
+  document.getElementById("activityClear")?.addEventListener("click", () => {
+    search.value = "";
+    filter.value = "all";
+    renderFromControls();
+    search.focus();
+  });
 
   const back = document.getElementById("activityBack");
   const closeActivity = () => {

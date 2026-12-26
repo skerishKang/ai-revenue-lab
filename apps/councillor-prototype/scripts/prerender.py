@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from html import escape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,6 +60,10 @@ def _img(path, cls: str, sizes: str, width: int, height: int, alt: str = "") -> 
         f'<img class="{cls}" src="{_e(path)}" srcset="{_e(_thumb_srcset(path))}" '
         f'sizes="{sizes}" width="{width}" height="{height}" alt="{_e(alt)}" loading="lazy">'
     )
+
+
+def _media_kind(item: dict) -> str:
+    return "사진" if item["kind"] == "포토" else _e(item["kind"])
 
 
 def _media_card(item, cls, content):
@@ -116,8 +121,8 @@ def prerender_home(data: dict) -> dict:
             m,
             "col-item",
             f'{_img(m["thumb"], "col-thumb", "120px", 120, 90)}'
-            f'<div><p class="col-item-title">{_e(m["title"])}</p>'
-            f'<p class="col-item-meta">{_e(m["kind"])}</p></div>',
+            f'<div><p class="col-item-title">{_e(m["title"])}</p> '
+            f'<p class="col-item-meta">{_media_kind(m)}</p></div>',
         )
         + "</li>"
         for m in media
@@ -159,6 +164,15 @@ def _policy_cards(items, label: str) -> str:
     return "".join(cards)
 
 
+def _activity_source(url: str) -> str:
+    host = urlsplit(url).hostname
+    if host in ("council.jeonnam-gwangju.go.kr", "council.gwangju.go.kr"):
+        return "의회 원문 보기"
+    if host in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"):
+        return "영상 보기"
+    return "원문 보기"
+
+
 def prerender_activity(data: dict) -> str:
     rows = []
     for index, item in enumerate(data["activity"]["items"], 1):
@@ -166,12 +180,13 @@ def prerender_activity(data: dict) -> str:
         # Keep the existing interactive row geometry. The summary and safe
         # source link are also readable when JavaScript is unavailable.
         paragraphs = _body_paragraphs(item.get("body", ""))
+        source = _activity_source(_href(item.get("url")) or "")
         body_html = '<div class="detail-body">' + "".join(
             f"<p>{_e(paragraph)}</p>" for paragraph in paragraphs
         ) + "</div>" if paragraphs else ""
         rows.append(
             f'<li class="activity-item" id="{_e(activity_id)}">'
-            f'<a class="activity-link" href="#{_e(activity_id)}">'
+            f'<a class="activity-link" href="#{_e(activity_id)}" data-source-label="{source}">'
             f'<div class="item-date">{_e(item["date"])}'
             f'<span class="item-tag">{_e(item["tag"])}</span></div>'
             f'<div class="item-title">{_e(item["title"])}'
@@ -179,7 +194,7 @@ def prerender_activity(data: dict) -> str:
             '<noscript>'
             + body_html
             + (f'<div class="activity-terms">{activity_terms(data, item)}</div>' if activity_terms(data, item) else "")
-            + (_link(item.get("url"), "detail-link", "공식 페이지 보기", external=True)
+            + (_link(item.get("url"), "detail-link", source, external=True)
                if _href(item.get("url")) else "")
             + '</noscript></li>'
         )
@@ -191,14 +206,14 @@ def prerender_media(data: dict) -> str:
     sizes = "(max-width: 600px) 100vw, (max-width: 1100px) 50vw, 33vw"
     cards = []
     for m in tiles:
-        notes = "".join(f"<li>{_e(note)}</li>" for note in (m.get("notes") or []))
+        notes = " ".join(f"<li>{_e(note)}</li>" for note in (m.get("notes") or []))
         cards.append(
             '<div class="media-card">' + _media_card(
                 m,
                 "media-tile",
                 f'{_img(m["thumb"], "tile-thumb", sizes, 640, 480, m.get("title", ""))}'
-                f'<div class="tile-kind">{_e(m["kind"])}</div>'
-                f'<div class="tile-title">{_e(m["title"])}</div>'
+                f'<div class="tile-kind">{_media_kind(m)}</div> '
+                f'<div class="tile-title">{_e(m["title"])}</div> '
                 f'<ul class="tile-notes">{notes}</ul>',
             ) + '</div>'
         )
@@ -232,9 +247,9 @@ def prerender_policy(data: dict) -> dict:
             + _link(
                 item["url"],
                 "bill-row-link",
-                f'<span class="bill-number">{_e(item["number"])}</span>'
-                f'<span class="bill-title">{_e(item["title"])}</span>'
-                f'<span class="bill-date">{_e(item["date"])}</span>'
+                f'<span class="bill-number">{_e(item["number"])}</span> '
+                f'<span class="bill-title">{_e(item["title"])}</span> '
+                f'<span class="bill-date">{_e(item["date"])}</span> '
                 f'<span class="bill-result">{_e(item["result"])}</span>',
                 external=True,
             )
@@ -253,8 +268,9 @@ def prerender_policy(data: dict) -> dict:
                 f'<h3 class="bill-group-title" id="bills-{assembly}">{label}</h3>'
                 f'<ul class="bill-list">{row_html}</ul></section>'
             )
+    forums = sorted(policy["forums"], key=lambda item: item["date"], reverse=True)
     return {
-        "policyForums": _policy_cards(policy["forums"], "의회 원문 보기"),
+        "policyForums": _policy_cards(forums, "의회 원문 보기"),
         "policyVideos": _policy_cards(policy["videos"], "영상 보기"),
         "policyBills": "".join(groups),
         "policyBillTerms": "".join(

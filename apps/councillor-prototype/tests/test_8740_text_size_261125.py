@@ -144,7 +144,7 @@ def test_matrix_has_no_overflow_shift_or_header_break(browser, base_url):
                     # lightbox still clears the fixed tab bar on the phone
                     if width == 390:
                         page.goto(base_url + "media.html", wait_until="load")
-                        page.locator('a[aria-label="제1차 산업건설위원회 크게 보기"]').click()
+                        page.get_by_role("button", name="사진 제1차 산업건설위원회 제9대 광주광역시의회 공개 사진자료실 2026-06-15 크게 보기", exact=True).click()
                         page.wait_for_timeout(200)
                         overlap = page.evaluate("""() => { const t = document.querySelector('.mobile-tabbar').getBoundingClientRect();
                           const s = document.getElementById('lightboxSource').getBoundingClientRect();

@@ -14,7 +14,16 @@
 
 .profile-list dd a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--accent-2-text); font-weight: 600; }
 
-.intro-video { margin-top: 32px; max-width: 880px; }
+.intro-video { min-width: 0; max-width: 880px; }
+
+/* The profile list supplies the gap below the grid. */
+.intro-video .source-note { margin-bottom: 0; }
+
+@media (min-width: 901px) {
+  .intro-grid { grid-template-rows: auto 1fr; row-gap: 16px; }
+  .intro-photo { grid-row: 1 / 3; }
+  .intro-video { grid-column: 2; }
+}
 
 .intro-video video { width: 100%; aspect-ratio: 16 / 9; display: block; border-radius: var(--radius-sm); background: #000; }
 
@@ -22,10 +31,12 @@
 
 @media (max-width: 900px) {
 .intro-grid { grid-template-columns: 280px minmax(0, 1fr); gap: 32px; }
+.intro-video { grid-column: 1 / -1; }
 }
 
 @media (max-width: 720px) {
 .intro-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.intro-video { margin-top: 12px; }
 .intro-photo { width: min(100%, 288px); max-height: 360px; justify-self: center; }
 }
 

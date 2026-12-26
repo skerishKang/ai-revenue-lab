@@ -63,6 +63,18 @@
     if (body) body.focus();
   };
 
+  const closeForm = () => {
+    form.hidden = true;
+    open.hidden = false;
+    open.focus();
+  };
+  document.getElementById("siteFeedbackClose").addEventListener("click", closeForm);
+  form.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeForm();
+  });
   open.addEventListener("click", openForm);
   if (again) again.addEventListener("click", openForm);
   if (body) body.addEventListener("input", () => {
@@ -71,7 +83,8 @@
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const text = body ? body.value.trim() : "";
+    const draft = body ? body.value : "";
+    const text = draft.trim();
     if (!text) { showEmptyError(); return; }
     clearError();
     if (Array.from(text).length > MAX) { setStatus(`${MAX}자까지 적을 수 있습니다.`); return; }
@@ -99,13 +112,16 @@
       });
       const data = await response.json().catch(() => null);
       if (response.status === 201 && data && data.ok === true) {
+        setStatus("");
+        // 닫았다 다시 열어 적은 새 글을 이전 응답으로 지우지 않는다.
+        if (body.value !== draft) return;
         form.reset();
         updateCount();
-        if (send) send.disabled = false;
-        setStatus("");
         form.hidden = true;
-        if (done) done.hidden = false;
-        if (again) again.focus();
+        if (open.hidden) {
+          if (done) done.hidden = false;
+          if (again) again.focus();
+        }
       } else if (response.status === 429) {
         setStatus("오늘은 더 이상 보낼 수 없습니다. 내일 다시 시도해 주세요.");
       } else if (response.status === 413) {
