@@ -307,7 +307,9 @@ function renderChapters(n){
  else track.style.setProperty('--ring-angle','0deg');
  for(let i=1;i<=n;i++){
    const d=chapterDelta(i);
-   if(Math.abs(d)<=3){
+   // 첫 장과 끝에서도 같은 일곱 장 범위를 유지하고 선택한 장은 가운데 둔다.
+   const center=Math.max(4,Math.min(selectedChapter,n-3));
+   if(Math.abs(i-center)<=3){
      const st=document.createElement('button');
      st.className='chapter-stack'+(i===selectedChapter?' on':'');
      st.style.border='0';st.style.background='transparent';st.style.padding='0';

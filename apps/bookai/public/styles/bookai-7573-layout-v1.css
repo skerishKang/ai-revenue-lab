@@ -176,6 +176,7 @@
 #reader #readerUnitNav :is(span,select,button){font-size:12px;color:#584b40}
 #reader #readerUnitNav select{min-width:78px}
 #reader .panel-rail-tab{min-width:44px}
+#reader .panel-rail-tab span{font-size:12px}
 #reader #readerPageBody .vn{font-size:12px;color:#675849}
 body.smr-theme-dark #reader #readerPageBody .vn{color:#cabeab}
 @media(max-width:768px){

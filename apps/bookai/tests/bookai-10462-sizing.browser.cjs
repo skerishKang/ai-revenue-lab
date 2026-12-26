@@ -84,7 +84,7 @@ test('계정 설명과 기억 패널', {timeout:25000},async t=>{
   await p.evaluate(()=>closeAuthGate());
   await reader(p);
   await p.click('#memoryRailTab');
-  await check(p,'.memory-scope-toggle button,.memory-rail .annotation-entry small','.memory-scope-toggle button,#memorySearchClear,#memoryTrashOpen');
+  await check(p,'.memory-scope-toggle button,.memory-rail .annotation-memory-entry small','.memory-scope-toggle button,#memorySearchClear,#memoryTrashOpen');
 });
 test('설정과 입력의 크기·테마 이름', {timeout:25000},async t=>{
   const p=await start(t);

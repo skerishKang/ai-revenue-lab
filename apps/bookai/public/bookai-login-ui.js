@@ -29,7 +29,7 @@
     const bold=state.querySelector('b'),detail=state.querySelector('span');
     if(bold)bold.textContent=authenticated?'PADIEM':'기기 저장';
     if(detail)detail.textContent=authenticated?'파디엠 계정으로 로그인됨':'로그인 없이 이 기기에서 읽을 수 있습니다.';
-    copy.textContent=authenticated?'파디엠 계정으로 로그인했습니다.':'기록은 이 기기에 저장됩니다. Google 계정으로 로그인할 수 있습니다.';
+    copy.textContent=authenticated?'파디엠 계정으로 로그인했습니다.':'기록은 이 기기에 저장됩니다. 로그인하면 파디엠 계정에도 저장됩니다.';
     primary.disabled=false;
   }
   /* #8804: 로그인 직후 짧은 알림과 머리줄 계정 동그라미. */

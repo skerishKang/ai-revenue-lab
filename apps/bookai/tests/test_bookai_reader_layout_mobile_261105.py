@@ -276,6 +276,9 @@ def _measure_library_to_reader_entry(browser, base_url):
             }""",
             timeout=10000,
         )
+        # 첫 번째 이전 책은 준비 중이다. 실제 본문이 있는 바로 앞 고전을 선택한다.
+        page.locator("#prevBook").click()
+        page.wait_for_function("() => document.querySelector('.book-rig.selected')?.textContent.includes('오디세이')")
         # The clock runs inside the page: this is the reader's own click-to-visible interval.
         page.evaluate("() => { window.__entryStart = performance.now(); document.getElementById('openBook').click(); }")
         page.wait_for_function("() => document.querySelector('.screen.active')?.id === 'reader'")

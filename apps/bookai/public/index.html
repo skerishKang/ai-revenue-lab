@@ -2985,7 +2985,8 @@ function markAuthGateDismissed(){
   __smAuthGateDismissedSession=true;
   try{BookAIStorage.setItem(AUTH_GATE_DISMISS_KEY,'1');}catch(_){}
 }
-function openAuthGate(){
+function openAuthGate(explicit=false){
+  if(!explicit&&!__smAuthBridge.authenticated&&authGateDismissed())return;
   document.getElementById('authGateSheet').inert=false;
   __smAuthGateReturnFocus=document.activeElement?.closest('#libOverflowMenu')
     ?document.getElementById('libOverflow'):document.activeElement;
@@ -3089,7 +3090,7 @@ async function authGateSecondaryAction(){
   closeAuthGate();
 }
 
-document.getElementById('todayCloudButton').onclick=openAuthGate;
+document.getElementById('todayCloudButton').onclick=()=>openAuthGate(true);
 document.getElementById('authGateClose').onclick=closeAuthGate;
 document.getElementById('authGateScrim').onclick=closeAuthGate;
 document.getElementById('authGatePrimary').onclick=authGatePrimaryAction;
@@ -3097,7 +3098,7 @@ document.getElementById('authGatePrimary').onclick=authGatePrimaryAction;
 document.querySelectorAll('#authGateSecondary').forEach(el=>{el.onclick=authGateSecondaryAction;});
 window.installStoryMemoryAuthBridge=installStoryMemoryAuthBridge;
 window.setStoryMemoryAuthSession=setStoryMemoryAuthSession;
-window.openStoryMemoryAuth=openAuthGate;
+window.openStoryMemoryAuth=()=>openAuthGate(true);
 
 
 /* ===== StoryMemory v3.0.2 Offline-first Sync Engine ===== */

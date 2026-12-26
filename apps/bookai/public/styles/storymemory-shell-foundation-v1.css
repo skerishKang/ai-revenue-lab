@@ -6123,7 +6123,7 @@ body.smr-theme-dark{
   display:block;margin-inline:-5px;padding-inline:0;font-size:13px;letter-spacing:-.03em;line-height:1.23;
   white-space:nowrap;overflow-wrap:normal;word-break:keep-all;
 }
-#index .volume.volume-long-name b{font-size:11px;letter-spacing:-.1em}
+#index .volume.volume-long-name b{font-size:12px;letter-spacing:-.1em;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
 #index .volume small{
   margin-inline:-5px;padding-inline:0;font-size:13px;line-height:1.35;letter-spacing:-.05em;color:#f4eada;
   white-space:nowrap;overflow-wrap:normal;word-break:keep-all;

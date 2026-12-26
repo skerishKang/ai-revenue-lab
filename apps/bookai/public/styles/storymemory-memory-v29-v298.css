@@ -870,6 +870,17 @@
 #reader .memory-rail .annotation-entry-actions{flex-wrap:wrap}
 #reader .memory-rail .memory-search-wrap{display:flex;align-items:center}
 #reader .memory-rail .memory-filter-nav{row-gap:6px}
+#reader .memory-rail :is(.user-memory-main p,.global-memory-stat span,.global-context-main strong,.global-context-main small,.global-context-counts i,.global-context-preview button,.global-view-toggle button,.memory-provenance-row span,.memory-section-head button,.annotation-entry-actions button,.user-memory-actions button){
+  font-size:12px;line-height:1.45;letter-spacing:normal;
+}
+#reader .memory-rail .global-context-counts{flex-wrap:wrap;gap:4px}
+#reader .memory-rail .global-context-main{height:auto;flex-wrap:wrap}
+#reader .ai-panel #voiceStatus{font-size:12px}
+@media(max-width:768px){
+  #reader .memory-rail :is(#newFreeNote,#cancelMemoryNote){
+    width:44px;height:44px;padding:0;white-space:normal;line-height:1.3;word-break:keep-all;
+  }
+}
 .global-memory-summary{
   display:grid;
   grid-template-columns:repeat(3,1fr);

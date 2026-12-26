@@ -400,6 +400,9 @@ function openPop(opts){
 function closePop(){if(pop)pop.classList.remove('show');}
 function init(){
   load();buildUI();
+  document.addEventListener('selectionchange',()=>{
+    if(pendingSel&&window.getSelection()?.isCollapsed)hideToolbar();
+  });
   var paper=document.getElementById('paper');
   if(paper){
     var cap=function(){
