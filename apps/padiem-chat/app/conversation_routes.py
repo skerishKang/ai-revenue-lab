@@ -16,7 +16,7 @@ from .purge_marker import release_stale_marker, unmark_after_failure
 from .history import HistoryPinUnavailable, HistoryStore, validate_conversation_id
 from .history import PRODUCT_SCOPE_CHAT
 from .history import MAX_HISTORY_TITLE_CHARS
-from .mcp_approval_pending import approval_conversation_index, pending_approvals_for_owner
+from .mcp_approval_pending import approval_conversation_index, pending_approvals_for_owner, pending_fields
 from .project_files import project_file_trash_expired
 from .trash_cursor import TrashCursorError
 from .history_conversation_page import (
@@ -113,20 +113,19 @@ async def _conversation_page(store, page_fn, uid: str, params, request=None) -> 
     raw_cursor = params.get("cursor")
     cursor = raw_cursor.strip() if isinstance(raw_cursor, str) and raw_cursor.strip() else None
     pending = await pending_approvals_for_owner(request, uid) if cursor is None else []
-    index = approval_conversation_index(uid, pending) if kind in ("tool", "all") else {}
+    index = approval_conversation_index(uid, pending or []) if kind in ("tool", "all") else {}
     try:
         conversations, next_cursor = await page_fn(
             uid, product_scope=PRODUCT_SCOPE_CHAT, limit=limit, cursor=cursor, kind=kind)
         if index:
             conversations = [
-                {**row, "pending_approval_id": index[row["id"]]}
+                {**row, "pending_approval_id": index[row["id"]][0], "pending_approval_ids": index[row["id"]]}
                 if isinstance(row, dict) and row.get("id") in index else row
                 for row in conversations
             ]
         body: dict = {"conversations": conversations, "next_cursor": next_cursor}
         if kind == "chat" and cursor is None:
-            body["pending_approvals"] = len(pending)
-            body["pending_approval_id"] = pending[0]["id"] if pending else None
+            body.update(pending_fields(pending))
             tool_rows, _ = await page_fn(
                 uid, product_scope=PRODUCT_SCOPE_CHAT, limit=TOOL_PEEK_ROWS, cursor=None, kind="tool")
             body["has_tool"] = bool(tool_rows)

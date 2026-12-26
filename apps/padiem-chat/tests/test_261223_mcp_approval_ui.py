@@ -184,7 +184,7 @@ def test_entry_address_explains_expired_other_account_and_finished(server):
                 browser.close()
 
 
-def test_approval_card_shows_save_facts_first_and_approved_retry_message(server):
+def test_approval_card_says_who_where_and_what_before_the_buttons(server):
     with sync_playwright() as pw:
         browser, page = _visit(pw, server, "?approval_id=" + APPROVAL_ID)
         page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=10000)
@@ -193,12 +193,9 @@ def test_approval_card_shows_save_facts_first_and_approved_retry_message(server)
         for value in ("초안.txt", "C:/업무", "새로 만들거나 덮어쓰기", "B", "남음", "승인", "거절"):
             assert value in text, (value, text)
         fields = page.locator("#mcpGatewayApprovals .mcp-settings-approval .mcp-settings-field")
-        first = [fields.nth(i).inner_text() for i in range(5)]
-        assert "초안.txt" in first[0]
-        assert "C:/업무" in first[1]
-        assert "새로 만들거나 덮어쓰기" in first[2]
-        assert "B" in first[3]
-        assert "남음" in first[4]
+        first = [fields.nth(i).inner_text() for i in range(9)]
+        for place, value in enumerate(("내 도구", "작업 PC", "파일 저장", "초안.txt", "C:/업무", "새로 만들거나 덮어쓰기", "B", "2099", "남음")):
+            assert value in first[place], (value, first)
         approve = page.locator("#mcpGatewayApprovals .mcp-settings-approval button").filter(has_text="승인").first
         approve.click()
         page.wait_for_function(

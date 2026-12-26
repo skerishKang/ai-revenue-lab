@@ -11,6 +11,7 @@ import time
 from padiem_ai_core.pc_file_receipts import MCP_FILE_RECEIPT_TOOLS
 
 from .chat_pc_errors import ChatPCDriveError
+from .mcp_approval_guidance import approval_instructions
 from .mcp_device_selection import (
     McpDeviceRefusal, device_id6, offline_default_refusal, resolve_default_device,
     resolve_target_device,
@@ -289,9 +290,9 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
             try:
                 pending = await store.create_approval(identity=identity, tool_name=tool_name, arguments=arguments)
                 outcome = {**outcome, "approval_id": pending["id"], "approval_status": "pending",
-                           "expires_at": pending["expires_at"],
-                           "confirmation_instructions": "PADIEM 설정 → 고급 설정 → 연결된 AI에서 이 작업을 승인한 뒤, 외부 AI에 같은 작업을 다시 요청해 주세요. 한 번 실행됩니다."}
+                           "expires_at": pending["expires_at"]}
                 origin = expected_browser_origin(getattr(request.app.state, "settings", None))
+                outcome["confirmation_instructions"] = approval_instructions(with_url=bool(origin))
                 if origin:
                     outcome["approval_url"] = origin + "/approval/" + pending["id"]
                 audit["approval_id"] = pending["id"]

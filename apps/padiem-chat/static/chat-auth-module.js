@@ -306,6 +306,7 @@
     try {
       if (!data) throw new Error("auth status unavailable");
       deps.applyAuthState(data);
+      globalThis.PadiemMcpApprovalEntry?.applyStatus?.(data);
       scheduleSharedRefresh();
       const sidebarReads = [];
       if (deps.authState.authenticated) {
