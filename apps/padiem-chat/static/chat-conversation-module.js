@@ -464,7 +464,7 @@
         else if (hwpFamily === "zip" && deps.binaryDocuments?.hwpxMedia) next = await deps.binaryDocuments.read(file, { mediaType: deps.binaryDocuments.hwpxMedia });
         else if (deps.binaryDocuments && typeof deps.binaryDocuments.canRead === "function" && deps.binaryDocuments.canRead(file)) next = await deps.binaryDocuments.read(file);
         else next = await deps.readDocumentFile(file);
-        if (window.PadiemFileLane?.keepsText?.(file) && !next.text.includes("�")
+        if (window.PadiemFileLane?.keepsText?.(file) && !next.text.includes("\uFFFD")
             && await window.PadiemFileLane.available()) {
           next = { ...window.PadiemFileLane.pending(file), text: next.text };
         }

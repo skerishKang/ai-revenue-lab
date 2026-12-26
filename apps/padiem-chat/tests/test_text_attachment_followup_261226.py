@@ -296,3 +296,17 @@ async def test_uploaded_small_text_is_read_on_next_question(world):
     await ask(world, CHAT, cid)
     assert world.model.calls == 2
     assert marker in world.model.contexts[-1]
+
+
+async def test_uploaded_bom_csv_is_read_on_next_question(world):
+    marker = uuid4().hex
+    raw = b"\xef\xbb\xbfname,value\n" + marker.encode() + b",1\n"
+    intake = browser_intake([{"name": "table.csv", "type": "text/csv", "content": raw}])
+    chip = intake["chips"][0]
+    assert chip["fileLane"] is True
+    ref = await upload(world, raw, "table.csv", "text/csv")
+    result = await ask(world, CHAT, text=QUESTION, attachments=[ref])
+    cid = result["conversation_id"]
+    await ask(world, CHAT, cid)
+    assert world.model.calls == 2
+    assert marker in world.model.contexts[-1]

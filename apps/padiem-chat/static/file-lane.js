@@ -19,9 +19,7 @@
       (file.size >= AUTO_BYTES || needsBinaryLane) && Object.hasOwn(TYPES, kind);
   }
   function keepsText(file) {
-    const kind = extension(file);
-    return ["txt", "md", "csv"].includes(kind) && Number.isSafeInteger(file?.size) &&
-      file.size >= 1 && file.size < AUTO_BYTES; // tier-limit-keep: 3 빈 파일은 글로 읽지 않고 파일 레인 경계는 AUTO_BYTES 다
+    return ["txt", "md", "csv"].includes(extension(file)) && file.size < AUTO_BYTES;
   }
   async function available() {
     try {
