@@ -162,7 +162,7 @@ def test_authored_pdf_is_deterministic_and_fully_readable() -> None:
     assert str(reader.metadata.creator) == "Padiem bounded PDF authoring"
     assert str(reader.metadata.producer) == "ReportLab"
     assert [(page.extract_text() or "").strip() for page in reader.pages] == [
-        "한글 제목\n본문 내용입니다.\n두 번째 줄입니다.\n이름\n수량\n금액\n본문\n2\n12,000",
+        "한글 제목\n본문 내용입니다.\n두 번째 줄입니다.\n이름 수량 금액\n본문 2 12,000",
         "두 번째 페이지\n페이지 내용은 인스펙션됩니다.",
     ]
     assert _image_xobject_count(reader.pages[0]) == 1

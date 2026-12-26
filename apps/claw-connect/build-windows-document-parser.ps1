@@ -24,7 +24,7 @@ $Build = Join-Path $Venv 'Scripts\pyinstaller.exe'
 $Log = Join-Path $OutRoot 'build.log'
 $PipPins = Join-Path $Here 'requirements-pc-document-parser-build.txt'
 $CoreConfig = Get-Content -LiteralPath (Join-Path $CoreSrc 'pyproject.toml') -Raw
-if ($CoreConfig -notmatch 'pypdf==6\.21\.4' -or $CoreConfig -notmatch 'openpyxl>=3\.1,<4') {
+if ($CoreConfig -notmatch 'pypdf==7\.2\.0' -or $CoreConfig -notmatch 'openpyxl>=3\.1,<4') {
     throw 'Core document dependency contract changed; reconcile build pins first'
 }
 if (-not $Python) { throw 'Build interpreter unavailable (customers do not need Python)' }
