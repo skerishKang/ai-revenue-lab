@@ -38,7 +38,7 @@ from typing import Any, AsyncGenerator
 
 import httpx
 
-from .provider_http import finish_sse, provider_client
+from .provider_http import finish_sse, lost_post_reply, provider_client
 
 from app.pilot.malformed_diagnostics import malformed
 
@@ -992,7 +992,7 @@ async def call_platform_chat_completions(
             redact_sensitive(provider),
             redact_sensitive(str(e)),
         )
-        raise UpstreamServerError()
+        raise UpstreamServerError() from e
 
     try:
         response_data = json.loads(body_bytes)
@@ -1250,8 +1250,9 @@ async def stream_platform_chat_completions(
             # #7430: a pre-byte native failure (5xx, timeout, connect error) on
             # the owner-tier plain surface earns exactly one compatible retry on
             # the SAME candidate; the caller's candidate loop then walks the
-            # next candidate as before. A failure after the first byte raises.
-            if native_plain_first and not saw_first_byte:
+            # next candidate as before. Never repeat a POST whose reply was
+            # lost after the write, even if no answer byte was visible.
+            if native_plain_first and not saw_first_byte and not lost_post_reply(exc):
                 logger.warning(
                     "native_plain_prebyte_failed code=%s fallback=compatible",
                     getattr(exc, "code", "") or "unknown",
