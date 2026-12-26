@@ -90,7 +90,7 @@ def without_consent(context: Any) -> Any:
     if shown.get("role") != "assistant":
         return context
     marked = {**shown, "content": _UNCONFIRMED + str(shown.get("content") or "")}
-    return [*context[:said - 1], marked, *context[said:]]
+    return [*context[:said - 1], marked, *context[said:]]  # tier-limit-keep: 1 앞 글을 허락으로 읽지 못하게 대화를 나누는 자리, 사용량 상한 아님
 
 
 __all__ = ["AskedChange", "asked_change", "change_tool", "question_summary", "take_question", "without_consent"]
