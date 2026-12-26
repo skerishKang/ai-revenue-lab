@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-// #6732: 탭 안에서 상태 확인 결과를 재사용한다. 실제 static/chat-transport.js를 그대로 불러온다.
+// #6732의 상태 확인 캐시는 작업 길 선요청 제거와 함께 사라졌다.
+// 이제 보내기는 상태를 묻지 않고 /api/chat/stream 한 번으로 나가며,
+// 재개·취소 경로만 그대로 남는다. 실제 static/chat-transport.js를 불러온다.
 globalThis.window = globalThis;
 await import(new URL("../static/chat-transport.js", import.meta.url));
 
@@ -17,6 +19,12 @@ function jsonResponse(body, status = 200) {
   };
 }
 
+function sseResponse() {
+  return new Response("event: done\ndata: {\"done\":true}\n\n", {
+    status: 200, headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
 function installFetch(handler) {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
@@ -28,57 +36,64 @@ function installFetch(handler) {
 
 const statusCalls = (calls) =>
   calls.filter((call) => call.url.endsWith("/api/orchestration/status")).length;
+const orchestrationCalls = (calls) =>
+  calls.filter((call) => call.url.endsWith("/api/orchestration")).length;
 
-test("readiness is asked once per tab and reused for the following turns", async () => {
-  transport.invalidateOrchestrationReady();
-  const calls = installFetch((url) => url.endsWith("/api/orchestration/status")
-    ? jsonResponse({ orchestration_ready: true, authenticated: true })
-    : jsonResponse({ ok: true, answer: "네" }));
+test("two turns go straight to chat stream with no readiness probe", async () => {
+  const calls = installFetch((url) => url.endsWith("/api/chat/stream")
+    ? sseResponse()
+    : jsonResponse({ error: { code: "unexpected", message: "x" } }, 500));
   await transport.requestStreaming(PAYLOAD, null);
   await transport.requestStreaming(PAYLOAD, null);
-  assert.equal(statusCalls(calls), 1, "one status probe for two answers");
-  assert.equal(calls.filter((call) => call.method === "POST").length, 2);
+  assert.equal(statusCalls(calls), 0, "no status probe between turns");
+  assert.equal(orchestrationCalls(calls), 0, "no closed work-lane start request");
+  assert.equal(calls.filter((call) => call.url.endsWith("/api/chat/stream")).length, 2);
 });
 
-test("a 401 from the lane drops the cached readiness", async () => {
-  transport.invalidateOrchestrationReady();
+test("a 401 from chat stream surfaces directly and the next turn asks again", async () => {
   let allow = false;
   const calls = installFetch((url) => {
-    if (url.endsWith("/api/orchestration/status")) {
-      return jsonResponse({ orchestration_ready: true, authenticated: true });
+    if (!url.endsWith("/api/chat/stream")) {
+      return jsonResponse({ error: { code: "unexpected", message: "x" } }, 500);
     }
     return allow
-      ? jsonResponse({ ok: true, answer: "네" })
+      ? sseResponse()
       : jsonResponse({ error: { code: "unauthorized", message: "로그인이 필요합니다." } }, 401);
   });
-  await assert.rejects(() => transport.requestStreaming(PAYLOAD, null));
+  await assert.rejects(() => transport.requestStreaming(PAYLOAD, null), (error) => {
+    assert.equal(error.code, "unauthorized");
+    return true;
+  });
   allow = true;
   await transport.requestStreaming(PAYLOAD, null);
-  assert.equal(statusCalls(calls), 2, "the dropped cache must be re-asked, not assumed");
+  assert.equal(statusCalls(calls), 0, "no cache to drop or re-ask");
+  assert.equal(calls.filter((call) => call.url.endsWith("/api/chat/stream")).length, 2);
 });
 
-test("a not-ready status is never cached", async () => {
-  transport.invalidateOrchestrationReady();
-  const calls = installFetch(() => jsonResponse({ orchestration_ready: false, authenticated: true }));
-  assert.equal(await transport.orchestrationReady(null), false);
-  assert.equal(await transport.orchestrationReady(null), false);
-  assert.equal(calls.length, 2);
+test("removed readiness helpers are no longer exported", () => {
+  for (const name of [
+    "orchestrationReady",
+    "invalidateOrchestrationReady",
+    "orchestrationStreamingEnabled",
+    "requestOrchestrationStream",
+    "readOrchestrationNdjson",
+  ]) {
+    assert.equal(Object.hasOwn(transport, name), false, name);
+  }
 });
 
-test("the cached readiness expires after five minutes", async () => {
-  transport.invalidateOrchestrationReady();
-  const realNow = Date.now;
-  let now = 1_000_000;
-  Date.now = () => now;
-  try {
-    const calls = installFetch(() => jsonResponse({ orchestration_ready: true, authenticated: true }));
-    assert.equal(await transport.orchestrationReady(null), true);
-    assert.equal(await transport.orchestrationReady(null), true);
-    assert.equal(calls.length, 1);
-    now += 5 * 60 * 1000;
-    assert.equal(await transport.orchestrationReady(null), true);
-    assert.equal(calls.length, 2);
-  } finally {
-    Date.now = realNow;
+test("resume and cancel remain available with their JSON bodies", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method || "GET", body: options.body });
+    return jsonResponse({ ok: true });
+  };
+  await transport.resumeOrchestration({ continuation_id: "cont_1" }, null);
+  await transport.cancelOrchestration({ continuation_id: "cont_1" }, null);
+  assert.deepEqual(calls.map((call) => call.url), [
+    "/api/orchestration/resume", "/api/orchestration/cancel"]);
+  for (const call of calls) {
+    assert.equal(call.method, "POST");
+    assert.deepEqual(JSON.parse(call.body), { continuation_id: "cont_1" });
   }
 });

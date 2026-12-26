@@ -393,6 +393,18 @@ async def auth_status(request: Request) -> JSONResponse:
             return member_grade
         payload["member_grade"] = member_grade
         payload["account_method"] = await _account_method(store, uid)
+        # 화면이 질문을 보내기 전에 묻지 않도록 스킬 참고 상태를 먼저 알려 준다.
+        skill_db = getattr(request.app.state, "account_data_db", None)
+        if skill_db is not None:
+            try:
+                from .account_skill_store import AccountSkillStore
+
+                skill_state = await AccountSkillStore(skill_db).reference_state(uid)
+                if skill_state is not None:
+                    payload["account_skill_reference"] = skill_state
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="auth_routes", stage="account_skill_reference", exc=exc)
         # #9679 3단계: 로그인 사용자의 첫 인증 확인을 그날 접속으로 센다.
         # 지난 날 해시는 지우고, 기록 실패는 이 응답(로그인 상태 확인)을 막지 않는다.
         await record_active_user_for_request(request, uid)

@@ -295,17 +295,39 @@ class CatalogToolCapabilities:
                 _LOG, event="pc_tools_turn", stage="model_row", exc=exc)
             return None
 
-    async def __call__(self, model_id):
-        row = await self._model_row(model_id)
+    @staticmethod
+    def _offers_tools(row):
         # The selected enabled B14 row owns capability; no product route table.
         return bool(row and row.get("pilot_available") is True
                     and isinstance(row.get("tags"), list) and "tools" in row["tags"])
 
-    async def context_budget(self, model_id):
-        """Use only the selected model's declared context window, never a guess."""
-        row = await self._model_row(model_id)
+    @staticmethod
+    def _window(row):
         budget = row.get("context_window") if row is not None else None
         return budget if type(budget) is int and budget > 0 else None
+
+    async def __call__(self, model_id):
+        return self._offers_tools(await self._model_row(model_id))
+
+    async def context_budget(self, model_id):
+        """Use only the selected model's declared context window, never a guess."""
+        return self._window(await self._model_row(model_id))
+
+    async def tools_and_window(self, model_id):
+        """Both answers from one read of the same row, for a turn that needs both."""
+        row = await self._model_row(model_id)
+        return self._offers_tools(row), self._window(row)
+
+
+async def _model_facts(capability, model_id):
+    """(offers native tools, declared context window) of the selected model."""
+    both = getattr(capability, "tools_and_window", None)
+    if callable(both):
+        return await both(model_id)
+    if not await capability(model_id):
+        return False, None
+    reader = getattr(capability, "context_budget", None)
+    return True, await reader(model_id) if callable(reader) else None
 
 
 class PcToolsTurnRuntime:
@@ -331,8 +353,10 @@ class PcToolsTurnRuntime:
         if (
             self.context is None or service._pc_streaming_runtime_factory is None
             or service._pc_tools_capability is None
-            or not await service._pc_tools_capability(model_id)
         ):
+            return await self._fallback_run(request)
+        offers_tools, window = await _model_facts(service._pc_tools_capability, model_id)
+        if not offers_tools:
             return await self._fallback_run(request)
         native = replace(request, tools=definitions(self.context), tool_choice="auto")
         # Compact before the FIRST native model call, with that same selected
@@ -349,8 +373,6 @@ class PcToolsTurnRuntime:
             "system_instruction": _compose_system_instruction(native),
             "tools": [tool.to_provider_schema() for tool in native.tools],
         }
-        budget_reader = getattr(service._pc_tools_capability, "context_budget", None)
-        window = await budget_reader(model_id) if callable(budget_reader) else None
         from app.pc_context_budget import compaction_budget
         budget = compaction_budget(window)
         native_over_budget = (type(budget) is int and budget > 0 and needs_compaction(
@@ -552,6 +574,9 @@ class PcToolsTurnRuntime:
         adopt_context = getattr(orch.agent_step_driver, "adopt_compaction_context", None)
         if context_driver is not None and callable(adopt_context):
             adopt_context(context_driver)
+        adopt_budget = getattr(orch.agent_step_driver, "adopt_compaction_budget", None)
+        if budget is not None and callable(adopt_budget):
+            adopt_budget(budget)
         if any(getattr(orch, field) is None for field in (
             "agent_definition", "compiled_agent_profile", "tool_authorization", "tool_runtime",
         )):

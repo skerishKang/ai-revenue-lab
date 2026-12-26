@@ -185,6 +185,7 @@
           if (!article.isConnected || currentOwner() !== ownerAtStart) return;
           card.replaceChildren(element("p", "account-skill-status", "skill-review-saved"));
           window.dispatchEvent(new CustomEvent("padiem:skill-saved"));
+          window.dispatchEvent(new CustomEvent("padiem:account-skill-changed"));
         } catch (_) {
           message(status, "skill-review-error", true);
           save.disabled = false;
@@ -300,6 +301,7 @@
       const result = await api("/" + encodeURIComponent(skillId) + "/restore", "POST");
       if (result.restored !== true) throw new Error("skill_restore_failed");
       if (currentOwner() !== ownerIdentity) return;
+      window.dispatchEvent(new CustomEvent("padiem:account-skill-changed"));
       await loadLibrary();
       libraryMessage("skill-library-restored");
     } catch (_) {
@@ -413,6 +415,7 @@
         try {
           const result = await api("/" + encodeURIComponent(row.skill_id), "DELETE");
           if (result.deleted !== true) throw new Error("skill_delete_failed");
+          window.dispatchEvent(new CustomEvent("padiem:account-skill-changed"));
           rows = rows.filter(item => item.skill_id !== row.skill_id);
           drawLibrary();
           libraryMessageWithUndo("skill-library-deleted", row.skill_id);

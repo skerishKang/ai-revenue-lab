@@ -215,13 +215,13 @@ def test_done_frame_without_save_notice_adds_no_note() -> None:
     assert observed["article"]["notes"] == []
 
 
-def test_orchestration_json_save_notice_is_forwarded_to_the_done_frame() -> None:
-    """오케스트레이션 JSON 응답의 save_notice가 synthetic done 프레임을 거쳐 보인다."""
-    observed = run_streaming_scenario("save_notice_on_orchestration_json")
+def test_chat_stream_done_save_notice_variant_is_forwarded() -> None:
+    """작업 길 JSON 합성 경로가 사라져 직행 스트림 done의 save_notice로 같은 계약을 본다."""
+    observed = run_streaming_scenario("save_notice_on_chat_stream_done_variant")
     assert observed["ok"] is True
-    assert observed["request"]["path"] == "/api/orchestration"
+    assert observed["request"]["path"] == "/api/chat/stream"
     view = observed["saveNotice"]
-    assert view["text"] == "오케스트레이션 답변"
+    assert view["text"] == "스트림 답변"
     assert view["notes"] == [{
         "tag": "P",
         "className": "reference-note partial-answer-notice",
@@ -230,10 +230,11 @@ def test_orchestration_json_save_notice_is_forwarded_to_the_done_frame() -> None
     }]
 
 
-def test_orchestration_json_without_save_notice_adds_no_note() -> None:
-    observed = run_streaming_scenario("save_notice_absent_on_orchestration_json")
+def test_chat_stream_done_without_save_notice_variant_adds_no_note() -> None:
+    observed = run_streaming_scenario("save_notice_absent_on_chat_stream_done_variant")
     assert observed["ok"] is True
-    assert observed["saveNotice"]["text"] == "오케스트레이션 답변"
+    assert observed["request"]["path"] == "/api/chat/stream"
+    assert observed["saveNotice"]["text"] == "스트림 답변"
     assert observed["saveNotice"]["notes"] == []
 
 
