@@ -29,7 +29,8 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app import binary_documents as binary_documents_module
-from app.attachments import AttachmentValidationError, parse_attachments
+from app.attachments import AttachmentValidationError
+from _support.read_input import parse_attachments
 from app.binary_documents import BinaryDocumentValidationError, parse_binary_document_item
 import padiem_ai_core.document_parser_boundary as boundary
 from padiem_ai_core.document_normalization import NormalizedDocument

@@ -13,7 +13,8 @@ from _r5_attachment_module_harness import observations as attachment_module_obse
 
 from app.binary_attachment_frame import decode_binary_attachment_frame
 from app.documents import build_document_context, build_documents_context
-from app.attachments import AttachmentValidationError, parse_attachments
+from app.attachments import AttachmentValidationError
+from _support.read_input import parse_attachments
 
 # #8060: shipped-source reads live in _support; assertions stay here.
 from _support.attachment_parity_2505_source import (
@@ -79,10 +80,6 @@ def test_chat_decodes_the_shared_binary_frame():
     )
     parsed = decode_binary_attachment_frame(frame)
     assert parsed["attachments"][0]["raw_bytes"] == pdf
-    # Chat keeps its own module-level alias, over the one shared decoder.
-    from app.chat_routes import _decode_completed_binary_attachment
-
-    assert _decode_completed_binary_attachment(frame)["attachments"][0]["raw_bytes"] == pdf
 
 
 # ── browser: one composer, one attachment wire ───────────────────────────────

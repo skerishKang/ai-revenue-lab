@@ -27,12 +27,12 @@ from _r5_streaming_harness import run_streaming_scenario
 from _r5_transport_upload_harness import observations as transport_observations
 
 from app.auth import SESSION_COOKIE, create_session_token
+from _support.read_input import parse_attachments
 from app.attachments import (
     AttachmentValidationError,
     MAX_ATTACHMENTS_PER_MESSAGE_CEILING,
     MAX_ATTACHMENTS_PER_MESSAGE_ENV,
     max_attachments_per_message,
-    parse_attachments,
     parse_attachments_async,
 )
 from app.config import Settings

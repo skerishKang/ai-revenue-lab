@@ -9,7 +9,6 @@ from typing import Any
 from .attachments import (
     AttachmentValidationError,
     ImageAttachment,
-    parse_attachments,
     parse_attachments_async,
 )
 from .history import (
@@ -339,27 +338,10 @@ def _finish_payload(
     return messages, skill, tool_request, attachments, conversation_id, project_id, custom
 
 
-def _validate_payload(
-    raw: Any,
-) -> tuple[list[dict[str, str]], TaskMode, BrowserToolRequest | None, tuple[Any, ...], str | None, str | None, CustomModelSelection | None]:
-    messages, skill, tool_request = _validate_payload_parts(raw)
-    try:
-        attachments = parse_attachments(raw.get("attachments"))
-    except AttachmentValidationError as exc:
-        raise _attachment_refusal(exc) from exc
-    return _finish_payload(
-        raw,
-        messages=messages,
-        skill=skill,
-        tool_request=tool_request,
-        attachments=attachments,
-    )
-
-
 async def _validate_payload_async(
     raw: Any, *, file_resolver=None,
 ) -> tuple[list[dict[str, str]], TaskMode, BrowserToolRequest | None, tuple[Any, ...], str | None, str | None, CustomModelSelection | None]:
-    """Worker request path: validate with the async isolated parser authority."""
+    """Validate one browser body; documents are read by the isolated parser authority."""
 
     messages, skill, tool_request = _validate_payload_parts(raw)
     try:

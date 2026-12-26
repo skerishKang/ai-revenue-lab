@@ -621,7 +621,42 @@ async def api_chat_stream(request: Request):
         raise
 
 
-async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
+async def _completed_answer_checks(request: Request, raw, custom, selected_model, tool_request, attachments):
+    """What only the completed address admits: a photo some model reads, and deep research. (refusal, model)"""
+    settings: Settings = request.app.state.settings
+    selected_model = await resolve_free_image_fallback(request, selected_model, attachments)
+    if settings.runtime_mode == "b14" and any(isinstance(item, ImageAttachment) for item in attachments):
+        # Owner decision 2026-12-17: B14 moves an image turn to the grade's own
+        # image order, so a grade with an order is served whatever its text
+        # model is. A caller's own model keeps the model check alone.
+        image_grade = raw.get("tier", "free") if custom is None else None
+        if not model_supports(selected_model, "image") and not tier_image_model_ids(image_grade):
+            return JSONResponse(
+                {
+                    "error": {
+                        "code": "image_model_unavailable",
+                        "message": "현재 선택된 AI 모델은 사진 입력을 지원하지 않습니다. 사진 지원 모델이 준비되면 다시 이용해 주세요.",
+                    }
+                },
+                status_code=503,
+            ), selected_model
+
+    if tool_request is not None and tool_request.tool.id == "deep_research":
+        if settings.runtime_mode != "b14" or settings.web_provider not in {"mock", "firecrawl"}:
+            return JSONResponse(
+                {"error": {"code": "deep_research_unavailable", "message": "심층 리서치를 현재 사용할 수 없습니다."}},
+                status_code=503,
+            ), selected_model
+    return None, selected_model
+
+
+async def _api_chat_intake(request: Request, timing: ChatStreamTiming | None = None):
+    """Read, check and admit one browser turn for either Chat address.
+
+    ``timing`` names the stream, and these are its only differences: it takes plain text, it alone
+    carries PC session text, and it marks when the body was valid.
+    """
+    streaming = timing is not None
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -639,9 +674,9 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
         return _too_large_response(), None
 
     try:
-        raw = (_decode_completed_binary_attachment(body) if request.url.path == "/api/chat" and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream" else json.loads(body.decode("utf-8")))
-        from .chat_pc_session import malformed_turn_error
-        session_denial = malformed_turn_error(request, raw)
+        raw = (decode_binary_attachment_frame(body) if request.url.path == "/api/chat" and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream" else json.loads(body.decode("utf-8")))
+        from .chat_pc_session import legacy_turn_error, malformed_turn_error
+        session_denial = (malformed_turn_error if streaming else legacy_turn_error)(request, raw)
         if session_denial is not None:
             return session_denial, None
         messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom = await _validate_payload_async(raw, file_resolver=file_resolver(request))
@@ -659,14 +694,19 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
         _journal_browser_refusal(_browser_refusal_reason(exc))
         message = str(exc) if isinstance(exc, BrowserRequestError) else "요청 형식이 올바르지 않습니다."
         return JSONResponse({"error": {"code": exc.code if isinstance(exc, BrowserRequestError) else "invalid_request", "message": message}}, status_code=422), None
-    timing.mark("validated")
 
-    if tool_request is not None or attachments:
-        _journal_browser_refusal("streaming_unsupported")
-        return JSONResponse(
-            {"error": {"code": "streaming_unsupported", "message": "스트리밍 채팅은 현재 일반 텍스트 질문만 지원합니다."}},
-            status_code=422,
-        ), None
+    if streaming:
+        timing.mark("validated")
+        if tool_request is not None or attachments:
+            _journal_browser_refusal("streaming_unsupported")
+            return JSONResponse(
+                {"error": {"code": "streaming_unsupported", "message": "스트리밍 채팅은 현재 일반 텍스트 질문만 지원합니다."}},
+                status_code=422,
+            ), None
+    else:
+        denial, selected_model = await _completed_answer_checks(request, raw, custom, selected_model, tool_request, attachments)
+        if denial is not None:
+            return denial, None
 
     uid = current_user_id(request) if auth_ready(request) else None
     # Owner decision 2026-11-05: Chat/Claw AI answers are signed-in only.
@@ -677,9 +717,10 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             {"error": {"code": "unauthorized", "message": "PADIEM Custom을 사용하려면 로그인이 필요합니다."}},
             status_code=401,
         ), None
-    session_denial = reserved_session_denial(request, raw, messages, plain_turn=custom is None and browser_project_id is None)
-    if session_denial is not None:
-        return session_denial, None
+    if streaming:
+        session_denial = reserved_session_denial(request, raw, messages, plain_turn=custom is None and browser_project_id is None)
+        if session_denial is not None:
+            return session_denial, None
     if "tier" in raw:
         if raw.get("tier") == "admin":
             admin_denial = await selected_admin_denial(request, uid)
@@ -689,7 +730,7 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
-    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=True, timing=timing)
+    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=streaming, timing=timing)
     if key_card_response is not None:
         return key_card_response, None
     if custom is None:
@@ -702,6 +743,11 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
     if browser_project_id is not None and uid is None:
         return JSONResponse({"error": {"code": "unauthorized", "message": "프로젝트를 사용하려면 로그인이 필요합니다."}}, status_code=401), None
     return None, (raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store)
+
+
+# The stream's body still calls the one function above by its old name.
+_api_chat_stream_intake = _api_chat_intake
+
 
 async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw):
     effective_project_id = browser_project_id
@@ -1463,107 +1509,6 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
         return with_history_reference_header(with_skill_header(_api_chat_stream_response(body_iterator(), guard.background()), skill_use), history_use)
 
-
-# #2505: the frame decoder moved to ``app/binary_attachment_frame.py`` so the
-# Claw lane reads the same bytes. The module-level alias keeps every existing
-# Chat import (and its test) working unchanged.
-_decode_completed_binary_attachment = decode_binary_attachment_frame
-
-async def _api_chat_intake(request: Request):
-    content_length = request.headers.get("content-length")
-    if content_length:
-        try:
-            if (
-                MAX_BROWSER_BODY_BYTES is not None
-                and int(content_length) > MAX_BROWSER_BODY_BYTES
-            ):
-                return _too_large_response(), None
-        except ValueError:
-            _journal_browser_refusal("content_length_invalid")
-            return JSONResponse({"error": {"code": "invalid_request", "message": "요청 형식이 올바르지 않습니다."}}, status_code=422), None
-    try:
-        body = await read_bounded_request_body(request, max_bytes=MAX_BROWSER_BODY_BYTES)
-    except RequestBodyTooLarge:
-        return _too_large_response(), None
-
-    try:
-        raw = (_decode_completed_binary_attachment(body) if request.url.path == "/api/chat" and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream" else json.loads(body.decode("utf-8")))
-        from .chat_pc_session import legacy_turn_error
-        session_denial = legacy_turn_error(request, raw)
-        if session_denial is not None:
-            return session_denial, None
-        messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom = await _validate_payload_async(raw, file_resolver=file_resolver(request))
-        request.state.chat_product_surface = declared_product_surface(raw, request)
-        if custom is None:
-            # No-tier browser clients resolve the Free product tier; an
-            # explicit browser tier rides the request context.
-            selected_model, messages = _apply_b62_model_policy(
-                messages,
-                tier_id=raw.get("tier", "free"),
-            )
-        else:
-            selected_model = custom.model
-    except (UnicodeDecodeError, json.JSONDecodeError, BrowserRequestError, ValueError) as exc:
-        _journal_browser_refusal(_browser_refusal_reason(exc))
-        message = str(exc) if isinstance(exc, BrowserRequestError) else "요청 형식이 올바르지 않습니다."
-        return JSONResponse({"error": {"code": exc.code if isinstance(exc, BrowserRequestError) else "invalid_request", "message": message}}, status_code=422), None
-
-    settings: Settings = request.app.state.settings
-    selected_model = await resolve_free_image_fallback(request, selected_model, attachments)
-    if settings.runtime_mode == "b14" and any(isinstance(item, ImageAttachment) for item in attachments):
-        # Owner decision 2026-12-17: B14 moves an image turn to the grade's own
-        # image order, so a grade with an order is served whatever its text
-        # model is. A caller's own model keeps the model check alone.
-        image_grade = raw.get("tier", "free") if custom is None else None
-        if not model_supports(selected_model, "image") and not tier_image_model_ids(image_grade):
-            return JSONResponse(
-                {
-                    "error": {
-                        "code": "image_model_unavailable",
-                        "message": "현재 선택된 AI 모델은 사진 입력을 지원하지 않습니다. 사진 지원 모델이 준비되면 다시 이용해 주세요.",
-                    }
-                },
-                status_code=503,
-            ), None
-
-    if tool_request is not None and tool_request.tool.id == "deep_research":
-        if settings.runtime_mode != "b14" or settings.web_provider not in {"mock", "firecrawl"}:
-            return JSONResponse(
-                {"error": {"code": "deep_research_unavailable", "message": "심층 리서치를 현재 사용할 수 없습니다."}},
-                status_code=503,
-            ), None
-
-    uid = current_user_id(request) if auth_ready(request) else None
-    # Owner decision 2026-11-05: Chat/Claw AI answers are signed-in only.
-    if uid is None and getattr(getattr(request.app.state, "settings", None), "runtime_mode", None) != "mock":
-        return _login_required_response(), None
-    if custom is not None and uid is None:
-        return JSONResponse(
-            {"error": {"code": "unauthorized", "message": "PADIEM Custom을 사용하려면 로그인이 필요합니다."}},
-            status_code=401,
-        ), None
-    if "tier" in raw:
-        if raw.get("tier") == "admin":
-            admin_denial = await selected_admin_denial(request, uid)
-            if admin_denial is not None:
-                return admin_denial, None
-        else:
-            tier_denial = await selected_grade_denial(request, uid, raw["tier"])
-            if tier_denial is not None:
-                return tier_denial, None
-    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=False)
-    if key_card_response is not None:
-        return key_card_response, None
-    if custom is None:
-        refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
-        if refusal is not None:
-            return refusal, None
-        request.state.conversation_model_plan = plan
-    store: HistoryStore | None = getattr(request.app.state, "history_store", None)
-    project_file_store: ProjectFileStore | None = request.app.state.project_file_store
-    if browser_project_id is not None and uid is None:
-        return JSONResponse({"error": {"code": "unauthorized", "message": "프로젝트를 사용하려면 로그인이 필요합니다."}}, status_code=401), None
-    return None, (raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store)
 
 async def api_chat(request: Request) -> JSONResponse:
     intake_response, intake_values = await _api_chat_intake(request)

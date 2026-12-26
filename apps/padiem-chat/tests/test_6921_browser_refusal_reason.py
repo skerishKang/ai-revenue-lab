@@ -21,10 +21,10 @@ from app.main import create_app
 from app.request_contract import (
     BrowserRequestError,
     StaleChatClientError,
-    _validate_payload,
     _validate_payload_parts,
 )
 from app.request_telemetry import _SAFE_VALUE
+from _support.read_input import validate_payload
 
 SESSION_SECRET = "issue-6921-session-secret-not-a-real-credential-000000"
 USER_TEXT = "private-prompt-marker-6921"
@@ -44,7 +44,7 @@ def _settings() -> Settings:
 
 def _reason_of(payload) -> str:
     with pytest.raises(BrowserRequestError) as info:
-        _validate_payload(payload)
+        validate_payload(payload)
     return info.value.reason
 
 

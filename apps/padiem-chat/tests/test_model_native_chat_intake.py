@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from app.history import MAX_HISTORY_MESSAGE_CHARS, _bounded_text
-from app.request_contract import BrowserRequestError, MAX_BROWSER_BODY_BYTES, _validate_payload
+from app.request_contract import BrowserRequestError, MAX_BROWSER_BODY_BYTES
+from _support.read_input import validate_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +20,7 @@ def test_browser_contract_forwards_messages_past_old_count_and_character_caps():
     long_text = "긴 입력 " * 10_000 + "끝"
     messages = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"turn-{i}"} for i in range(40)]
     messages.append({"role": "user", "content": long_text})
-    validated, *_ = _validate_payload({"messages": messages})
+    validated, *_ = validate_payload({"messages": messages})
     assert validated == messages
     assert len(validated) == 41
     assert validated[-1]["content"] == long_text
@@ -30,7 +31,7 @@ def test_browser_contract_forwards_messages_past_old_count_and_character_caps():
 def test_browser_contract_retains_role_field_and_empty_message_guards():
     for messages in ([], [{"role": "tool", "content": "unsafe"}], [{"role": "user", "content": ""}], [{"role": "user", "content": "x", "extra": "unsafe"}]):
         with pytest.raises(BrowserRequestError):
-            _validate_payload({"messages": messages})
+            validate_payload({"messages": messages})
 
 
 def test_persisted_history_is_transparently_marked_as_preview():
