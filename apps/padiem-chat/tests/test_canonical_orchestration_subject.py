@@ -261,6 +261,58 @@ def test_every_field_the_shared_bridge_takes_is_taken_here(name) -> None:
     assert set(shared) - set(ours) == set()
 
 
+@pytest.mark.parametrize("name", ["build_engine_request", "start", "start_stream", "resume", "cancel"])
+def test_every_field_taken_here_is_handed_on(name, monkeypatch) -> None:
+    """받기만 하고 넘기지 않는 칸도, 공용 연결에는 있는데 여기서 빠진 칸도 없다."""
+    shared = inspect.signature(getattr(B62EngineOrchestrationBridge, name)).parameters
+    sent = {field: object() for field in shared if field != "self"}
+    sent["user_id"] = PRODUCT_USER
+    if "subject_id" in sent:
+        sent["subject_id"] = CANONICAL_SUBJECT
+    handed = {}
+    bridge, _client, store, _resolver = _bridge()
+
+    def record(*_self, **fields):
+        handed.update(fields)
+        return {}
+
+    async def record_later(*_self, **fields):
+        handed.update(fields)
+
+    async def record_stream(*_self, **fields):
+        handed.update(fields)
+        yield {}
+
+    async def run():
+        ours = getattr(bridge, name)
+        if name == "build_engine_request":
+            monkeypatch.setattr(B62EngineOrchestrationBridge, name, staticmethod(record))
+            token = bridge._current_engine_subject.set(CANONICAL_SUBJECT)
+            try:
+                ours(**sent)
+            finally:
+                bridge._current_engine_subject.reset(token)
+        elif name == "start_stream":
+            monkeypatch.setattr(B62EngineOrchestrationBridge, name, record_stream)
+            assert [record async for record in ours(**sent)] == [{}]
+        else:
+            monkeypatch.setattr(B62EngineOrchestrationBridge, name, record_later)
+            await ours(**sent)
+
+    if name in ("resume", "cancel"):
+        async def paused(**_named):
+            return OrchestrationSnapshot(
+                continuation_ref=CONTINUATION_REF, user_id=PRODUCT_USER, pause_id="pause_1",
+                engine_request={"subject_id": CANONICAL_SUBJECT}, user_text="질문", conversation_id=None,
+                expires_at="2099-01-01T01:00:00+00:00", state="active")
+
+        monkeypatch.setattr(store, "load_active", paused)
+    asyncio.run(run())
+    if name == "build_engine_request":
+        sent["user_id"] = CANONICAL_SUBJECT
+    assert handed == sent
+
+
 def test_the_first_read_step_reaches_the_engine_request() -> None:
     bridge, client, _store, _resolver = _bridge()
     step = {"tool_id": "claw.pc.list_files", "arguments": {"path": "D:/"}}
