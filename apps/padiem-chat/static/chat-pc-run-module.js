@@ -130,7 +130,7 @@
           try {
             response = await fetch(
               "/api/claw/runs/" + encodeURIComponent(runId) + "/pending-result",
-              { headers: { Accept: "application/json" }, cache: "no-store", signal }
+              { headers: { Accept: "application/json", "Accept-Language": globalThis.__padiemLocale?.getCurrent?.() === "en" ? "en" : "ko" }, cache: "no-store", signal }
             );
           } catch (error) {
             if (signal.aborted || error?.name === "AbortError") throw error;

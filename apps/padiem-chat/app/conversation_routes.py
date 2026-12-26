@@ -17,6 +17,7 @@ from .history import HistoryPinUnavailable, HistoryStore, validate_conversation_
 from .history import PRODUCT_SCOPE_CHAT
 from .history import MAX_HISTORY_TITLE_CHARS
 from .mcp_approval_pending import approval_conversation_index, pending_approvals_for_owner, pending_fields
+from .pc_scope_notice_language import with_shown_notices
 from .project_files import project_file_trash_expired
 from .trash_cursor import TrashCursorError
 from .history_conversation_page import (
@@ -292,7 +293,7 @@ async def api_conversation_detail(request: Request) -> JSONResponse:
         return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)
     from .chat_failed_turn import annotate_failed_messages, continuation_capable
     return JSONResponse({"conversation": annotate_failed_messages(
-        conversation, continuable=continuation_capable(store))})
+        with_shown_notices(request, conversation), continuable=continuation_capable(store))})
 
 
 async def _conversation_owner_and_id(request: Request):
@@ -346,7 +347,8 @@ async def api_conversation_restore(request: Request) -> JSONResponse:
         return _history_unavailable()
     if restored is None:
         return _conversation_not_found()
-    return JSONResponse({"restored": True, "conversation_id": cid, "conversation": restored})
+    return JSONResponse({"restored": True, "conversation_id": cid,
+                         "conversation": with_shown_notices(request, restored)})
 
 
 async def api_conversation_permanent_delete(request: Request) -> JSONResponse:

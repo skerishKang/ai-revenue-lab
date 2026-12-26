@@ -650,10 +650,12 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
     context_cache: dict[str, Any] = {}
     from app.pc_context_compaction import PCContextCompactor, PCContextCompactionError
     from app.pc_context_continuation import checkpoint_answer, plain_user_answer
+    from padiem_ai_core.pc_plain_listing import plain_listing_answer
     compactor = PCContextCompactor(store=compaction_store, store_factory=compaction_store_factory)
     budget_cache = {"resolved": compaction_token_budget is not None, "value": compaction_token_budget}
 
     first_decisions = [dict(initial_decision)] if initial_decision is not None else []
+    plain_listing: list[tuple[dict[str, Any], Any]] = []  # the first step taken, until its result is seen
 
     async def record_scope():
         owner = _PC_QUERY_OWNER.get()
@@ -831,6 +833,14 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             first_decisions.clear()
             observations = tuple(observations) + (refusal,)
         dropped = ""
+        if plain_listing:
+            (decision, plain) = plain_listing.pop()
+            answer = plain and refusal is None and len(observations) == 1 and plain_listing_answer(
+                decision["tool_id"], decision["arguments"], observations[0].get("output"), plain)
+            if answer:
+                print("pc_step_select source=server", flush=True)
+                driver.server_answer = answer
+                return {"action": "complete", "answer": answer}
         if first_decisions:
             decision = first_decisions.pop()
             if not getattr(driver, "first_decision_may_be_dropped", False):
@@ -838,6 +848,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                 return decision
             if driver.can_take_first(decision):
                 print("pc_step_select source=initial first=used", flush=True)
+                plain_listing.append((decision, getattr(driver, "plain_listing", None)))
                 return decision
             dropped = " first=refused"
         print("pc_step_select source=model" + dropped, flush=True)

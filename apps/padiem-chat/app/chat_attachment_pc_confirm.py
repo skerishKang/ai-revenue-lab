@@ -8,13 +8,17 @@ the stored turn right before it is the one the question was asked for.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import secrets
+import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
+
+from starlette.responses import JSONResponse
 
 from . import chat_attachment_pc_save as save
 from .chat_attachment_pc_paths import plan_attachment_paths
@@ -22,24 +26,33 @@ from .chat_attachment_pc_result import (
     ATTACHMENT_SAVE_ANSWER_FAILED,
     ORIGINAL_UNAVAILABLE_PREFIX,
     original_unavailable_answer,
+    run_result_reader,
 )
-from .chat_pc_drive import PC_WORK_FAILED_CODE, pc_execution_readiness
+from .chat_pc_drive import CHAT_PC_RUN_PREFIX, PC_WORK_FAILED_CODE, pc_execution_readiness
 from .history_constants import MAX_HISTORY_TITLE_CHARS, PRODUCT_SCOPE_CHAT
 from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS
+from .mcp_pc_attachment import pick_attachment_root
 from .pc_command_confirmation import (
     ACTION_PC_COMMAND,
+    ATTACHMENT_REMOVED_PREFIX,
+    ATTACHMENT_STOPPED_PREFIX,
+    ATTACHMENT_DENIED_PREFIX,
+    ATTACHMENT_PENDING_PREFIX as PENDING_PREFIX,
+    ATTACHMENT_TAKEN_PREFIX,
     STATUS_AWAITING_CONFIRMATION,
+    STATUS_CANCELLED,
     STATUS_EXPIRED,
     binds_row_to_turn,
     is_affirmative_reply,
     select_pending_command_row,
 )
+from .pc_dispatch_ttl import answer_window_ended
 from .pc_helper_away import HELPER_AWAY_TEXT, offline_words
 from .pc_work_context import resolve_pc_work_context
 from .swallowed_failure_log import log_swallowed_failure
+from .tus_chat_attachment import chat_attachment_store
 
 _LOG = logging.getLogger(__name__)
-PENDING_PREFIX = "attachment-save:"
 #: 저장할지 묻는 카드의 끝. 이미 답한 카드인지 가릴 때도 이 값과 견준다.
 ASK_SAVE_SUFFIX = "에 첨부를 저장할까요? 저장하려면 '네'라고 답해 주세요."
 NOT_KEPT_PREFIX = (
@@ -69,14 +82,18 @@ ATTACHMENT_SAVE_SEND_KEPT_ONLY = (
 )
 
 
-def _path_mark(path: str) -> str:
-    return hashlib.blake2s(path.encode("utf-8"), digest_size=6).hexdigest()
+def _path_mark(path: str, entry: Mapping[str, Any]) -> str:
+    # Keep the bounded card shape while binding both the destination and original.
+    identity = json.dumps([
+        path, entry.get("destination"), entry.get("attachment_id"), entry.get("name"), entry.get("sha256"),
+    ], ensure_ascii=False)
+    return hashlib.blake2s(identity.encode("utf-8"), digest_size=6).hexdigest()
 
 
 def _pending_summary(card: Mapping[str, Any]) -> str | None:
     summary = PENDING_PREFIX + json.dumps(
         {"a": card["attachment_id"], "d": card["device_id"], "q": card["question"],
-         "n": card["count"], "i": card["index"], "h": _path_mark(card["path"])},
+         "n": card["count"], "i": card["index"], "h": _path_mark(card["path"], card)},
         ensure_ascii=False, separators=(",", ":"),
     )
     # The store cuts a longer summary, and a cut record cannot be read back.
@@ -84,10 +101,11 @@ def _pending_summary(card: Mapping[str, Any]) -> str | None:
 
 
 def _parse_pending_summary(summary: Any) -> dict[str, Any] | None:
-    if not isinstance(summary, str) or not summary.startswith(PENDING_PREFIX):
+    if not isinstance(summary, str) or not summary.startswith((
+            PENDING_PREFIX, ATTACHMENT_TAKEN_PREFIX, ATTACHMENT_REMOVED_PREFIX, ATTACHMENT_STOPPED_PREFIX)):
         return None
     try:
-        value = json.loads(summary[len(PENDING_PREFIX):])
+        value = json.loads(summary.partition(":")[2])
     except ValueError:
         return None
     if (not isinstance(value, dict)
@@ -160,6 +178,7 @@ async def ask_attachment_save(
     cards = [_pending_summary({
         **entry, "device_id": device_id, "question": question,
         "count": len(kept), "index": index,
+        "destination": pick_attachment_root(roots, entry["path"]),
     }) for index, entry in enumerate(kept)]
     staged: list[str] = []
     cid = conversation_id
@@ -181,78 +200,148 @@ async def ask_attachment_save(
     answer = "\n".join([
         f"`{paths}`{ASK_SAVE_SUFFIX}", *notes,
     ])
+    message_id = staged[0] + "_question"
     try:
-        await store.append_step_result_message(
-            user_id=uid, run_id=staged[0], message_id=staged[0] + "_question", content=answer,
+        stored = await store.append_step_result_message(
+            user_id=uid, run_id=staged[0], message_id=message_id, content=answer,
         )
     except Exception as exc:
         log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="question", exc=exc)
+        stored = False
+    if stored is not True:
+        # The append may have committed before its acknowledgement was lost.
+        try:
+            stored = await store._first(
+                "SELECT m.id FROM conversations c JOIN messages m ON m.conversation_id=c.id "
+                "WHERE c.id=? AND c.user_id=? AND c.product_scope=? AND c.deleted_at IS NULL "
+                "AND m.id=? AND m.role='assistant' AND m.content=?",
+                cid, uid, PRODUCT_SCOPE_CHAT, message_id, answer,
+            )
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="read_question", exc=exc)
+            stored = False
+        if not stored:
+            for run_id in staged:
+                await save._set_run_status(store, uid, run_id, STATUS_CANCELLED)
+            return {**_failed(ATTACHMENT_SAVE_ANSWER_FAILED, cid), "recorded": True}
     return {"answer": answer, "turn_status": "needs_confirmation",
             "conversation_id": cid, "recorded": True}
 
 
 async def _question_cards(
-    store: Any, uid: str, conversation_id: str,
+    store: Any, uid: str, conversation_id: str, *, replay: bool = False,
 ) -> tuple[list[tuple[str, dict[str, Any]]], str] | None:
-    """The cards of the one question this turn answers, and its stored text.
-
-    No cards means the question is this turn's, but its window has closed.
-    """
+    """Only the latest stored question or its own approval can select this group."""
     rows = await store.list_recent_claw_runs(uid, conversation_id=conversation_id)
-    lead = select_pending_command_row(
-        rows, conversation_id=conversation_id, now=datetime.now(timezone.utc),
-    )
-    if lead is None:
-        # The window closed on this question. It is only told, never run.
-        lead = next((row for row in rows if row.get("action") == ACTION_PC_COMMAND
-                     and row.get("status") == STATUS_EXPIRED), None)
-    asked = _parse_pending_summary(lead.get("result_summary")) if lead is not None else None
-    if lead is None or asked is None:
+    group = {row["run_id"]: row for row in rows if row.get("action") == ACTION_PC_COMMAND}
+    if not group:
         return None
-    context = await store.get_conversation_model_context(
-        uid, conversation_id, product_scope=PRODUCT_SCOPE_CHAT,
+    # The question message and the answering user message are server-derived.
+    # A later turn, even one with the same title, cannot reopen an older card.
+    marker = await store._first(
+        "SELECT m.id, (SELECT u.id FROM messages u WHERE u.conversation_id=c.id "
+        "AND u.role='user' ORDER BY u.sequence_number DESC LIMIT 1) AS last_user "
+        "FROM conversations c JOIN messages m ON m.conversation_id=c.id "
+        "WHERE c.id=? AND c.user_id=? AND c.product_scope=? AND c.deleted_at IS NULL "
+        "AND m.sequence_number=(SELECT MAX(sequence_number) FROM messages WHERE conversation_id=c.id)",
+        conversation_id, uid, PRODUCT_SCOPE_CHAT,
     )
-    messages = context.get("messages") if isinstance(context, Mapping) else None
-    turn = next(
-        (item.get("content") for item in reversed(messages or [])
-         if isinstance(item, Mapping) and item.get("role") == "user"
-         and isinstance(item.get("content"), str)),
-        None,
-    )
-    if not isinstance(turn, str) or not binds_row_to_turn(lead, turn):
+    if not marker:
         return None
-    if lead.get("status") == STATUS_EXPIRED:
-        return [], turn
-    cards: dict[int, tuple[str, dict[str, Any]]] = {}
-    for row in rows:
+    key, _, phase = marker["id"].rpartition("_")
+    if phase not in ("question", "refused"):
+        key, _, phase = str(marker["last_user"]).rpartition("_")
+        if not replay or phase != "approved":
+            return None
+    lead = group.get(key)
+    if not lead:
+        return None
+    if phase == "refused" or str(lead.get("result_summary")).startswith(ATTACHMENT_DENIED_PREFIX):
+        return [(key, {"used": True, "i": 0, "n": 1})], ""
+    asked = _parse_pending_summary(lead.get("result_summary"))
+    if not asked or asked["i"] != 0:
+        return None
+    # A winner may have appended its own approval after the list was read.
+    used = phase == "approved" or lead["status"] in (STATUS_CANCELLED, "failed")
+    if used and not replay:
+        return None
+    turn = ""
+    if not used:
+        if not select_pending_command_row([lead], conversation_id=conversation_id, now=datetime.now(timezone.utc)):
+            return [(key, {"expired": True})], ""
+        context = await store.get_conversation_model_context(uid, conversation_id, product_scope=PRODUCT_SCOPE_CHAT)
+        messages = context.get("messages", []) if context else []
+        turn = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+        if not binds_row_to_turn(lead, turn):
+            if not replay:
+                return None
+            used = True
+    cards = []
+    for run_id, row in group.items():
         card = _parse_pending_summary(row.get("result_summary"))
-        if (card is not None and card["q"] == asked["q"]
-                and row.get("status") == STATUS_AWAITING_CONFIRMATION
-                and isinstance(row.get("run_id"), str)):
-            cards[card["i"]] = (row["run_id"], card)
-    return [cards[index] for index in sorted(cards)], turn
+        if card and card["q"] == asked["q"] and card["d"] == asked["d"] and card["n"] == asked["n"]:
+            card["card_id"] = run_id
+            card["pending_summary"] = row["result_summary"]
+            card["leader_id"] = key
+            # The one-use card stays retired. Its execution handle is reproducible
+            # across processes even when the caller never received the first reply.
+            card["execution"] = CHAT_PC_RUN_PREFIX + uuid.uuid5(uuid.NAMESPACE_URL, run_id).hex
+            card["used"] = used
+            cards.append((run_id, card))
+    return sorted(cards, key=lambda pair: pair[1]["i"]), turn
 
 
-async def _take_cards(store: Any, uid: str, cards: list[tuple[str, dict[str, Any]]]) -> bool | None:
-    """True when every card was taken, None when another "네" already took them."""
-    taken = 0
-    for run_id, _card in cards:
+async def _read_card(request, store, uid, run_id, *, execution=None):
+    """Poll only reads, within the same window as a first attachment result."""
+    origin = None
+    try:
+        async with asyncio.timeout(save._default_wait_seconds(request)):
+            while True:
+                try:
+                    origin = await store.get_claw_run(uid, run_id)
+                    if not execution or not origin or origin["status"] == "failed" or not str(
+                            origin.get("result_summary")).startswith(ATTACHMENT_TAKEN_PREFIX):
+                        return origin, None, None
+                    row = await store.get_claw_run(uid, execution)
+                    if row:
+                        result = await run_result_reader(store)(uid, execution, origin["conversation_id"])
+                        return origin, row, result.get("answer") if result else None
+                except Exception as exc:
+                    origin = None
+                    log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="read_receipt", exc=exc)
+                await asyncio.sleep(save.RESULT_POLL_SECONDS)
+    except TimeoutError:
+        if origin is None:
+            raise
+        return origin, None, None
+
+
+async def _take_cards(request, store, uid, cards) -> bool:
+    """Only this request's own durable receipts permit a dispatch."""
+    owner = secrets.token_urlsafe(9)
+    originals = json.dumps({card["execution"]: card["a"] for _, card in cards})
+    question = cards[0][0] + "_question"
+    for run_id, card in cards:
+        receipt = {key: card[key] for key in "adqni"}
+        receipt["h"] = owner
+        claimed = ATTACHMENT_TAKEN_PREFIX + json.dumps(receipt, ensure_ascii=False, separators=(",", ":"))
         try:
-            consumed = await store.consume_pc_command_confirmation(uid, run_id)
+            if not await store.consume_pc_command_confirmation(
+                uid, run_id, attachment_claim=(question, card["pending_summary"], claimed, originals),
+            ):
+                return False
         except Exception as exc:
             log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="consume", exc=exc)
-            consumed = False
-        if consumed is True:
-            taken += 1
-        elif not taken:
-            return None
-    return taken == len(cards)
+        row, _, _ = await _read_card(request, store, uid, run_id)
+        if not row or row["status"] != STATUS_CANCELLED or row.get("result_summary") != claimed:
+            return False
+    return True
 
 
 async def _run_confirmed(
     request: Any, store: Any, *, uid: str, conversation_id: str, reply: str,
-    turn: str, cards: list[dict[str, Any]],
-) -> dict[str, Any]:
+    turn: str, cards: list[dict[str, Any]], authorize=None,
+) -> dict[str, Any] | JSONResponse:
     device_id = cards[0]["d"]
     session, _subject_id, workspace_id = await save._resolve_chat_owner(request, uid)
     if session is None:
@@ -275,7 +364,7 @@ async def _run_confirmed(
     roots, target = await save._resolve_roots(
         request, session=session, uid=uid, device_id=device_id,
     )
-    if not roots or not isinstance(target, Mapping):
+    if not roots or not isinstance(target, Mapping) or target.get("device_id", device_id) != device_id:
         return _failed(ATTACHMENT_SAVE_PC_REFUSED, conversation_id)
     entries = []
     for card in cards:
@@ -283,14 +372,22 @@ async def _run_confirmed(
         loaded = await save._load_save_attachment(request, uid, reference)
         if loaded is None:
             return _failed(ATTACHMENT_SAVE_CARD_CHANGED, conversation_id)
-        entries.append({"attachment": reference, "attachment_id": card["a"],
-                        "name": save._attachment_name(loaded.get("name"))})
+        entries.append({"attachment": reference, "attachment_id": card["a"], "approval": card,
+                        "name": save._attachment_name(loaded.get("name")), "sha256": loaded["sha256"]})
     paths, unclear = plan_attachment_paths(roots, turn, [entry["name"] for entry in entries])
-    if unclear is not None or any(
-            _path_mark(path) != card["h"] for path, card in zip(paths, cards, strict=True)):
+    if unclear is not None:
         return _failed(ATTACHMENT_SAVE_CARD_CHANGED, conversation_id)
     for entry, path in zip(entries, paths, strict=True):
         entry["path"] = path
+        entry["destination"] = pick_attachment_root(roots, path)
+        if not entry["destination"] or _path_mark(path, entry) != entry["approval"]["h"]:
+            return _failed(ATTACHMENT_SAVE_CARD_CHANGED, conversation_id)
+    if authorize is not None:
+        decision = await authorize()
+        if decision is not None and not decision.allowed:
+            from .chat_routes import _usage_denied_response
+
+            return _usage_denied_response(decision)
     return await save._execute_entries(
         request, store, uid=uid, workspace_id=workspace_id, session=session,
         device_id=device_id, user_text=reply, entries=entries,
@@ -298,57 +395,132 @@ async def _run_confirmed(
     )
 
 
+def _unconfirmed(conversation_id):
+    return {"answer": "PC에 저장됐는지 확인하지 못했습니다. 기존 실행 결과를 확인해 주세요.",
+            "turn_status": "result_unconfirmed", "conversation_id": conversation_id}
+
+
+async def _replay(request, store, uid, conversation_id, cards):
+    """A losing request can observe the winner's decision, never finish it."""
+    results = []
+    awaiting_stage = False
+    for card_id, card in cards:
+        run_id = card.get("execution")
+        origin, row, answer = await _read_card(request, store, uid, card_id, execution=run_id)
+        if not origin or origin.get("conversation_id") != conversation_id or origin.get("action") != ACTION_PC_COMMAND:
+            return _failed(ATTACHMENT_SAVE_CARD_CHANGED, conversation_id)
+        summary = str(origin.get("result_summary"))
+        if summary.startswith(ATTACHMENT_DENIED_PREFIX):
+            reason = summary.removeprefix(ATTACHMENT_DENIED_PREFIX)
+            if reason.startswith("["):
+                status, error, after = json.loads(reason)
+                return JSONResponse({"error": error}, status_code=status,
+                                    headers={"Retry-After": after} if after is not None else None)
+            return _failed(reason, conversation_id)
+        if origin["status"] == STATUS_EXPIRED or (not run_id and origin["status"] == STATUS_AWAITING_CONFIRMATION):
+            return _failed(ATTACHMENT_SAVE_CARD_EXPIRED, conversation_id)
+        if summary.startswith(ATTACHMENT_REMOVED_PREFIX):
+            return _failed("첨부 원본이 정리 중이거나 없어 PC에 보내지 않았습니다.", conversation_id)
+        if not summary.startswith(ATTACHMENT_TAKEN_PREFIX) or not run_id:
+            return _failed("저장 요청이 취소되어 PC에 보내지 않았습니다." if origin["status"] == STATUS_CANCELLED
+                           else ATTACHMENT_SAVE_CARD_CHANGED, conversation_id)
+        name = "첨부 파일"
+        if row is None:
+            status = "failed" if origin["status"] == "failed" else "in_progress"
+            if status == "in_progress":
+                if answer_window_ended(origin):
+                    return _unconfirmed(conversation_id)
+                awaiting_stage = True
+        elif row.get("conversation_id") != conversation_id or row.get("action") != "pc_files_query":
+            return _failed(ATTACHMENT_SAVE_CARD_CHANGED, conversation_id)
+        elif answer:
+            # The owner's cancellation stays terminal. A late, verified file
+            # receipt still tells what happened, without reopening that run.
+            status = "failed" if answer.startswith((save.failed_answer(""), original_unavailable_answer(""))) else "completed"
+        elif row["status"] in ("cancelled", "timed_out", "failed", "completed"):
+            return _unconfirmed(conversation_id)
+        else:
+            status = "in_progress"
+        if status == "failed" and answer:
+            name = answer.removeprefix(save.failed_answer("")).removeprefix(original_unavailable_answer(""))
+        elif status != "completed":
+            files = chat_attachment_store(request)
+            meta = await files.read_owner_attachment_meta(uid, card["a"]) if files else None
+            if meta and meta.get("name"):
+                name = save._attachment_name(meta["name"])
+            if status == "failed":
+                answer = save.failed_answer(name)
+        results.append({"name": name, "status": status, "answer": answer, "run_id": run_id})
+    reply = save._turn_payload(request, results)
+    if awaiting_stage:
+        reply["answer"] = _unconfirmed(conversation_id)["answer"]
+    return {**reply, "conversation_id": conversation_id}
+
+
 async def resolve_pending_attachment_save(
     request: Any, *, uid: str, user_text: str, conversation_id: str | None,
-) -> dict[str, Any] | None:
-    """Save the attachments of the question this "네" answers, or None."""
+) -> dict[str, Any] | JSONResponse | None:
+    """Choose the question once, before either address can count a general turn."""
     if not conversation_id or not is_affirmative_reply(user_text):
         return None
     store = getattr(request.app.state, "history_store", None)
-    if any(not callable(getattr(store, name, None)) for name in (
-            "list_recent_claw_runs", "get_conversation_model_context",
-            "consume_pc_command_confirmation")):
+    if store is None or not callable(getattr(store, "list_recent_claw_runs", None)):
         return None
-    try:
-        asked = await _question_cards(store, uid, conversation_id)
-    except Exception as exc:
-        log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="read_cards", exc=exc)
-        return None
+    authorize = getattr(getattr(request, "state", None), "attachment_authorize", None)
+    asked = await _question_cards(store, uid, conversation_id, replay=authorize is not None)
     if asked is None:
         return None
     cards, turn = asked
-    if not cards:
-        payload = _failed(ATTACHMENT_SAVE_CARD_EXPIRED, conversation_id)
-        await save.record_plain_answer(store, uid, conversation_id, user_text, payload)
+    if cards and cards[0][1].get("expired"):
+        leader = cards[0][0]
+        await store.append_step_result_message(user_id=uid, run_id=leader,
+                                               message_id=leader + "_refused", content=ATTACHMENT_SAVE_CARD_EXPIRED)
+        return _failed(ATTACHMENT_SAVE_CARD_EXPIRED, conversation_id)
+    if not cards or len(cards) != cards[0][1]["n"] or any(card["i"] != i for i, (_, card) in enumerate(cards)):
+        return _failed(ATTACHMENT_SAVE_CARD_CHANGED, conversation_id)
+    if cards[0][1]["used"] or not await _take_cards(request, store, uid, cards):
+        return await _replay(request, store, uid, conversation_id, cards)
+    payload = await _run_confirmed(
+        request, store, uid=uid, conversation_id=conversation_id, reply=user_text,
+        turn=turn, authorize=authorize, cards=[card for _, card in cards],
+    )
+    if isinstance(payload, dict) and payload.pop("recorded", False):
         return payload
-    taken = await _take_cards(store, uid, cards)
-    if taken is None:
-        return None
-    if not taken or len(cards) != cards[0][1]["n"]:
-        payload = _failed(ATTACHMENT_SAVE_CARD_CHANGED, conversation_id)
+    # A refusal before dispatch belongs to the question, not to a new exchange.
+    leader = cards[0][0]
+    if isinstance(payload, JSONResponse):
+        reason = json.dumps([payload.status_code, json.loads(bytes(payload.body))["error"],
+                             payload.headers.get("retry-after")], ensure_ascii=False, separators=(",", ":"))
     else:
-        try:
-            payload = await _run_confirmed(
-                request, store, uid=uid, conversation_id=conversation_id,
-                reply=user_text, turn=turn, cards=[card for _run_id, card in cards],
-            )
-        except Exception as exc:
-            log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="run", exc=exc)
-            payload = _failed(ATTACHMENT_SAVE_ANSWER_FAILED, conversation_id)
-    await save.record_plain_answer(store, uid, conversation_id, user_text, payload)
+        reason = payload["answer"]
+    receipt = ATTACHMENT_DENIED_PREFIX + reason
+    if len(receipt) > MAX_RUN_RESULT_SUMMARY_CHARS:
+        return _unconfirmed(conversation_id)
+    await store.update_claw_run_status(uid, leader, "failed", result_summary=receipt)
+    if isinstance(payload, dict):
+        await store.append_step_result_message(user_id=uid, run_id=leader,
+                                               message_id=leader + "_refused", content=reason)
     return payload
 
 
 async def pending_attachment_response(
-    request: Any, *, uid: str, user_text: str, conversation_id: str | None,
+    request: Any, *, uid: str, user_text: str, conversation_id: str | None, authorize=None,
 ):
-    payload = await resolve_pending_attachment_save(
-        request, uid=uid, user_text=user_text, conversation_id=conversation_id,
-    )
-    if payload is None:
-        return None
-    from starlette.responses import JSONResponse
+    from .turn_save_recovery import finish_save
 
+    if authorize is not None:
+        request.state.attachment_authorize = authorize
+    work = resolve_pending_attachment_save(request, uid=uid, user_text=user_text, conversation_id=conversation_id)
+    try:
+        payload = await finish_save(work) if authorize is not None else await work
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="read_result", exc=exc)
+        payload = _unconfirmed(conversation_id)
+    finally:
+        if authorize is not None:
+            del request.state.attachment_authorize
+    if payload is None or isinstance(payload, JSONResponse):
+        return payload
     return JSONResponse(payload)
 
 
