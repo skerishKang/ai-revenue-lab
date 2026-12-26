@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 
 import pytest
 
 from app.canonical_orchestration_bridge import CanonicalSubjectB62EngineOrchestrationBridge
 from app.control_plane_identity import IdentityBridgeError
-from app.orchestration_bridge import B62OrchestrationError, OrchestrationSnapshot
+from app.orchestration_bridge import (
+    B62EngineOrchestrationBridge, B62OrchestrationError, OrchestrationSnapshot,
+)
 from app.task_modes import get_task_mode
 
 PRODUCT_USER = "usr_0123456789abcdef0123456789abcdef"
@@ -248,3 +251,30 @@ def test_product_user_never_becomes_canonical_subject_in_canonical_mode() -> Non
 
     assert client.orchestrate_request["subject_id"] != PRODUCT_USER
     assert store.snapshot.user_id == PRODUCT_USER
+
+
+@pytest.mark.parametrize("name", ["build_engine_request", "start", "start_stream"])
+def test_every_field_the_shared_bridge_takes_is_taken_here(name) -> None:
+    shared = inspect.signature(getattr(B62EngineOrchestrationBridge, name)).parameters
+    ours = inspect.signature(getattr(CanonicalSubjectB62EngineOrchestrationBridge, name)).parameters
+
+    assert set(shared) - set(ours) == set()
+
+
+def test_the_first_read_step_reaches_the_engine_request() -> None:
+    bridge, client, _store, _resolver = _bridge()
+    step = {"tool_id": "claw.pc.list_files", "arguments": {"path": "D:/"}}
+
+    asyncio.run(
+        bridge.start(
+            user_id=PRODUCT_USER,
+            messages=[{"role": "user", "content": "질문"}],
+            skill=get_task_mode("auto"),
+            model_id="kilo/minimax-minimax-m3-free",
+            user_text="질문",
+            conversation_id="chat_0123456789abcdef0123456789abcdef",
+            pc_first_decision=step,
+        )
+    )
+
+    assert client.orchestrate_request["pc_first_decision"] == step
