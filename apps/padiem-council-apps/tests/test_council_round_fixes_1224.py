@@ -417,7 +417,7 @@ def test_1_reopening_an_old_book_drops_the_previous_notes_and_shows_its_own_stra
         out = page.locator("#councilBookOutput").input_value()
         assert "근거 기록" not in out, out
         notes = _notes_text(page)
-        assert "가온동 준비 회의.txt" in notes, notes
+        assert notes.endswith("근거 기록: 가온동 준비 회의") and ".txt" not in notes, notes
         assert "행사 일시 확인" not in notes, notes
     finally:
         ctx.close()

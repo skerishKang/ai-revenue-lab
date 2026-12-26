@@ -315,8 +315,8 @@ def test_saved_list_390_keeps_date_whole_and_clamps_long_title_with_title_attr(u
                     assert m["scrollWidth"] <= width, (width, m)
                     assert len(m["rows"]) == 2, (width, m)
                     expected_titles = [
-                        VERY_LONG_SPEECH_NAME.replace(".txt", "").replace("_2026-12-20", ""),
-                        LONG_SPEECH_NAME.replace(".txt", "").replace("_2026-12-20", ""),
+                        VERY_LONG_SPEECH_NAME.removeprefix("축사_").replace(".txt", "").replace("_2026-12-20", ""),
+                        LONG_SPEECH_NAME.removeprefix("축사_").replace(".txt", "").replace("_2026-12-20", ""),
                     ]
                     expected_files = [VERY_LONG_SPEECH_NAME, LONG_SPEECH_NAME]
                     for idx, row in enumerate(m["rows"]):

@@ -315,24 +315,38 @@ body.council-body {
   color: var(--council-text);
 }
 .council-form textarea { min-height: 92px; resize: vertical; }
-.council-more {
-  border: 1px solid var(--council-border);
-  border-radius: 14px;
-  padding: 0 clamp(14px, 1.8vw, 20px);
-  background: var(--council-surface);
+.council-sns-info { margin-inline: 0; }
+.council-form input::placeholder,
+.council-form textarea::placeholder,
+.council-tool-search-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
-.council-more > summary {
+.council-more > summary,
+.council-pc-ref-toggle {
   display: flex;
+  box-sizing: border-box;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
   min-height: 44px;
+  padding: 8px 14px;
+  font: inherit;
   font-size: 16px;
   font-weight: 700;
+  text-align: left;
+  border: 1px solid var(--council-border);
+  border-radius: 999px;
+  background: var(--council-surface);
   color: var(--council-text);
-  text-decoration: underline;
-  text-decoration-color: var(--council-accent);
-  text-underline-offset: 4px;
   cursor: pointer;
 }
+.council-more > summary::after,
+.council-pc-ref-toggle::after { content: "▼"; flex: 0 0 auto; }
+.council-more[open] > summary::after,
+.council-pc-ref-wrap.is-open .council-pc-ref-toggle::after { content: "▲"; }
+.council-more[open] .council-more-body { margin-top: 8px; }
 .council-more-body { display: grid; gap: 12px; padding: 4px 0 clamp(14px, 1.8vw, 20px); }
 .council-form-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .council-generate,
@@ -1598,6 +1612,9 @@ html[data-style="light"] { --pa-sun-op: .82; }
   box-shadow: var(--shadow);
 }
 .council-theme-group { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#councilCountryGroup:not(:has(option:enabled:not([hidden]) ~ option:enabled:not([hidden]))) {
+  display: none;
+}
 .council-theme-legend { font-family: var(--font-label); font-size: 11px; letter-spacing: .12em; color: var(--muted); grid-column: 1 / -1; }
 .council-theme-group button {
   min-height: var(--pa-target);
@@ -1788,6 +1805,7 @@ html[data-style="light"] { --pa-sun-op: .82; }
   flex-wrap: wrap;
 }
 .council-works-intro { display: grid; gap: 0; min-width: 0; }
+.council-works-intro .council-eyebrow { color: color-mix(in srgb, var(--gold) 30%, var(--text)); }
 .council-works-head h2 {
   font-family: var(--font-display);
   font-size: clamp(24px, 2.64vw, 38px);
@@ -2870,7 +2888,7 @@ html.council-in-workspace .council-card.active { padding: 16px; }
   flex: 0 0 auto;
 }
 .council-tool-notice.council-notice-success {
-  color: var(--success);
+  color: color-mix(in srgb, var(--success) 50%, var(--text));
   font-weight: 700;
 }
 .council-tool-notice.council-notice-success::before {
@@ -3501,6 +3519,15 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   word-break: keep-all;
 }
 .council-saved-title { flex: 1 1 auto; min-width: 0; word-break: keep-all; overflow-wrap: break-word; }
+.council-saved-platform {
+  display: inline-block;
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  font-size: 14px;
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  white-space: nowrap;
+}
 .council-saved-meta { flex: 0 0 auto; }
 .council-saved-meta,
 .council-saved-date,
@@ -3537,26 +3564,7 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
     display: block;
   }
   .council-pc-ref-fieldset > legend { display: none; }
-  .council-pc-ref-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    min-height: 44px;
-    padding: 8px 14px;
-    font: inherit;
-    font-size: 16px;
-    font-weight: 700;
-    text-align: left;
-    border: 1px solid var(--council-border);
-    border-radius: 999px;
-    background: var(--council-surface);
-    color: var(--council-text);
-    cursor: pointer;
-  }
-  .council-pc-ref-toggle::after { content: "▾"; flex: 0 0 auto; }
-  .council-pc-ref-wrap.is-open .council-pc-ref-toggle::after { content: "▴"; }
+  .council-pc-ref-toggle { display: flex; }
   .council-pc-ref-wrap:not(.is-open) .council-pc-ref { display: none; }
   .council-pc-ref-wrap.is-open .council-pc-ref { display: grid; margin-top: 8px; }
   .council-pc-ref-fieldset:has(.council-pc-ref-wrap.is-open) {
@@ -3633,6 +3641,14 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
     column-gap: 12px;
     row-gap: 6px;
   }
+  /* 두 칸 양식에서 긴 글은 한 행을 쓰고 사진·생성 단추까지 첫 화면에 둔다. */
+  .council-form .council-sns-info {
+    row-gap: 6px;
+    padding-block: 8px;
+  }
+  #councilSpeechForm .council-pc-ref-fieldset { padding-block: 16px; }
+  #councilSnsForm .council-pc-ref-fieldset { padding-block: 8px; }
+  .council-sns-info textarea[name="memo"] { min-height: 66px; }
   /* 두 칸짜리 양식은 날짜 안내를 항목명 옆에 두어 생성 단추가 밀리지 않게 한다. */
   .council-form label:has(> .council-date-hint) {
     grid-template-columns: max-content minmax(0, 1fr);
@@ -3715,13 +3731,57 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   }
 }
 
-@media (min-width: 1200px) {
+@media (min-width: 1200px) and (max-width: 1599px) {
   /* 고정 단추 옆에 오는 마지막 설명도 단추 왼쪽에서 줄을 바꾼다. */
   .council-strip { padding-right: 124px; }
 }
 @media (min-width: 1200px) and (max-width: 1259px) {
   /* 1000px 양식 양옆에 남은 여백 안에서 띄운다. */
   body.council-body .pf-cfb-open { right: 8px; padding-inline: 8px; }
+}
+
+/* 의견 창과 접수 알림은 이 화면의 종이·글자·입력칸 색을 따른다. */
+body.council-body .pf-cfb-panel {
+  box-sizing: border-box;
+  max-width: min(360px, 100vw - 32px);
+  background: var(--paper);
+  color: var(--text);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+  font: inherit;
+}
+body.council-body .pf-cfb-panel textarea,
+body.council-body .pf-cfb-panel button {
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: var(--council-surface);
+  border: 1px solid var(--muted);
+  border-radius: 14px;
+  padding: 8px 12px;
+}
+body.council-body .pf-cfb-panel textarea { margin-top: 6px; }
+body.council-body .pf-cfb-panel textarea::placeholder { color: var(--muted); opacity: 1; }
+body.council-body .pf-cfb-panel button {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+body.council-body .pf-cfb-panel button[type="submit"] {
+  background: var(--text);
+  color: var(--paper);
+}
+body.council-body .pf-cfb-panel .pf-cfb-status { color: var(--muted); }
+body.council-body .pf-cfb-toast .pf-cfb-toast-receipt {
+  max-width: 28ch;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* #10344 7: 다크 모양의 입력칸·선택칸·여러 줄 칸 테두리는 칸 바탕과 칸 바깥 바탕 모두에

@@ -282,7 +282,7 @@ _RECT_JS = r"""
     const b = e.getBoundingClientRect();
     const cs = getComputedStyle(e);
     out[s] = {left: b.left, top: b.top, right: b.right, bottom: b.bottom,
-              width: b.width, height: b.height, display: cs.display,
+              width: b.width, height: b.height, display: cs.display, inner: e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
               cols: cs.gridTemplateColumns, wordBreak: cs.wordBreak, overflowWrap: cs.overflowWrap};
   }
   out.scrollWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
@@ -537,14 +537,14 @@ def test_phone_390_stays_single_column_and_forms_keep_their_width(url):
             m = _rects(page, [
                 "#councilSnsForm", "#councilSnsForm [name=event]",
                 "#councilSnsForm [name=whenwhere]", "#councilSnsForm [name=content]",
-                "#councilSnsForm [name=tone]",
+                "#councilSnsForm [name=tone]", "#councilSnsForm .council-sns-info",
             ])
             assert m["vw"] == 390 and m["scrollWidth"] <= 390, m
             assert m["#councilSnsForm"]["width"] <= 330, m["#councilSnsForm"]
             ev, ww = m["#councilSnsForm [name=event]"], m["#councilSnsForm [name=whenwhere]"]
             assert ww["top"] >= ev["bottom"] - 1, (ev, ww)
             content = m["#councilSnsForm [name=content]"]
-            assert content["width"] >= m["#councilSnsForm"]["width"] - 2, (content, m["#councilSnsForm"])
+            assert m["#councilSnsForm .council-sns-info"]["width"] == m["#councilSnsForm"]["width"] and content["width"] == ev["width"] == ww["width"] == m["#councilSnsForm .council-sns-info"]["inner"], m
             assert len(m["#councilSnsForm"]["cols"].split()) == 1, m["#councilSnsForm"]["cols"]
 
             _open_tool(page, "meeting")

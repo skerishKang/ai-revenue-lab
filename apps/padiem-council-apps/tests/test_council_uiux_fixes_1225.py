@@ -333,8 +333,8 @@ def test_books_sort_by_last_change_but_meetings_keep_chapter_order(browser):
     with _open(browser, 1280, books) as (page, _):
         _tool(page, "meeting")
         assert page.locator(".council-book-check").evaluate_all("rows => rows.map(r => r.value)") == ["m1", "m2"]
-        assert page.locator(".council-book-open").all_inner_texts() == [
-            "여름.txt (0자)", "가을.txt (0자)", "봄.txt (0자)",
+        assert page.locator(".council-book-open").all_text_contents() == [
+            "여름 · 2026-12-01", "가을 · 2026-12-01", "봄 · 2026-04-01",
         ]
 
 
@@ -349,7 +349,7 @@ def test_unreadable_and_missing_dates_use_reverse_server_order(browser, kind):
     with _open(browser, 390, records) as (page, _):
         _tool(page, "meeting" if kind == "book" else kind)
         if kind == "book":
-            titles = [text.split(" (")[0] for text in page.locator(".council-book-open").all_inner_texts()]
+            titles = page.locator(".council-book-open").evaluate_all("rows => rows.map(row => row.title)")
         else:
             rows = page.locator(f"#council{kind.capitalize()}Saved .council-saved-open")
             rows.first.wait_for()
