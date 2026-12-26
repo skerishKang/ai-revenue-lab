@@ -11,7 +11,7 @@
 
 .media-tile:hover { border-color: var(--accent-2); transform: translateY(-2px); }
 
-.tile-thumb { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-sm); margin-bottom: 10px; background: var(--ivory-soft); }
+.tile-thumb { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-sm); margin-bottom: 10px; background: var(--ivory-soft); }
 
 /* 프로필 카드만 의원 소개의 베이지 바탕을 유지하고 사람을 자르지 않는다. */
 #mediaGrid .media-card:has(.tile-thumb[src*="profile-portrait"]) .tile-thumb {

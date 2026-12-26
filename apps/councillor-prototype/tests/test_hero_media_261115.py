@@ -284,8 +284,8 @@ def test_media_thumbs_are_readable_on_touch_screens(browser, base_url):
         )
         assert desktop, "no media thumbnails rendered at 1440px"
         for t in desktop:
-            # the desktop list keeps its compact 60x45 slot
-            assert t["w"] == 60 and t["h"] == 45, f"1440px: desktop thumb drifted to {t}"
+            # #10438: the desktop list uses the same readable slot as mobile.
+            assert t["w"] == 120 and t["h"] == 90, f"1440px: desktop thumb drifted to {t}"
     finally:
         page.close()
 
@@ -313,6 +313,7 @@ def test_the_stacked_hero_starts_at_the_nav_breakpoint():
     assert re.search(r"[.]hero-portrait[ ]*[{][^}]*position:[ ]*static", joined), (
         "the portrait must leave its absolute desktop position in the 900px block"
     )
-    assert re.search(r"[.]col-thumb[ ]*[{][^}]*width:[ ]*120px", joined), (
-        "the 900px block must enlarge the media thumbnails"
+    assert re.search(r"[.]col-thumb[ ]*[{][^}]*width:[ ]*120px;[^}]*height:[ ]*90px", styles), (
+        "the media thumbnails must be 120x90 at every width"
     )
+    assert not re.search(r"[.]col-thumb\s*\{[^}]*(?:width|height):", joined)

@@ -159,7 +159,8 @@ def test_fills_and_borders_keep_their_accent():
     assert _decl(".top-cta:hover", "background") == "var(--accent-2)"
     assert _decl(".home-search-go:hover", "background") == "var(--accent)"
     assert _decl(".brand-mark", "background") == "var(--accent)"
-    assert _decl(":focus-visible", "outline") == "2px solid var(--accent-2)"
+    assert _decl(":focus-visible", "outline") == "2px solid var(--accent-2-text)"
+    assert _resolve("var(--accent-2-text)", DARK) == "#7cc0ea"
 
 
 def test_body_breaks_korean_at_words():

@@ -2,7 +2,7 @@
   position: sticky; top: 0; z-index: 60;
   display: flex; align-items: center; justify-content: space-between;
   gap: 24px;
-  height: 60px; padding: 0 var(--gutter);
+  height: 60px; padding: 0 max(var(--gutter), (100% - var(--maxw)) / 2);
   background: var(--paper);
   border-bottom: 1px solid rgba(11, 26, 46, 0.10);
 }
@@ -38,6 +38,8 @@
 }
 
 .top-nav a:hover { opacity: 1; color: var(--accent-2-text); }
+
+.top-nav a:focus-visible { opacity: 1; transition-property: border-color, color; }
 
 .top-nav a.active { opacity: 1; font-weight: 700; border-bottom-color: var(--accent-text); }
 
@@ -177,9 +179,12 @@ html[data-text-size="large"] .icon-text-large { display: none; }
 .footer-nav { display: flex; gap: 8px 20px; flex-wrap: wrap; }
 
 .footer-nav a {
-  display: inline-flex; align-items: center; min-height: var(--tap);
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--tap); min-height: var(--tap);
   color: rgba(245, 241, 232, 0.8); text-decoration: none; font-size: var(--fs-body);
 }
+
+.site-footer :focus-visible { outline-color: var(--outlined-control-contrast); }
 
 .footer-nav a:hover { color: var(--paper); text-decoration: underline; }
 
@@ -495,14 +500,22 @@ body.lightbox-open .mobile-tabbar { visibility: hidden; }
    the existing activity/policy search screens without scripts (formaction only
    swaps the destination). Kept short so the mobile hero does not grow tall. */.home-search { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; max-width: 560px; }
 
-.home-search-input {
-  /* #8805 D1: 기본 최소 폭(글자 20자)이 글씨 크게에서 단추를 아랫줄로 밀었다. 0이면 단추 옆에 남는다. */
-  flex: 1 1 200px; min-width: 0; min-height: var(--tap); padding: 10px 14px;
-  border-radius: var(--radius-sm); border: 1px solid rgba(11, 26, 46, 0.22);
-  background: var(--paper); color: var(--navy-deep); font: inherit; font-size: var(--fs-body);
+.home-search-input, .activity-toolbar input, .bill-search input {
+  min-height: var(--tap); padding: 10px 14px; border-radius: var(--radius-sm);
+  border: 1px solid var(--input-border); background: var(--input-bg);
+  color: var(--text); font: inherit; font-size: var(--fs-body);
 }
 
-[data-theme="dark"] .home-search-input { background: transparent; border-color: var(--border); color: var(--text); }
+.home-search-input::placeholder, .activity-toolbar input::placeholder, .bill-search input::placeholder {
+  color: var(--muted); opacity: 1;
+}
+
+.home-search-input {
+  /* #8805 D1: 기본 최소 폭(글자 20자)이 글씨 크게에서 단추를 아랫줄로 밀었다. 0이면 단추 옆에 남는다. */
+  flex: 1 1 200px; min-width: 0;
+}
+
+[data-theme="light"] .home-search-input { color: var(--navy-deep); }
 
 .home-search-go, .home-search-alt {
   min-height: var(--tap); padding: 10px 16px; border-radius: var(--radius-sm);
