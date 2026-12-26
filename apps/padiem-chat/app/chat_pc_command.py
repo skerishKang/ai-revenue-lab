@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .pc_dispatch_ttl import chat_pc_dispatch_ttl
+from .identity_call_map import link_run
 from .claw_general_pc_intent import (
     _requested_local_command,
     _requested_natural_pc_query,
@@ -194,6 +195,7 @@ async def stage_pc_command_confirmation(
     from .chat_pc_drive import _new_lane_run_id
 
     run_id = _new_lane_run_id()
+    link_run(run_id)
     workspace_id = pc_context.get("workspace_id") if isinstance(pc_context, Mapping) else None
     if not isinstance(workspace_id, str) or not workspace_id:
         return _error("chat_pc_workspace_unavailable", "PC 작업 범위를 확인할 수 없습니다.", 503)
@@ -278,6 +280,7 @@ async def dispatch_chat_pc_command(
     except ChatPCDriveError as exc:
         return _error(exc.code, exc.user_message, exc.status_code)
     run_id = run_id or _new_lane_run_id()
+    link_run(run_id)
     try:
         saved_id = await begin(
             user_id=uid, run_id=run_id, workspace_id=pc_context["workspace_id"],

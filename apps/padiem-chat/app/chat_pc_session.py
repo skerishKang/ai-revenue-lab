@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse
 from . import mcp_gateway_session as transport
 from . import mcp_gateway_shell as shell
 from .mcp_pc_session_receipt import has_session_input
+from .identity_call_map import link_run
 from .swallowed_failure_log import log_swallowed_failure
 from .pc_command_confirmation import (
     direct_command_eligible, is_affirmative_reply, select_pending_command_row,
@@ -332,6 +333,7 @@ async def _stage(request, *, owner, operation, conversation_id, device, user_tex
     else:
         display = operation.get("command", operation.get("text", "")).replace("\n", "\\n")
     run_id = _new_lane_run_id()
+    link_run(run_id)
     # Existing message + run card bind the exact server-staged request, its
     # original PC and options. Secret metadata contains only a ref and lengths.
     encoded = base64.b64encode(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).decode()
@@ -395,6 +397,7 @@ async def _execute(request, *, owner, operation, conversation_id, device, user_t
     result = await _call(request, owner=owner, operation=operation, conversation_id=conversation_id,
                          device=device, user_text=user_text, run_id=run_id)
     cid = result.get("conversation_id", conversation_id)
+    link_run(result.get("run_id") or run_id)
     if operation["op"] == "start" and result.get("ok") is True and shell._valid_job_id(result.get("job_id")):
         job, run_id = result["job_id"], result.get("run_id")
         try:

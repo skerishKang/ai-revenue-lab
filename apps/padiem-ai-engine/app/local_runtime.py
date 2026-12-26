@@ -31,6 +31,7 @@ import hmac
 import json
 from contextvars import ContextVar
 import logging
+import math
 import os
 import stat
 import time
@@ -290,6 +291,51 @@ class LocalChatServiceBinding:
         return _chat_edge_secret_from_file(self._edge_file)
 
     @staticmethod
+    def _request_wait_seconds(body: bytes) -> float:
+        """The wait this request asks Chat to hold, when it carries one."""
+        try:
+            payload = json.loads(body)
+        except (TypeError, ValueError):
+            return 0.0
+        wait = payload.get("wait") if isinstance(payload, dict) else None
+        if isinstance(wait, bool) or not isinstance(wait, (int, float)):
+            return 0.0
+        value = float(wait)
+        return value if math.isfinite(value) and value > 0 else 0.0
+
+    @staticmethod
+    def _response_headers(response: Any) -> dict[str, str]:
+        """Keep content-type and the two named PC-wait headers, nothing else."""
+        raw = getattr(response, "headers", None)
+        getter = getattr(raw, "get", None)
+        items = getattr(raw, "items", None)
+
+        def read(name: str) -> str:
+            if callable(getter):
+                try:
+                    value = getter(name)
+                except (AttributeError, TypeError, ValueError):
+                    value = None
+                if isinstance(value, str):
+                    return value
+            if callable(items):
+                try:
+                    pairs = items()
+                except (AttributeError, TypeError, ValueError):
+                    return ""
+                for key, value in pairs:
+                    if str(key).lower() == name and isinstance(value, str):
+                        return value
+            return ""
+
+        headers = {"content-type": read("content-type") or "application/json"}
+        for name in ("x-padiem-pc-wait-protocol", "x-padiem-pc-status-wait"):
+            value = read(name)
+            if value:
+                headers[name] = value
+        return headers
+
+    @staticmethod
     def _edge_headers(method: str, path: str, secret: str) -> dict[str, str]:
         """The four headers Chat's edge verifier expects, one fresh id per call.
 
@@ -329,16 +375,23 @@ class LocalChatServiceBinding:
         body = getattr(request, "body", b"")
         if not isinstance(body, (bytes, bytearray)):
             body = bytes(body)
+        body = bytes(body)
+        timeout = self._timeout
+        wait = self._request_wait_seconds(body)
+        if wait > 0:
+            # Chat holds the status answer while the queue waits for the PC.
+            # The read allowance must outlive that wait, not cut it early.
+            timeout = httpx.Timeout(self._timeout, read=self._timeout + wait)
         client = (
             self._client
-            or httpx.AsyncClient(follow_redirects=False, timeout=self._timeout)
+            or httpx.AsyncClient(follow_redirects=False, timeout=timeout)
         )
         try:
             response = await client.request(
                 method,
                 self._origin + forward_path,
                 headers=headers,
-                content=bytes(body),
+                content=body,
             )
         except httpx.HTTPError:
             raise LocalRuntimeError("p01_local_chat_unreachable") from None
@@ -348,7 +401,7 @@ class LocalChatServiceBinding:
         return LocalServiceResponse(
             response.content,
             status=response.status_code,
-            headers={"content-type": response.headers.get("content-type", "application/json")},
+            headers=self._response_headers(response),
         )
 
 

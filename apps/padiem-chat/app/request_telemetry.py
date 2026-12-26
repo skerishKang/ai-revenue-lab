@@ -51,6 +51,7 @@ from typing import Any
 
 from starlette.datastructures import MutableHeaders
 from starlette.routing import Match, Route
+from .identity_call_map import identity_request
 from .request_timing import start_timing, reset_timing, record_duration
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -546,7 +547,8 @@ class RequestTelemetryMiddleware:
 
         started = time.perf_counter()
         try:
-            await self.app(scope, receive, send_with_request_id)
+            with identity_request(scope):
+                await self.app(scope, receive, send_with_request_id)
         finally:
             elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
             # No response start means the request failed before any status was

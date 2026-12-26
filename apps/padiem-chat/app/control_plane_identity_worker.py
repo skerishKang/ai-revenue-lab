@@ -31,6 +31,7 @@ from .control_plane_identity import IdentityBridgeError
 from .connector_account_shadow import AccountConnectorReadClient, AccountConnectorWriteClient, account_shadow_read
 from .connector_account_subject import remember_connector_session
 from .identity_cache_metrics import record_rpc
+from .identity_call_map import cache_hit, native_attempt
 from . import worker_cache_generation as generation
 from .request_telemetry import current_request_id, is_safe_request_id
 from .request_timing import timed_async
@@ -418,7 +419,8 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
                 "Canonical identity service is unavailable.",
             )
         try:
-            result = _dict(await _maybe_await(method(payload)))
+            with native_attempt(self._binding, method_name, payload):
+                result = _dict(await _maybe_await(method(payload)))
         except IdentityBridgeError:
             raise
         except Exception as exc:
@@ -725,6 +727,7 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
         await generation.read_current(_store(), generation.IDENTITY_SUBJECT_MAPPING)
         cached = _product_user_cache_get(product_id, canonical_subject_id)
         if cached is not None:
+            cache_hit("resolve_product_user_for_subject", product_id)
             return cached
         product_user_id = await self.resolve_product_user_for_subject_uncached(
             product_id=product_id, canonical_subject_id=canonical_subject_id)
@@ -976,11 +979,9 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
                 "Canonical tenant authority is unavailable.",
             )
         try:
-            result = _dict(
-                await _maybe_await(
-                    method({"canonical_subject_id": canonical_subject_id})
-                )
-            )
+            payload = {"canonical_subject_id": canonical_subject_id}
+            with native_attempt(self._binding, "resolve_active_memberships", payload):
+                result = _dict(await _maybe_await(method(payload)))
         except Exception as exc:
             raise IdentityBridgeError(
                 503,

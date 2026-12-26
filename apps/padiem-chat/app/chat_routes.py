@@ -39,6 +39,7 @@ from .harness_stream_round import consume_first_visible
 from .chat_attachment_links import keep_saved_turn
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming
+from .identity_call_map import link_run
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
 from .config import Settings
@@ -1379,6 +1380,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         # dropped connection recovers this turn's verified result through the
                         # existing owner-scoped GET (#5567) instead of resubmitting the PC turn.
                         lane_run_id = raw.get("pc_run_id") or _new_lane_run_id()
+                        link_run(lane_run_id)
                         reset_wait_reason()
 
                         def tool_done(*, saved_id, **state):
