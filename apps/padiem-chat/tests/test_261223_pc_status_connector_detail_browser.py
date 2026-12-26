@@ -334,6 +334,11 @@ def test_slow_connectors_status_3s_keeps_pc_connected_above_and_below(browser, s
         # The page is read while connectors/status is still pending (3 s read).
         assert not API.connectors_finished.is_set()
         _wait_head(page, expected)
+        page.wait_for_function(
+            "(expected) => { const row = document.querySelector('#pcPairingSection .pc-pairing-state');"
+            " return Boolean(row) && row.dataset.state === 'ready'"
+            " && row.textContent.trim().startsWith(expected); }",
+            arg=expected, timeout=12000)
         during = _read(page)
         _assert_both(during, expected, row_state="ready")
         assert not API.connectors_finished.is_set() or API.connectors_delay < 1.0
