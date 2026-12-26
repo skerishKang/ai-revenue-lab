@@ -157,16 +157,17 @@ def test_server_accepts_only_a_canonical_client_recovery_handle():
 
 
 def test_request_contract_accepts_only_the_canonical_pc_run_handle():
-    from app.request_contract import BrowserRequestError, _validate_payload
+    from _support.read_input import validate_payload
+    from app.request_contract import BrowserRequestError
 
     valid = "chat_pcq_" + "e" * 32
-    _validate_payload({
+    validate_payload({
         "messages": [{"role": "user", "content": "내 PC 파일을 읽어줘"}],
         "pc_run_id": valid,
     })
     for invalid in ("chat_pcq_not-hex", "chat_" + "e" * 32, "chat_pcq_" + "e" * 31):
         try:
-            _validate_payload({
+            validate_payload({
                 "messages": [{"role": "user", "content": "내 PC 파일을 읽어줘"}],
                 "pc_run_id": invalid,
             })

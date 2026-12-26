@@ -20,7 +20,7 @@ from _support.chat_source_261102_source import (
     app_js as _app_js, attachment_capabilities_js, document_binary_js,
     index_html, locale_source, settings_js, stream_js,
 )
-from app.attachments import parse_attachments
+from _support.read_input import parse_attachments
 from app.documents import DocumentAttachment, build_document_context
 
 PDF_MIME = "application/pdf"

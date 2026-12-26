@@ -9,7 +9,8 @@ from openpyxl import Workbook
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from app.attachments import AttachmentValidationError, parse_attachments
+from app.attachments import AttachmentValidationError
+from _support.read_input import parse_attachments
 from app.binary_documents import _decode_payload
 from padiem_ai_core.document_normalization import MAX_BINARY_DOCUMENT_BYTES
 from app.documents import DocumentAttachment

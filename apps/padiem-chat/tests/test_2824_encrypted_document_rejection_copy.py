@@ -14,7 +14,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 
-from app.attachments import AttachmentValidationError, parse_attachments
+from app.attachments import AttachmentValidationError
+from _support.read_input import parse_attachments
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
