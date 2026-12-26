@@ -142,10 +142,17 @@ def test_mobile_unchanged_under_1101(site,width):
     page=detail(site,width)
     try:
         after=page.evaluate(MEASURE)
+        # #10446: align the detail below the sticky header. The old 1100px
+        # capture stopped at the end of the shorter, form-free document.
+        header = page.locator('.topbar').bounding_box()
+        assert header['y'] == 0 and header['height'] == 60
+        shift = 60 - round(before['boxes']['activityDetail']['y'])
+        assert page.locator('#activityBack').bounding_box()['y'] >= 60
         for key in ("activityDetail","detailTitle","detailDate","detailBody",
                     "detailTerms","detailLink","activityShare","para"):
             for prop in ("x","y","width","height"):
-                assert abs(before["boxes"][key][prop]-after["boxes"][key][prop])<=0.5, (width,key,prop,before,after)
+                expected = before["boxes"][key][prop] + (shift if prop == "y" else 0)
+                assert abs(expected-after["boxes"][key][prop])<=0.5, (width,key,prop,before,after)
         assert before["grid"]==after["grid"]
         assert before["overflow"]==after["overflow"]
     finally: page.close()

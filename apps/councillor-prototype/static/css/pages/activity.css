@@ -31,21 +31,28 @@
   border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
 }
 
-.activity-item {
+.activity-item, .activity-link {
   background: var(--bg); padding: 18px 20px; cursor: pointer;
   display: grid; grid-template-columns: 150px 1fr; gap: 16px; align-items: center;
   min-height: calc(var(--tap) + 24px);
   transition: background 0.15s;
 }
 
-.activity-item:hover { background: var(--bg-soft); }
+.activity-link { color: inherit; text-decoration: none; }
+
+.activity-link:hover { background: var(--bg-soft); }
 
 /* 목록의 둥근 모서리 밖으로 나간 초점선은 잘리므로 안쪽에 그린다. */
-.activity-item:focus-visible { outline-offset: -4px; }
+.activity-link:focus-visible { outline-offset: -4px; }
 
 .activity-item > noscript { display: none; }
 
+@media (scripting: enabled) {
+.activity-item:has(> .activity-link) { display: block; padding: 0; }
+}
+
 @media (scripting: none) {
+.activity-link { display: contents; }
 .activity-item > noscript { display: block; grid-column: 1 / -1; }
 
 
@@ -73,6 +80,8 @@
 }
 
 .activity-detail {
+  /* 상세로 이동할 때 고정 머리줄 아래에 목록으로 단추까지 둔다. */
+  scroll-margin-top: 60px;
   background: var(--bg-soft); border: 1px solid var(--border);
   border-radius: var(--radius); padding: 28px; margin-top: 24px;
 }
@@ -106,7 +115,7 @@
 .share-status { color: var(--muted); font-size: var(--fs-label); margin: 8px 0 0; }
 
 @media (max-width: 900px) {
-.activity-item { grid-template-columns: 1fr; gap: 6px; }
+.activity-item, .activity-link { grid-template-columns: 1fr; gap: 6px; }
 }
 
 @media (max-width: 720px) {
