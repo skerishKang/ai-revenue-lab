@@ -239,30 +239,35 @@ class _BeforeDispatchHTTPTransport(execution_httpx.AsyncBaseTransport):
 
 # #10045: the shared Core execution client collapses every B14 4xx/5xx into its
 # own upstream class, so B14's refusal code and request id never reach Chat.
-# Chat therefore reads them from the refusal response here. Only those two
-# bounded identifiers leave this boundary: the body, model keys, tokens and
-# messages are never kept, logged or replayed.
+# Chat reads those two bounded identifiers and a request rejection bit here.
+# The body, model keys, tokens and messages are never kept, logged or replayed.
 B14_REFUSAL_UNKNOWN = "unknown"
 _B14_REFUSAL_CODE_RE = re.compile(r"^[a-z0-9_]{1,63}$")
 _B14_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 
 
 class _B14RefusalObservation:
-    """The last B14 4xx/5xx answer of one call: code and request id only."""
+    """Bounded facts from the last B14 refusal of one call."""
 
-    __slots__ = ("code", "request_id")
+    __slots__ = ("code", "request_id", "request_rejected")
 
     def __init__(self) -> None:
         self.code: str | None = None
         self.request_id: str | None = None
+        self.request_rejected = False
 
-    def record(self, body: bytes) -> None:
+    def record(self, body: bytes, status: int) -> None:
         try:
             payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             payload = None
         self.code = _b14_refusal_code(payload)
         self.request_id = _b14_refusal_request_id(payload)
+        # upstream_client_error alone also covers payment and quota refusals.
+        self.request_rejected = (
+            status == 502 and self.code == "upstream_client_error"
+            and payload["error"].get("request_rejected") is True
+        ) or (status == 422 and self.code == "input_too_long")
 
 
 def _b14_refusal_code(payload: Any) -> str:
@@ -299,10 +304,9 @@ async def _refusal_body(response: execution_httpx.Response) -> bytes:
     try:
         async for chunk in response.aiter_bytes():
             if total + len(chunk) > MAX_B14_RESPONSE_BYTES:
-                keep = MAX_B14_RESPONSE_BYTES - total
-                if keep > 0:
-                    chunks.append(chunk[:keep])
-                break
+                # A truncated prefix can itself be valid JSON. Neither the
+                # observer nor the execution client may trust its fields.
+                return b""
             chunks.append(chunk)
             total += len(chunk)
     finally:
@@ -320,11 +324,12 @@ class _B14RefusalObservingTransport(execution_httpx.AsyncBaseTransport):
     async def handle_async_request(
         self, request: execution_httpx.Request
     ) -> execution_httpx.Response:
+        self._observation.request_rejected = False
         response = await self._transport.handle_async_request(request)
         if not 400 <= response.status_code < 600:
             return response
         body = await _refusal_body(response)
-        self._observation.record(body)
+        self._observation.record(body, response.status_code)
         headers = [
             (name, value)
             for name, value in response.headers.items()
@@ -411,6 +416,7 @@ class ChatRuntimeError(Exception):
     code: str
     user_message: str
     upstream_class: str | None = None
+    request_rejected: bool = False
 
     def __str__(self) -> str:
         return self.user_message
@@ -636,6 +642,7 @@ def _translate_execution_error(
     exc: ExecutionRuntimeError,
     *,
     b14_refusal_code: str | None = None,
+    request_rejected: bool = False,
 ) -> ChatRuntimeError:
     """Translate the product-neutral Core runtime error into B62 Korean UX copy.
 
@@ -650,11 +657,13 @@ def _translate_execution_error(
     #10045: the observed B14 refusal code only splits the user sentence of a
     provider server/request refusal; the public code and status never move.
     """
-    return _chat_error(
+    error = _chat_error(
         exc.code,
         upstream_class=exc.diagnostic_class,
         b14_refusal_code=b14_refusal_code,
     )
+    error.request_rejected = request_rejected and exc.code in {"upstream_server_error", "upstream_request_error"}
+    return error
 
 
 def _resolve_b62_policy(
@@ -1064,7 +1073,7 @@ class B14Client:
             await self._record_ai_error(exc)
             _log_b14_refusal(refusal, (time.perf_counter()-stream_started)*1000)
             raise _translate_execution_error(
-                exc, b14_refusal_code=refusal.code
+                exc, b14_refusal_code=refusal.code, request_rejected=refusal.request_rejected
             ) from exc
         finally:
             if stream_completed:
@@ -1270,7 +1279,7 @@ class B14Client:
             await self._record_ai_error(exc)
             _log_b14_refusal(refusal, (time.perf_counter()-complete_started)*1000)
             raise _translate_execution_error(
-                exc, b14_refusal_code=refusal.code
+                exc, b14_refusal_code=refusal.code, request_rejected=refusal.request_rejected
             ) from exc
         emit_stage_event(stage="b14.complete", outcome="ok",
                          duration_ms=(time.perf_counter()-complete_started)*1000,
@@ -1339,7 +1348,7 @@ class B14Client:
             await self._record_ai_error(exc)
             _log_b14_refusal(refusal, (time.perf_counter()-image_started)*1000)
             raise _translate_execution_error(
-                exc, b14_refusal_code=refusal.code
+                exc, b14_refusal_code=refusal.code, request_rejected=refusal.request_rejected
             ) from exc
 
         await self._record_ai_usage(None, product, getattr(execution.metadata, "usage", None))

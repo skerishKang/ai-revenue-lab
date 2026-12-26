@@ -28,6 +28,7 @@ from starlette.requests import Request
 from app.pilot.config import pilot_settings
 from app.pilot import continuation
 from app.pilot.errors import (
+    request_refusal_fields,
     InvalidRequest,
     MissingProviderKey,
     NoSafeRoute,
@@ -1582,6 +1583,7 @@ async def _handle_alpha_chat(
                 content={
                     "error": {
                         "code": last_error.code,
+                        **request_refusal_fields(last_error),
                         "message": last_error.message,
                         "request_id": request_id,
                         "attempt_count": attempt_count,
@@ -1814,6 +1816,7 @@ async def _handle_user_credential_chat(
             content={
                 "error": {
                     "code": exc.code,
+                    **request_refusal_fields(exc),
                     "message": exc.message,
                     "request_id": request_id,
                     "attempt_count": 1,

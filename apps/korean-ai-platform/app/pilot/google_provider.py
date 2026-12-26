@@ -542,6 +542,7 @@ async def stream_google_tool_calls(*, model_id, upstream_model, spec, messages, 
     if transport is not None:
         kwargs["transport"] = transport
     buffer = b""
+    response = None
     try:
         async with provider_client(spec.provider_id, url, **kwargs) as client:
             response, request_started = await plat.send_provider_request(
@@ -549,12 +550,14 @@ async def stream_google_tool_calls(*, model_id, upstream_model, spec, messages, 
             )
             async with aclosing(response):
                 if not 200 <= response.status_code < 300:
-                    if include_thoughts and 400 <= response.status_code < 500:
+                    if include_thoughts and 400 <= response.status_code < 500 and response.status_code not in (400, 413):
                         raise NativeThoughtRejected(response.status_code)
-                    error = await plat._read_bounded_body(
-                        response, started_at=request_started,
-                    )
                     try:
+                        error = await plat._read_error_body(
+                            response, started_at=request_started,
+                        )
+                        if include_thoughts and response.status_code in (400, 413):
+                            raise NativeThoughtRejected(response.status_code)
                         plat._raise_upstream_error(
                             response.status_code, GOOGLE_PROVIDER_ID,
                             error.decode("utf-8", "replace"), model_id=model_id,
@@ -582,10 +585,13 @@ async def stream_google_tool_calls(*, model_id, upstream_model, spec, messages, 
             "b14_provider_attempt_timeout provider=%s reason=%s mode=stream",
             GOOGLE_PROVIDER_ID, exc.reason,
         )
-        raise UpstreamTimeout(
+        timeout = UpstreamTimeout(
             timeout_reason=exc.reason,
             timeout_phase=getattr(exc, "timeout_phase", None),
-        ) from exc
+        )
+        if response is not None and response.status_code in (400, 413):
+            setattr(timeout, "upstream_status", response.status_code)
+        raise timeout from exc
     except httpx.TimeoutException as exc:
         plat.log_provider_timeout(plat.logger, GOOGLE_PROVIDER_ID, exc, "stream")
         raise UpstreamTimeout(

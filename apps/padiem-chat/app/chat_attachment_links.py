@@ -35,7 +35,7 @@ _MISSING_TABLE = ("no such table: chat_attachments", "no such table: chat_attach
 _NO_CLAIM_COLUMN = "no such column: a.purging_at"
 _NO_PURGING_COLUMN = "no such column: purging_at"
 _LINK_SQL = (
-    "INSERT OR IGNORE INTO chat_attachment_links "
+    "INSERT OR REPLACE INTO chat_attachment_links "
     "(attachment_id, conversation_id, user_id, created_at) "
     "SELECT a.id, c.id, a.user_id, ? FROM chat_attachments a "
     "JOIN conversations c ON c.id=? AND c.user_id=a.user_id AND c.deleted_at IS NULL "
@@ -121,7 +121,8 @@ async def link_conversation_attachments(
 
     The insert copies the owner from the attachment row and requires the live
     conversation to belong to that same owner, so a foreign or unknown id links
-    nothing. Repeating a link is a no-op.
+    nothing. Reattaching replaces only that conversation's unique link, so
+    its timestamp and insertion order reflect the most recent saved turn.
     """
 
     ids = attachment_ids_from(attachments)
