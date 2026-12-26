@@ -13,15 +13,13 @@ from .public_chat import public_evidence
 
 
 async def finished_answer_frames(
-    request: Any, *, timing: Any, guard: Any, parts: list[str], event: Any, continued: int,
+    request: Any, *, timing: Any, guard: Any, parts: list[str], event: Any,
     notice: dict[str, Any], prepared: Any, drive_sources: Any, sources: Any, saving: bool,
     question: str | None, project_id: str | None, project: Any, project_files_used: int,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """(신호 이름, 값)을 차례로 낸다. ``event``는 모델의 마지막 신호다: 길이에서 잘렸으면 일부 답으로 남긴다."""
     text = "".join(parts)
     done: dict[str, Any] = {"done": True, **turn_status_fields(text)}
-    if continued:
-        done["auto_continuation_count"] = continued
     done.update(notice)
     if prepared is not None:
         done["answer_status"] = "answered_with_evidence"

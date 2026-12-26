@@ -36,7 +36,7 @@ _ERROR_FEATURES = (
 )
 _FEATURE_KEYS = (
     "web_search_ok", "web_search_failed", "web_search_zero",
-    "auto_continuation", "claw_run",
+    "claw_run",
     "util_speech", "util_sns", "util_meeting", "util_pdfmd",
     "util_quote", "util_excel", "pc_no_response",
 )

@@ -35,7 +35,7 @@ from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
 from .chat_key_intake import chat_key_card_turn
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
-from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
+from .harness_tool_rules import strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible, round_failure
 from .chat_answer_end import finished_answer_frames
 from .chat_attachment_links import keep_saved_turn
@@ -1292,57 +1292,29 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     return {**payload, **cut_answer_fields(guard, code, answer_parts, payload.get("conversation_id"))}
                 def finished_answer(event):
                     return finished_answer_frames(
-                        request, timing=timing, guard=guard, parts=answer_parts, event=event, continued=continuations_done,
+                        request, timing=timing, guard=guard, parts=answer_parts, event=event,
                         notice=grounding_notice, prepared=getattr(auto_plan, "prepared", None), drive_sources=drive_sources,
                         sources=answer_sources, saving=uid is not None and store is not None and bool(latest_user),
                         question=latest_user, project_id=effective_project_id, project=project,
                         project_files_used=project_files_used)
 
-                async def whole_answer(ending: str):
-                    """온전한 답은 이미 나왔고, 서버가 덧붙이려던 차례만 글 없이 멈췄다. 그 답으로 마무리한다."""
-                    nonlocal whole, answer_parts, continuations_done
-                    answer_parts, event, continuations_done = whole
-                    whole = None
-                    timing.note_ending(ending, field="extra_round")
-                    timing.set_outcome("completed")
-                    async with aclosing(finished_answer(event)) as frames:
-                        async for name, value in frames:
-                            yield _public_sse(name, value)
-
-                #: 끝 신호까지 온 답과 그 신호. 다음 차례의 첫 글이 오면 비운다: 그때부터는 이어 쓴 글까지가 답이다.
-                whole: tuple[list[str], Any, int] | None = None
-                continuations_done = 0
                 try:
-                    round_messages = list(messages)
-                    continuation_budget = MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(messages)
-                    first_byte_marked = False
-                    tool_call = None
-                    while True:
-                        held: dict[str, Any] = {}
-                        marks = {"first_byte_marked": first_byte_marked}
-                        async for _kind, _payload in consume_first_visible(stream, timing, held, marks):
-                            if _kind == "delta" and (_frame := answer_started()) is not None:
-                                yield _public_sse("progress", _frame)
-                            yield _public_sse(_kind, _payload)
-                        first_byte_marked = bool(marks["first_byte_marked"])
-                        if (failure := round_failure(held, started=first_byte_marked)) is not None:
-                            if whole is not None:
-                                async for frame in whole_answer(failure.ending):
-                                    yield frame
-                                return
-                            yield _public_sse("error", await _fail(failure.code, started=failure.started, message=failure.message))
-                            return
-                        tool_call = held.get("tool_call")
-                        if tool_call is not None:
-                            break
-                        whole = None
+                    held: dict[str, Any] = {}
+                    marks = {"first_byte_marked": False}
+                    async for _kind, _payload in consume_first_visible(stream, timing, held, marks):
+                        if _kind == "delta" and (_frame := answer_started()) is not None:
+                            yield _public_sse("progress", _frame)
+                        yield _public_sse(_kind, _payload)
+                    if (failure := round_failure(held, started=bool(marks["first_byte_marked"]))) is not None:
+                        yield _public_sse("error", await _fail(failure.code, started=failure.started, message=failure.message))
+                        return
+                    tool_call = held.get("tool_call")
+                    if tool_call is None:
                         first_delta = held["first_delta"]
                         answer_parts.append(first_delta)
                         if (_frame := answer_started()) is not None:
                             yield _public_sse("progress", _frame)
                         yield _public_sse("delta", {"delta": first_delta})
-                        round_start = len(answer_parts) - 1
-                        _continued = False
                         async for item in _stream_with_keepalive(stream):
                             if item is _KEEPALIVE_SENTINEL:
                                 yield SSE_KEEPALIVE
@@ -1357,32 +1329,14 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 answer_parts.append(event.delta_content)
                                 yield _public_sse("delta", {"delta": event.delta_content})
                             if event.done:
-                                round_text = "".join(answer_parts[round_start:])
-                                round_fields = turn_status_fields(round_text)
-                                ended = (answer_parts, event, continuations_done)
-                                continuations_done, answer_parts, continuation_fired = await fire_auto_continuation(request, answer_parts, round_messages, round_text=round_text, round_fields=round_fields, continuations_done=continuations_done, may_continue=round_fields.get("turn_status") == "in_progress" and continuations_done < continuation_budget)
-                                if continuation_fired:
-                                    if not answer_cut_short(event):
-                                        whole = ended
-                                    yield _public_sse("continuation", {"auto_continuation_count": continuations_done, "turn_status": "in_progress"})
-                                    yield _public_sse("delta", {"delta": "\n\n"})
-                                    round_start = len(answer_parts)
-                                    await _close_stream(stream)
-                                    _, _, _, client, stream, _round_latest = await _api_chat_stream_dispatch_prepare(request, timing, client, round_messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
-                                    _continued = True
-                                    break
                                 async with aclosing(finished_answer(event)) as frames:
                                     async for name, value in frames:
                                         yield _public_sse(name, value)
                                 return
-
-                        if tool_call is not None:
-                            break
-                        if _continued:
-                            continue
-                        ended_in_error(timing, "no_end_mark")
-                        yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
-                        return
+                        if tool_call is None:
+                            ended_in_error(timing, "no_end_mark")
+                            yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
+                            return
                     if tool_call is not None:
                         # The model asked for a PC tool instead of an answer.
                         # Stop reading the stream and let the PC lane re-verify
@@ -1397,7 +1351,6 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                         selected_tool = getattr(tool_call, "name", None)
                         if isinstance(selected_tool, str) and is_connector_tool_name(selected_tool):
-                            whole = None  # 도구 일이 시작됐다. 여기서부터의 실패는 그 일의 실패다.
                             # The model asked for a connector READ tool. The
                             # Engine re-verifies the grant and scopes on its
                             # own execute path; the lane carries only the
@@ -1425,14 +1378,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         )
                         if declared_plan is None or selected_tool not in getattr(request.state, "offered_pc_tools", ()):
                             # 이번 차례에 건네지 않은 도구는 실행하지 않는다.
-                            if whole is not None:
-                                async for frame in whole_answer("tool_not_offered"):
-                                    yield frame
-                                return
                             ended_in_error(timing, "tool_not_offered")
                             yield _public_sse("error", await _fail("chat_pc_tool_unsupported", started=bool(answer_parts), message="요청한 PC 도구를 실행할 수 없습니다."))
                             return
-                        whole = None  # PC 일이 시작됐다. 여기서부터의 실패는 그 일의 실패다.
                         if (asked := pending_question(request)) is not None:
                             # 어느 PC인지 정해지지 않았다. PC 일을 시작하지 않고 묻는다.
                             timing.set_outcome("completed")
@@ -1508,10 +1456,6 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                 except Exception as exc:
                     refused = isinstance(exc, ChatRuntimeError)
                     log_swallowed_failure(_LOG, event="chat_routes", stage="stream_body", exc=exc, expected=(ChatRuntimeError,))
-                    if whole is not None:
-                        async for frame in whole_answer("model_refused" if refused else "unexpected"):
-                            yield frame
-                        return
                     ended_in_error(timing, "model_stopped" if refused else "unexpected")
                     code, message = (exc.code, exc.user_message) if refused else ("stream_error", "스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요.")
                     yield _public_sse("error", await _fail(code, started=True, message=message))

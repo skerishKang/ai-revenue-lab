@@ -558,27 +558,6 @@ async def test_connector_pause_saves_only_the_original_reference_context(world, 
     assert json.loads(saved)["reference_context"] == prefix
 
 
-async def test_auto_continuation_rechecks_links_before_the_next_stream(world, monkeypatch):
-    from _support.turn_save import event
-
-    marker = uuid4().hex
-    cid = await first(world, await upload(world, marker.encode()))
-    rounds = iter((ANSWER + "\n[turn-status: in-progress] next: 계속", ANSWER))
-
-    async def stream(messages, **kwargs):
-        world.model.capture(messages, kwargs)
-        yield event(next(rounds))
-        world.db.execute("DELETE FROM chat_attachment_links")
-        yield event(done=True)
-
-    monkeypatch.setattr(world.model, "stream_text_auto", stream)
-    result = await ask(world, STREAM, cid)
-    assert result["auto_continuation_count"] == 1
-    _, initial, continued = world.model.contexts
-    assert marker in initial and "sample.txt" in initial
-    assert marker not in continued and "sample.txt" not in continued
-
-
 @pytest.mark.parametrize("path", [CHAT, STREAM])
 @pytest.mark.parametrize("resource", ["count", "bytes"])
 async def test_recheck_refills_from_older_links_without_readmitting_revoked_ones(world, monkeypatch, path, resource):
