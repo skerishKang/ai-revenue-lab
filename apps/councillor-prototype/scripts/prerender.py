@@ -55,10 +55,11 @@ def _thumb_srcset(path) -> str:
     return f"./static/images/thumbs/{name}-320.webp 320w, ./static/images/thumbs/{name}-640.webp 640w"
 
 
-def _img(path, cls: str, sizes: str, width: int, height: int, alt: str = "") -> str:
+def _img(path, cls: str, sizes: str, width: int, height: int, alt: str = "", lazy: bool = True) -> str:
+    loading = ' loading="lazy"' if lazy else ''
     return (
         f'<img class="{cls}" src="{_e(path)}" srcset="{_e(_thumb_srcset(path))}" '
-        f'sizes="{sizes}" width="{width}" height="{height}" alt="{_e(alt)}" loading="lazy">'
+        f'sizes="{sizes}" width="{width}" height="{height}" alt="{_e(alt)}"{loading}>'
     )
 
 
@@ -205,13 +206,13 @@ def prerender_media(data: dict) -> str:
     tiles = [m for m in data["media"]["tiles"] if m.get("thumb")]
     sizes = "(max-width: 600px) 100vw, (max-width: 1100px) 50vw, 33vw"
     cards = []
-    for m in tiles:
+    for index, m in enumerate(tiles):
         notes = " ".join(f"<li>{_e(note)}</li>" for note in (m.get("notes") or []))
         cards.append(
             '<div class="media-card">' + _media_card(
                 m,
                 "media-tile",
-                f'{_img(m["thumb"], "tile-thumb", sizes, 640, 480, m.get("title", ""))}'
+                f'{_img(m["thumb"], "tile-thumb", sizes, 640, 480, m.get("title", ""), lazy=index >= 3)}'
                 f'<div class="tile-kind">{_media_kind(m)}</div> '
                 f'<div class="tile-title">{_e(m["title"])}</div> '
                 f'<ul class="tile-notes">{notes}</ul>',
@@ -384,6 +385,12 @@ def inject(out_dir: Path, data: dict) -> None:
         html = html.replace(
             '<p class="activity-legend" id="activityLegend" aria-label="분류 설명"></p>',
             f'<p class="activity-legend" id="activityLegend" aria-label="분류 설명">{activity_legend(data)}</p>',
+        )
+        count_slot = '<p class="activity-status" id="activityCount" role="status" hidden></p>'
+        assert html.count(count_slot) == 1, "The activity count slot changed"
+        html = html.replace(
+            count_slot,
+            f'<p class="activity-status" id="activityCount" role="status">{len(data["activity"]["items"])}건</p>',
         )
         activity_path.write_text(html, encoding="utf-8")
 

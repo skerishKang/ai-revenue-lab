@@ -3,6 +3,12 @@
 One lookup is a hit, a join, or the first send. Replay attempts are sends,
 not new lookups. The wait is the union of transport and joined waits, not
 an estimate obtained by adding the durations of parallel calls.
+
+A question also leaves one timeline line: every lookup with its stage, how it
+was answered and when it started and ended, counted from the question's own
+start. Lookups that asked the same thing share a number, which means nothing
+outside that line. The signed callbacks of its PC run are told in the same
+line; a callback whose question is not in this process tells its own.
 """
 from __future__ import annotations
 
@@ -22,6 +28,8 @@ _LOG = logging.getLogger("padiem_chat.identity_call_map")
 _LOG.setLevel(logging.INFO)
 CLIENT = logging.getLogger("padiem_chat.identity_rpc_client")
 CLIENT.setLevel(logging.INFO)
+TIMELINE = logging.getLogger("padiem_chat.identity_call_timeline")
+TIMELINE.setLevel(logging.INFO)
 _STAGES = ("login", "preflight", "tools", "engine", "save", "keepwarm", "other")
 _CALLBACKS = frozenset({
     "/internal/chat/engine-pc-files", "/internal/chat/engine-pc-drive",
@@ -31,6 +39,8 @@ _CALLBACKS = frozenset({
 })
 _current: ContextVar[_Map | None] = ContextVar("identity_call_map", default=None)
 _override: ContextVar[str | None] = ContextVar("identity_call_stage", default=None)
+#: Questions still running in this process, by the PC run they started.
+_open_runs: dict[str, _Map] = {}
 
 
 def best_effort(function):
@@ -69,9 +79,22 @@ class _Counts:
                 f"{prefix}duplicate_sent={self.duplicate_sent}")
 
 
+@dataclass
+class _Span:
+    """One lookup on the timeline. ``asked`` is compared, never written out."""
+    stage: str
+    method: str
+    product: str
+    how: str
+    time: list
+    asked: tuple | None
+
+
 class _Map:
     def __init__(self, kind):
         self.kind = kind
+        self.started = perf_counter()
+        self.spans = []
         self.stage = "engine" if kind == "engine" else "preflight"
         self.run: str | None = None
         self.counts = {}
@@ -94,6 +117,31 @@ class _Map:
         link = f" run_hash={self.run}" if self.run else ""
         return " ".join([f"identity_call_map kind={self.kind}{link}", total.fields(), *stages])
 
+    def timeline(self):
+        numbers, rows = {}, []
+        for span in sorted(self.spans, key=lambda one: one.time[0]):
+            number = "-" if span.asked is None else numbers.setdefault(span.asked, len(numbers) + 1)
+            begin, end = (round((at - self.started) * 1000.0) for at in span.time)
+            rows.append(f"{number} {span.stage} {span.method} {span.product} {span.how} {begin}-{end}")
+        link = f" run_hash={self.run}" if self.run else ""
+        return " | ".join([f"identity_call_timeline kind={self.kind}{link} calls={len(rows)} asks={len(numbers)}", *rows])
+
+    @best_effort
+    def tell_timeline(self):
+        spans = self.spans
+        try:
+            question = _open_runs.get(self.run)
+            if question is self:
+                del _open_runs[self.run]
+            elif question is not None and self.kind == "engine":
+                question.spans.extend(spans)
+                return
+            if spans:
+                ensure_journal_visible(TIMELINE)
+                TIMELINE.info(self.timeline())
+        finally:
+            self.spans = []
+
     @best_effort
     def finish(self):
         self.closed = True
@@ -105,6 +153,7 @@ class _Map:
             for span in row.waits:
                 if span[1] is None:
                     span[1] = ended
+        self.tell_timeline()
         ensure_journal_visible(_LOG)
         _LOG.info(self.line())
 
@@ -166,7 +215,11 @@ def selecting_tools():
 def link_run(value):
     state = _current.get()
     if state is not None and not state.closed:
-        state.run = run_hash(value) or state.run
+        before, state.run = state.run, run_hash(value) or state.run
+        if state.kind == "question" and state.run:
+            if before != state.run and _open_runs.get(before) is state:
+                del _open_runs[before]
+            _open_runs[state.run] = state
 
 
 def _product(method, product_id):
@@ -201,17 +254,20 @@ def begin(method, cache, *, product_id=None, payload=None, attempt=1):
     row = state.counts.setdefault(stage, _Counts())
     if attempt == 1:
         row.calls += 1
+    # Equal inputs in a different field order still ask the same question.
+    # Do not touch the bytes sent, or put comparison material in the log.
+    key = (method, json.dumps(payload, sort_keys=True, separators=(",", ":")))
     if cache == "sent":
         row.sent += 1
-        # Equal inputs in a different field order still ask the same question.
-        # Do not touch the bytes sent, or put comparison material in the log.
-        key = (method, json.dumps(payload, sort_keys=True, separators=(",", ":")))
         if key in state.seen:
             row.duplicate_sent += 1
         state.seen.add(key)
     if cache != "hit":
         sample.wait = [perf_counter(), None]
         row.waits.append(sample.wait)
+    state.spans.append(_Span(
+        stage, sample.method, sample.product, "resent" if attempt > 1 else cache,
+        sample.wait or [perf_counter()] * 2, None if payload is None else key))
     return sample
 
 
@@ -227,8 +283,9 @@ def finish(sample, transport=""):
                 sample.method, transport, attempt, sample.product, sample.stage, sample.cache)
 
 
-def cache_hit(method, product_id):
-    finish(begin(method, "hit", product_id=product_id))
+def cache_hit(method, product_id, payload=None):
+    """``payload`` is what the lookup would have sent; it only tells equal questions apart."""
+    finish(begin(method, "hit", product_id=product_id, payload=payload))
 
 
 class _ObservedCall:
@@ -245,8 +302,8 @@ class _ObservedCall:
         return False
 
 
-def joined(method, product_id):
-    return _ObservedCall(method, "join", product_id=product_id)
+def joined(method, product_id, payload=None):
+    return _ObservedCall(method, "join", product_id=product_id, payload=payload)
 
 
 def native_attempt(binding, method, payload):
