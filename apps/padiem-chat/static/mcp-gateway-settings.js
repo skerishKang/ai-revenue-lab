@@ -485,8 +485,8 @@
       if (approval.id === state.focusApprovalId) focused = item;
     }
     if (focused && moveFocus && !messageKey) {
-      if (typeof focused.scrollIntoView === "function") focused.scrollIntoView({ block: "start" });
       if (typeof focused.focus === "function") focused.focus({ preventScroll: true });
+      if (typeof focused.scrollIntoView === "function") focused.scrollIntoView({ block: "start" });
     }
   }
   function paint() { paintDevices(); paintPcLinks(); paintClients(); paintTokens(); paintApprovals(); paintEndpoint(); controls(); }

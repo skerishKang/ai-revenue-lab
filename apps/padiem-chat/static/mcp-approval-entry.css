@@ -1,4 +1,5 @@
-.history-approval-badge {
+.history-approval-badge,
+.history-approval-count {
   display: inline-flex;
   align-items: center;
   margin-left: 6px;
@@ -13,36 +14,6 @@
   white-space: nowrap;
   flex: 0 0 auto;
   cursor: pointer;
-}
-.history-approval-count {
-  margin-left: 6px;
-  padding: 1px 6px;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-pill);
-  background: var(--panel);
-  color: var(--text);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.mcp-settings-approval { scroll-margin-top: 16px; }
-.history-approval-open {
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--surface-border);
-  border-radius: 10px;
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
-}
-.history-approval-open:focus-visible,
-.history-approval-badge:focus-visible,
-.mcp-settings-approval:focus {
-  outline: 2px solid var(--text);
-  outline-offset: 2px;
 }
 
 .mcp-approval-entry-status {
@@ -81,7 +52,8 @@
   font-size: 14px;
 }
 .mcp-approval-notice[hidden] { display: none; }
-.mcp-approval-notice button {
+.mcp-approval-notice button,
+.history-approval-open {
   display: block;
   width: 100%;
   min-height: 44px;
@@ -95,9 +67,11 @@
   text-align: left;
   cursor: pointer;
 }
-.mcp-approval-notice button:focus-visible {
+.mcp-approval-notice button:focus-visible,
+.mcp-settings-approval:focus {
   outline: 2px solid var(--text);
   outline-offset: 3px;
+  scroll-margin-top: 16px;
 }
 .app-shell[data-state="settings"] .mcp-approval-notice { display: none; }
 @media (max-width: 920px) {

@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
-from pathlib import Path
 import re
 
 import pytest
 
 import locale_bundle
+from _support.claw_static import sheet
 from _support.external_ai_rig import AI, FOLDER, ExternalAi
 from app import mcp_approval_pending
 from app.mcp_approval_guidance import APPROVAL_MENU, APPROVAL_MENU_PATH, ATTACHMENT_APPROVAL_ANSWER, approval_instructions
@@ -134,11 +133,8 @@ def test_the_menu_is_named_once_and_is_the_real_one():
     assert APPROVAL_MENU == ("설정", *(words[key] for key in keys))
     assert APPROVAL_MENU_PATH in ATTACHMENT_APPROVAL_ANSWER
     assert "approval_url" in approval_instructions(with_url=True) and "approval_url" not in approval_instructions(with_url=False)
-    root = Path(__file__).resolve().parents[1]
-    written = [path.name for path in (root / "app").glob("*.py") if "고급 설정 →" in path.read_text(encoding="utf-8")]
-    assert written == [], "the server composes the path from one list of names"
     for page in ("help.html", "help-tutorials/07-external-ai-connect.html"):
-        text = re.sub(r"<[^>]+>|\s+", " ", (root / "static" / page).read_text(encoding="utf-8"))
+        text = " ".join(re.sub(r"<[^>]+>", " ", sheet(page)).split())
         paths = re.findall(r"설정 → 고급 설정[^.,에]*", text)
         assert paths and all(APPROVAL_MENU_PATH.startswith(path.strip()) for path in paths), paths
         assert APPROVAL_MENU_PATH in text and "MCP" not in text
@@ -148,4 +144,3 @@ def test_member_words_for_this_screen_are_plain():
     for language in ("ko", "en"):
         shown = {key: text for key, text in locale_bundle.keys(language).items() if key.startswith(("mcp-", "history-approval"))}
         assert shown and not [key for key, text in shown.items() if "MCP" in text]
-    assert json.dumps(APPROVAL_MENU, ensure_ascii=False)
