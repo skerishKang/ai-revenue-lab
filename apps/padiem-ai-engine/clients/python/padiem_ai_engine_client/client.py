@@ -449,16 +449,22 @@ def _pc_first_decision(data: Mapping[str, Any], app_id: str) -> dict[str, Any]:
     """One read step the Chat server proposes for its own canonical PC plan."""
     value, plan = data["pc_first_decision"], data.get("agent_plan")
     arguments = value.get("arguments") if isinstance(value, Mapping) else None
+    plain = value.get("plain") if isinstance(value, Mapping) else None
     if (app_id != "padiem-chat" or "pc_gateway" in data or "pc_tools" in data or "declared_plan" in data
             or not isinstance(plan, Mapping) or plan.get("agent_id") != "agent:padiem:chat-pc-query@1"
-            or not isinstance(value, Mapping) or set(value) != {"tool_id", "arguments"}
+            or not isinstance(value, Mapping) or set(value) - {"plain"} != {"tool_id", "arguments"}
             or not isinstance(value["tool_id"], str) or value["tool_id"] not in _PC_FIRST_DECISION_ARGUMENTS
             or not isinstance(arguments, Mapping)
             or set(arguments) != _PC_FIRST_DECISION_ARGUMENTS[value["tool_id"]]
             or any(not isinstance(item, str) or not item.strip() or not item.isprintable()
-                   for item in arguments.values())):
+                   for item in arguments.values())
+            or ("plain" in value and (
+                value["tool_id"] == "claw.pc.read_file" or not isinstance(plain, Mapping)
+                or set(plain) != {"pc", "language"} or plain["language"] not in ("ko", "en")
+                or not isinstance(plain["pc"], str) or not plain["pc"].strip() or not plain["pc"].isprintable()))):
         raise PadiemAiEngineClientError("invalid_engine_request", "PC first decision is invalid")
-    return {"tool_id": value["tool_id"], "arguments": dict(arguments)}
+    return {"tool_id": value["tool_id"], "arguments": dict(arguments),
+            **({"plain": dict(plain)} if "plain" in value else {})}
 
 
 def _pc_action_context(value: Any) -> list[dict[str, Any]]:

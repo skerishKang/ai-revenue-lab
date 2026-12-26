@@ -135,6 +135,25 @@ class _Owner:
         return {"account_ref": stores.ACCOUNT, "workspace_ref": stores.WORKSPACE}
 
 
+def _queue_outputs(root, history):
+    """긴 결과를 나누어 두는 큐의 저장소. 큐가 쓰는 코드를 그대로 쓴다."""
+    queue = str(ENGINE.parent / "padiem-mesh-queue")
+    if queue not in sys.path:
+        sys.path.append(queue)
+    from pc_output_store import PcOutputStore
+
+    class Rows:
+        async def get_pc_output_dispatch_for_owner(self, **asked):
+            """큐의 줄에는 어느 PC로 갔는지가 함께 있다."""
+            row = await history.get_oracle_mesh_dispatch_for_owner(**asked)
+            target = await history.db.prepare(
+                "SELECT device_id FROM oracle_mesh_dispatch WHERE dispatch_id=? AND user_id=?").bind(
+                    asked["dispatch_id"], asked["user_id"]).first()
+            return row and {**row, **target}
+
+    return PcOutputStore(root, history_store=Rows())
+
+
 class Turn:
     """PC 차례들. ``steps``는 엔진의 모델이 차례로 고르는 단계다."""
 
@@ -146,6 +165,7 @@ class Turn:
         self.db = stores.new_connection()
         self.store, inner = stores.wrapped_store(self.db)
         inner.full_context_bucket = LocalDiskR2(tmp_path / "originals")
+        self.store._client.outputs = _queue_outputs(tmp_path / "outputs", inner)
         state = stores.app_state(self.store)
         state.pc_device_pairing_store = _Links(
             links if links is not None else [link(CHOSEN), link(OTHER), link(STRANGERS, owner="usr-somebody-else")])
@@ -162,6 +182,8 @@ class Turn:
         for name, value in vars(state).items():
             setattr(self.chat.state, name, value)
         self.commands, self.prompts = [], []
+        self.results: dict[str, str] = {}  # 명령의 종류마다 PC가 돌려줄 글. 없으면 늘 같은 목록이다.
+        self.exit_code = 0
 
         async def no_delegation(*_args):
             return None
@@ -180,11 +202,11 @@ class Turn:
                 nonce = "nonce-" + row["dispatch_id"]
                 assert await self.store.claim_oracle_mesh_dispatch(
                     dispatch_id=row["dispatch_id"], nonce_sha256=hashlib.sha256(nonce.encode()).hexdigest())
-                output = DRIVES if kind == "drives" else LISTING
+                output = self.results.get(kind) or (DRIVES if kind == "drives" else LISTING)
                 raw = output.encode()
                 sent = await result_routes.oracle_mesh_read_result(stores.Request({
                     "dispatch_id": row["dispatch_id"], "nonce": nonce, "node_ref": row["node_ref"],
-                    "termination": "exited", "exit_code": 0, "content_utf8": output,
+                    "termination": "exited", "exit_code": self.exit_code, "content_utf8": output,
                     "content_sha256": hashlib.sha256(raw).hexdigest(), "content_bytes": len(raw)},
                     self.chat.state, secret=stores.SECRET))
                 assert sent.status_code == 200, sent.body

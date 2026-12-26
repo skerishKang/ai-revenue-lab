@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "clients" / "python
 from padiem_ai_engine_client import PadiemAiEngineClientError, client  # noqa: E402
 
 LIST = {"tool_id": "claw.pc.list_files", "arguments": {"path": "D:"}}
+PLAIN = {"pc": "DESK-01 · 사무실", "language": "ko"}
 PLAN = {"agent_id": "agent:padiem:chat-pc-query@1", "steps": [
     {"step_id": "list_files", "tool_id": "claw.pc.list_files", "objective": "o"}]}
 
@@ -32,6 +33,10 @@ BAD = [
     {"tool_id": "claw.pc.list_files", "arguments": {"path": "D:", "depth": 3}},
     {"tool_id": "claw.pc.list_files", "arguments": {"path": "D:\n"}}, {"tool_id": ["claw.pc.list_files"], "arguments": {"path": "D:"}},
     {"tool_id": "claw.pc.query_drives", "arguments": {"device_id": "node//x"}},
+    {"tool_id": "claw.pc.read_file", "arguments": {"path": "D:/a.txt"}, "plain": PLAIN},
+    *({**LIST, "plain": plain} for plain in (
+        None, True, {}, {"pc": "a"}, {**PLAIN, "language": "fr"}, {**PLAIN, "language": ["ko"]}, {**PLAIN, "pc": " "},
+        {**PLAIN, "pc": "a\nb"}, {**PLAIN, "answer": "x"})),
     *({"tool_id": "claw.pc." + tool, "arguments": {"path": "D:/a"}} for tool in (
         "write_file", "edit_file", "move_file", "delete_file", "mkdir", "browser_open", "batch", "start_job",
         "search_contents", "read_file_chunk")),
@@ -62,6 +67,8 @@ def test_the_two_sides_agree_and_absent_stays_absent():
     assert client._PC_FIRST_DECISION_ARGUMENTS == FIRST_DECISION_ARGUMENTS
     assert client._pc_first_decision(payload(), "padiem-chat") == _validated_pc_first_decision(payload()) == LIST
     assert _validated_pc_first_decision({"app_id": "padiem-chat", "agent_plan": PLAN}) is None
+    plain = payload(pc_first_decision={**LIST, "plain": PLAIN})
+    assert client._pc_first_decision(plain, "padiem-chat") == _validated_pc_first_decision(plain) == {**LIST, "plain": PLAIN}
 
 
 def test_another_first_step_is_another_request():
@@ -69,8 +76,9 @@ def test_another_first_step_is_another_request():
     base = json.loads(record.read_text(encoding="utf-8"))["files"]
     prints = {_initial_execution_fingerprint(one) for one in (
         base, {**base, "pc_first_decision": LIST},
-        {**base, "pc_first_decision": {**LIST, "arguments": {"path": "E:"}}})}
-    assert len(prints) == 3 and None not in prints
+        {**base, "pc_first_decision": {**LIST, "arguments": {"path": "E:"}}},
+        {**base, "pc_first_decision": {**LIST, "plain": PLAIN}})}
+    assert len(prints) == 4 and None not in prints
 
 
 @pytest.mark.parametrize("ceiling, taken", [
