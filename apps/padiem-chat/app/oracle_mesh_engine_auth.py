@@ -10,6 +10,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 from .connector_account_shadow import mode_connector_read
+from .identity_call_map import link_run
 from .oracle_mesh_contract import EXECUTION_MODE_MESH
 from .oracle_mesh_http import _error
 from .oracle_mesh_pc_paths import _pc_files_roots_of_map_row
@@ -135,6 +136,7 @@ async def _engine_pc_files_owner(
     that a still-connected connector started is proved from Chat's own rows; every
     other callback keeps the login's refusal.
     """
+    link_run(run_id)
     uid, session, refusal = await _engine_login_owner(
         request, product=product, subject_id=subject_id)
     if refusal is None or refusal.status_code != 401 or product != "chat" or not run_id:

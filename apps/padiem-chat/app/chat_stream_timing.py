@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from time import perf_counter
 
+from .identity_call_map import selecting_tools
 from .journal_host import ensure_journal_visible
 
 LOG = logging.getLogger("padiem_chat.chat_stream_timing")
@@ -52,6 +53,8 @@ class ChatStreamTiming:
 
     def mark(self, name: str) -> None:
         self._marks[name] = perf_counter()
+        if name == "usage":
+            selecting_tools()
 
     def set_outcome(self, value: str) -> None:
         """Closed server-owned label: how the first byte came out."""
