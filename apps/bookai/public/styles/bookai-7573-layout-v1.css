@@ -169,3 +169,15 @@
    separate `translate` property is used on purpose so the existing
    `transform: translateY(-50%)` centring and its breakpoint overrides keep working. */
 #reader .page-turn-btn{translate:0 0 1px}
+#reader .page-turn-btn{min-width:44px;min-height:44px}
+#reader :is(#smalOverflowBtn,#bibleSearchSubmit,#bibleSearchInput,#bibleSearchPanel summary,#readerUnitNav button,#readerUnitNav select){
+  min-height:44px;min-width:44px;
+}
+#reader #readerUnitNav :is(span,select,button){font-size:12px;color:#584b40}
+#reader #readerUnitNav select{min-width:78px}
+#reader .panel-rail-tab{min-width:44px}
+#reader #readerPageBody .vn{font-size:12px;color:#675849}
+body.smr-theme-dark #reader #readerPageBody .vn{color:#cabeab}
+@media(max-width:768px){
+  body:not(.smr-fs-sm,.smr-fs-lg,.smr-fs-xl) #reader #readerPageBody .verse:not(.verse-en){font-size:18px}
+}

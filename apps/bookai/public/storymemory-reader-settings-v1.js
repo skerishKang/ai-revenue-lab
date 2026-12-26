@@ -96,6 +96,7 @@
     [['default','기본','#fffdf8'],['light','밝게','#ffffff'],['sepia','세피아','#f2e8d5'],['dark','어둡게','#262019'],['glass','글래스','linear-gradient(135deg,rgba(250,247,242,.92),rgba(250,247,242,.4))']].forEach(function(t){
       var b=document.createElement('button');b.type='button';b.dataset.value=t[0];b.title=t[1];b.setAttribute('aria-label',t[1]);
       b.style.background=t[2];
+      b.textContent=t[1];
       b.onclick=function(){state.theme=t[0];save();apply();};
       seg.appendChild(b);
     });

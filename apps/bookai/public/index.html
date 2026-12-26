@@ -235,7 +235,7 @@
     <div class="index-folio">북AI / 서재 기록 / 01</div>
     <div class="index-hero">
       <div><div class="kicker" style="color:#8d857c">성경 기억 읽기</div><h1>성경</h1><p>성경 전체를 하나의 긴 문서재 아니라 66권의 책으로 탐색합니다. 마지막 읽던 권과 장, 기억한 인물과 장소를 그대로 이어갑니다.</p></div>
-      <div class="resume-card"><div class="resume-seal">01</div><small id="resumeCardTag">추천 본문</small><strong id="resumeReadingLabel">고린도전서 1장</strong><div id="resumeCardMeta" style="font-size:10px;color:#817b72;margin-top:5px">처음 읽는 분을 위한 추천 본문입니다.</div><button id="resume">추천 본문 읽기</button></div>
+      <div class="resume-card"><div class="resume-seal">01</div><small id="resumeCardTag">추천 본문</small><strong id="resumeReadingLabel">고린도전서 1장</strong><div id="resumeCardMeta" style="font-size:12px;color:#695f54;margin-top:5px">처음 읽는 분을 위한 추천 본문입니다.</div><button id="resume">추천 본문 읽기</button></div>
     </div>
     <div class="index-body">
       <div class="testament-tabs"><button class="testament-tab on" data-testament="new">신약</button><button class="testament-tab" data-testament="old">구약</button></div>
@@ -297,7 +297,7 @@
         </div>
         <div class="memory-search-wrap">
           <span>⌕</span>
-          <input id="memorySearchInput" type="search" placeholder="기억 검색" aria-label="기억 검색" autocomplete="off">
+          <input id="memorySearchInput" type="text" inputmode="search" spellcheck="false" placeholder="기억 검색" aria-label="기억 검색" autocomplete="off">
           <button type="button" id="memorySearchClear" aria-label="검색 지우기">×</button>
         </div>
       </div>
@@ -399,7 +399,7 @@
           <form id="bibleSearchForm" role="search">
             <label for="bibleSearchInput">구절 주소 또는 성경 본문 검색어</label>
             <div class="bible-search-controls">
-              <input id="bibleSearchInput" type="search" autocomplete="off" placeholder="요한복음 3장 16절 또는 태초에" aria-label="성경 본문 검색어">
+              <input id="bibleSearchInput" type="text" inputmode="search" spellcheck="false" autocomplete="off" placeholder="요한복음 3장 16절 또는 태초에" aria-label="성경 본문 검색어">
               <button id="bibleSearchSubmit" type="submit">검색</button>
             </div>
           </form>
@@ -6299,7 +6299,7 @@ function storyMemorySourceNoteMarkup({range,lang,isStaticBible,hasKo}){
     +'<details class="sm-source-detail">'
     +'<summary><span class="sm-source-short">'+escapeHtml(short)+'</span>'
     +'<span class="sm-source-more">출처 자세히</span></summary>'
-    +'<div class="sm-source-full"><b>번역본 · 출처</b>'+escapeHtml(storyMemoryReadableReference(range))+' · '+escapeHtml(lang)+'</div>'
+    +'<div class="sm-source-full"><b>번역본 · 출처</b>'+escapeHtml(range)+' · '+escapeHtml(lang)+'</div>'
     +'</details></div>';
 }
 function storyMemoryBuildDynamicReaderPages(bundle,{targetChars,pageMaxPassages}={}){
@@ -6320,7 +6320,7 @@ function storyMemoryBuildDynamicReaderPages(bundle,{targetChars,pageMaxPassages}
     const rangeLabel=firstLabel&&lastLabel&&firstLabel!==lastLabel?`${firstLabel} → ${lastLabel}`:(firstLabel||lastLabel||'VERIFIED SOURCE');
     const isStaticBible=bundle?.mode==='static' && bundle?.work?.work_key==='bible-web';
     const lang=isStaticBible ? '한국어 KRV-1961 · 영어 WEB (World English Bible) · 출처 표기 KRV-1961 / eBible ENGWEBP' : (items.some(x=>x.language==='ko')?'한국어 본문 · 원문 연결':'영어 원문');
-    return body+storyMemorySourceNoteMarkup({range:rangeLabel,lang,isStaticBible,hasKo:items.some(x=>x.language==='ko')});
+    return body+storyMemorySourceNoteMarkup({range:storyMemoryReadableReference(rangeLabel),lang,isStaticBible,hasKo:items.some(x=>x.language==='ko')});
   });
   return {pages,groups,pageSourceRefs:groups.map(g=>g.map(x=>x.sourceRef).filter(Boolean)),passages};
 }
@@ -7985,7 +7985,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
     var range=(fl&&ll&&fl!==ll)?(fl+' → '+ll):(fl||ll||'VERIFIED SOURCE');
     var isStaticBible=__smDynamicReaderState.mode==='static' && __smDynamicReaderState.work && __smDynamicReaderState.work.work_key==='bible-web';
     var lang=isStaticBible?'한국어 KRV-1961 · 영어 WEB (World English Bible) · 출처 표기 KRV-1961 / eBible ENGWEBP':(items.some(function(x){return x.language==='ko';})?'한국어 본문 · 원문 연결':'영어 원문');
-    return storyMemorySourceNoteMarkup({range:range,lang:lang,isStaticBible:!!isStaticBible,hasKo:items.some(function(x){return x.language==='ko';})});
+    return storyMemorySourceNoteMarkup({range:storyMemoryReadableReference(range),lang:lang,isStaticBible:!!isStaticBible,hasKo:items.some(function(x){return x.language==='ko';})});
   }
   function sentenceParts(p){
     var text=String(p.text||'');
@@ -8338,7 +8338,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
   .page-turn-next{right:2px!important}
 }
 @media(max-width:768px){
-  .page-turn-btn{width:28px!important;height:28px!important;font-size:11px!important}
+  .page-turn-btn{width:44px;height:44px;font-size:14px}
   .page-turn-prev{left:6px!important}
   .page-turn-next{right:6px!important}
   .paper-inner{padding-left:40px!important;padding-right:40px!important}
@@ -8346,16 +8346,21 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 #readerPageBody>.sm-verified-source-note{position:sticky;bottom:0;margin-top:14px;border-top:1px solid rgba(94,72,50,.12);padding-top:8px}
 /* #7837 — 출처 줄 글자 크기 하한: 390에서 12px 이상, 1440에서 13px 이상. */
 .sm-verified-source-note{font-size:12px}
-.sm-source-detail summary{display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer;list-style:none;font:600 12px/1.45 var(--sans);letter-spacing:0;color:#8a7c6d}
+.sm-source-detail summary{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;list-style:none;font:600 12px/1.45 var(--sans);letter-spacing:0;color:#8a7c6d}
 .sm-source-detail summary::-webkit-details-marker{display:none}
 .sm-source-detail summary::after{content:"＋";font:600 12px/1 var(--sans);color:#a06b4d}
 .sm-source-detail[open] summary::after{content:"－"}
-.sm-source-more{font:500 11px/1.4 var(--sans);color:#a06b4d}
+.sm-source-more{font:500 12px/1.4 var(--sans);color:#a06b4d}
 .sm-source-detail[open] .sm-source-more{color:#8a7c6d}
 .sm-source-full{margin-top:6px;font:400 12px/1.6 var(--serif);color:#8a7c6d;overflow-wrap:anywhere}
-.sm-source-full b{display:block;margin-bottom:4px;font:600 11px var(--sans);letter-spacing:.08em;color:#a06b4d}
+.sm-source-full b{display:block;margin-bottom:4px;font:600 12px var(--sans);letter-spacing:.08em;color:#a06b4d}
 /* #6476 — 어두운 테마 출처 줄 대비: 종이(#2e2820) 위에서 4.5:1 이상.
    요약 6.6:1, '출처 자세히'·마커 5.6:1. 밝은 테마 값은 그대로 둔다. */
+/* 종이 위에서 읽는 출처는 흐린 장식색과 구분한다. */
+#readerPageBody .sm-source-detail :is(.sm-source-short,.sm-source-full){color:var(--source-ink,#635342)}
+#readerPageBody .sm-source-detail :is(.sm-source-more,.sm-source-full b),
+#readerPageBody .sm-source-detail summary::after{color:var(--source-action,#85472a)}
+body.smr-theme-dark{--source-ink:#dbd2c3;--source-action:#e5b48c}
 body.smr-theme-dark .sm-verified-source-note .sm-source-detail summary{color:#b7ac97}
 body.smr-theme-dark .sm-verified-source-note .sm-source-detail summary::after{color:#c9956d}
 body.smr-theme-dark .sm-verified-source-note .sm-source-more{color:#c9956d}

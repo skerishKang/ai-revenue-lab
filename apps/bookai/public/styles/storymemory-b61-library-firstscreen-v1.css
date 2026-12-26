@@ -23,8 +23,9 @@
 /* 종이책 표지 제목을 음절 사이로 쪼개지 않고 책 폭에 맞춘다. */
 #library .cover-copy strong{
   word-break:keep-all;overflow-wrap:normal;white-space:normal;
-  max-width:88%;font-size:clamp(22px,2vw,30px);
+  max-width:100%;font-size:clamp(22px,2vw,30px);
 }
+#library .cover-aeneid strong{font-size:20px;line-height:1.3;letter-spacing:-.025em}
 #library .spine-copy{
   word-break:keep-all;overflow-wrap:normal;white-space:nowrap;
 }
@@ -34,7 +35,7 @@
   /* 서재 상단의 오늘 칩은 항상 ⋯ 왼쪽에 12px 여유를 둔다. */
   #library #todayEntry{
     display:flex;visibility:visible;opacity:1;pointer-events:auto;
-    top:28px;left:auto;right:84px;
+    top:28px;left:auto;right:128px;
   }
 }
 #libOverflow{
@@ -137,10 +138,28 @@
 #library .sel-note,#library .sel-progress{
   word-break:keep-all;overflow-wrap:normal;
 }
+#library :is(#libNote,#libProgressText,#openBook,.scene-meta,.collection-stamp small,.lib-head .kicker){
+  font-size:12px;line-height:1.45;letter-spacing:normal;
+}
+#library :is(#todayEntry,#libOverflow,.lib-actions button){min-width:44px;min-height:44px}
+#library #libProgressText{white-space:normal}
+#library .sel-progress{margin-top:4px}
+#library .sel-progress i{flex-shrink:1}
+#library #libTitle{line-height:1.2}
+#library .library-reading-summary{font-size:12px}
+#library .book-rig[data-motif="bible"] .book-reading-state{
+  z-index:30;transform:translateZ(82px);top:-46px;
+}
+#library .book-rig[data-motif="bible"].selected .book-reading-state{top:-30px}
+@media(min-width:721px) and (max-width:900px) and (orientation:portrait){
+  #library .shelf-wrap{bottom:182px}
+  #library .lib-bottom{grid-template-columns:minmax(0,1fr) auto;column-gap:14px}
+  #library .lib-bottom #markers{grid-column:1/-1;width:100%}
+}
 /* #8781: 책으로 이동하는 점은 실제 단추이므로 전 폭에서 44×44px. */
 #library #markers{
   max-width:100%;overflow-x:auto;overflow-y:hidden;
-  scrollbar-width:none;justify-content:flex-start;min-width:0;
+  scrollbar-width:none;justify-content:flex-start;min-width:0;gap:0;
 }
 #library #markers::-webkit-scrollbar{display:none}
 #library #markers .marker{
@@ -193,7 +212,7 @@
    읽기 통계의 오른쪽 영역을 침범하지 않도록 스크롤 가능한 폭을 남긴다. */
 @media(max-width:768px){
   #library #markers{
-    width:min(230px,calc(100vw - 160px));justify-self:start;
+    width:min(220px,calc(100vw - 170px));justify-self:start;
     position:relative;bottom:12px;
   }
   #library .lib-actions{position:relative;bottom:8px}

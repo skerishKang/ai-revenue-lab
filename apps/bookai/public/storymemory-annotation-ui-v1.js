@@ -369,7 +369,10 @@ function showToolbar(rect){
   toolbar.classList.add('show');
   var w=toolbar.offsetWidth||280;
   toolbar.style.left=Math.max(8,Math.min(innerWidth-w-8,rect.left+rect.width/2-w/2))+'px';
-  toolbar.style.top=Math.max(58,rect.top-52)+'px';
+  const body=document.getElementById('readerPageBody').getBoundingClientRect();
+  const top=Math.max(8,body.top-toolbar.offsetHeight-8);
+  const bottom=innerHeight-toolbar.offsetHeight-8;
+  toolbar.style.top=(rect.top>=top+toolbar.offsetHeight+8?top:bottom)+'px';
   syncToolbar();
 }
 function hideToolbar(){toolbar.classList.remove('show');document.body.classList.remove('smal-bound');pendingSel=null;}

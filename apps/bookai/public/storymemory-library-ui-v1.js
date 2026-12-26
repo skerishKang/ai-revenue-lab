@@ -85,7 +85,7 @@ function renderLibrary(){
  document.getElementById('libTitle').textContent=BOOKS[selected].title;
  document.getElementById('libNote').textContent=BOOKS[selected].note;
  document.getElementById('libProgressText').textContent='읽기 전';
- document.getElementById('libProgressBar').style.width=(BOOKS[selected].title==='성경'?'38%':(18+selected*7)+'%');
+ document.getElementById('libProgressBar').style.width='0%';
  document.documentElement.style.setProperty('--scene-accent',BOOKS[selected].foil);
  document.getElementById('selectedEditionNo').textContent=String(selected+1).padStart(2,'0');
   document.getElementById('materialNote').textContent=MATERIALS[BOOKS[selected].motif]||'';
