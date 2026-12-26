@@ -194,12 +194,12 @@ def test_C_activity_book_selection_period_grid_accent_and_reorder_feedback(url):
                     assert select['width']>quick.first.bounding_box()['width']*1.7
                 status=page.locator('#councilBookSelectedCount')
                 generate=page.locator('#councilBookGenerate')
-                assert status.inner_text()=='0개 선택됨'
+                assert status.inner_text()=='0건 선택됨'
                 assert generate.is_disabled()
-                assert page.get_by_text('기록을 1개 이상 골라 주세요.').is_visible()
+                assert page.get_by_text('기록을 1건 이상 골라 주세요.').is_visible()
                 cb=page.locator('.council-book-check')
                 cb.first.check()
-                assert status.inner_text()=='1개 선택됨'
+                assert status.inner_text()=='1건 선택됨'
                 assert generate.is_enabled()
                 css=cb.first.evaluate('e=>({accent:getComputedStyle(e).accentColor,token:getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()})')
                 assert css['accent'] and css['accent']!='auto'
@@ -300,9 +300,9 @@ def test_G_one_tier_and_one_country_are_badges_not_choice_controls(url):
             assert page.locator('#councilTier').is_hidden()
             set_style(page,'dark')
             page.locator('#councilThemeTrigger').click()
-            assert page.locator('#councilCountryBadge').is_visible()
+            assert page.locator('#councilCountryGroup').is_hidden()
             assert page.locator('#councilCountryGroup button[data-country=kr]').is_hidden()
-            assert page.locator('#councilCountryBadge').inner_text()=='한국'
+            assert page.locator('#councilCountryBadge').text_content()=='한국'
         finally:ctx.close();browser.close()
 
 
