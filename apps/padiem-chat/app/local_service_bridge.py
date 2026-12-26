@@ -198,6 +198,49 @@ class _LiveConnections(weakref.WeakSet):
 
     opened = False
 
+    async def track_http2(self, request: httpx.Request, pool: Any) -> None:
+        # httpcore checks idle socket readability for HTTP/1.1 only. A late
+        # GOAWAY or EOF must not cost the next signed POST. Retire ambiguous
+        # idle sockets before send; never read from or close a busy connection.
+        from httpcore import AsyncHTTP2Connection, ConnectionNotAvailable
+
+        for entry in getattr(pool, "connections", ()):
+            connection = getattr(entry, "_connection", None)
+            if not isinstance(connection, AsyncHTTP2Connection) or not entry.is_idle():
+                continue
+            stream = getattr(connection, "_network_stream", None)
+            if stream is None:
+                continue
+            # A paused Windows proactor can already hold the pending bytes.
+            tls = getattr(stream, "_stream", None)
+            socket = getattr(tls, "transport_stream", None)
+            transport = getattr(socket, "_transport", None)
+            protocol = getattr(socket, "_protocol", None)
+            ready = getattr(protocol, "read_event", None)
+            if (
+                stream.get_extra_info("is_readable")
+                or getattr(transport, "_pending_data_length", 0) > 0
+                or (ready is not None and ready.is_set())
+            ):
+                await entry.aclose()
+
+        # httpcore can reassign an unprocessed stream on GOAWAY. Once we
+        # sent the signed POST, only the existing replay-status rule may retry.
+        async def trace(event, info):
+            if event == "http2.send_request_headers.started":
+                # Replies can finish out of order, or stream 1 can be cancelled.
+                reused = "true"
+                if info["stream_id"] == 1:
+                    reused = "false" if self.opened else "first"
+                info["request"].extensions["rpc_reused"] = reused
+                self.opened = True
+            elif event == "http2.receive_response_headers.failed":
+                exc = info.get("exception")
+                if isinstance(exc, ConnectionNotAvailable):
+                    raise httpx.RemoteProtocolError("RPC stream refused after send") from exc
+
+        request.extensions["trace"] = trace
+
 
 def _connection_reused(response: Any, seen: Any) -> tuple[str, Any]:
     """Whether this response reused a pooled TLS connection, and what to compare next.
@@ -215,6 +258,10 @@ def _connection_reused(response: Any, seen: Any) -> tuple[str, Any]:
     ``None``) keeps the older one-connection comparison.
     """
     try:
+        if (response.extensions or {}).get("http_version") == b"HTTP/2":
+            recorded = response.request.extensions.get("rpc_reused")
+            if recorded is not None:
+                return recorded, seen
         stream = (response.extensions or {}).get("network_stream")
         ssl_object = stream.get_extra_info("ssl_object") if stream is not None else None
     except Exception as exc:
@@ -388,10 +435,26 @@ class HttpRpcBinding:
             # connection across that reuse window with margin, stays bounded —
             # never unlimited — and must not exceed the identity service's own
             # keep-alive timeout (the identity unit templates carry the same 75).
+            from importlib.util import find_spec
+
+            # Offer multiplexing over TLS only on hosts with the optional codec.
+            http2 = self._origin.lower().startswith("https://") and find_spec("h2") is not None
+
             client = httpx.AsyncClient(
                 timeout=self._timeout, follow_redirects=False,
                 limits=httpx.Limits(keepalive_expiry=75.0),
+                http2=http2,
             )
+            if http2:
+                # A binding talks to one fixed origin, including any proxy mount.
+                transport = client._transport_for_url(httpx.URL(self._origin))
+                pool = getattr(transport, "_pool", None)
+                seen = self._ssl_marker
+
+                async def prepare(request: httpx.Request) -> None:
+                    await seen.track_http2(request, pool)
+
+                client.event_hooks["request"].append(prepare)
             self._client = client
         return client
 
