@@ -177,7 +177,7 @@ def test_10437_keyboard_outline(site, theme, width):
 def test_10437_activity_outline_not_clipped(site, width):
     with screen(site, 'activity', width, 'dark') as page:
         page.locator('#activityFilter').press('Tab')
-        first = page.locator('.activity-item:first-child:focus-visible')
+        first = page.locator('.activity-item:first-child > a:focus-visible')
         edge = left_edge(page, first)
         offset = first.evaluate('e => parseInt(getComputedStyle(e).outlineOffset)')
         assert contrast(edge[7 - offset], edge[5 - offset]) >= 3, edge
@@ -322,7 +322,7 @@ def _tab_contrasts(page):
             const {x, y, width, height} = e.getBoundingClientRect();
             const style = getComputedStyle(e);
             const label = e.closest('.mobile-tabbar') ? 'tab:' + e.textContent.trim() :
-                e.id || e.className || e.tagName;
+                e.closest('.activity-item')?.id || e.id || e.className || e.tagName;
             return [label, e.matches(':focus-visible'), parseFloat(style.outlineWidth),
                     [x, y, width, height], parseInt(style.outlineOffset)];
         }''')

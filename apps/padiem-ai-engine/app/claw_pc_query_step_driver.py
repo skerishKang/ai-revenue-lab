@@ -412,6 +412,15 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             return "needs_confirmation"
         return "needs_confirmation"
 
+    def can_take_first(self, decision) -> bool:
+        """Whether a proposed first step would run as it is. Nothing runs and nothing is recorded here."""
+        try:
+            return self._decision(decision, ()).invocation is not None
+        except PCQueryStepError:
+            return False
+        finally:
+            self.pc_outcome = self.pc_failure_reason = None
+
     def _complete_pc_answer(self, answer: str, observations, *, needs_info=False):
         from app.pc_action_result_answer import append_pc_action_facts
         from app.pc_browser_execution import append_browser_facts
@@ -821,10 +830,17 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
         if refusal is not None:
             first_decisions.clear()
             observations = tuple(observations) + (refusal,)
+        dropped = ""
         if first_decisions:
-            print("pc_step_select source=initial", flush=True)
-            return first_decisions.pop()
-        print("pc_step_select source=model", flush=True)
+            decision = first_decisions.pop()
+            if not getattr(driver, "first_decision_may_be_dropped", False):
+                print("pc_step_select source=initial", flush=True)
+                return decision
+            if driver.can_take_first(decision):
+                print("pc_step_select source=initial first=used", flush=True)
+                return decision
+            dropped = " first=refused"
+        print("pc_step_select source=model" + dropped, flush=True)
         from padiem_ai_core.b14_execution import B14ExecutionError
         from padiem_ai_core.b14_execution import B14RoutingOptions
         from padiem_ai_core.b14_execution import B14ChatRequest

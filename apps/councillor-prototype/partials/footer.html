@@ -5,13 +5,35 @@
         <span>전남광주통합특별시의회 · 남구 제1선거구</span>
       </div>
       <nav class="footer-nav" aria-label="바닥글 메뉴">
-        <a href="./index.html">홈</a>
-        <a href="./about.html">의원 소개</a>
-        <a href="./activity.html">의정활동</a>
-        <a href="./policy.html">정책자료</a>
-        <a href="./media.html">미디어</a>
-        <a href="./news.html">새 소식</a>
+        <a href="./index.html"{{CURRENT_INDEX}}>홈</a>
+        <a href="./about.html"{{CURRENT_ABOUT}}>의원 소개</a>
+        <a href="./activity.html"{{CURRENT_ACTIVITY}}>의정활동</a>
+        <a href="./policy.html"{{CURRENT_POLICY}}>정책자료</a>
+        <a href="./media.html"{{CURRENT_MEDIA}}>미디어</a>
+        <a href="./news.html"{{CURRENT_NEWS}}>새 소식</a>
         <a href="https://council.jeonnam-gwangju.go.kr/jngjassem/contents/lawmakerList" target="_blank" rel="noopener">의회 공식 페이지</a>
       </nav>
-{{FOOTER_TAIL}}    </div>
+{{FOOTER_TAIL}}      <div class="site-feedback" id="siteFeedback" hidden>
+        <button class="site-feedback-open" id="siteFeedbackOpen" type="button" hidden>이 사이트 오류·불편 알리기</button>
+        <form class="site-feedback-form" id="siteFeedbackForm" hidden>
+          <p class="site-feedback-office">의원님께 드리는 민원·제안은 <a href="https://council.jeonnam-gwangju.go.kr/jngjassem/board/16" target="_blank" rel="noopener">의회 홈페이지로</a></p>
+          <p class="site-feedback-office">의원실 연락은 <a href="tel:062-613-5133">전화</a>·<a href="mailto:miran2640@naver.com">이메일</a>로 하실 수 있습니다.</p>
+          <label class="site-feedback-label" for="siteFeedbackBody">사이트 오류·불편</label>
+          <textarea class="site-feedback-body" id="siteFeedbackBody" name="body" rows="4" maxlength="2000" required></textarea>
+          <input class="site-feedback-trap" id="siteFeedbackTrap" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <div class="site-feedback-actions">
+            <span class="site-feedback-error" id="siteFeedbackError" role="alert" hidden></span>
+            <span class="site-feedback-count" id="siteFeedbackCount">0 / 2000</span>
+            <button class="site-feedback-send" type="submit">보내기</button>
+          </div>
+          <p class="site-feedback-status" id="siteFeedbackStatus" role="status"></p>
+        </form>
+        <!-- #7550 동훈 3회차: a 201 receipt replaces the form with an announced
+             notice; the form comes back through the button below. -->
+        <div class="site-feedback-done" id="siteFeedbackDone" role="status" aria-live="polite" hidden>
+          <p class="site-feedback-done-text">보내 주셔서 고맙습니다. 사이트 오류·불편 의견은 확인 뒤 고치는 데 씁니다. 답장은 드리지 않습니다.</p>
+          <button class="site-feedback-again" id="siteFeedbackAgain" type="button">의견 다시 보내기</button>
+        </div>
+      </div>
+    </div>
   </footer>
