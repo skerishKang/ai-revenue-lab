@@ -135,6 +135,62 @@ def test_10444_native_rows(site, width):
         assert page.locator('#activityBack').bounding_box()['y'] >= header['y'] + header['height']
 
 
+def without_scripting_media(page):
+    # Keep scripts running, but emulate a browser that ignores these media queries.
+    removed = page.evaluate('''() => {
+        const link = document.querySelector('link[href$="/activity.css"]');
+        const rules = Array.from(link.sheet.cssRules);
+        const keep = rules.filter(rule => !(rule instanceof CSSMediaRule &&
+            rule.conditionText.includes('scripting:')));
+        const style = document.createElement('style');
+        style.textContent = keep.map(rule => rule.cssText).join('\\n');
+        link.replaceWith(style);
+        return rules.length - style.sheet.cssRules.length;
+    }''')
+    assert removed > 0
+    page.evaluate('document.fonts.ready')
+
+
+@pytest.mark.parametrize('width', [320, 390, 820, 1440])
+def test_10444_without_scripting_media(site, width):
+    with screen(site, 'activity.html', width) as page:
+        page.wait_for_selector('#activityList[data-activity-ready=true]')
+        rows = page.locator('li.activity-item')
+        boxes = '''rows => {
+            const box = e => {
+                const r = e.getBoundingClientRect();
+                return [r.x, r.y, r.width, r.height];
+            };
+            return rows.map(row => [box(row), box(row.querySelector(':scope > a'))]);
+        }'''
+        normal = rows.evaluate_all(boxes)
+        without_scripting_media(page)
+        fallback = rows.evaluate_all(boxes)
+        assert len(normal) == len(fallback) == len(ITEMS)
+        for original, actual in zip(normal, fallback):
+            row, link = actual
+            assert row == pytest.approx(original[0], abs=1)
+            assert link == pytest.approx(original[1], abs=1)
+            assert link == pytest.approx(row, abs=1)
+            assert link[3] >= 44
+
+
+@pytest.mark.parametrize('width', [320, 390, 820, 1440])
+def test_10444_empty_row(site, width):
+    with screen(site, 'activity.html', width) as page:
+        page.locator('#activitySearch').fill('no-record-261226')
+        empty = page.locator('#activityEmpty:visible')
+        assert empty.locator('a').count() == 0
+        metrics = '''e => {
+            const s = getComputedStyle(e);
+            return [s.display, s.padding, e.getBoundingClientRect().height, s.gridTemplateColumns];
+        }'''
+        original = empty.evaluate(metrics)
+        assert original[:3] == ['grid', '18px 20px', 68]
+        without_scripting_media(page)
+        assert empty.evaluate(metrics) == original
+
+
 def test_10444_no_script_content(site):
     with screen(site, 'activity.html', scripts=False) as page:
         rows = page.locator('li.activity-item')
@@ -169,6 +225,17 @@ def test_10444_new_tab(site, button, modifiers, query):
             assert page.url == source and page.locator('#activityList').is_visible()
         finally:
             other.close()
+
+
+@pytest.mark.parametrize('width', [320, 390, 820, 1440])
+def test_10446_detail_clearance(site, width):
+    with screen(site, 'activity.html', width) as page:
+        page.locator('.activity-link').first.click()
+        page.wait_for_selector('#detailTitle:focus')
+        header = page.locator('.topbar').bounding_box()
+        detail = page.locator('#activityDetail').bounding_box()
+        assert header['height'] == 60
+        assert detail['y'] - (header['y'] + header['height']) == pytest.approx(12, abs=0.5)
 
 
 @pytest.mark.parametrize('action,index', [('back', 5), ('Escape', 6), ('button', 7)])

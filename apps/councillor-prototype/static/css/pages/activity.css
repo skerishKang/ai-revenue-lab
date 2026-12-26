@@ -47,11 +47,11 @@
 
 .activity-item > noscript { display: none; }
 
-@media (scripting: enabled) {
-.activity-item:has(> .activity-link) { display: block; padding: 0; }
-}
+/* 활동 행은 링크가 배치를 맡고, 링크 없는 안내 행은 기존 격자를 유지한다. */
+.activity-item[id^="a-"] { display: block; padding: 0; }
 
 @media (scripting: none) {
+.activity-item[id^="a-"] { display: grid; padding: 18px 20px; }
 .activity-link { display: contents; }
 .activity-item > noscript { display: block; grid-column: 1 / -1; }
 
@@ -80,8 +80,8 @@
 }
 
 .activity-detail {
-  /* 상세로 이동할 때 고정 머리줄 아래에 목록으로 단추까지 둔다. */
-  scroll-margin-top: 60px;
+  /* 고정 머리줄 60px 아래에 12px 여백을 둔다. */
+  scroll-margin-top: 72px;
   background: var(--bg-soft); border: 1px solid var(--border);
   border-radius: var(--radius); padding: 28px; margin-top: 24px;
 }
