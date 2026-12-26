@@ -25,6 +25,10 @@
 
 [data-theme="dark"] .activity-legend b { color: var(--text); }
 
+#activityCount { margin: 0 0 8px; }
+
+#activityEmpty { grid-template-columns: 1fr; cursor: auto; }
+
 .activity-list {
   list-style: none; margin: 0; padding: 0;
   display: grid; gap: 1px; background: var(--border);
@@ -81,7 +85,7 @@
 
 .activity-detail {
   /* 고정 머리줄 60px 아래에 12px 여백을 둔다. */
-  scroll-margin-top: 72px;
+  scroll-margin-top: calc(72px - var(--bar-offset));
   background: var(--bg-soft); border: 1px solid var(--border);
   border-radius: var(--radius); padding: 28px; margin-top: 24px;
 }
@@ -106,6 +110,9 @@
   background: transparent; color: var(--accent-2-text); text-decoration: none;
   font: inherit; font-size: var(--fs-body); font-weight: 600; vertical-align: middle;
 }
+
+/* 짧은 원문 이름표에서도 옆의 공유 단추가 움직이지 않게 한다. */
+.activity-detail .detail-link { min-width: min(100%, 9.85em); }
 
 /* 두 인라인 요소 사이 원래 HTML 공백을 포함해 화면 간격은 12px. */
 .share-btn { margin-left: 8px; cursor: pointer; }

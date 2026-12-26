@@ -333,7 +333,7 @@ def test_dist_activity_hydrates_and_filters_in_place(browser, base_url, width, h
         search.fill("no-record-xyz-261124")
         assert visible.count() == 0
         assert page.locator("#activityEmpty").is_visible()
-        assert page.locator("#activityEmpty").inner_text() == "\uac80\uc0c9 \uacb0\uacfc\uac00 \uc5c6\uc2b5\ub2c8\ub2e4."
+        assert page.locator("#activityEmpty").inner_text() == f"검색 결과가 없습니다. 전체 {len(ACTIVITY_ITEMS)}건."
         search.fill("")
         tag = ACTIVITY_ITEMS[0]["tag"]
         page.locator("#activityFilter").select_option(tag)

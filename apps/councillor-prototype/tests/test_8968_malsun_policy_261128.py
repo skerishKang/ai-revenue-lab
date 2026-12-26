@@ -120,11 +120,20 @@ def test_bill_terms_visible_without_javascript(site):
 def test_all_built_source_links_use_council_original_label(dist):
     for name in ("index.html", "activity.html", "policy.html", "media.html", "about.html", "news.html", "404.html"):
         html = (dist / name).read_text(encoding="utf-8")
-        assert not re.search(r">\s*원문 보기(?:\s*↗)?\s*<", html), name
+        generic = re.findall(r'<a [^>]*>\s*원문 보기(?:\s*↗)?\s*</a>', html)
+        if name == "activity.html":
+            assert len(generic) == 2
+            assert sum('href="http://data.nec.go.kr/' in a for a in generic) == 1
+            assert sum('id="detailLink" href="#"' in a for a in generic) == 1
+        else:
+            assert not re.search(r">\s*원문 보기(?:\s*↗)?\s*<", html), name
     assert "의회 원문 보기" in (dist / "policy.html").read_text(encoding="utf-8")
     for name in ("index.html", "media.html"):
         assert ">의회 원문 보기 ↗</a>" in (dist / name).read_text(encoding="utf-8")
-    assert "공식 페이지 보기" in (dist / "activity.html").read_text(encoding="utf-8")
+    activity = (dist / "activity.html").read_text(encoding="utf-8")
+    assert "공식 페이지 보기" not in activity
+    assert activity.count(">의회 원문 보기</a>") == 8
+    assert activity.count(">영상 보기</a>") == 1
 
 
 def test_photo_lightbox_updates_link_and_accessible_name(site):

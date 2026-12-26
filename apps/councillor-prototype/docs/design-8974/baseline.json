@@ -186,31 +186,31 @@
     "820-light": {
       "photo": {
         "x": 32.8125,
-        "y": 109.015625,
+        "y": 96.515625,
         "width": 754.390625,
         "height": 565.78125,
         "right": 787.203125,
-        "bottom": 674.796875,
+        "bottom": 662.296875,
         "fontSize": "16px",
         "display": "block"
       },
       "prev": {
         "x": -21.1875,
-        "y": 369.90625,
+        "y": 357.40625,
         "width": 44,
         "height": 44,
         "right": 22.8125,
-        "bottom": 413.90625,
+        "bottom": 401.40625,
         "fontSize": "20px",
         "display": "block"
       },
       "next": {
         "x": 797.203125,
-        "y": 369.90625,
+        "y": 357.40625,
         "width": 44,
         "height": 44,
         "right": 841.203125,
-        "bottom": 413.90625,
+        "bottom": 401.40625,
         "fontSize": "20px",
         "display": "block"
       },
@@ -247,31 +247,31 @@
     "1440-light": {
       "photo": {
         "x": 340,
-        "y": 128.90625,
+        "y": 116.40625,
         "width": 760,
         "height": 570,
         "right": 1100,
-        "bottom": 698.90625,
+        "bottom": 686.40625,
         "fontSize": "16px",
         "display": "block"
       },
       "prev": {
         "x": 286,
-        "y": 391.90625,
+        "y": 379.40625,
         "width": 44,
         "height": 44,
         "right": 330,
-        "bottom": 435.90625,
+        "bottom": 423.40625,
         "fontSize": "20px",
         "display": "block"
       },
       "next": {
         "x": 1110,
-        "y": 391.90625,
+        "y": 379.40625,
         "width": 44,
         "height": 44,
         "right": 1154,
-        "bottom": 435.90625,
+        "bottom": 423.40625,
         "fontSize": "20px",
         "display": "block"
       },

@@ -92,7 +92,7 @@ def test_video_width(browser):
     box=page.locator(".intro-video").bounding_box()
     assert box is not None
     assert box["width"]<=880.5,box
-    assert abs(box["x"]-page.locator(".section-inner").bounding_box()["x"])<=1,box
+    assert abs(box["x"]-page.locator(".intro-bio").bounding_box()["x"])<=1,box
     page.close()
 
 @pytest.mark.parametrize("width",[481,820,1440])

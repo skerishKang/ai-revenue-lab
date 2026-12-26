@@ -8,6 +8,8 @@
 
 /* 짧은 404 화면에서는 닫힌 단추 아래에 이미 하단 탭 자리가 있다. */
 @media (max-width: 720px) {
+  /* 전화 한 줄은 바닥글 위의 기존 여백에서 확보한다. */
+  .not-found { padding-bottom: 44px; }
   .site-footer:has(.site-feedback-open:not([hidden])) { padding-bottom: 14px; }
   .site-feedback:has(.site-feedback-open:not([hidden])) {
     margin-top: 0; padding-top: 0; border-top: 0;

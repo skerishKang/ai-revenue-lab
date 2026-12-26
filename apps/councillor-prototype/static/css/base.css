@@ -41,6 +41,7 @@
   --fs-body: 16px;
   --fs-label: 14px;
   --tap: 44px;
+  --bar-offset: 60px;
   /* 바닥글의 한글 한 자 폭. 글씨 크기에 따라 누름 영역의 여백도 달라진다. */
   --footer-glyph: 0.8643em;
   /* Both families are self-hosted (static/fonts/). The webfont family is named
@@ -75,6 +76,17 @@ html[data-text-size="large"] {
 * { box-sizing: border-box; }
 
 html, body { margin: 0; padding: 0; }
+
+html { scroll-padding-top: var(--bar-offset); }
+
+@media (max-width: 900px) {
+  /* 아래 탭 45px와 초점선 여백을 함께 비운다. */
+  html { scroll-padding-bottom: calc(49px + env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (max-height: 500px) {
+  html { --bar-offset: 0px; scroll-padding-bottom: 0; }
+}
 
 body {
   font-family: var(--font);

@@ -64,7 +64,8 @@ def lightbox(page):
 
 def policy_card(page):
     return page.evaluate("""() => {
-      const card=document.querySelector('#policyForums .info-card');
+      // The original 10-07 card is now third, not first. Compare the same content.
+      const card=document.querySelector('#policyForums .info-card:nth-child(3)');
       const video=document.querySelector('#policyVideos .info-card');
       const number=card.querySelector('.card-num'),title=card.querySelector('h3'),
             paragraph=card.querySelector('p:not(.policy-meta)'),meta=card.querySelector('.policy-meta');
@@ -118,7 +119,8 @@ def test_390_policy_cards_shorter_with_smaller_numbers_and_same_text(site):
         assert result["body"] == before["paragraph"]["fontSize"],result
         assert result["title"] == before["title"]["fontSize"],result
         assert result["meta"] == before["meta"]["fontSize"],result
-        assert result["text"] == before["cardText"] and result["videoText"] == before["videoText"]
+        assert result["text"] == before["cardText"].replace("01\n", "03\n", 1)
+        assert result["videoText"] == before["videoText"]
         assert result["overflowX"] <= 0,result
     finally:page.close()
 
@@ -140,7 +142,7 @@ def test_larger_photo_and_policy_card_unchanged(site,width):
         assert current_card["number"]==float(prior["number"]["fontSize"].replace("px",""))
         assert current_card["body"]==prior["paragraph"]["fontSize"]
         assert current_card["title"]==prior["title"]["fontSize"]
-        assert current_card["text"]==prior["cardText"]
+        assert current_card["text"]==prior["cardText"].replace("01\n", "03\n", 1)
         assert current_card["videoText"]==prior["videoText"]
     finally:
         photo.close();policy.close()

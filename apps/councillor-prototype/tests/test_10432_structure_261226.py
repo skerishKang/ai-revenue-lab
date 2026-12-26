@@ -94,7 +94,9 @@ def test_10442_feedback(site, name, width, theme):
         assert page.locator('#siteFeedbackCount').inner_text() == '3 / 2000'
         with page.expect_event('requestfailed', predicate=lambda r: '/api/site-feedback' in r.url):
             page.locator('.site-feedback-send').click()
-        assert requests == [site[1] + name + '.html']
+        # The public server canonicalizes only the page suffix and home path.
+        canonical = site[1] + ('' if name == 'index' else name)
+        assert requests in ([site[1] + name + '.html'], [canonical])
 
 
 @pytest.mark.parametrize('name', PAGES)
