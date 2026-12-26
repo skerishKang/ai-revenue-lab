@@ -248,8 +248,10 @@ def test_identity_rpc_attempt_log_reports_actual_retry_index(monkeypatch):
         )
         try:
             response = await binding._post_rpc("resolve_current_auth_session", b"{}")
+            suffix = " product=chat stage=other cache=sent"
+            assert all(line.endswith(suffix) for line in logged)
             return response.status_code, len(seen), [
-                int(line.rsplit("attempt=", 1)[1]) for line in logged
+                int(line.removesuffix(suffix).rsplit("attempt=", 1)[1]) for line in logged
             ]
         finally:
             await client.aclose()

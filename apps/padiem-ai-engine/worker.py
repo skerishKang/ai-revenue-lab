@@ -12,6 +12,7 @@ from app.pc_tools_turn import CatalogToolCapabilities
 import json
 import logging
 import re
+from functools import partial
 from typing import Any, Callable
 from urllib.parse import urlparse
 
@@ -74,6 +75,7 @@ from app.orchestration_service import (
     OrchestrationEngineService,
     PreparedOrchestrationStream,
 )
+from app.pc_answer_stream import ANSWER_CONTENT_TYPE, LiveAnswer, answer_live
 from app.service import (
     MAX_REQUEST_BODY_BYTES,
     MAX_MODEL_EXECUTE_REQUEST_BODY_BYTES,
@@ -289,7 +291,7 @@ def _log_orchestration_refusal(body: bytes, code: str) -> None:
         trace = context.get("trace_id")
     if not isinstance(trace, str) or not re.fullmatch(r"tr_[A-Za-z0-9_.:-]{1,125}", trace) or "chat_pcq_" in trace:
         trace = "none"
-    if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,127}", code):
+    if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_.]{0,127}", code):
         code = "unknown"
     logging.getLogger(__name__).warning(
         "pc_engine stage=refused run_hash=%s dispatch_id=none trace_id=%s code=%s",
@@ -513,7 +515,7 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
             runtime_factory=runtime_factory,
             pc_work_metrics_reporter=pc_work_metrics_reporter,
             pc_streaming_runtime_factory=streaming_runtime_factory,
-            pc_tools_capability=CatalogToolCapabilities(binding, Request),
+            pc_tools_capability=CatalogToolCapabilities(binding, Request, proof_secret=proof_secret),
             b14_service_bound=True,
             idempotency_adapter=idempotency_adapter,
             # #4379: the durable ledger owns the tool payloads, so a long run
@@ -546,8 +548,8 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
 
 
 def _ndjson_response(
-    service: StreamingEngineService | OrchestrationEngineService,
-    prepared: PreparedStream | PreparedOrchestrationStream,
+    service: StreamingEngineService | OrchestrationEngineService | LiveAnswer,
+    prepared: PreparedStream | PreparedOrchestrationStream | LiveAnswer,
 ) -> Response:
     """Expose one Core event per pull through a Worker ReadableStream."""
 
@@ -827,12 +829,19 @@ class Default(WorkerEntrypoint):
             return _ndjson_response(services.orchestration, prepared)
 
         if path in orchestration_paths:
-            result = await services.orchestration.handle(
+            handle = services.orchestration.handle
+            accepted = headers.get("Accept") if headers is not None else None
+            if path == ORCHESTRATE_PATH and accepted == ANSWER_CONTENT_TYPE:
+                # The same request and result; a read-only PC answer is shown while it is written.
+                handle = partial(answer_live, services.orchestration)
+            result = await handle(
                 method=method,
                 path=path,
                 content_type=content_type,
                 body=body,
             )
+            if isinstance(result, LiveAnswer):
+                return _ndjson_response(result, result)
             _log_orchestration_service_refusal(body, result)
             return _json_response(result)
 

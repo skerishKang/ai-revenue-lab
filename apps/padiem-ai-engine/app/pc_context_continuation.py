@@ -8,6 +8,8 @@ continue there without a new store or a hidden retry.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import json
+import re
 
 _ACTION_LABELS = {
     "claw.pc.query_drives": "드라이브",
@@ -31,12 +33,180 @@ _ACTION_LABELS = {
 
 
 def _path_of(output: Mapping) -> str:
-    for key in ("path", "relative_path", "root", "destination"):
+    for key in ("path", "relative_path", "file_path", "root", "destination"):
         value = output.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ""
 
+
+def _output_row(observation: Mapping) -> Mapping:
+    output = observation.get("output")
+    row = dict(output) if isinstance(output, Mapping) else {}
+    inner = row.get("output")
+    if isinstance(inner, str) and inner.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(inner)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, Mapping):
+            for key, value in parsed.items():
+                row.setdefault(key, value)
+    return row
+
+
+def _int_value(row: Mapping, key: str) -> int | None:
+    value = row.get(key)
+    return value if type(value) is int and value >= 0 else None
+
+
+def _read_progress(observations: Sequence[Mapping]) -> str:
+    chunks = 0
+    path = ""
+    furthest = -1
+    total: int | None = None
+    eof = False
+    for observation in observations:
+        if not isinstance(observation, Mapping):
+            continue
+        tool_id = observation.get("tool_id")
+        if tool_id not in {"claw.pc.read_file_chunk", "claw.pc.read_file"}:
+            continue
+        row = _output_row(observation)
+        candidate = _path_of(row)
+        if candidate:
+            path = candidate
+        if tool_id == "claw.pc.read_file_chunk":
+            chunks += 1
+            next_offset = _int_value(row, "next_offset")
+            if next_offset is not None and next_offset > furthest:
+                furthest = next_offset
+        else:
+            bytes_read = _int_value(row, "content_bytes")
+            if bytes_read is not None:
+                furthest = max(furthest, bytes_read)
+                total = total if total is not None else bytes_read
+        size = _int_value(row, "size_bytes")
+        if size is not None:
+            total = size
+        if row.get("eof") is True:
+            eof = True
+    if chunks == 0 and furthest < 0:
+        return ""
+    label = "파일 구간 읽기" if chunks else "파일 읽기"
+    where = ""
+    if total is not None and furthest >= 0:
+        where = " (" + f"{total:,}바이트 중 {furthest:,}바이트까지 확인"
+        if eof or total == furthest:
+            where += ", 끝까지 확인)"
+        else:
+            where += ", 아직 남음)"
+    elif furthest >= 0 and chunks:
+        where = f" ({furthest:,}바이트까지 확인)"
+    if path:
+        label += ": " + path
+    return label + where
+
+
+def _is_code_request(text: object) -> bool:
+    return isinstance(text, str) and re.search(
+        r"(코드|소스|원문|그대로\s*보여|script|source\s*code|\bcode\b)",
+        text, re.IGNORECASE,
+    ) is not None
+
+
+_TOOL_NAME = re.compile(r"claw\.pc\.[a-z_]+|pc_shell_read|pc_(?:files|output)_[a-z_]+")
+_CODE_LIKE = re.compile(
+    r"(?m)^\s*(?:def|class|function|import|from|const|let|var|return|#include|package)"
+)
+_CHUNK_KEYS = frozenset({
+    "ok", "unit", "size_bytes", "offset", "next_offset", "eof", "text",
+    "partial", "text_chars", "encoding", "truncated", "truncation_reason",
+    "has_more", "next_cursor", "source_complete",
+})
+_CHUNK_REQUIRED = frozenset({
+    "ok", "unit", "size_bytes", "offset", "next_offset", "eof", "text",
+})
+_LINE_KEYS = frozenset({
+    "ok", "unit", "size_bytes", "start_line", "line_count", "text", "eof",
+    "partial", "truncated", "truncation_reason", "has_more", "next_cursor",
+    "source_complete",
+})
+_LINE_REQUIRED = frozenset({
+    "ok", "unit", "size_bytes", "start_line", "line_count", "text", "eof",
+    "truncated", "source_complete",
+})
+
+
+def _is_tool_envelope(value: object) -> bool:
+    if isinstance(value, dict):
+        keys = set(value)
+        tool_id = value.get("tool_id")
+        if (isinstance(tool_id, str) and tool_id.startswith("claw.pc.")
+                and "output" in keys):
+            return True
+        if keys - {"needs_info"} == {"action", "answer"} and value.get("action") == "complete":
+            return isinstance(value.get("answer"), str)
+        if _CHUNK_REQUIRED <= keys <= _CHUNK_KEYS:
+            return True
+        if _LINE_REQUIRED <= keys <= _LINE_KEYS:
+            return True
+        return False
+    if isinstance(value, list):
+        return bool(value) and all(_is_tool_envelope(item) for item in value)
+    return False
+
+
+def _unwrap(value: object) -> str:
+    if isinstance(value, dict):
+        tool_id = value.get("tool_id")
+        if isinstance(tool_id, str) and tool_id.startswith("claw.pc."):
+            return _unwrap(value.get("output"))
+        for key in ("answer", "text", "content", "message", "output"):
+            inner = value.get(key)
+            if isinstance(inner, str):
+                stripped = inner.strip()
+                if stripped.startswith(("{", "[")):
+                    try:
+                        nested = _unwrap(json.loads(stripped))
+                    except (TypeError, ValueError):
+                        nested = ""
+                    if nested:
+                        return nested
+                return inner
+            if isinstance(inner, (dict, list)):
+                nested = _unwrap(inner)
+                if nested:
+                    return nested
+        return ""
+    if isinstance(value, list):
+        parts = [_unwrap(item) for item in value]
+        return "\n".join(part for part in parts if part)
+    if isinstance(value, str):
+        return value
+    return ""
+
+
+def plain_user_answer(text: object, *, user_text: object = "") -> str:
+    """Unwrap only a definite tool envelope; keep file content and code intact."""
+    if not isinstance(text, str):
+        return ""
+    raw = text.strip()
+    if not raw:
+        return raw
+    if raw.startswith(("{", "[")):
+        try:
+            parsed_raw = json.loads(raw)
+        except (TypeError, ValueError):
+            parsed_raw = None
+        if _is_tool_envelope(parsed_raw):
+            unwrapped = _unwrap(parsed_raw)
+            if unwrapped.strip():
+                return unwrapped.strip()
+        return raw
+    if _is_code_request(user_text) or _CODE_LIKE.search(raw):
+        return raw
+    return _TOOL_NAME.sub("PC 작업", raw)
 
 def _status_of(observation: Mapping) -> str:
     output = observation.get("output")
@@ -64,15 +234,20 @@ def _next_step(observations: Sequence[Mapping]) -> str:
     return "남은 PC 작업 확인"
 
 
-def checkpoint_answer(observations: Sequence[Mapping], *, reason: str) -> str:
-    """A truthful, non-error progress answer with a next step and resume note."""
+def _facts(observations: Sequence[Mapping]) -> list[str]:
     facts: list[str] = []
     used = 0
+    progress = _read_progress(observations)
+    if progress:
+        facts.append(progress)
+        used += 1
     for observation in observations:
         if not isinstance(observation, Mapping):
             continue
         tool_id = observation.get("tool_id")
         if not isinstance(tool_id, str) or tool_id not in _ACTION_LABELS:
+            continue
+        if tool_id in {"claw.pc.read_file_chunk", "claw.pc.read_file"} and progress:
             continue
         output = observation.get("output")
         output = output if isinstance(output, Mapping) else {}
@@ -85,6 +260,12 @@ def checkpoint_answer(observations: Sequence[Mapping], *, reason: str) -> str:
             used += 1
         if used >= 5:
             break
+    return facts
+
+
+def checkpoint_answer(observations: Sequence[Mapping], *, reason: str) -> str:
+    """A truthful, non-error progress answer with a next step and resume note."""
+    facts = _facts(observations)
     lines = ["여기까지 확인했습니다."]
     if facts:
         lines.extend("- " + fact for fact in facts)
@@ -95,4 +276,16 @@ def checkpoint_answer(observations: Sequence[Mapping], *, reason: str) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["checkpoint_answer"]
+def unreadable_step_answer(observations: Sequence[Mapping], raw_answer: object, *,
+                           user_text: object = "", reason: str = "model_response_not_json") -> str:
+    """Keep what was read and say plainly how far the reading reached."""
+    cleaned = plain_user_answer(raw_answer, user_text=user_text)
+    progress = _read_progress(observations)
+    if not cleaned:
+        return checkpoint_answer(observations, reason=reason)
+    if progress and progress not in cleaned:
+        return cleaned.rstrip() + "\n\n" + progress + "입니다."
+    return cleaned
+
+
+__all__ = ["checkpoint_answer", "plain_user_answer", "unreadable_step_answer"]

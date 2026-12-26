@@ -1,34 +1,14 @@
-"""Model-first answer path (#4651).
-
-When ``PADIEM_CHAT_MODEL_FIRST`` is on, the answer model receives the question
-and the server-composed tool list in one B14 call. A text answer is used
-directly; only a model tool call enters the existing P01 execution lane. The
-switch is off by default and the route keeps its existing engine path when off.
-"""
-
+"""PC 도구와 작업 맥락을 구성하는 도우미."""
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
 
-from .worker_config import binding_value
 
-MODEL_FIRST_FLAG_ENV = "PADIEM_CHAT_MODEL_FIRST"
 PATH_ENGINE = "engine"
 PATH_DIRECT = "model_first_direct"
 PATH_TOOL = "model_first_tool"
 PATHS = frozenset({PATH_ENGINE, PATH_DIRECT, PATH_TOOL})
-
-
-def model_first_enabled(source: Any) -> bool:
-    """Server-owned switch; Worker bindings and host env read the same value."""
-
-    value = binding_value(source, MODEL_FIRST_FLAG_ENV)
-    return (value.strip() if isinstance(value, str) else "").lower() in {
-        "1",
-        "true",
-        "on",
-    }
 
 
 def model_supports_pc_tools(model_id: Any) -> bool:
@@ -44,7 +24,7 @@ def model_supports_pc_tools(model_id: Any) -> bool:
 
 
 def pc_tools_for_context(
-    pc_context: Any, user_text: Any,
+    pc_context: Any, user_text: Any, *, confirmation_text: Any = None,
 ) -> tuple[Any, ...]:
     """The model-visible subset of the verified PC scope, or an empty tuple.
 
@@ -73,7 +53,9 @@ def pc_tools_for_context(
     tools = tuple(
         tool for tool in CHAT_PC_TOOL_DEFINITIONS if tool.name in allowed
     )
-    if "files_write" in allowed and pc_write_intent(user_text):
+    if "files_write" in allowed and (
+        pc_write_intent(user_text) or pc_write_intent(confirmation_text)
+    ):
         tools = tools + (PC_WRITE_TOOL_DEFINITION,)
     return tools
 

@@ -18,6 +18,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 PAIRED = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_paired_update.py"))
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell and processes")
 
@@ -45,7 +48,7 @@ Start-Sleep -Seconds 8
 try {
     if ($Case -eq 'tree') {
         $before = @(Get-HelperProcesses).Count
-        Stop-ScheduledTask -TaskName 'PadiemUserSessionHelper' -TaskPath '\Padiem\'
+        Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
         Start-Sleep -Seconds 2
         $afterTask = @(Get-HelperProcesses).Count
         $ok = Stop-HelperTree
@@ -66,7 +69,7 @@ try {
         $ready = [PSCustomObject]@{}
         $readyNow = ($Case -eq 'busy')
         $ready | Add-Member ScriptMethod WaitOne { param($t) $readyNow }
-        if ($Case -eq 'rollback') { Stop-ScheduledTask -TaskName 'PadiemUserSessionHelper' -TaskPath '\Padiem\'; Start-Sleep -Seconds 2 }
+        if ($Case -eq 'rollback') { Stop-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder; Start-Sleep -Seconds 2 }
         $journal = [PSCustomObject]@{paired=$false; next=[PSCustomObject]@{}}
         try { Complete-PendingUpdate $journal $drain $ready; 'RESULT=ok' } catch { 'RESULT=error:' + $_.Exception.Message }
         "LEFT=" + @(Get-HelperProcesses).Count
@@ -84,7 +87,7 @@ def _run(tmp_path, case):
     driver = tmp_path / "driver.ps1"
     work = tmp_path / "work"
     work.mkdir()
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(_DRIVER, encoding="utf-8")
     done = subprocess.run(
         [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",

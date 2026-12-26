@@ -61,6 +61,8 @@
     // never to the Windows protocol, installer, or connector management.
     // We do not remember a privileged click across the login boundary.
     function promptForPcLogin() {
+      // The page may still look signed in after the web session ended.
+      if (window.PadiemPcLogin?.needed()) { window.PadiemPcLogin.prompt(); return true; }
       if (signedIn()) return false;
       pcNote("\uCEF4\uD4E8\uD130\uB97C \uC5F0\uACB0\uD558\uB824\uBA74 \uBA3C\uC800 Padiem\uC5D0 \uB85C\uADF8\uC778\uD574 \uC8FC\uC138\uC694.",
              "Sign in to Padiem before connecting your computer.");
@@ -407,6 +409,7 @@
     check_failed: ["확인 실패 · 다시 시도", "Check failed · Try again"],
     checking: ["확인 중…", "Checking…"],
     guest: ["로그인하면 쓸 수 있어요", "Sign in to use"],
+    login_ended: ["로그인이 끝났어요", "Your sign-in has ended"],
   };
   const LEGACY_COMPUTER_STATES = Object.freeze({
     connected: "ready", offline: "offline", disconnected: "none",
@@ -493,7 +496,36 @@
   }
   // The Connectors PC status follows the SAME pairings event as the first
   // screen; a late directory response cannot overwrite a verified pairing.
-  window.addEventListener("padiem:pc-pairing-state", () => {
+  // The pairing list is redrawn only by its own loader. After a read that did
+  // not settle (a failure, or a read the page stopped itself), the next
+  // settled snapshot must reach that list too: ask the card's own reload once
+  // per distinct snapshot, never on the ordinary first answer.
+  let pcListNeedsSync = false;
+  let pcListSyncedSignature = "";
+  window.addEventListener("padiem:pc-pairing-state", (event) => {
+    const detail = event && event.detail;
+    if (!detail || detail.read !== "ok") {
+      pcListNeedsSync = true;
+      pcListSyncedSignature = "";
+    } else if (pcListNeedsSync) {
+      const section = document.getElementById("pcPairingSection");
+      const links = Array.isArray(detail.links) ? detail.links : [];
+      const shown = links.filter((link) => link && link.state !== "revoked" && link.state !== "replaced").length;
+      const rows = section ? section.querySelectorAll(".pc-pairing-link").length : shown;
+      const line = section ? section.querySelector(".pc-pairing-status") : null;
+      const failed = Boolean(line && line.dataset && line.dataset.state === "error");
+      const signature = JSON.stringify([
+        shown,
+        links.map((link) => [link && link.link_id, link && link.state, link && link.connection_state]),
+        Array.isArray(detail.codes) ? detail.codes : [],
+      ]);
+      if ((rows !== shown || failed) && signature !== pcListSyncedSignature) {
+        pcListSyncedSignature = signature;
+        if (typeof window.padiemPcPairing?.reload === "function") window.padiemPcPairing.reload();
+      } else if (rows === shown && !failed) {
+        pcListNeedsSync = false;
+      }
+    }
     pcReadExpired = false;
     if (pcReadTimer !== null) { clearTimeout(pcReadTimer); pcReadTimer = null; }
     refreshComputerConnectionState();

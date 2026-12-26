@@ -4,7 +4,7 @@ Every surface that answers "is this PC usable" reads this function: the
 pairing list's ``connection_state``, Chat's connection guidance, and the
 PC-tool omission reason. It combines the #10234 owner-link rule, the one
 180-second online rule (:func:`presence_online`), the helper's own ready
-report, and the helper update requirement. The legacy ``online`` and
+report (for a PC on the direct path, that its helper keeps asking for work), and the helper update requirement. The legacy ``online`` and
 ``command_ready`` fields are projections of the same verdict, not a second
 judgment.
 
@@ -30,13 +30,15 @@ from typing import Any, Mapping
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
-from .mesh_presence_rule import presence_online
+from .mesh_presence_rule import freshness_reference, judged_by_helper, presence_online
+from .pc_helper_away import REASON_HELPER_AWAY
 from .pc_command_ready import (
     NOT_READY as COMMAND_NOT_READY,
     READY as COMMAND_READY,
     REASON_HELPER_MISSING,
     UNKNOWN as COMMAND_UNKNOWN,
     command_ready_view,
+    helper_working_ready,
     unknown_command_ready,
 )
 from .pc_owner_link import (
@@ -68,6 +70,8 @@ class PcConnectionState:
     command_ready_reason: str | None = None
     last_user_session_failure_at: str | None = None
     helper_state: str | None = None
+    #: Words only: why an offline PC is offline, when its own helper is what fell silent.
+    offline_reason: str | None = None
 
 
 def _verdict(
@@ -77,6 +81,7 @@ def _verdict(
     last_seen_at: str | None = None,
     ready: Mapping[str, Any] | None = None,
     helper_state: str | None = None,
+    offline_reason: str | None = None,
 ) -> PcConnectionState:
     view = ready if isinstance(ready, Mapping) else unknown_command_ready()
     return PcConnectionState(
@@ -87,6 +92,7 @@ def _verdict(
         command_ready_reason=view.get("command_ready_reason"),
         last_user_session_failure_at=view.get("last_user_session_failure_at"),
         helper_state=helper_state,
+        offline_reason=offline_reason,
     )
 
 
@@ -116,11 +122,11 @@ def _link_rejection(link: Any, *, owner_id: str) -> str | None:
 
 async def _presence_probe(
     store: Any, *, device_id: str, now: datetime,
-) -> tuple[bool, str | None, str | None]:
-    """Return (online, last_seen_at, failure). ``failure`` is None when readable."""
+) -> tuple[bool, str | None, str | None, bool]:
+    """Return (online, last_seen_at, failure, by_helper). ``failure`` is None when readable."""
     loader = getattr(store, "load", None)
     if not callable(loader):
-        return False, None, "no_store"
+        return False, None, "no_store", False
     try:
         row = loader(device_id=device_id)
         if inspect.isawaitable(row):
@@ -128,12 +134,14 @@ async def _presence_probe(
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_connection_state", stage="presence_load", exc=exc)
-        return False, None, "failed"
+        return False, None, "failed", False
     if not isinstance(row, Mapping) or row.get("device_id") != device_id:
-        return False, None, None
+        return False, None, None, False
     last = row.get("last_connected_at")
     last_seen = last if isinstance(last, str) and last else None
-    return presence_online(row, device_id=device_id, now=now), last_seen, None
+    reference = freshness_reference(row, requested=now, read_at=datetime.now(timezone.utc))
+    return (presence_online(row, device_id=device_id, now=reference), last_seen, None,
+            judged_by_helper(row))
 
 
 async def _command_ready_probe(
@@ -211,18 +219,22 @@ async def _evaluate_link(
 ) -> PcConnectionState:
     state_obj = _state_of(request)
     device_id = link.get("mesh_node_id")
-    online, last_seen, failure = await _presence_probe(
+    online, last_seen, failure, by_helper = await _presence_probe(
         getattr(state_obj, "mesh_device_presence_store", None),
         device_id=device_id, now=now,
     )
     if failure is not None:
         return _verdict(STATE_CHECK_FAILED, last_seen_at=last_seen)
     if not online:
-        return _verdict(STATE_OFFLINE, last_seen_at=last_seen)
+        return _verdict(STATE_OFFLINE, last_seen_at=last_seen,
+                        offline_reason=REASON_HELPER_AWAY if by_helper else None)
     readiness = getattr(state_obj, "mesh_device_drive_store", None)
-    ready_view, helper_ok = await _command_ready_probe(
-        readiness, device_id=device_id, now=now,
-    )
+    if by_helper:
+        ready_view, helper_ok = helper_working_ready(), True
+    else:
+        ready_view, helper_ok = await _command_ready_probe(
+            readiness, device_id=device_id, now=now,
+        )
     if not helper_ok:
         return _verdict(STATE_CHECK_FAILED, online=True, last_seen_at=last_seen)
     from .pc_helper_version_routes import helper_manifest
@@ -344,7 +356,7 @@ async def resolve_pc_connection_state(
     rejection = _link_rejection(chosen, owner_id=owner_id)
     if rejection is not None:
         if rejection == STATE_PAUSED:
-            online, last_seen, _failure = await _presence_probe(
+            online, last_seen, _failure, _by_helper = await _presence_probe(
                 getattr(_state_of(request), "mesh_device_presence_store", None),
                 device_id=chosen.get("mesh_node_id"), now=moment,
             )

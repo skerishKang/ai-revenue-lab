@@ -103,6 +103,42 @@ function Restore-PairedPrevious($journal) {
         Remove-Item -LiteralPath $script:Journal -Force
     }
 }
+function Restore-InstallRecord($task,$failure) {
+    # The install record is broken but the installed files may not be: a wrong record once stopped a PC's updates
+    # for days while nothing was wrong with its helper. The record is written again only from what is proven here:
+    # every file still passes the same lock check, the helper and the parser are exactly the ones the installed
+    # release manifest names, and the logon task the installer registered names the device. Anything else, a refused
+    # lock or a transaction that is still open keeps the refusal the run already had.
+    $broken=@('invalid_install_record','install_record_empty','install_record_encoding','install_record_truncated','install_record_unreadable')
+    if((Get-UpdateFailureCode $failure) -notin $broken -or (Test-Path -LiteralPath $script:Journal)){ throw $failure }
+    try {
+        $folder=Split-Path $script:Exe
+        Assert-Locked $folder
+        foreach($path in @($script:Exe,$script:ParserExe,$script:BundleManifest,$script:Status)) {
+            Assert-PairNotLink $path
+            Assert-Locked $path
+        }
+        $secret=Join-Path $folder 'helper.secret'
+        if([string]$task.Actions[0].Arguments -cnotmatch '^--device-id "([A-Za-z0-9_.$:@+\-]{1,256})" --secret-file "([^"]+)"$'){ throw 'helper_task_unrecognized' }
+        $device=$Matches[1]
+        if($Matches[2] -ine $secret){ throw 'helper_task_unrecognized' }
+        $payload=Get-Content -LiteralPath $script:BundleManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        if(-not (Get-VersionParts $payload.version)){ throw 'paired_manifest_invalid' }
+        $record=[PSCustomObject]@{status='installed';task=$script:HelperTask;device_id=$device;version=[string]$payload.version;
+            sha256=(Get-UpdateDigest $script:Exe);parser_sha256=(Get-UpdateDigest $script:ParserExe);
+            release_manifest_sha256=(Get-UpdateDigest $script:BundleManifest)}
+        [void](Test-ManifestCandidate $record $script:BundleManifest)
+        $oldAcl=Get-UpdateAcl $script:Status
+        Write-AtomicJson $script:Status $record
+        if(-not(Test-UpdateAcl $script:Status $oldAcl)){ throw 'status_acl_changed' }
+        $restored=Read-UpdateStatus
+    } catch {
+        Write-UpdateLog 'record' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
+        throw $failure
+    }
+    Write-UpdateLog 'record' 'install_record_restored' 'none'
+    return $restored
+}
 function Install-PairedCandidate($candidate,$target,$digest,$acl) {
     Assert-PairNotLink $target
     Assert-PairNotLink (Split-Path $target -Parent)
@@ -131,7 +167,10 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         $j=[PSCustomObject]@{next=$status}
         $current=Test-PairedInstalled $j
     }
-    if($current) { Set-Result $status 'current'; return }
+    if($current) {
+        $status.PSObject.Properties.Remove('update_available_version')
+        Set-Result $status 'current'; return
+    }
     if(-not $repair -and $status.version -and (Compare-Version $m.version $status.version) -lt 0){
         Set-Result $status 'deferred'; return
     }
@@ -142,7 +181,11 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         return
     }
     if(-not $repair -and $status.update_target_sha256 -ceq $m.sha256 -and
-       $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')){return}
+       $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')){
+        # The same release is not tried again, and the run says which result still stands.
+        Set-Result $status $status.update_result; return
+    }
+    $status.PSObject.Properties.Remove('update_available_version')
     $status | Add-Member -NotePropertyName update_target_sha256 -NotePropertyValue $m.sha256 -Force
     if($repair -and $Force){
         foreach($f in @($script:Candidate,$script:ParserCandidate,$script:ManifestCandidate,$script:Backup,$script:ParserBackup,$script:ManifestBackup)){
@@ -175,29 +218,41 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
             $oldSignature.SignerCertificate.Thumbprint -ne $newSignature.SignerCertificate.Thumbprint)){
             Set-Result $status 'signature_mismatch'; return
         }
-        if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
-            # #8961: a helper that will not drain holds the image, so a paired release never arrives
-            # and the run says nothing. Give the same handoff the single-file path uses: end this
-            # exact path's processes (task stop, stop request, grace, force, confirm) and only a
-            # helper that will not end defers - saying so in the journal instead of silently.
-            Write-UpdateLog 'helper' 'idle_wait_timeout' 'none' $null @{processes=@(Get-HelperProcesses).Count}
-            $idle=$false
-            try { $idle=Stop-HelperForReplace } catch { $idle=$false }
-            if(-not $idle -and $Force){
-                # #9311: the forced stop ends the helper's children too (see Stop-HelperTree).
-                $idle=Stop-HelperTree
-            }
-            if(-not $idle){ Set-Result $status 'deferred'; return }
-        }
-        try { $fresh=Get-Manifest $status.device_id }
-        catch { Set-Result $status 'deferred'; return }
-        if($fresh.sha256 -cne $offered.sha256 -or
-           $fresh.parser_sha256 -cne $offered.parser_sha256 -or
-           $fresh.release_manifest_sha256 -cne $offered.release_manifest_sha256){
-            Set-Result $status 'deferred'; return
-        }
+        # Off before the helper is asked to leave: its task would bring it back within a minute, in the middle of this.
+        # Switching the task off leaves a running helper alone. A run that ends before the replacement only switches it
+        # on again; whether a helper is to be started is then seen at the end of the run (Start-StoppedHelper).
+        $replacing=$false
         Disable-OriginalHelper
         try {
+            if(-not(Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes(10)))){  # tier-limit-keep: 4 helper drain and cleanup protection
+                # #8961: a helper that will not drain holds the image, so a paired release never arrives
+                # and the run says nothing. Give the same handoff the single-file path uses: end this
+                # exact path's processes (task stop, stop request, grace, force, confirm) and only a
+                # helper that will not end defers - saying so in the journal instead of silently.
+                Write-UpdateLog 'helper' 'idle_wait_timeout' 'none' $null @{processes=@(Get-HelperProcesses).Count}
+                $idle=$false
+                try { $idle=Stop-HelperForReplace } catch { $idle=$false }
+                if(-not $idle -and $Force){
+                    # #9311: the forced stop ends the helper's children too (see Stop-HelperTree).
+                    $idle=Stop-HelperTree
+                }
+                if(-not $idle){ Set-Result $status 'deferred'; return }
+            }
+            try { $fresh=Get-Manifest $status.device_id }
+            catch { Set-Result $status 'deferred'; return }
+            if($fresh.sha256 -cne $offered.sha256 -or
+               $fresh.parser_sha256 -cne $offered.parser_sha256 -or
+               $fresh.release_manifest_sha256 -cne $offered.release_manifest_sha256){
+                Set-Result $status 'deferred'; return
+            }
+            # The owner may have turned automatic updates off while this run waited for the helper.
+            $choice=Read-UpdatePreference $sid
+            $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
+            if(-not $repair -and -not(Update-Permitted $choice $m.version)){
+                $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
+                Set-Result $status 'available'; return
+            }
+            $replacing=$true
             if(@(Get-HelperProcesses).Count -ne 0){Set-Result $status 'deferred';return}
             $next=$status | ConvertTo-Json -Depth 8 | ConvertFrom-Json
             $next.sha256=$m.sha256
@@ -249,7 +304,7 @@ function Invoke-PairedUpdate($m,$status,$sid,$drain,$ready) {
         } finally {
             [void]$drain.Reset()
             Enable-OriginalHelper
-            if((Get-HelperTask).State -ne 'Running' -and
+            if($replacing -and (Get-HelperTask).State -ne 'Running' -and
                (Get-CimInstance Win32_ComputerSystem).UserName){Start-OriginalHelper}
         }
     } finally {

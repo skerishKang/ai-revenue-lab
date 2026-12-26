@@ -2,6 +2,8 @@
 
 Date: 2026-10-11 KST
 
+> 2026-12-24: 이 구현은 서비스에 연결된 적이 없어 지웠다. 아래는 당시 기록이다.
+
 ## Source milestone and limitations
 
 The existing first-party Engine approval verification / continuation-consumption

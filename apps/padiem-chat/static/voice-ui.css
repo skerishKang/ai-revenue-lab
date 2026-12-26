@@ -62,21 +62,25 @@
    the composer keeps one line. Scoped to the composer row only. */
 @media (max-width: 480px) {
   #composerForm .composer-actions {
-    column-gap: 6px;
+    column-gap: 4px;
   }
   #composerForm .composer-actions > .composer-tools {
     flex-wrap: nowrap;
+    column-gap: 4px;
     min-width: 0;
   }
   #composerForm .composer-actions > .composer-tools .model-pill {
-    min-width: 0;
-    max-width: 132px;
+    width: 152px;
+    max-width: 152px;
   }
-  #composerForm .composer-actions > .composer-tools .model-pill > span:last-child {
-    min-width: 0;
+  /* The grade name and the depth word keep the wide screen's gap: the row's own
+     gaps give the room, and the arrow, which never fit here, gives up its slot. */
+  #composerForm .composer-actions > .composer-tools .model-pill > span:first-child {
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  #composerForm .composer-actions > .composer-tools .model-pill > span:last-child {
+    display: none;
   }
 }
 
@@ -116,22 +120,6 @@
   font-weight: 400;
   opacity: .75;
 }
-
-/* Answer listen/stop button (M3) */
-.voice-answer-listen {
-  border: 1px solid currentColor;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: inherit;
-  padding: 0.22rem 0.55rem;
-  font: inherit;
-  font-size: 0.75rem;
-  cursor: pointer;
-  margin-inline-start: 0.45rem;
-  min-height: 28px;
-}
-.voice-answer-listen:disabled { opacity: 0.5; cursor: not-allowed; }
-.voice-answer-listen[aria-pressed="true"] { font-weight: 700; }
 
 /* M4 voice call panel */
 .voice-call-panel {

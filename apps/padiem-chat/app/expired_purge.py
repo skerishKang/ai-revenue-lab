@@ -15,10 +15,10 @@ once the 30-day window closes. That pass is the second one this daily run makes;
 it is not a table in ``PURGE_TARGETS`` because it needs three stores in one
 transaction, not a single-table column cutoff.
 
-Repositories that already delete their own expired rows are not purged twice
-here: ``claw_coding_conversation_grant`` is cleaned by its own store
-(claw_first_turn_authority.cleanup_abandoned / release_expired), and
-``oracle_mesh_dispatch`` is documented as never deleted by the application
+``claw_coding_conversation_grant`` is not purged here either: nothing writes or
+reads it any more (its feature was never switched on and is gone), a row lost
+its meaning ten minutes after it was made, and account deletion removes the
+member's rows. ``oracle_mesh_dispatch`` is documented as never deleted by the application
 (migration 047: expired or consumed rows stay fail-closed for replay
 protection).
 
@@ -51,6 +51,7 @@ from typing import Any
 
 from .conversation_purge import retention_days_from_env as conversation_retention_days_from_env
 from .local_cron import _entry_mode
+from .pc_store_guard import PC_QUEUE_TABLES, install_pc_store_guard, pc_tables_live_in_queue
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -101,7 +102,7 @@ class PurgeTarget:
 
 # Stage-1 survey (docs/operations/EXPIRED_PURGE_20261103.md): one-shot data
 # whose deadline already passed. Deliberately absent from this list:
-# claw_coding_conversation_grant (self-cleaning store), oracle_mesh_dispatch
+# claw_coding_conversation_grant (no writer or reader left), oracle_mesh_dispatch
 # (never deleted by the application), every audit/consent/identity/connection
 # table, and conversations/messages (decided separately, #7388: the marked-row
 # pass in app.conversation_purge, which must remove messages and R2 originals
@@ -192,6 +193,10 @@ async def purge_expired_rows(
     cutoffs = _cutoff_values(now or datetime.now(timezone.utc), grace_days)
     result: dict[str, int] = {}
     for target in PURGE_TARGETS:
+        if target.table in PC_QUEUE_TABLES and pc_tables_live_in_queue(binding):
+            # 운영에서 이 표의 원본은 큐 DB 다. Chat DB 의 빈 표는 건드리지 않는다.
+            result[target.table] = 0
+            continue
         if not await _table_exists(binding, target.table):
             result[target.table] = 0
             continue
@@ -328,6 +333,7 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     connection = connect(str(data_dir / "chat.sqlite3"))
     try:
         binding = SqliteD1(connection)
+        install_pc_store_guard(binding, environ)
         counts = await purge_expired_rows(
             binding,
             grace_days=grace_days,
@@ -494,6 +500,18 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
                 _LOG, event="expired_purge",
                 stage="purge_empty_conversations", exc=exc)
             empty_purged = {}
+        # What the conversations deleted above, or by a member, had a PC do is in the
+        # queue service. A run it could not empty stays marked for the next day.
+        pc_records: dict[str, int] = {}
+        if not dry_run:
+            try:
+                from .purged_conversation_pc_records import run_daily
+
+                pc_records = await run_daily(binding)
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="expired_purge", stage="purged_pc_records", exc=exc)
+                pc_records = {"unreachable": 1}
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -523,6 +541,9 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
         connection.close()
     counts["account_cleanup_done"] = cleanup["done"]
     counts["account_cleanup_pending"] = cleanup["pending"]
+    counts["cleared_pc_runs"] = pc_records.get("cleared", 0)
+    counts["waiting_pc_runs"] = pc_records.get("waiting", 0)
+    counts["pc_queue_unreachable"] = pc_records.get("unreachable", 0)
     counts["deleted_conversations"] = purged["conversations"]
     counts["deleted_messages"] = purged["messages"]
     counts["deleted_r2_keys"] = purged["r2_keys"]

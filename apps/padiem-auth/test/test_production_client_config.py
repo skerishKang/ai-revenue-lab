@@ -5,9 +5,10 @@ import unittest
 
 class AuthClientConfigTest(unittest.TestCase):
     def test_lovetree_callbacks_and_public_keys(self):
-        config = tomllib.loads((pathlib.Path(__file__).parents[1] / 'wrangler.toml').read_text())
+        config = tomllib.loads((pathlib.Path(__file__).parents[1] / 'wrangler.toml').read_text(encoding='utf-8'))
         client = json.loads(config['vars']['PADIEM_AUTH_CLIENTS'])['lovetree-4-0']
-        self.assertNotIn('profile_claims', client)
+        # #7452 turned the LoveTree profile claims on.
+        self.assertEqual(client['profile_claims'], ['email', 'email_verified', 'name', 'picture'])
         self.assertEqual(set(client['redirect_uris']), {
             'https://lovetree-4-0.pages.dev/auth/callback',
             'https://ai-astra4-preview-auth-callb.lovetree-4-0.pages.dev/auth/callback',
@@ -22,12 +23,15 @@ class AuthClientConfigTest(unittest.TestCase):
     def test_b62_matches_public_production_snapshot_6bb56bcf(self):
         config = tomllib.loads((pathlib.Path(__file__).parents[1] / 'wrangler.toml').read_text(encoding='utf-8'))
         clients = json.loads(config['vars']['PADIEM_AUTH_CLIENTS'])
-        # Public b62 fields read from deployed plain_text version 6bb56bcf.
+        # Public b62 fields first read from deployed plain_text version 6bb56bcf;
+        # later reviewed changes are named beside the field they changed.
         expected = {
             'id': 'b62',
             'redirect_uris': [
                 'https://chat.padiem.net/_test/auth/account-comparison/callback',
                 'https://chat.padiem.net/auth/shared/callback',
+                # #6879: Chat is also served from its pages.dev address.
+                'https://padiem-chat.pages.dev/auth/shared/callback',
             ],
             'jwks': {'keys': [
                 {
@@ -46,6 +50,9 @@ class AuthClientConfigTest(unittest.TestCase):
         }
         # 11-01: production Chat receives the same profile claims as staging (shared login provisioning).
         expected['profile_claims'] = ['email', 'email_verified', 'name', 'picture']
+        # #7333: email login; #9461: where the signup confirmation returns.
+        expected['password_login'] = True
+        expected['email_confirmation_redirect_uris'] = ['https://chat.padiem.net/']
         self.assertEqual(clients['b62'], expected)
         self.assertEqual(len({key['kid'] for key in clients['b62']['jwks']['keys']}), 2)
         for key in clients['b62']['jwks']['keys']:

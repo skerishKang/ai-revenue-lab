@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
+import asyncio
 import html as html_module
 import json
 import logging
@@ -50,6 +51,7 @@ from .b54_canonical_session import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .config import Settings
+from .login_session_cookies import clear_scoped_chat_session_cookies
 from .control_plane_identity import (
     PADIEM_CHAT_PRODUCT_ID,
     TrustedProductAuthEvidence,
@@ -391,6 +393,18 @@ async def auth_status(request: Request) -> JSONResponse:
             return member_grade
         payload["member_grade"] = member_grade
         payload["account_method"] = await _account_method(store, uid)
+        # 화면이 질문을 보내기 전에 묻지 않도록 스킬 참고 상태를 먼저 알려 준다.
+        skill_db = getattr(request.app.state, "account_data_db", None)
+        if skill_db is not None:
+            try:
+                from .account_skill_store import AccountSkillStore
+
+                skill_state = await AccountSkillStore(skill_db).reference_state(uid)
+                if skill_state is not None:
+                    payload["account_skill_reference"] = skill_state
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="auth_routes", stage="account_skill_reference", exc=exc)
         # #9679 3단계: 로그인 사용자의 첫 인증 확인을 그날 접속으로 센다.
         # 지난 날 해시는 지우고, 기록 실패는 이 응답(로그인 상태 확인)을 막지 않는다.
         await record_active_user_for_request(request, uid)
@@ -561,7 +575,7 @@ async def _write_shared_identity_shadow_after_login(
     Returns the canonical session id to bind into the Chat session cookie, or
     ``None`` when this deployment has no canonical authority/shadow (the
     cookie-only compatibility mode) or the authority could not establish the
-    session. A shadow failure never fails the login.
+    session. A failure never raises here; the caller decides what follows.
     """
 
     authority = getattr(request.app.state, "control_plane_identity_authority", None)
@@ -824,6 +838,8 @@ async def google_callback(request: Request) -> Response:
     response = RedirectResponse(
         verified_oauth_return_target(settings, cookie_state), status_code=302
     )
+    # A same-named cookie in another scope would be sent beside the new one and refused with it.
+    clear_scoped_chat_session_cookies(response, request)
     response.set_cookie(SESSION_COOKIE, session, **session_cookie_kwargs(settings))
     response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
     return response
@@ -1150,6 +1166,28 @@ async def _revoke_credential_change_credentials(
         return False
 
 
+async def end_logins_made_during_credential_change(
+    request: Request, user_id: str, *, shared: bool = True
+) -> None:
+    """End, once the new password is stored, what the old one could still open.
+
+    The sessions end before the password moves, so a login with the old password
+    in between, or one already under way, outlives that first pass. The order
+    matters: the authority first, then the note other workers compare with, then
+    the Chat sessions attached until that note. The password is already saved, so
+    a failure is logged and the pending row retries it. ``shared`` is False where
+    padiem-auth itself holds the account closed for the whole change.
+    """
+    from .shared_session_revoke import record_credential_change, revoke_after_credential_change
+
+    ended = await (
+        revoke_after_credential_change if shared else record_credential_change
+    )(request, user_id)
+    failure = await _revoke_all_canonical_sessions(request, user_id=user_id, strict=False)
+    if not ended or failure is not None:
+        _LOG.warning("credential_change_second_pass outcome=incomplete")
+
+
 async def _flush_pending_revocations_before_login(request: Request, user_id: str) -> bool:
     """Retry pending credential-change revocations before issuing a login session.
 
@@ -1425,7 +1463,8 @@ async def _revoke_canonical_session(
         from .auth_shadow_verify import record_denylist, record_denylist_from_access_cookie
 
         record_denylist(canonical_session_id, None)
-        record_denylist_from_access_cookie(request.cookies)
+        # A cold key cache makes this ask the key endpoint; keep that wait off the loop.
+        await asyncio.to_thread(record_denylist_from_access_cookie, request.cookies)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="auth_routes",
@@ -1564,6 +1603,7 @@ async def password_change(request: Request) -> JSONResponse:
         log_swallowed_failure(
             _LOG, event="auth_routes", stage="password_change_update_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
+    await end_logins_made_during_credential_change(request, user_id)
 
     response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
@@ -1752,6 +1792,7 @@ async def password_reset_confirm(request: Request) -> JSONResponse:
             _LOG, event="auth_routes",
             stage="password_reset_confirm_update_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
+    await end_logins_made_during_credential_change(request, user_id)
     try:
         redeemed = await service.redeem(raw_token=raw_token)
     except PasswordResetError as exc:

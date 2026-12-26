@@ -116,3 +116,67 @@ def test_the_7340_pair_is_mapped():
         entry["test"].endswith("test_4194_model_lane_timeout_guard.py")
         for entry in pair["files"]
     )
+
+
+# -- a suite run minus the files it tells pytest to leave out --------------------------
+# #10273 split one pytest job in two: the first runs ``tests`` with ``--ignore=`` for the
+# files the second job names. The survey must read that as "the whole tests folder except
+# those files", and never as "the ignored files run here".
+
+def _demo(name: str) -> Path:
+    return ROOT / "apps" / "demo" / "tests" / name
+
+
+def test_a_suite_minus_ignored_files_still_runs_every_other_file():
+    workflow = {"commands": [(
+        "apps/demo",
+        "python -m pytest -q tests --ignore=tests/test_left_out.py --ignore tests/test_also_left_out.py",
+    )]}
+    assert survey_module.runs_file(workflow, _demo("test_left_out.py"), "apps/demo") is False
+    assert survey_module.runs_file(workflow, _demo("test_also_left_out.py"), "apps/demo") is False
+    assert survey_module.runs_file(workflow, _demo("test_everything_else.py"), "apps/demo") is True
+
+
+def test_a_file_named_only_after_ignore_is_not_counted_as_run():
+    for option in ("--ignore=tests/test_left_out.py", "--ignore tests/test_left_out.py",
+                   "--ignore-glob=tests/test_left_*.py", '--ignore="tests/test_left_out.py"'):
+        workflow = {"commands": [("apps/demo", "python -m pytest -q tests " + option)]}
+        assert survey_module.runs_file(workflow, _demo("test_left_out.py"), "apps/demo") is False, option
+        assert survey_module.runs_file(workflow, _demo("test_other.py"), "apps/demo") is True, option
+
+
+def test_a_directory_ignore_leaves_out_everything_below_it():
+    workflow = {"commands": [("apps/demo", "python -m pytest -q tests --ignore=tests/slow")]}
+    slow = ROOT / "apps" / "demo" / "tests" / "slow" / "test_deep.py"
+    assert survey_module.runs_file(workflow, slow, "apps/demo") is False
+    assert survey_module.runs_file(workflow, _demo("test_other.py"), "apps/demo") is True
+
+
+def test_an_explicit_list_runs_only_the_files_it_names():
+    workflow = {"commands": [(
+        "apps/demo",
+        "python -m pytest -q tests/test_one.py tests/test_two.py --ignore=tests/test_one.py",
+    )]}
+    assert survey_module.runs_file(workflow, _demo("test_one.py"), "apps/demo") is False
+    assert survey_module.runs_file(workflow, _demo("test_two.py"), "apps/demo") is True
+    assert survey_module.runs_file(workflow, _demo("test_three.py"), "apps/demo") is False
+
+
+def test_the_split_connector_workflow_runs_each_ignored_file_in_its_other_job():
+    workflow = next(
+        w for w in survey_module.load_workflows() if w["file"] == "claw-connect-contract-tests.yml"
+    )
+    commands = workflow["commands"]
+    ignored = [(wd, run, path) for wd, run in commands for path in survey_module.ignore_patterns(run)]
+    assert len(ignored) == 7
+    for wd, run, path in ignored:
+        test_file = ROOT / "apps" / "claw-connect" / path
+        # The command that leaves it out does not count as its run ...
+        assert survey_module.is_ignored(
+            survey_module.ignore_patterns(run), f"apps/claw-connect/{path}", test_file.name, wd,
+        ) is True
+        # ... and the whole workflow still runs it, in the other job that names it.
+        assert survey_module.runs_file(workflow, test_file, "apps/claw-connect") is True
+    # A file the workflow does not leave out is run by the suite-wide job.
+    plain = ROOT / "apps" / "claw-connect" / "tests" / "test_4139_padiem_brand_compat.py"
+    assert survey_module.runs_file(workflow, plain, "apps/claw-connect") is True

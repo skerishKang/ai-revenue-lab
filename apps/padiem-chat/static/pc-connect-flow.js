@@ -145,7 +145,11 @@
 
   async function request(url, options) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    let ownDeadline = false;
+    const timer = setTimeout(() => {
+      ownDeadline = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
     try {
       let response = await fetch(url, {
         credentials: "same-origin",
@@ -200,6 +204,13 @@
         ...(url === INSTALL_FILE ? deadlineApi().downloadInfo(response.headers) : {}),
       };
     } catch (networkError) {
+      // A deadline that passes without an answer is told apart from a request
+      // the page stopped (it left, or another read took over) so the deadline
+      // faces the failure rule and the stopped read is never a failure.
+      const retry = window.PadiemPcConnectRetry;
+      const failureCode = retry?.failure(ownDeadline, controller.signal.aborted,
+        networkError?.name);
+      if (failureCode) return retry.failureResult(failureCode);
       return { ok: false, code: null, status: 0, body: null, text: "" };
     } finally {
       clearTimeout(timer);
@@ -222,7 +233,8 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROGRAM_TIMEOUT_MS);
     try {
-      const response = await fetch(url, {
+      // The list read renews an expired access cookie once; the program asks the same way.
+      const response = await (window.PadiemPcLogin?.send || fetch)(url, {
         method: "POST",
         credentials: "same-origin",
         signal: controller.signal,
@@ -251,7 +263,7 @@
     links: [],
     codes: [],
     selectedDeviceId: null,
-    read: "idle", // idle | ok | not_ready | unavailable
+    read: "idle", // idle | ok | not_ready | unavailable | login
     everRead: false, // display only: has any read answered this session
     polling: null,
     // A page/static harness with no pairing route at all keeps the older
@@ -263,7 +275,12 @@
   // The pairing list already carries the server's per-link connection_state.
   // This module never re-derives a state from online/helper flags: it takes
   // the server verdict as-is (aggregating several links only by precedence).
+  // The web session ended: the PC state is unknown, never "check failed" or
+  // "not connected". null keeps the failure word (the session is unconfirmed).
+  const loginKind = () => window.PadiemPcLogin?.kind?.() || null;
+
   function serverState() {
+    if (state.read === "login") return loginKind() || "check_failed";
     if (state.read === "not_ready" || state.read === "unavailable") return "check_failed";
     if (state.read !== "ok") return "checking";
     const display = connectionDisplay();
@@ -275,7 +292,7 @@
   }
 
   function displayState() {
-    if (window.PadiemAuthGate?.authenticated?.() === false) return "guest";
+    if (window.PadiemAuthGate?.authenticated?.() === false) return loginKind() || "guest";
     return serverState();
   }
 
@@ -331,7 +348,7 @@
     if (window.PadiemAuthGate?.authenticated() === false) {
       activeInstall?.unanswered();
       state.links = []; state.codes = []; state.selectedDeviceId = null;
-      state.read = "unavailable"; state.everRead = false;
+      state.read = loginKind() ? "login" : "unavailable"; state.everRead = false;
       invalidatePairings();
       publish();
       return {ok: false, status: 401};
@@ -348,10 +365,26 @@
     const run = (async () => {
       // A person opened or pressed something: the server may read the PC for this list. The install poll
       // below only watches for a change and is shown what is stored.
-      const result = await request(PAIRINGS, options.poll ? { method: "GET" } : {
+      const ask = () => request(PAIRINGS, options.poll ? { method: "GET" } : {
         method: "GET", headers: { Accept: "application/json", "X-Padiem-Look": "1" } });
+      const pollCurrent = () => !(options.poll && options.poll !== state.polling);
+      let result = await ask();
       if (generation !== pairingsGeneration) return result;
-      if (options.poll && options.poll !== state.polling) return result;
+      if (!pollCurrent()) return result;
+      const retry = window.PadiemPcConnectRetry;
+      if (retry?.needsReRead(result, state)) {
+        // The deadline passed and nothing was ever confirmed: one automatic
+        // re-read, still 확인 중… while it runs.
+        state.read = "checking";
+        publish();
+        result = await ask();
+        if (generation !== pairingsGeneration) return result;
+        if (!pollCurrent()) return result;
+      }
+      const settled = retry?.settle(result, {
+        state, publish, install: install === activeInstall ? install : null,
+      });
+      if (settled) return settled.result;
       // Any settled server answer (including a refusal or a failed read) moves
       // the display out of "확인 중…" into the vocabulary's settled line.
       state.everRead = true;
@@ -364,6 +397,10 @@
         state.endpointMissing = false;
         pairingsReadAt = Date.now();
         if (install?.helperTicket && install === activeInstall) install.inspect(state.codes);
+      } else if (result.status === 401 && loginKind()) {
+        state.links = []; state.codes = []; state.selectedDeviceId = null;
+        state.read = "login";
+        state.endpointMissing = false;
       } else if (result.code === "pc_pairing_not_ready" || result.status === 503) {
         state.selectedDeviceId = null;
         state.read = "not_ready";
@@ -668,6 +705,12 @@
       return false;
     }
     p.refusal.textContent = refusalMessage(program, t);
+    if (program.status === 401 && loginKind()) {
+      closeModal(); // the session ended meanwhile: the sign-in window takes over
+      state.read = "login";
+      publish();
+      window.PadiemPcLogin.prompt();
+    }
     return false;
   }
 
@@ -804,6 +847,9 @@
         : String(link.state === "active" && link.online !== true ? "offline" : (link.state || ""));
       row.append(name, badge);
       v.list.append(row);
+      // Its own line under the row: the same small text the Connectors card shows below a name.
+      const reason = connectionDisplay()?.offlineReason?.(link);
+      if (reason) v.list.append(element("li", "pc-pairing-detail", reason));
     }
   }
 
@@ -833,6 +879,7 @@
     const t = locale();
     // A person opened this surface: answer from the server, not a window.
     await readPairings({ force: true });
+    if (state.read === "login") return window.PadiemPcLogin.prompt();
     if (classifiedState() === "ready") {
       toast(t.toast);
       return "connected";
@@ -890,7 +937,7 @@
   const boot = () => {
     window.PadiemPcConnectFlow = {
       open,
-      openModal: () => openModal(),
+      openModal: () => (state.read === "login" ? window.PadiemPcLogin.prompt() : openModal()),
       closeModal,
       togglePopover,
       refresh: () => readPairings({ force: true }),
@@ -931,9 +978,12 @@
       state.links = [];
       state.codes = [];
       state.selectedDeviceId = null;
-      state.read = "unavailable";
+      // The next read has not settled yet: show 확인 중… while it is in
+      // flight, never the failure word for a request that has not answered.
+      state.read = "checking";
       state.everRead = false;
       state.endpointMissing = false;
+      publish();
       if (activeInstall?.helperTicket || view.parts?.install.disabled) closeModal();
       else forgetInstall();
       void readPairings();

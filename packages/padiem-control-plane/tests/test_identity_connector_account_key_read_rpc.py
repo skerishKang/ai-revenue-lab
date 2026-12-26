@@ -53,6 +53,7 @@ from test_lovetree_identity_registration import (  # noqa: E402
 )
 
 from canonical_connector_account_rpc import (  # noqa: E402
+    CONNECTOR_ACCOUNT_LOOKUP_METHODS,
     CONNECTOR_ACCOUNT_KEY_READ_METHODS,
     CONNECTOR_ACCOUNT_KEY_RPC_DISABLED,
     CONNECTOR_ACCOUNT_KEY_RPC_SWITCH,
@@ -61,7 +62,7 @@ from canonical_connector_account_rpc import (  # noqa: E402
 from padiem_control_plane.contracts import ControlPlaneContractError  # noqa: E402
 
 BOOKAI = "b61"
-DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0,b61"
+DEPLOYED_PRODUCTS = "b62,b54-padiem-claw,lovetree-4-0,b61,global-classroom"
 NOW = datetime.now(timezone.utc)
 _KEY = base64.urlsafe_b64encode(b"K" * 32).decode("ascii").rstrip("=")
 USER_A = "usr_" + "a" * 32
@@ -561,3 +562,109 @@ def test_the_added_reads_are_reachable_only_through_the_private_doors() -> None:
         valid = _signed_request(method=name, body=body, at=now)
         assert _run(worker.fetch(valid)).status == 200
         assert stub.calls[-1] == (name, payload)
+
+
+# --- CONNECTOR_TOKEN_OWNER: 회원 번호 하나로 계정과 PC 범위를 찾는다 ----------
+
+LOOKUP = "resolve_connector_account_for_product_user"
+
+
+def lookup(do, user=USER_A):
+    return run(getattr(do, LOOKUP)({"product_user_id": user}))
+
+
+def test_a_member_without_any_live_login_is_still_found_with_the_same_scope() -> None:
+    do = authority()
+    subject, tenant, sid = owner(do)
+    scope = run(do.resolve_connector_owner_scope({"session_id": sid}))["scope"]
+    assert run(do.revoke_all_auth_sessions({"product_id": B62, "product_user_id": USER_A}))["ok"] is True
+    before = changes(do)
+    assert lookup(do) == {"ok": True, "account": {
+        "canonical_subject_id": subject, "tenant_id": tenant,
+        "account_ref": scope["account_ref"], "workspace_ref": scope["workspace_ref"]}}
+    # A lookup is not a login: nothing is written and the ended login stays ended.
+    assert changes(do) == before
+    current = run(do.resolve_current_auth_session({"product_id": B62, "product_user_id": USER_A}))
+    assert code(current) == "canonical_auth_session_not_found"
+
+
+@pytest.mark.parametrize("switch", [None, "", "false", "1"])
+def test_the_account_lookup_stays_closed_with_the_existing_read_switch(switch) -> None:
+    do = authority(switch=switch)
+    owner(do)
+    assert code(lookup(do)) == CONNECTOR_ACCOUNT_KEY_RPC_DISABLED
+    assert code(run(getattr(do, LOOKUP)(None))) == CONNECTOR_ACCOUNT_KEY_RPC_DISABLED
+
+
+def test_the_account_lookup_takes_the_member_number_and_nothing_else() -> None:
+    do = authority()
+    subject, tenant, sid = owner(do)
+    for extra in ({"product_id": B62}, {"canonical_subject_id": subject}, {"tenant_id": tenant},
+                  {"session_id": sid}, {"now": NOW.isoformat()}):
+        assert code(run(getattr(do, LOOKUP)({"product_user_id": USER_A, **extra}))) == (
+            "invalid_identity_authority_rpc")
+    for junk in (None, {}, [], {"product_user_id": 7}, {"product_user_id": ""}):
+        assert code(run(getattr(do, LOOKUP)(junk))) == "invalid_identity_authority_rpc"
+
+
+def test_the_account_lookup_answers_only_the_asked_member() -> None:
+    do = authority()
+    a, _tenant_a, _ = owner(do, user=USER_A, person="person-a")
+    b, _tenant_b, _ = owner(do, user=USER_B, person="person-b")
+    found_a, found_b = lookup(do, USER_A)["account"], lookup(do, USER_B)["account"]
+    assert (found_a["canonical_subject_id"], found_b["canonical_subject_id"]) == (a, b)
+    assert not set(found_a.values()) & set(found_b.values())
+    assert code(lookup(do, "usr_" + "c" * 32)) == "canonical_product_identity_link_not_found"
+
+
+def test_a_deleted_or_unlinked_member_is_not_found() -> None:
+    for products in ((B62,), (B54,), (B54, B62)):
+        do = authority()
+        subject, _tenant, _sid = owner(do)
+        for product in products:
+            assert run(do.remove_product_link({
+                "product_id": product, "product_user_id": USER_A, "canonical_subject_id": subject,
+                "account_deletion_operation_id": str(uuid.uuid4())}))["ok"] is True
+        assert lookup(do)["ok"] is False
+
+
+def test_the_two_logins_must_name_one_account_and_an_owner_with_a_scope() -> None:
+    do = authority()
+    first = link(do, product=B62, user=USER_A, person="person-a")
+    second = link(do, product=B54, user=USER_A, person="person-b")
+    personal_tenant(do, first)
+    personal_tenant(do, second)
+    assert first != second
+    assert code(lookup(do)) == "canonical_membership_denied"
+    do = authority()
+    owner(do, context=False)
+    assert code(lookup(do)) == "canonical_scope_not_established"
+    do = authority()
+    subject = _non_owner(do, "viewer")
+    assert link(do, product=B54, user=USER_A, person="person-a") == subject
+    assert code(lookup(do)) == "connector_enrollment_owner_required"
+    do = authority(enrollment=False)
+    owner(do)
+    assert code(lookup(do)) == "connector_enrollment_rpc_disabled"
+
+
+def test_the_account_lookup_door_demands_a_signed_single_use_request() -> None:
+    from com2_identity_rpc_ingress import COM2_IDENTITY_RPC_METHODS, COM2_REQUIRED_SERVICE_ID_METHODS
+
+    assert CONNECTOR_ACCOUNT_LOOKUP_METHODS == {LOOKUP}
+    assert LOOKUP in COM2_IDENTITY_RPC_METHODS and LOOKUP in COM2_REQUIRED_SERVICE_ID_METHODS
+    module = _load_worker(ADAPTER_ROOT / "identity_authority_worker.py", "identity_worker_lookup_test")
+    assert LOOKUP in module.IDENTITY_RPC_INGRESS_METHODS
+    assert LOOKUP not in module.AUTH_STATE_IDENTITY_RPC_METHODS
+    stub = _Stub({"ok": True})
+    body = b'{"product_user_id":"' + USER_A.encode() + b'"}'
+    closed = module.Default(None, env=_env(CONTROL_PLANE_IDENTITY=_Namespace(stub)))
+    now = int(time.time())
+    assert _run(closed.fetch(_signed_request(method=LOOKUP, body=body, at=now))).status == 404
+    worker = module.Default(None, env=_env(
+        CONTROL_PLANE_IDENTITY=_Namespace(stub), PADIEM_IDENTITY_RPC_INGRESS_SECRET=SECRET))
+    unsigned = _Request("https://identity.invalid/internal/rpc/" + LOOKUP, headers={}, body=body)
+    assert _run(worker.fetch(unsigned)).status == 403
+    # Even a correctly signed request is refused without its single-use id.
+    assert _run(worker.fetch(_signed_request(method=LOOKUP, body=body, at=now))).status >= 400
+    assert stub.calls == []

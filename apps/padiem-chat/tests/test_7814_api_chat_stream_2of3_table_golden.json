@@ -31,12 +31,13 @@
         "error": {
           "code": "fake_provider_code",
           "message": "fake provider failure"
-        }
+        },
+        "conversation_id": "chat_1fffffffffffffffffffffffffffffff"
       },
       "headers": [
         [
           "content-length",
-          "73"
+          "131"
         ],
         [
           "content-type",
@@ -206,7 +207,8 @@
         "user_text": "custom fake",
         "answer": "fake custom answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_message_id": "msg_*"
         }
       },
       {
@@ -275,7 +277,8 @@
         "user_text": "내일 오전 9시 회의 일정 등록해줘 fake",
         "answer": "fake calendar answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_message_id": "msg_*"
         }
       }
     ]

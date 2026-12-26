@@ -4,7 +4,9 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from canonical_connector_account_rpc import CanonicalIdentityAccountConnectorRPC
+from canonical_connector_account_rpc import (
+    CanonicalIdentityAccountConnectorRPC, CONNECTOR_ACCOUNT_LOOKUP_METHODS,
+)
 from canonical_connector_account_write_rpc import (
     CanonicalIdentityAccountConnectorWriteRPC, CONNECTOR_ACCOUNT_KEY_WRITE_METHODS,
     CONNECTOR_CONTEXT_WRITE_METHODS,
@@ -43,15 +45,15 @@ from padiem_control_plane.contracts import (
 from workers import DurableObject, Response, WorkerEntrypoint
 
 _AUTHORITY_REF = "control-plane.identity.production.v1"
-_ALLOWED_PRODUCTS: frozenset[str] = frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61"})
+_ALLOWED_PRODUCTS: frozenset[str] = frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61", "global-classroom"})
 # #7541: products registered only so the common login can obtain an account
 # number for a first-time user. Such a product gets its link created, found
 # again and listed; it can hold no session and is refused by the reverse
 # lookup. Every entry must also be in _ALLOWED_PRODUCTS,
 # which stays the one set the deployed CONTROL_PLANE_ALLOWED_PRODUCTS must equal.
-_LINK_ONLY_PRODUCTS: frozenset[str] = frozenset({"b61"})
+_LINK_ONLY_PRODUCTS: frozenset[str] = frozenset({"b61", "global-classroom"})
 # Link removal is reviewed separately from session and reverse-lookup access.
-_LINK_REMOVAL_PRODUCTS: frozenset[str] = frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61"})
+_LINK_REMOVAL_PRODUCTS: frozenset[str] = frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61", "global-classroom"})
 # #5573 A2: default-off HTTPS ingress for the COM2 parallel host. Proof-gated,
 # allowlisted, and only present when the secret binding exists; the Service
 # Binding RPC surface and the product pin above are untouched.
@@ -98,6 +100,9 @@ IDENTITY_RPC_INGRESS_METHODS: frozenset[str] = frozenset({
     "authorize_connector_enrollment_redeem_for_subject",
     "issue_google_connect_ticket_for_subject",
     "ensure_connector_context_for_product_user",
+    # The account behind a verified connector token's owner; a signed request id
+    # is always required for it (see CONNECTOR_ACCOUNT_LOOKUP_METHODS).
+    "resolve_connector_account_for_product_user",
 })
 AUTH_STATE_IDENTITY_RPC_PATH_PREFIX = "/internal/auth-state/identity/"
 AUTH_STATE_IDENTITY_RPC_SECRET_BINDING = "PADIEM_AUTH_STATE_IDENTITY_RPC_SECRET"
@@ -892,6 +897,9 @@ class Default(WorkerEntrypoint):
     async def ensure_connector_context_for_product_user(self, payload: dict) -> dict:
         return await self._stub().ensure_connector_context_for_product_user(payload)
 
+    async def resolve_connector_account_for_product_user(self, payload: dict) -> dict:
+        return await self._stub().resolve_connector_account_for_product_user(payload)
+
     async def resolve_connector_enrollment_consent_for_subject_device(self, payload: dict) -> dict:
         return await self._stub().resolve_connector_enrollment_consent_for_subject_device(payload)
 
@@ -974,7 +982,7 @@ class Default(WorkerEntrypoint):
                     getattr(self.env, SERVICE_ID_POLICY_ENV, None)
                 ),
                 replay_guard=replay_guard,
-                required_service_id_methods=CONNECTOR_ACCOUNT_KEY_WRITE_METHODS | IDENTITY_SUBJECT_WRITE_METHODS | CONNECTOR_CONTEXT_WRITE_METHODS,
+                required_service_id_methods=CONNECTOR_ACCOUNT_KEY_WRITE_METHODS | IDENTITY_SUBJECT_WRITE_METHODS | CONNECTOR_CONTEXT_WRITE_METHODS | CONNECTOR_ACCOUNT_LOOKUP_METHODS,
             )
             if handled is not None:
                 status, payload, headers = handled

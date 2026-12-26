@@ -5,7 +5,7 @@ from types import MappingProxyType
 import pytest
 
 from app.tool_presentations import ToolPresentationDescriptor, get_tool_presentation
-from app.tools import TOOL_REGISTRY, ToolSpec, get_tool
+from app.tool_presentations import TOOL_REGISTRY, ToolSpec, get_tool
 
 
 def test_b62_registry_is_product_only_immutable_tool_presentation():

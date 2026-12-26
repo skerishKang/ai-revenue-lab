@@ -9,14 +9,18 @@ is played by this test with its #9480 key. Nothing here reaches a server, a PC o
 from __future__ import annotations
 
 import asyncio
+import atexit
 import base64
 from contextlib import ExitStack, closing
 from datetime import datetime, timedelta, timezone
+import functools
 import hashlib
 import json
 from pathlib import Path
 import secrets
+import shutil
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
 import httpx
@@ -101,7 +105,8 @@ def _step(op="browser_open"):
 
 class Loop:
     def __init__(self, tmp_path, queue_db, chat_db, *, commands=True, jobs=True, report=True,
-                 cancel_poll=False, browser=False, chat_browser=None):
+                 cancel_poll=False, browser=False, chat_browser=None, writes=False,
+                 files=False, sessions=False, results=False, one_trip=False):
         self.queue_db, self.chat_db = queue_db, chat_db
         self.now = datetime.now(timezone.utc).replace(microsecond=0)
         self.channel = secrets.token_hex(32)
@@ -110,7 +115,8 @@ class Loop:
             connection=queue_db, legacy_map_lane=False, channel_secret=self.channel,
             service_secret=service, pc_device_keys=True, pc_helper_door=True,
             pc_helper_jobs=jobs, helper_report=report, pc_helper_commands=commands,
-            cancel_poll=cancel_poll, pc_helper_browser=browser,
+            cancel_poll=cancel_poll, pc_helper_browser=browser, pc_helper_file_writes=writes,
+            pc_helper_files=files, pc_helper_sessions=sessions, pc_helper_one_trip=one_trip,
             public_base_url="https://chat.invalid",
             background_jobs_directory=str(tmp_path / "background-jobs"),
             output_directory=str(tmp_path / "outputs"),
@@ -142,11 +148,33 @@ class Loop:
         install_pc_helper_door(self.chat, SWITCHES)
         chat_browser = browser if chat_browser is None else chat_browser
         install_pc_helper_jobs(self.chat, {**SWITCHES, **(
-            {"MESH_QUEUE_PC_HELPER_BROWSER": "on"} if chat_browser else {})})
+            {"MESH_QUEUE_PC_HELPER_BROWSER": "on"} if chat_browser else {}), **(
+            {"MESH_QUEUE_PC_HELPER_FILE_WRITES": "on"} if writes else {}), **(
+            {"MESH_QUEUE_PC_HELPER_FILES": "on"} if files else {}), **(
+            {"MESH_QUEUE_PC_HELPER_RESULTS": "on"} if results else {}), **(
+            {"MESH_QUEUE_PC_HELPER_ONE_TRIP": "on"} if one_trip else {})})
         self.door = DirectDoorMiddleware(
             self.chat, port=DOOR_PORT, doors={DOOR_HOST: {CONNECT_PATH, PC_HELPER_JOBS_TAKE_PATH}})
         self.asked: list[str] = []
         self.recorded: set[str] = set()
+
+    @property
+    def by_chat(self):
+        """Whether the Chat host stores the helpers' results itself (its switch, #9124)."""
+        return getattr(self.chat.state, "pc_helper_results", None) is not None
+
+    async def landed(self, answers, executor):
+        """One reported job's result is stored, by the host in its last answer or by the executor's one round."""
+        said = [answer.json() for answer in answers]
+        assert [one["received"] for one in said[:-1]] == ["accepted"] * (len(said) - 1)
+        report = await asyncio.to_thread(executor.run_once)
+        if self.by_chat:
+            assert said[-1] == {"ok": True, "released": True}
+            assert report is None and RESULT_PATH not in self.asked
+        else:
+            assert said[-1]["received"] == "accepted" and said[-1]["released"] is False
+            assert report["ok"] is True, report
+            assert self.asked == [HELPER_FINALS_PATH, RESULT_PATH]
 
     # -- the wire ---------------------------------------------------------------
     async def _post(self, app, base, path, *, peer, headers, content):
@@ -172,7 +200,7 @@ class Loop:
             "device_key_wrap_public": wrap.public_key().public_bytes_raw().hex(),
         }), wrap)
         if managed:
-            # The administrator's managed mark: the direct path starts on managed PCs only.
+            # The administrator's managed mark, which the direct path does not ask about.
             self.queue_db.execute(
                 "UPDATE pc_device_links SET managed_at=? WHERE user_id=? AND mesh_node_id=?",
                 (STAMP, owner, node))
@@ -251,13 +279,14 @@ class Loop:
 
         def transport(path, payload):
             loop.asked.append(path)
-            chat = path == RESULT_PATH
+            chat, framed = path == RESULT_PATH, isinstance(payload, bytes)
             send = loop._post(loop.door if chat else loop.queue,
                               "https://chat.invalid" if chat else "https://queue.invalid", path,
                               peer="127.0.0.1",
                               headers={ORACLE_MESH_CHANNEL_HEADER: loop.channel,
-                                       "Content-Type": "application/json"},
-                              content=json.dumps(payload or {}, ensure_ascii=False).encode("utf-8"))
+                                       "Content-Type": "application/octet-stream" if framed else "application/json"},
+                              content=payload if framed else json.dumps(
+                                  payload or {}, ensure_ascii=False).encode("utf-8"))
             answer = asyncio.run_coroutine_threadsafe(send, aloop).result(timeout=30)
             return answer.status_code, (answer.json() if answer.content else {})
 
@@ -281,11 +310,15 @@ class Loop:
             "SELECT content FROM messages WHERE conversation_id=? ORDER BY sequence_number", (CONV,))]
 
 
-@pytest.fixture
-def make_loop(tmp_path):
-    with ExitStack() as resources:
-        queue_db = resources.enter_context(closing(open_queue(str(tmp_path / "queue.sqlite3"))[0]))
-        chat_db = resources.enter_context(closing(connect(str(tmp_path / "chat.sqlite3"))))
+@functools.lru_cache(maxsize=1)
+def _seed_databases():
+    """Build the schema and the two test users once for every make_loop test."""
+    root = Path(tempfile.mkdtemp(prefix="mesh-loop-seed-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    with closing(open_queue(str(root / "queue.sqlite3"))[0]):
+        pass
+    chat_db = connect(str(root / "chat.sqlite3"))
+    try:
         for migration in sorted((QUEUE.parent / "padiem-chat" / "migrations").glob("*.sql")):
             chat_db.executescript(migration.read_text(encoding="utf-8"))
         for owner in (OWNER, OTHER):
@@ -294,14 +327,28 @@ def make_loop(tmp_path):
                 "VALUES (?, 'google', ?, 'test@example.invalid', ?, ?)", (owner, owner, STAMP, STAMP))
         chat_db.execute("INSERT INTO conversations (id,user_id,title,created_at,updated_at) "
                         "VALUES (?, ?, 'Test', ?, ?)", (CONV, OWNER, STAMP, STAMP))
+    finally:
+        chat_db.close()
+    return root
+
+
+@pytest.fixture
+def make_loop(tmp_path):
+    seed = _seed_databases()
+    shutil.copyfile(seed / "queue.sqlite3", tmp_path / "queue.sqlite3")
+    shutil.copyfile(seed / "chat.sqlite3", tmp_path / "chat.sqlite3")
+    with ExitStack() as resources:
+        queue_db = resources.enter_context(closing(open_queue(str(tmp_path / "queue.sqlite3"))[0]))
+        chat_db = resources.enter_context(closing(connect(str(tmp_path / "chat.sqlite3"))))
         yield lambda **flags: Loop(tmp_path, queue_db, chat_db, **flags)
 
 
 # -- the whole round ------------------------------------------------------------------
-def test_a_command_goes_to_the_helper_runs_and_its_result_lands_once(make_loop):
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_a_command_goes_to_the_helper_runs_and_its_result_lands_once(make_loop, results):
     async def run():
         aloop = asyncio.get_running_loop()
-        loop = make_loop()
+        loop = make_loop(results=results)
         key = await loop.enrolled()
         assert await loop.take(key) is None          # the helper is there, nothing to do yet
         dispatch_id = await loop.stage()
@@ -315,15 +362,12 @@ def test_a_command_goes_to_the_helper_runs_and_its_result_lands_once(make_loop):
         loop.queue_db.execute("UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?",
                               ((datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat(), dispatch_id))
         answers, seq, final = await loop.run_job(key, dispatch_id)
-        assert [answer.json()["received"] for answer in answers] == ["accepted"] * len(answers)
         renewed = datetime.fromisoformat(loop.dispatch(dispatch_id)[3].replace("Z", "+00:00"))
         assert renewed > datetime.now(timezone.utc) + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS - 10)
         assert loop.helper_row(dispatch_id)[2] == loop.dispatch(dispatch_id)[3]
-        # The executor carries it to the result route, through its own submit.
+        # The executor carries it to the result route, through its own submit, or the host has stored it.
         executor = loop.executor(aloop)
-        report = await asyncio.to_thread(executor.run_once)
-        assert report["ok"] is True, report
-        assert loop.asked == [HELPER_FINALS_PATH, RESULT_PATH]
+        await loop.landed(answers, executor)
         state, termination, nonce_sha256, _ = loop.dispatch(dispatch_id)
         assert (state, termination) == ("done", "exited")
         link = loop.queue_db.execute("SELECT link_id FROM queue_helper_jobs WHERE dispatch_id=?",
@@ -356,7 +400,7 @@ def test_a_background_shell_job_goes_to_the_helper_as_well(make_loop):
 
 # -- what stays with the Mesh executor --------------------------------------------------
 @pytest.mark.parametrize("staged", [
-    {"read_only": True},                                      # a read may be offered twice
+    {"read_only": True},                                      # only the two fixed texts are read-only
     {"background": True, "operation": {"op": "session"}},     # a session lives in the helper's memory
     {"text": _material(shell="whoami")},                      # not one of the three shells
     {"text": "pc-shell-input:v1:" + "a" * 64},                # a large input passed by reference
@@ -400,16 +444,16 @@ def test_a_pc_whose_helper_is_not_there_keeps_its_commands_on_the_executor(make_
     _run(run())
 
 
-def test_a_pc_that_is_not_managed_keeps_its_commands_on_the_executor(make_loop):
+def test_a_pc_without_the_managed_mark_gets_its_commands_too(make_loop):
     async def run():
         loop = make_loop()
         key = await loop.enrolled(managed=False)
         await loop.take(key)
         dispatch_id = await loop.stage()
-        assert loop.helper_row(dispatch_id) is None
-        assert await loop.take(key) is None
-        assert await loop.authority.claim_oracle_mesh_dispatch(
+        assert loop.helper_row(dispatch_id)[0] == "assigned"
+        assert not await loop.authority.claim_oracle_mesh_dispatch(
             dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        assert (await loop.take(key))["dispatch_id"] == dispatch_id
         await loop.client.aclose()
 
     _run(run())
@@ -471,15 +515,24 @@ def test_a_report_for_a_job_the_executor_runs_renews_nothing(make_loop):
 
 
 # -- the finals route ---------------------------------------------------------------------
-def test_a_final_is_handed_out_once_a_lease_and_only_whole(make_loop):
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_a_final_is_handed_out_once_a_lease_and_only_whole(make_loop, results):
     async def run():
-        loop = make_loop()
+        loop = make_loop(results=results)
+
+        async def away(**_):
+            raise RuntimeError("the host cannot store it")
+
+        loop.history.store_oracle_mesh_command_result = away     # so what is left is the executor's
         key = await loop.enrolled()
         await loop.take(key)
         dispatch_id = await loop.stage()
         await loop.take(key)
         assert await loop.commands.next_final() is None          # nothing reported yet
         _, _, final = await loop.run_job(key, dispatch_id, stderr=b"oops", status="error", exit_code=3)
+        if loop.by_chat:                                         # the host has read it: one lease is its own
+            assert await loop.commands.next_final() is None
+            loop.now += timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS + 1)
         job = await loop.commands.next_final()
         assert (job["dispatch_id"], job["status"], job["exit_code"]) == (dispatch_id, "error", 3)
         assert base64.b64decode(job["stdout_b64"]) == OUTPUT and base64.b64decode(job["stderr_b64"]) == b"oops"
@@ -582,10 +635,11 @@ def _console_released(loop, dispatch_id):
     return bool(row[0]) if row is not None and row[0] is not None else False
 
 
-def test_a_browser_step_goes_to_a_helper_that_runs_them_and_its_result_lands_once(make_loop):
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_a_browser_step_goes_to_a_helper_that_runs_them_and_its_result_lands_once(make_loop, results):
     async def run():
         aloop = asyncio.get_running_loop()
-        loop = make_loop(cancel_poll=True, browser=True)
+        loop = make_loop(cancel_poll=True, browser=True, results=results)
         key = await loop.enrolled()
         assert await loop.take(key, headers=BROWSER) is None
         dispatch_id = await stage_step(loop, "browser_act")
@@ -604,11 +658,8 @@ def test_a_browser_step_goes_to_a_helper_that_runs_them_and_its_result_lands_onc
         # A step keeps the PC's console line: one browser step per PC at a time, as on the console.
         assert _console_released(loop, dispatch_id) is False
         answers, seq, final = await loop.run_job(key, dispatch_id, stdout=REPLY)
-        assert [answer.json()["received"] for answer in answers] == ["accepted"] * len(answers)
         executor = loop.executor(aloop)
-        report = await asyncio.to_thread(executor.run_once)
-        assert report["ok"] is True, report
-        assert loop.asked == [HELPER_FINALS_PATH, RESULT_PATH]
+        await loop.landed(answers, executor)
         assert loop.dispatch(dispatch_id)[:2] == ("done", "exited")
         # The browser route reads the stored original exactly as for a console step.
         owned = await loop.chat.state.history_store.get_oracle_mesh_dispatch_for_owner(

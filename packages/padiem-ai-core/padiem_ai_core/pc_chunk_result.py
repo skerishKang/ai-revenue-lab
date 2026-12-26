@@ -6,6 +6,7 @@ import re
 from codecs import BOM_UTF16_LE
 from typing import Any
 
+from .pc_action_verification import PC_READ_CHANGED_ANSWER, PC_READ_DENIED_ANSWER
 from .pc_document_selectors import (
     PDF_MAX_PAGE_COUNT, XLSX_MAX_CELLS, valid_pdf_selection, valid_xlsx_selection,
 )
@@ -24,6 +25,8 @@ _DOCUMENT_ERROR_ANSWERS = {
     "pc_chunk_legacy_python_probe_failed": "PC의 대체 Python에서 문서 파서 구성요소를 확인하지 못했습니다.",
     "pc_chunk_legacy_parser_execution_failed": "PC의 대체 Python 문서 파서 실행에 실패했습니다.",
     "pc_chunk_legacy_parser_response_invalid": "PC의 대체 Python 문서 파서가 올바른 읽기 결과를 반환하지 않았습니다.",
+    "pc_chunk_access_denied": PC_READ_DENIED_ANSWER,
+    "pc_chunk_source_changed": PC_READ_CHANGED_ANSWER,
     "pc_chunk_extractor_unavailable": "문서 파서 또는 필요한 문서 읽기 구성요소가 준비되지 않았습니다.",
     "pc_chunk_parser_unavailable": "PC에 설치형 문서 파서 또는 필요한 설치 기록이 없습니다.",
     "pc_chunk_parser_manifest_invalid": "PC의 문서 파서 설치 기록이 올바르지 않습니다.",

@@ -425,8 +425,8 @@ def test_lane_tool_path_stages_chat_run_and_records_answer(monkeypatch):
     assert sent["user_id"] == "usr_chat_1"
     # Staged run is a Chat run, and the final answer reused the stored summary.
     assert history.staged["run_id"].startswith("chat_pcq_")
-    # A drive turn is staged and titled as the drive run it actually is.
-    assert history.staged["action"] == "pc_drive_query"
+    # A drive turn is titled as one, and its run may hold the listing that follows.
+    assert history.staged["action"] == "pc_files_query"
     assert history.staged["title_prefix"] == "PC 드라이브 조회: "
     assert history.appended and history.appended[0]["run_id"] == history.staged["run_id"]
 

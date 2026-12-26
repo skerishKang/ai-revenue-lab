@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from app import account_deletion
@@ -16,14 +16,9 @@ from app import b54_canonical_session
 from app import calendar_session_authority
 from app import password_rpc
 from app import pc_device_pairing_routes
-from app import padiem_pc_account_device_service
 from app import session_revocation_guard
 from app import usage_gate
 
-from padiem_control_plane.auth_sessions import AuthSessionSnapshot, AuthSessionState
-from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
-from padiem_control_plane.padiem_connector_enrollment import ConnectorEnrollmentScope
-from padiem_control_plane.tenants import TenantMembershipRole
 
 BODY = "synthetic-private-failure-marker"
 
@@ -135,9 +130,10 @@ async def test_password_rpc_reset_success_is_silent(monkeypatch, caplog):
         reset_password_failures=reset,
     )
     monkeypatch.setattr(password_rpc, "verify_password_async", _password_ok)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     payload = {"email": "user@example.com", "password": "synthetic-pass-1"}
     with caplog.at_level(logging.WARNING, logger=password_rpc._LOG.name):
-        response = await password_rpc._verify_credentials(None, store, payload)
+        response = await password_rpc._verify_credentials(request, store, payload)
     assert response.status_code == 200
     assert json.loads(response.body)["ok"] is True
     assert _records(caplog, password_rpc._LOG.name) == []
@@ -370,63 +366,6 @@ async def test_pc_pairing_await_store_success_is_silent(caplog):
         value, refused = await pc_device_pairing_routes._await_store(action, code="x")
     assert value == {"ok": True} and refused is None
     assert _records(caplog, pc_device_pairing_routes._LOG.name) == []
-
-
-# --- padiem_pc_account_device_service._trusted_directory -----------------------------
-
-def _pc_owner():
-    now = datetime.now(timezone.utc)
-    return padiem_pc_account_device_service.VerifiedPcOwnerContext(
-        session=AuthSessionSnapshot(
-            session_id="session.owner",
-            product_id="b54-padiem-claw",
-            subject=CanonicalSubjectRef(
-                subject_type=SubjectType.USER, subject_id="subject.owner"),
-            tenant_id="tenant.owner",
-            issued_at=now - timedelta(minutes=5),
-            expires_at=now + timedelta(days=30),
-            state=AuthSessionState.ACTIVE,
-        ),
-        membership_role=TenantMembershipRole.OWNER,
-        scope=ConnectorEnrollmentScope(
-            owner_subject_id="subject.owner",
-            account_ref="account.owner",
-            workspace_ref="workspace.owner",
-        ),
-    )
-
-
-def _pc_service(identity, broker):
-    return padiem_pc_account_device_service.PadiemPcAccountDeviceService(
-        identity=identity, broker=broker, read_enabled=True)
-
-
-async def test_pc_account_device_directory_failure_logs(caplog):
-    service = _pc_service(SimpleNamespace(resolve_current_owner_context=_broken),
-                          SimpleNamespace())
-    with caplog.at_level(
-            logging.WARNING,
-            logger=padiem_pc_account_device_service._LOG.name):
-        result = await service._trusted_directory("session.owner")
-    assert result is None
-    entry = _only_entry(
-        caplog, padiem_pc_account_device_service._LOG.name,
-        event="padiem_pc_account_device_service", stage="trusted_directory")
-    assert entry["at"].endswith(":_broken")
-
-
-async def test_pc_account_device_directory_success_is_silent(caplog):
-    identity = SimpleNamespace(
-        resolve_current_owner_context=_quiet_value(_pc_owner()))
-    broker = SimpleNamespace(device_directory=_quiet_value({"ok": True}))
-    service = _pc_service(identity, broker)
-    with caplog.at_level(
-            logging.WARNING,
-            logger=padiem_pc_account_device_service._LOG.name):
-        result = await service._trusted_directory("session.owner")
-    assert result is not None
-    assert result[1] == {"ok": True}
-    assert _records(caplog, padiem_pc_account_device_service._LOG.name) == []
 
 
 # --- usage_gate.UsageGate.authorize --------------------------------------------------

@@ -15,6 +15,7 @@ from typing import Any
 from starlette.requests import Request
 
 from .auth_routes import auth_ready, current_user_id
+from .identity_call_map import identity_stage
 from .history import MAX_RUN_RESULT_SUMMARY_CHARS, MAX_HISTORY_TITLE_CHARS
 
 _CANONICAL_RUN = re.compile(r"^run_[0-9a-f]{24}$")
@@ -108,8 +109,6 @@ async def project_completed_general_run(
     return True
 
 
-
-
 async def project_completed_chat_turn(
     request: Request,
     *,
@@ -154,7 +153,8 @@ async def project_completed_chat_turn(
                     try:
                         from .claw_memory_routes import _resolve_memory_workspace
 
-                        ws_id = await _resolve_memory_workspace(request, uid)
+                        with identity_stage("save"):
+                            ws_id = await _resolve_memory_workspace(request, uid)
                     except Exception:
                         ws_id = None
                 if not isinstance(ws_id, str) or not ws_id:

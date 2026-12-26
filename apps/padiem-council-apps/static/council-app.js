@@ -21,12 +21,16 @@
  *   - session:     cookie credentials on every call ("include"), signed-in
  *     state read from GET /api/auth/status (fail-closed gate like
  *     the retired councillor screen: tools stay locked until authenticated === true).
- *     A signed-out visit logs in INSIDE this page through the existing
- *     POST /api/auth/password/login credential contract (#5942); the visitor is
- *     never sent to the Chat home page, and the Google route is a plain link
- *     that returns to this entry through the server's signed state.
+ *     #10280: this page holds NO password field. A signed-out visitor who picks
+ *     a tool or 로그인 remembers the tool and goes (same tab) to the shared
+ *     login entry /auth/shared/start?return_to=%2Fapps%2Fcouncil%2F, which
+ *     returns here; the remembered tool opens. When the session lapses mid-use
+ *     nothing moves: a dialog offers the shared login in a NEW tab, and the tab
+ *     checks /api/auth/status once on return (same account resumes in place,
+ *     another account blocks saving and asks for copy + refresh). A status the
+ *     server could not answer never navigates.
  *
- * Nothing here calls /api/b66*, /api/claw*, /auth/* POST routes or any other
+ * Nothing here POSTs to /auth/* or calls /api/b66*, /api/claw* or any other
  * path, and no second authority, store or model lane is introduced. The
  * three tools never reference each other, so each can ship as its own
  * product later; the entry page merely hosts all three.
@@ -95,6 +99,10 @@
   const DRAFT_ONLY_INSTRUCTION = "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
   // SNS(제목·본문·해시태그)와 회의 정리(번호 항목)는 구분 형식을 지키므로 기호·설명만 막는다.
   const DRAFT_PLAIN_INSTRUCTION = "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
+  // #10344: 그대로 밖으로 나가는 글이다. 입력에 없는 사실과 AI 가 덧붙이는 말을 막는다.
+  const DRAFT_FACTS_INSTRUCTION = "입력한 내용에 없는 단체·사람 이름, 숫자, 날짜, 있었던 일을 지어내지 마세요. 모르는 것은 쓰지 말고 넘어가세요.";
+  const SNS_POST_ONLY_INSTRUCTION = "게시글에 올릴 글만 쓰세요. 오늘 날짜나 행사 날짜·요일에 대한 설명, 확인 질문, '참고로'로 시작하는 덧붙임을 쓰지 마세요. 소제목 앞에 ###를 붙이지 마세요."
+    + " 제목부터 마지막 해시태그까지 그대로 게시할 내용만 쓰세요. 기호를 빼라는 말, 편집·게시 방법, 작성자에게 보내는 안내나 주석은 앞뒤 어디에도 넣지 마세요.";
 
   function generationFailureText(error) {
     if (error && error.emptyResult) return "생성 실패: 답을 받지 못했습니다. 다시 시도해 주세요.";
@@ -274,6 +282,8 @@
     return {
       get() { return currentPid; },
       ensure() {
+        // #10280: 다른 계정으로 로그인된 화면에서는 이어 쓰지 않는다 — 저장·목록 요청을 내지 않는다.
+        if (session.otherAccount) { showOtherAccountPanel(); return Promise.resolve(null); }
         if (currentPid) return Promise.resolve(currentPid);
         // One shared promise for all three tools: opening two panels must not
         // race two GETs (or two creates) for the same project.
@@ -515,15 +525,25 @@
     return button;
   }
 
+  // 날짜를 읽을 수 없는 글은 서버 역순의 자리에 두고, 날짜가 있는 자리끼리만
+  // 정렬한다. 두 기준을 한 비교 함수에 섞으면 세 글의 순서가 순환할 수 있다.
+  function newestSavedFiles(files) {
+    const rows = files.map((file) => ({ file, time: Date.parse(file.updated_at || file.created_at) }));
+    const dated = rows.filter((row) => Number.isFinite(row.time)).sort((a, b) => b.time - a.time);
+    let next = 0;
+    return rows.reverse().map((row) => Number.isFinite(row.time) ? dated[next++].file : row.file);
+  }
+
   function addPagedSavedRows(container, list, files, render) {
+    const sorted = newestSavedFiles(files);
     let count = 0;
     let more = null;
     const grow = () => {
-      const next = files.slice(count, count + 10);
+      const next = sorted.slice(count, count + 10);
       next.forEach((file) => list.appendChild(render(file)));
       count += next.length;
       if (more && more.parentNode) more.parentNode.removeChild(more);
-      if (count < files.length) {
+      if (count < sorted.length) {
         more = el("button", "council-saved-more", "더 보기");
         more.type = "button";
         more.addEventListener("click", grow);
@@ -597,6 +617,15 @@
     const lib = window.PadiemDocumentExport;
     if (lib && typeof lib.blocksFromText === "function") {
       const blocks = lib.blocksFromText(text, { firstLineTitle: kind === "book", headings: true });
+      // 문서 변환기는 '1. '을 소제목보다 번호 목록으로 먼저 읽는다.
+      // 정해진 항목과 원래 소제목이던 줄만 복원하고, 일반 번호 목록은 그대로 둔다.
+      if (kind === "meeting") {
+        const section = /^(?:\d+[.)]\s*)?(?:회의\s*요약|주요\s*논의\s*사항|결정\s*사항|후속\s*업무|미해결\s*사항)\s*[:：]?$/;
+        for (const block of blocks) {
+          const label = (block.text || "").trim();
+          if (label && (section.test(label) || meta?.headings?.has(label))) block.kind = "heading";
+        }
+      }
       if (kind !== "book" && meta && meta.title && (!blocks.length || blocks[0].kind !== "title")) {
         blocks.unshift({ kind: "title", text: meta.title });
       }
@@ -614,7 +643,7 @@
         let lib;
         try { lib = await loadDocumentExport(); }
         catch (_) { return; }
-        const blocks = resultExportBlocks(options.kind, text, { title: options.title() });
+        const blocks = resultExportBlocks(options.kind, text, { title: options.title(), headings: options.headings });
         const titleBlock = blocks.find((block) => block.kind === "title");
         const docTitle = (titleBlock && titleBlock.text) || options.title() || "문서";
         const bytes = format === "hwpx"
@@ -828,6 +857,91 @@
     });
   }
 
+  // #10262 3: 빈 필수 칸을 비우고 생성을 누르면 브라우저 말풍선 대신 그 칸
+  // 바로 아래에 '행사명을 적어 주세요.' 같은 안내를 보인다. 첫 빈 칸으로
+  // 초점을 옮기고 aria-invalid·aria-describedby 로 잇는다. 글을 쓰면 사라진다.
+  function owningForm(node) {
+    let cur = node;
+    while (cur && cur.tagName !== "FORM") cur = cur.parentNode;
+    return cur || null;
+  }
+  function requiredHintId(input) {
+    const form = owningForm(input);
+    const owner = (form && form.id) || "council";
+    return owner + "-" + (input.name || "required") + "-required-hint";
+  }
+  function koreanObjectParticle(word) {
+    const value = String(word || "").trim();
+    const code = value ? value.charCodeAt(value.length - 1) : 0;
+    if (code >= 0xAC00 && code <= 0xD7A3) return (code - 0xAC00) % 28 ? "을" : "를";
+    return "을";
+  }
+  function requiredFieldLabel(input) {
+    let node = input;
+    while (node && node.tagName !== "LABEL") node = node.parentNode;
+    if (!node) return "";
+    const words = node.querySelector(".council-label-text");
+    const raw = words ? words.textContent : node.textContent;
+    return String(raw || "").replace(/\(필수\)/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function setRequiredHint(input) {
+    if (!owningForm(input)) return;
+    const id = requiredHintId(input);
+    let hint = document.getElementById(id);
+    if (!hint) {
+      const name = requiredFieldLabel(input) || "내용";
+      hint = el("span", "council-required-hint", name + koreanObjectParticle(name) + " 적어 주세요.");
+      hint.id = id;
+      let label = input;
+      while (label && label.tagName !== "LABEL") label = label.parentNode;
+      if (label && typeof label.appendChild === "function") label.appendChild(hint);
+      else if (input.parentNode) input.parentNode.appendChild(hint);
+    }
+    input.setAttribute("aria-invalid", "true");
+    const ids = String(input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+    if (ids.indexOf(id) < 0) ids.push(id);
+    input.setAttribute("aria-describedby", ids.join(" "));
+  }
+  function clearRequiredHint(input) {
+    const id = requiredHintId(input);
+    const hint = document.getElementById(id);
+    if (hint && hint.parentNode) hint.parentNode.removeChild(hint);
+    if (typeof input.removeAttribute === "function") input.removeAttribute("aria-invalid");
+    else input.setAttribute("aria-invalid", "false");
+    const ids = String(input.getAttribute("aria-describedby") || "").split(/\s+/).filter((x) => x && x !== id);
+    if (ids.length) input.setAttribute("aria-describedby", ids.join(" "));
+    else if (typeof input.removeAttribute === "function") input.removeAttribute("aria-describedby");
+    else input.setAttribute("aria-describedby", "");
+  }
+  /** 폼 하나에 안내를 붙이고, 제출 전에 부를 검사 함수를 돌려준다. */
+  function attachRequiredGuidance(form) {
+    form.setAttribute("novalidate", "");
+    form.addEventListener("input", (event) => {
+      const field = event && event.target;
+      if (!field || !field.getAttribute) return;
+      if (field.getAttribute("aria-invalid") !== "true") return;
+      if (String(field.value || "").trim()) clearRequiredHint(field);
+    });
+    return function checkRequiredFields() {
+      const fields = Array.from(form.querySelectorAll("[required]"));
+      const missing = [];
+      fields.forEach((field) => {
+        const marked = field.getAttribute("aria-invalid") === "true";
+        if (String(field.value || "").trim()) {
+          if (marked) clearRequiredHint(field);
+        } else {
+          missing.push(field);
+        }
+      });
+      missing.forEach((field) => setRequiredHint(field));
+      if (missing.length) {
+        if (typeof missing[0].focus === "function") missing[0].focus();
+        return false;
+      }
+      return true;
+    };
+  }
+
   function autoGrowResult(field) {
     if (!field || typeof field.style === "undefined") return;
     const grow = () => {
@@ -867,6 +981,14 @@
         line.classList.add("council-notice-" + tone);
       }
     }
+  }
+  function showInlineNotice(line, text, tone) {
+    setNotice(line, text, tone);
+    if (text) line.scrollIntoView?.({ block: "nearest" });
+  }
+  function showSavedName(line, file) {
+    const name = storedName(file).replace(/\.txt$/i, "");
+    showInlineNotice(line, "내 기록에 저장했습니다 — " + name, "success");
   }
   function beginGeneration(button) {
     const original = button.textContent;
@@ -911,6 +1033,15 @@
     }
     return end;
   }
+  function cleanMeetingDraft(text, headings) {
+    headings.clear();
+    return cleanCouncilDraft(text)
+      .replace(/^[ \t]*#{1,6}(?:[ \t]+|(?=\d+[.)]))(.*)$/gm, (_, title) => {
+        headings.add(title.trim());
+        return title;
+      })
+      .replace(/^([ \t]*)[-*][ \t]+/gm, "$1· ");
+  }
   // #10192 2: activity-book display cleanup. Only display markers are removed;
   // the prose itself is untouched. Applied before and after the fact-check pass.
   function cleanBookDraft(text) {
@@ -929,6 +1060,67 @@
         return next;
       });
     return lines.join("\n");
+  }
+  // #10344 1: 본문과 확인할 곳을 나눈다. "[확인할 곳]" 줄 아래는 모두 확인 글이 되고,
+  // 본문에 남은 "근거 기록: …" 줄과 줄 끝 "(근거: …)" 는 본문에서 빼 확인 글로 옮긴다
+  // (같은 이름은 한 번만). 그 밖의 괄호와 문장은 건드리지 않는다.
+  const BOOK_CHECK_MARK = "[확인할 곳]";
+  const BOOK_NOTE_LINE = /^\s*(?:\d+\.\s*|[·•*-]\s*)?근거 기록\s*[:：]\s*(.*)$/;
+  // 저장 이름에 붙는 " (2)" 처럼 한 겹 안쪽 괄호가 있는 기록 이름까지 읽는다.
+  // 예전 활동집은 장 끝을 "근거: 이름.txt" 로 적었다. 기록 파일 이름이 있을 때만 옮긴다.
+  const BOOK_NOTE_OLD_LINE = /^\s*(?:[·•*-]\s*)?근거\s*[:：]\s*(.*\.txt.*)$/;
+  const BOOK_NOTE_END = /\s*\(근거\s*[:：]\s*((?:[^()]|\([^()]*\))*)\)([.。]?)\s*$/;
+  // 대괄호를 빼고 "확인할 곳:" 만 한 줄로 써도 같은 표시로 읽는다.
+  const BOOK_MARK_LINE = /^\s*(?:\[확인할 곳\]|확인할 곳\s*[:：]?\s*$)/;
+  function splitBookDraft(text) {
+    const lines = cleanBookDraft(text).split("\n");
+    const mark = lines.findIndex((line) => BOOK_MARK_LINE.test(line));
+    const bodyLines = mark < 0 ? lines.slice() : lines.slice(0, mark);
+    const checks = [];
+    if (mark >= 0) {
+      const first = lines[mark].replace(BOOK_MARK_LINE, "").trim();
+      if (first) checks.push(first);
+      lines.slice(mark + 1).forEach((line) => { if (line.trim()) checks.push(line.trim()); });
+    } else {
+      // A stream that stops inside the marker ("[확") is not body text yet.
+      const last = bodyLines.length ? bodyLines[bodyLines.length - 1].trim() : "";
+      if (last && last.charAt(0) === "[" && BOOK_CHECK_MARK.indexOf(last) === 0) bodyLines.pop();
+    }
+    const names = [];
+    const addNames = (text) => {
+      text.split(/\s*,\s*/).forEach((name) => {
+        const value = name.trim();
+        if (value && names.indexOf(value) < 0) names.push(value);
+      });
+    };
+    const kept = [];
+    bodyLines.forEach((line) => {
+      const note = BOOK_NOTE_LINE.exec(line) || BOOK_NOTE_OLD_LINE.exec(line);
+      if (note) { addNames(note[1]); return; }
+      const end = BOOK_NOTE_END.exec(line);
+      if (end) { addNames(end[1]); kept.push(line.slice(0, end.index) + end[2]); return; }
+      kept.push(line);
+    });
+    while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+    while (kept.length && !kept[0].trim()) kept.shift();
+    const notes = checks.slice();
+    const listed = notes.join("\n");
+    const missing = names.filter((name) => listed.indexOf(name) < 0);
+    if (missing.length) notes.push("근거 기록: " + missing.join(", "));
+    return { body: kept.join("\n").replace(/\s+$/, ""), notes: notes };
+  }
+  // #10344 1: 대조한 답을 첫 초안과 합친다. '고친 곳: N' 은 [확인할 곳] 앞에 와도 본문에
+  // 남기지 않고, 대조 답에 확인 글이 없으면 첫 초안의 것을, 본문이 비면 첫 초안을 쓴다.
+  function mergeBookCheck(first, checked) {
+    let count = 0;
+    const text = String(checked == null ? "" : checked).replace(/\r\n?/g, "\n").split("\n").filter((line) => {
+      const hit = /^[\s*]*고친\s*곳\s*[:：]\s*(\d+)\s*곳?[\s*.]*$/.exec(line);
+      if (hit) count = Number(hit[1]);
+      return !hit;
+    }).join("\n");
+    const second = splitBookDraft(text);
+    if (!second.body) return { body: first.body, notes: first.notes, count: 0 };
+    return { body: second.body, notes: second.notes.length ? second.notes : first.notes, count };
   }
   // 261220 C: the submit button and notice line tick together every second as
   // '생성 중… N초' and stop as soon as generation ends.
@@ -955,6 +1147,51 @@
       if (id !== null && typeof clearInterval === "function") clearInterval(id);
     };
   }
+  // #10262 5: 입력과 무관한 결과 알림 — 생성이 끝난 뒤 결과 글 바로 위에 보인다.
+  // 저장·복사·내려받기는 막지 않고, 알림 문구는 결과 글이나 파일에 들어가지 않는다.
+  // 비교 기준(생성 당시의 입력 낱말)은 생성할 때 고정하고, 화면 글을 고쳐 낱말이
+  // 들어오면 알림을 거둔다.
+  const OFFTOPIC_NOTICE_TEXT = "입력한 내용과 다른 글일 수 있습니다. 확인한 뒤 써 주세요.";
+  function topicWords(value, minLength) {
+    const words = [];
+    String(value || "").split(/\s+/).forEach((word) => {
+      const token = word.replace(/\s+/g, "");
+      if (token.length >= minLength) words.push(token);
+    });
+    return words;
+  }
+  /** 축사·SNS: 행사명 낱말(두 글자 이상). 그런 낱말이 없으면 행사명 전체. */
+  function eventTopicWords(value) {
+    const words = topicWords(value, 2);
+    if (words.length) return Array.from(new Set(words));
+    const whole = String(value || "").replace(/\s+/g, "");
+    return whole ? [whole] : [];
+  }
+  /** 회의정리: 회의명·회의 내용의 낱말(세 글자 이상). 없으면 빈 목록(알리지 않음). */
+  function meetingTopicWords(title, content) {
+    return Array.from(new Set(topicWords(title, 3).concat(topicWords(content, 3))));
+  }
+  function resultMissesTopic(text, words) {
+    const list = Array.isArray(words) ? words.filter(Boolean) : [];
+    if (!list.length) return false;
+    const flat = String(text || "").replace(/\s+/g, "");
+    if (!flat) return false;
+    return !list.some((word) => flat.indexOf(word) >= 0);
+  }
+  function setOfftopicNotice(notice, visible) {
+    if (notice) notice.hidden = !visible;
+  }
+  function createOfftopicWatch(notice, output) {
+    let words = [];
+    const refresh = () => setOfftopicNotice(notice, resultMissesTopic(output.value, words));
+    if (output && typeof output.addEventListener === "function") output.addEventListener("input", refresh);
+    return {
+      snapshot(list) { words = Array.isArray(list) ? list : []; setOfftopicNotice(notice, false); },
+      evaluate() { refresh(); },
+      clear() { words = []; setOfftopicNotice(notice, false); },
+    };
+  }
+
   // 복사(주 버튼)·저장·다운로드는 모두 결과 본문 바로 아래 한 줄이다.
   function resultPanel(options) {
     const result = el("div", "council-result");
@@ -962,6 +1199,12 @@
     result.hidden = true;
     const heading = options.titleNode || (options.title ? el("h3", null, options.title) : null);
     if (heading) result.appendChild(heading);
+    // 결과 글 바로 위 알림 자리(기본은 숨김). 색만 아니라 문장으로 알린다.
+    const offtopic = el("p", "council-offtopic-notice", OFFTOPIC_NOTICE_TEXT);
+    offtopic.id = options.id + "Offtopic";
+    offtopic.hidden = true;
+    offtopic.setAttribute("role", "status");
+    result.appendChild(offtopic);
     const output = document.createElement("textarea");
     output.id = options.outputId;
     output.rows = Math.min(options.rows || 3, 3);
@@ -996,7 +1239,7 @@
     actions.append(copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn);
     actions.querySelectorAll("button").forEach((button) => button.classList.add("council-result-action"));
     result.appendChild(actions);
-    return { result, output, copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn, actions };
+    return { result, output, copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn, actions, offtopic };
   }
 
   function wireCopy(button, output) {
@@ -1033,6 +1276,13 @@
   }
   function speechFileName(form) {
     return speechBaseName(form) + ".txt";
+  }
+  /** #10262 1: 목록에서 다시 연 원고의 문서 제목은 저장된 파일 이름에서 온다.
+   *  축사_<행사명>_<날짜>.txt → 행사명. 그 꼴이 아니면 확장자를 뺀 이름. */
+  function speechTitleFromStoredName(name) {
+    const stem = stripFileExtension(String(name || ""));
+    const match = /^축사_(.+)_\d{4}-\d{2}-\d{2}(?: \(\d+\))?$/.exec(stem);
+    return String(match ? match[1] : stem).trim();
   }
 
   // #5728: the browser does the shrinking (static/photo-resize.js in THIS app
@@ -1569,7 +1819,7 @@
     let lib;
     try { lib = await loadDocumentExport(); }
     catch (_) { setNotice(notice, PC_REF_COPY.saveUnavailable, "error"); return; }
-    const blocks = resultExportBlocks(document.kind, text, { title: document.title() });
+    const blocks = resultExportBlocks(document.kind, text, { title: document.title(), headings: document.headings });
     const titleBlock = blocks.find((block) => block.kind === "title");
     const docTitle = (titleBlock && titleBlock.text) || document.title() || "문서";
     const bytes = format === "hwpx"
@@ -1688,6 +1938,7 @@
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요.";
+    prompt += "\n" + DRAFT_FACTS_INSTRUCTION;
     prompt += "\n" + DRAFT_ONLY_INSTRUCTION;
     return prompt;
   }
@@ -1811,7 +2062,8 @@
         downloadHwpxId: "councilSpeechDownloadHwpx", downloadDocxId: "councilSpeechDownloadDocx",
         pcSaveId: "councilSpeechPcSave",
       });
-      const { result, output, copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn } = panel;
+      const { result, output, copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn, offtopic } = panel;
+      const topicWatch = createOfftopicWatch(offtopic, output);
       host.appendChild(result);
 
       // #5731 contract: the stored speech history is listed on tool re-entry
@@ -1861,6 +2113,7 @@
               setResultValue(output, content);
               result.hidden = false;
               failed = false;
+              topicWatch.clear();
               setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
               refreshSave();
             } else {
@@ -1902,6 +2155,8 @@
         if (busy) return;
         busy = true;
         reopenedName = null;
+        const eventField = form.querySelector("[name=event]");
+        topicWatch.snapshot(eventTopicWords(eventField ? eventField.value : ""));
         const originalSubmitLabel = beginGeneration(submitBtn);
         const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
@@ -1918,8 +2173,10 @@
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
+          topicWatch.evaluate();
         } catch (err) {
           failed = true;
+          topicWatch.clear();
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) result.hidden = true;
         } finally {
@@ -1929,12 +2186,28 @@
           refreshSave();
         }
       }
+      const checkRequired = attachRequiredGuidance(form);
       form.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (!checkRequired()) return;
         void runGeneration();
       });
       function speechDownloadBase() {
         return reopenedName ? stripFileExtension(reopenedName) : speechBaseName(form);
+      }
+      // #10262 1: 다시 연 원고는 폼의 행사명 칸이 비어 있어도 저장된 파일
+      // 이름에서 문서 제목을 가져온다. 새로 만들면 지금처럼 폼 값이다.
+      function speechDocTitle() {
+        if (reopenedName) return fileNamePart(speechTitleFromStoredName(reopenedName)) || "행사";
+        const event = form.querySelector("[name=event]");
+        return fileNamePart(event ? event.value : "") || "행사";
+      }
+      function speechPcBaseName() {
+        const event = form.querySelector("[name=event]");
+        const part = reopenedName
+          ? fileNamePart(speechTitleFromStoredName(reopenedName))
+          : fileNamePart(event ? event.value : "");
+        return "축사_" + (part || "행사");
       }
       wireCopy(copyBtn, output);
       dlBtn.addEventListener("click", () => {
@@ -1944,25 +2217,13 @@
       wireResultDownloads({
         hwpxBtn: dlHwpxBtn, docxBtn: dlDocxBtn, kind: "speech",
         baseName: () => speechDownloadBase(),
-        title: () => {
-          const event = form.querySelector("[name=event]");
-          return fileNamePart(event ? event.value : "") || "행사";
-        },
+        title: speechDocTitle,
         text: () => String(output.value || "").trim(),
       });
-      wirePcSave(pcSaveBtn, output, notice, () => {
-        const event = form.querySelector("[name=event]");
-        return "축사_" + (fileNamePart(event ? event.value : "") || "행사");
-      }, {
+      wirePcSave(pcSaveBtn, output, notice, speechPcBaseName, {
         kind: "speech",
-        baseName: () => {
-          const event = form.querySelector("[name=event]");
-          return "축사_" + (fileNamePart(event ? event.value : "") || "행사");
-        },
-        title: () => {
-          const event = form.querySelector("[name=event]");
-          return fileNamePart(event ? event.value : "") || "행사";
-        },
+        baseName: speechPcBaseName,
+        title: speechDocTitle,
       });
       saveBtn.addEventListener("click", async () => {
         const text = output.value;
@@ -1983,7 +2244,7 @@
         if (outcome.file) {
           saveBtn.textContent = "저장됨";
           setTimeout(() => { saveBtn.textContent = "내 기록에 저장"; }, 1500);
-          setNotice(notice, "");
+          showSavedName(notice, outcome.file);
           await refreshSpeechList();
         } else if (outcome.failure) {
           showSaveFailure(notice, panel.actions, outcome.failure, () => saveBtn.click());
@@ -2040,18 +2301,23 @@
     if (whenwhere) prompt += `날짜·장소: ${whenwhere}\n`;
     prompt += `주요 내용: ${content}\n`;
     if (photos && photos.length) {
-      const names = photos.map((ph) => ph.name).join(", ");
-      prompt += `첨부 사진: ${photos.length}장 (${names})\n`;
+      // #10344: 파일 이름을 보내면 글에 그대로 찍혀 나온다. 장수만 알린다.
+      prompt += `첨부 사진: ${photos.length}장\n`;
       prompt += platform === "blog"
-        ? "사진은 본문 문단 사이에 삽입됩니다. 각 사진이 어느 내용과 이어지는지 참고해서 문단을 구성해 주세요.\n"
+        ? "사진은 본문 문단 사이에 삽입됩니다. 사진이 들어갈 수 있게 문단을 나누되, 본문에 '사진 삽입 위치' 같은 표시나 파일 이름은 쓰지 마세요.\n"
         : "사진은 본문과 구분된 게시물 미디어로 첨부됩니다. 본문에 이미지 위치 설명은 넣지 마세요.\n";
     }
     if (memo) prompt += `메모: ${memo}\n`;
     if (audience) prompt += `대상 독자: ${audience}\n`;
     prompt += `문체: ${toneMap[tone]}\n`;
+    // #10344 3: 입력한 날짜·장소는 세 플랫폼 모두 본문에 꼭 넣는다. 비어 있으면 이 줄도 없다.
+    if (whenwhere) prompt += "입력한 날짜와 장소를 본문에 꼭 넣으세요.\n";
+    else prompt += "행사 날짜가 없으므로 이미 열렸거나 앞으로 열릴 행사라고 단정하지 마세요. ‘열렸습니다’, ‘열릴 예정입니다’ 대신 시점을 정하지 않고 행사 내용만 소개하세요.\n";
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n제목, 본문, 해시태그를 구분하여 작성해 주세요.";
+    prompt += "\n" + DRAFT_FACTS_INSTRUCTION;
+    prompt += "\n" + SNS_POST_ONLY_INSTRUCTION;
     prompt += "\n" + DRAFT_PLAIN_INSTRUCTION;
     return prompt;
   }
@@ -2091,6 +2357,13 @@
         if (req) field.required = true;
         if (placeholder) field.placeholder = placeholder;
         l.appendChild(field);
+        if (name === "whenwhere") {
+          const hint = el("small", "council-date-hint", "날짜를 넣으면 글이 더 정확해집니다.");
+          hint.id = "councilSnsDateHint";
+          field.setAttribute("aria-describedby", hint.id);
+          field.addEventListener("input", () => { hint.hidden = !!field.value.trim(); });
+          l.appendChild(hint);
+        }
         form.appendChild(l);
       });
       const toneLabel = el("label", null, "문체 ");
@@ -2107,7 +2380,9 @@
 
       // 플랫폼 이름은 결과 제목과 다운로드 파일 이름이 함께 읽는다.
       const title = el("h3", null, "블로그 게시글");
-      title.id = "councilSnsTitle";
+      // #10262 4: 홈 카드 제목(#councilSnsTitle)과 같은 id 를 쓰면 한 문서에
+      // 같은 id 가 둘이 된다. 결과 제목은 자기 id 를 따로 가진다.
+      title.id = "councilSnsResultTitle";
 
       const tabDiv = el("div", "council-sns-tabs");
       const tabNames = { blog: "블로그", facebook: "페이스북", instagram: "인스타그램" };
@@ -2177,6 +2452,8 @@
       photoBox.append(photoHead, photoList, photoNote);
       form.appendChild(photoBox);
       form.appendChild(photoTrashNotice);
+      const photoFailure = noticeLine("councilSnsPhotoFailure");
+      form.appendChild(photoFailure);
       let pendingRemove = null;
 
       function photoNoteText() {
@@ -2372,8 +2649,12 @@
           };
           const pid = councilProject.get();
           if (item.id && pid) {
-            const gone = await deleteProjectFile(pid, item.id);
-            if (!gone) { alert("사진 삭제 실패: " + item.name); return; }
+            const gone = await deleteProjectFile(pid, item.id).catch(() => false);
+            if (!gone) {
+              showInlineNotice(photoFailure, "사진 삭제 실패: " + item.name, "error");
+              return;
+            }
+            setNotice(photoFailure, "");
           }
           photos.splice(index, 1);
           pendingRemove = null;
@@ -2478,14 +2759,14 @@
           if (!pid) { failed.push(file.name); continue; }
           const prepared = await preparePhoto(file);
           if (!prepared) { failed.push(file.name); continue; }
-          const stored = await uploadProjectImage(pid, prepared.blob, file.name, prepared.type);
+          const stored = await uploadProjectImage(pid, prepared.blob, file.name, prepared.type).catch(() => null);
           if (!stored) { failed.push(file.name); continue; }
           photos.push({ id: stored.id, name: file.name, dataUrl: prepared.dataUrl, position: "auto" });
         }
-        if (failed.length) alert("사진 저장 실패: " + failed.join(", "));
         photoInput.value = "";
         renderPhotoList();
         renderPreview();
+        showInlineNotice(photoFailure, failed.length ? "사진 저장 실패: " + failed.join(", ") : "", "error");
         // An added photo is part of the durable composition as soon as its
         // upload landed — the roster records it right away.
         if (!failed.length) await writePhotoRoster(councilProject.get());
@@ -2571,7 +2852,8 @@
         downloadHwpxId: "councilSnsDownloadHwpx", downloadDocxId: "councilSnsDownloadDocx",
         pcSaveId: "councilSnsPcSave",
       });
-      const { result, output, copyBtn: copyB, saveBtn, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn } = panel;
+      const { result, output, copyBtn: copyB, saveBtn, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn, offtopic } = panel;
+      const topicWatch = createOfftopicWatch(offtopic, output);
 
       // 저장한 SNS 글도 다시 열 수 있다 — 축사 목록과 같은 프로젝트 파일 규칙.
       const savedList = el("div", "council-saved-list");
@@ -2612,6 +2894,7 @@
             setResultValue(output, content);
             result.hidden = false;
             failed = false;
+            topicWatch.clear();
             const savedPlatform = snsPlatformFromSavedName(savedName);
             if (savedPlatform) {
               const targetTab = Array.from(tabDiv.querySelectorAll(".council-sns-tab"))
@@ -2717,6 +3000,8 @@
         if (busy) return;
         busy = true;
         reopenedName = null;
+        const eventField = form.querySelector("[name=event]");
+        topicWatch.snapshot(eventTopicWords(eventField ? eventField.value : ""));
         const originalSubmitLabel = beginGeneration(submitBtn);
         const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
@@ -2735,8 +3020,10 @@
           showSnsView(false);
           failed = false;
           finishGeneration(notice, result);
+          topicWatch.evaluate();
         } catch (err) {
           failed = true;
+          topicWatch.clear();
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) {
             result.hidden = true;
@@ -2749,8 +3036,10 @@
           refreshSave();
         }
       }
+      const checkRequired = attachRequiredGuidance(form);
       form.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (!checkRequired()) return;
         void runGeneration();
       });
       wireCopy(copyB, output);
@@ -2810,7 +3099,7 @@
         if (outcome.file) {
           saveBtn.textContent = "저장됨";
           setTimeout(() => { saveBtn.textContent = "내 기록에 저장"; }, 1500);
-          setNotice(notice, "");
+          showSavedName(notice, outcome.file);
           // The saved draft rides in the roster so re-entry restores the
           // text and its platform, not only the photos.
           lastSavedDraft = { text: text, platform: platform, tone: toneSel.value };
@@ -2854,21 +3143,29 @@
     if (attendees) prompt += `참석자: ${attendees}\n`;
     prompt += `회의 내용:\n${content}\n\n`;
     prompt += "다음 항목으로 정리해 주세요:\n1. 회의 요약 (3-5문장)\n2. 주요 논의사항 (bullet)\n3. 결정사항 (bullet)\n4. 후속 업무 (담당자/일정이 원문에 있으면 포함)\n5. 미해결 사항";
+    prompt += "\n소제목은 위 번호와 이름만 쓰고 #을 붙이지 마세요. 목록은 줄 앞에 ‘- ’ 대신 ‘· ’를 쓰세요.";
     prompt += "\n" + DRAFT_PLAIN_INSTRUCTION;
     return prompt;
   }
 
   function buildBookPrompt(contents) {
-    let prompt = "다음은 사용자가 선택한 활동 기록 본문입니다. 각 기록의 이름을 출처로 유지하세요.\n\n";
+    let prompt = "다음은 사용자가 선택한 활동 기록 본문입니다.\n\n";
     prompt += contents.join("\n\n") + "\n\n";
     prompt += "위 기록을 바탕으로 다음을 생성해 주세요:\n";
-    prompt += "1. 책/활동집 제목 후보 3개\n";
-    prompt += "2. 목차 (5-8장)\n";
-    prompt += "3. 각 장별 원고 초안 (200-400자)\n";
+    // #10262 2: 제목은 하나만 첫 줄에. 제목 후보 목록과 작성 설명이 본문에 남지 않게 한다.
+    prompt += "1. 책/활동집 제목 하나 (첫 줄에 제목만 한 줄로)\n";
+    // #10344 2: 분량은 기록에 있는 만큼. 기록이 적으면 장을 줄이고 짧게 쓴다.
+    prompt += "2. 목차 (기록에 있는 만큼의 장. 기록이 적으면 2-4장)\n";
+    prompt += "3. 각 장별 원고 (기록에 있는 내용만큼 짧게. 분량을 채우려고 문장을 만들지 마세요)\n";
     prompt += "4. 마무리 인사\n\n";
-    prompt += "목차, 월별 활동, 주요 발언, 성과 요약을 각각 포함하세요. 발언과 성과는 기록에 근거가 있을 때만 작성하세요.\n\n";
-    prompt += "주의: 원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요. 근거가 있는 내용과 제안/해석을 구분하세요. 각 장 끝에 근거가 된 기록 파일명을 표시하세요.\n";
-    prompt += "선택한 기록에 있는 사실만 쓸 것. '검토·예정'은 '검토·예정'으로 그대로 쓸 것. 기간·횟수·성과를 부풀리지 말 것.";
+    prompt += "목차, 월별 활동, 주요 발언, 성과 요약을 각각 포함하세요. 발언과 성과는 기록에 근거가 있을 때만 작성하세요. 기록에 직접 인용된 발언이 없으면 '주요 발언' 부분을 통째로 빼고, 없다는 설명도 쓰지 마세요.\n";
+    prompt += "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요.\n";
+    // #10344 1: 기록 이름·근거 표시·검토 문장은 본문에 쓰지 않는다. 확인할 곳은 본문 뒤에 따로 쓴다.
+    prompt += "본문에는 기록 파일 이름, 근거 표시('근거 기록', '(근거: …)'), '확인이 필요합니다' 같은 검토 문장을 쓰지 마세요.\n";
+    prompt += "한 기록의 날짜·장소·사람을 다른 기록의 행사에 붙이지 마세요. 원문에 없는 분위기, 의미, 참석자의 행동을 쓰지 마세요.\n\n";
+    prompt += "주의: 원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요. 근거가 있는 내용과 제안/해석을 구분하세요.\n";
+    prompt += "선택한 기록에 있는 사실만 쓸 것. '검토·예정'은 '검토·예정'으로 그대로 쓸 것. 기간·횟수·성과를 부풀리지 말 것.\n\n";
+    prompt += "본문을 다 쓴 뒤 한 줄에 [확인할 곳] 이라고 쓰고, 그 아래에 장마다 한 줄씩 '장 제목: 근거가 된 기록 파일 이름 — 사람이 확인할 점' 을 쓰세요.";
     return prompt;
   }
 
@@ -2878,9 +3175,12 @@
     prompt += "[초안]\n" + draft + "\n\n";
     prompt += "초안의 각 문장이 원문에 근거가 있는지 확인하라.\n";
     prompt += "근거가 없거나 원문보다 강한 표현(계획→완료, 검토→결정, 날짜·기간·횟수 추가)은 원문 수준으로 고쳐라.\n";
+    // #10344 2: 원문에 없는 분위기·의미·참석자의 행동은 지우고, 다른 행사에 붙은 날짜·장소는 원문대로 고친다.
+    prompt += "원문에 없는 분위기, 의미, 참석자의 행동을 쓴 문장은 지워라. 한 기록의 날짜·장소·사람을 다른 행사에 붙인 문장은 그 기록의 내용으로 고쳐라.\n";
     prompt += "원문이 '확인한다'면 '수리한다·완료'로 바꾸지 마라. 원문이 '다시 정하기로 했다'면 '예고·확정'으로 바꾸지 마라.\n";
     prompt += "원문에 없는 끝 날짜·기간(예: ~11월 말까지)을 만들지 마라. '계획·검토·예정·확인 예정'은 그 낱말 그대로 둘 것.\n";
-    prompt += "고친 초안 전체를 먼저 쓰고, 마지막 줄에 '고친 곳: N' 을 쓴다.\n";
+    prompt += "본문에는 기록 파일 이름, 근거 표시, '확인이 필요합니다' 같은 검토 문장을 쓰지 마라.\n";
+    prompt += "고친 초안 전체를 먼저 쓰고, 마지막 줄에 '고친 곳: N' 을 쓴다. 본문 뒤, '고친 곳' 줄 앞에 [확인할 곳] 줄을 쓰고 장마다 '장 제목: 근거가 된 기록 파일 이름 — 사람이 확인할 점' 한 줄씩을 쓴다.\n";
     prompt += "그 밖의 말은 쓰지 마라.";
     return prompt;
   }
@@ -2907,6 +3207,8 @@
           if (!content) return;
           const current = String(content.value || "").replace(/\s+$/, "");
           content.value = (current ? current + "\n\n" : "") + "[" + entry.name + "]\n" + entry.text;
+          // #10262 후속: 코드로 값을 넣으면 input 이벤트가 없어 필수 안내가 남는다.
+          if (content.getAttribute("aria-invalid") === "true") clearRequiredHint(content);
         },
       });
       refFieldset.appendChild(pcSection.box);
@@ -2953,8 +3255,10 @@
         downloadHwpxId: "councilMeetingDownloadHwpx", downloadDocxId: "councilMeetingDownloadDocx",
         pcSaveId: "councilMeetingPcSave",
       });
-      const { result, output, copyBtn: copyB, saveBtn: formSaveB, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn } = panel;
+      const { result, output, copyBtn: copyB, saveBtn: formSaveB, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn, offtopic } = panel;
+      const topicWatch = createOfftopicWatch(offtopic, output);
 
+      const headings = new Set();
       const archive = el("div", "council-archive");
       archive.id = "councilMeetingArchive";
 
@@ -2969,21 +3273,28 @@
       async function runGeneration() {
         if (busy) return;
         busy = true;
+        const titleField = form.querySelector("[name=title]");
+        const contentField = form.querySelector("[name=content]");
+        topicWatch.snapshot(meetingTopicWords(
+          titleField ? titleField.value : "", contentField ? contentField.value : "",
+        ));
         const originalSubmitLabel = beginGeneration(submitBtn);
         const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
         refreshSave();
         try {
           const answer = await apiChat(buildMeetingPrompt(form), "meeting", (partial) => {
-            setResultValue(output, cleanCouncilDraft(partial));
+            setResultValue(output, cleanMeetingDraft(partial, headings));
             result.hidden = false;
           });
-          setResultValue(output, cleanCouncilDraft(answer));
+          setResultValue(output, cleanMeetingDraft(answer, headings));
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
+          topicWatch.evaluate();
         } catch (err) {
           failed = true;
+          topicWatch.clear();
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) result.hidden = true;
         } finally {
@@ -2993,8 +3304,10 @@
           refreshSave();
         }
       }
+      const checkRequired = attachRequiredGuidance(form);
       form.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (!checkRequired()) return;
         void runGeneration();
       });
       function meetingDownloadBase() {
@@ -3007,7 +3320,7 @@
         if (text) downloadText(text, meetingDownloadBase() + ".txt");
       });
       wireResultDownloads({
-        hwpxBtn: dlHwpxB, docxBtn: dlDocxB, kind: "meeting",
+        hwpxBtn: dlHwpxB, docxBtn: dlDocxB, kind: "meeting", headings,
         baseName: () => meetingDownloadBase(),
         title: () => fileNamePart(form.querySelector("[name=title]")?.value) || "회의",
         text: () => String(output.value || "").trim(),
@@ -3016,7 +3329,7 @@
         const title = form.querySelector("[name=title]");
         return "회의_" + (fileNamePart(title ? title.value : "") || "회의");
       }, {
-        kind: "meeting",
+        kind: "meeting", headings,
         baseName: () => {
           const title = form.querySelector("[name=title]");
           return "회의_" + (fileNamePart(title ? title.value : "") || "회의");
@@ -3049,7 +3362,7 @@
           formSaveB.textContent = "저장됨";
           setTimeout(() => { formSaveB.textContent = "내 기록에 저장"; }, 1500);
           markSaved();
-          setNotice(notice, "");
+          showSavedName(notice, outcome.file);
           await refreshArchive(archive);
         } else if (outcome.failure) {
           showSaveFailure(notice, panel.actions, outcome.failure, () => formSaveB.click());
@@ -3057,7 +3370,11 @@
       });
       refreshSave();
 
-      async function refreshArchive(arc) {
+      let updateRecords;
+      let archiveRun = 0;
+      async function refreshArchive(arc, reset = false) {
+        const run = ++archiveRun;
+        if (reset) updateRecords = null;
         const pid = await councilProject.ensure();
         if (!pid) return;
         const files = await listProjectFiles(pid);
@@ -3065,7 +3382,6 @@
         // photo roster never belongs here either. The stored kind decides the
         // family; documents from before kinds existed keep the name rule.
         const meetingFiles = files.filter(isMeetingFile).filter(sameCountry);
-        const bookFiles = files.filter(isBookFile);
         const meetingMeta = {};
         for (const file of meetingFiles) {
           const content = await fetchProjectFile(pid, file.id);
@@ -3077,6 +3393,212 @@
           };
         }
 
+        if (run !== archiveRun) return;
+        if (!updateRecords) updateRecords = buildBookEditor(arc, pid, files);
+        updateRecords(meetingFiles, meetingMeta);
+      }
+
+      // 화면에서 바꾼 장 순서를 먼저 적용하고 새 기록만 뒤에 붙인다.
+      function renderMeetingRecords(arc, pid, meetingFiles, meetingMeta, bookBtn, isBusy) {
+        const checks = Array.from(arc.querySelectorAll(".council-book-check"));
+        const chosen = new Set(checks.filter((cb) => cb.checked).map((cb) => cb.value));
+        const order = new Map(checks.map((cb, index) => [cb.value, index]));
+        const position = (file) => order.get(file.id) ?? order.size;
+        meetingFiles.sort((a, b) => position(a) - position(b));
+        const from = arc.querySelector("#councilBookStart")?.value || "";
+        const to = arc.querySelector("#councilBookEnd")?.value || "";
+        arc.replaceChildren();
+        arc.appendChild(el("h3", null, "저장된 회의 기록"));
+        if (!meetingFiles.length) {
+          arc.appendChild(el("p", "council-empty", "저장된 회의 기록이 없습니다."));
+          arc.appendChild(el("p", "council-empty-hint", "초안을 만든 뒤 저장하면 여기 모입니다."));
+        } else {
+          const range = el("div", "council-book-period");
+          const startLabel = el("label", null, "시작일 ");
+          const start = document.createElement("input");
+          start.type = "date";
+          start.id = "councilBookStart";
+          start.value = from;
+          startLabel.appendChild(start);
+          const endLabel = el("label", null, "종료일 ");
+          const end = document.createElement("input");
+          end.type = "date";
+          end.id = "councilBookEnd";
+          end.value = to;
+          endLabel.appendChild(end);
+          const selectPeriod = el("button", null, "기간에 맞는 기록 선택");
+          selectPeriod.type = "button";
+          selectPeriod.id = "councilBookSelectPeriod";
+          const periodStatus = el("p", null, "기간을 선택하면 회의 일시가 있는 기록을 찾습니다. 날짜가 없는 기록은 직접 확인해 선택해 주세요.");
+          periodStatus.id = "councilBookPeriodStatus";
+          periodStatus.setAttribute("role", "status");
+          range.append(startLabel, endLabel, selectPeriod);
+          // One awaited selection path for the button and the quick pills.
+          // The dates were already read into meetingMeta while the archive was
+          // built, so a quick pill must not race a fresh file read.
+          let periodRun = Promise.resolve();
+          async function applyPeriod() {
+            if (!start.value || !end.value || start.value > end.value) {
+              periodStatus.textContent = "시작일과 종료일을 올바르게 선택해 주세요.";
+              return;
+            }
+            selectPeriod.disabled = true;
+            periodStatus.textContent = "회의 날짜를 확인하는 중입니다.";
+            try {
+              const selected = [];
+              let undated = 0;
+              for (const file of meetingFiles) {
+                const date = (meetingMeta[file.id] && meetingMeta[file.id].date) || "";
+                if (!date) { undated += 1; continue; }
+                if (date >= start.value && date <= end.value) selected.push(file.id);
+              }
+              ul.querySelectorAll(".council-book-check").forEach((cb) => { cb.checked = selected.includes(cb.value); });
+              countSelected();
+              // #10344 4: 날짜를 모르는 기록이 없으면 건수만 보인다.
+              periodStatus.textContent = undated > 0
+                ? selected.length + "건을 선택했습니다. 날짜를 확인할 수 없는 " + undated + "건은 직접 확인해 선택해 주세요."
+                : selected.length + "건을 선택했습니다.";
+            } catch (_) {
+              periodStatus.textContent = "회의 기록을 읽지 못해 기간을 적용하지 못했습니다. 다시 시도해 주세요.";
+            } finally {
+              selectPeriod.disabled = false;
+            }
+          }
+          const runPeriod = () => { periodRun = periodRun.then(applyPeriod); return periodRun; };
+          // 기간 빠른 선택 — 시작/종료를 채우고 같은 선택 동작을 누른다.
+          const iso = (d) => {
+            const pad = (n) => String(n).padStart(2, "0");
+            return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+          };
+          [["이번 달", (d) => [new Date(d.getFullYear(), d.getMonth(), 1), new Date(d.getFullYear(), d.getMonth() + 1, 0)]],
+           ["지난달", (d) => [new Date(d.getFullYear(), d.getMonth() - 1, 1), new Date(d.getFullYear(), d.getMonth(), 0)]],
+           ["이번 분기", (d) => { const m = Math.floor(d.getMonth() / 3) * 3; return [new Date(d.getFullYear(), m, 1), new Date(d.getFullYear(), m + 3, 0)]; }],
+           ["올해", (d) => [new Date(d.getFullYear(), 0, 1), new Date(d.getFullYear(), 11, 31)]]].forEach(([label, pick]) => {
+            const quick = el("button", "council-book-quick", label);
+            quick.type = "button";
+            quick.addEventListener("click", () => {
+              const [from, to] = pick(new Date());
+              start.value = iso(from);
+              end.value = iso(to);
+              void runPeriod();
+            });
+            range.appendChild(quick);
+          });
+          range.appendChild(periodStatus);
+          arc.appendChild(range);
+          const actionRow = el("div", "council-book-generate-row");
+          const selectedCount = el("span", "council-book-selected-count", "0개 선택됨");
+          selectedCount.id = "councilBookSelectedCount";
+          selectedCount.setAttribute("role", "status");
+          const selectHint = el("p", "council-book-select-hint", "기록을 1개 이상 골라 주세요.");
+          const estimate = el("p", "council-book-estimate", "기록이 많으면 1~3분 걸릴 수 있습니다.");
+          actionRow.append(bookBtn, selectedCount, selectHint, estimate);
+          arc.appendChild(actionRow);
+          const ul = document.createElement("ul");
+          const countSelected = () => {
+            const count = ul.querySelectorAll(".council-book-check:checked").length;
+            selectedCount.textContent = count + "개 선택됨";
+            bookBtn.disabled = isBusy() || count === 0;
+            selectHint.hidden = count > 0;
+          };
+          const moveStatus = el("p", "council-visually-hidden");
+          moveStatus.id = "councilBookMoveStatus";
+          moveStatus.setAttribute("aria-live", "polite");
+          moveStatus.setAttribute("role", "status");
+          const announceMove = (li) => {
+            li.classList.remove("council-record-just-moved");
+            li.classList.add("council-record-just-moved");
+            const pos = Array.from(ul.children).indexOf(li) + 1;
+            moveStatus.textContent = pos + "번째로 옮겼습니다";
+            setTimeout(() => { if (li.classList) li.classList.remove("council-record-just-moved"); }, 1000);
+          };
+          meetingFiles.forEach((f) => {
+            const li = document.createElement("li");
+            li.className = "council-archive-item";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.value = f.id;
+            cb.checked = chosen.has(f.id);
+            cb.className = "council-book-check";
+            cb.setAttribute("aria-label", f.name + " 활동집에 포함");
+            /* 상자는 24px(#6075)로 두고, 그 주먹을 44×44 라벨로 감싼다. 라벨이 입력을
+               감싸면 상자 밖을 눌러도 선택되므로 이름·본문 단추와 경쟁하지 않는다. */
+            const check = document.createElement("label");
+            check.className = "council-archive-check";
+            check.appendChild(cb);
+            li.appendChild(check);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            // 좁은 화면에서 이름이 글자 중간에서 끊기지 않도록 이름과 글자 수를 나눈다.
+            // 이름은 한 줄 말줄임, 글자 수는 오른쪽 고정 — 전체 이름은 버튼의
+            // 텍스트와 aria-label 에 그대로 남아 화면 낭독기와 조사관이 읽는다.
+            const meta = meetingMeta[f.id] || { name: storedName(f), date: "" };
+            const nameSpan = el("span", "council-archive-name", meta.name + " ");
+            const dateSpan = el("span", "council-archive-count",
+                                meta.date ? "(" + meta.date + ")" : "(일시 없음)");
+            btn.append(nameSpan, dateSpan);
+            btn.setAttribute("aria-label", meta.name + " " + (meta.date || "일시 없음"));
+            btn.addEventListener("click", async () => {
+              const content = await fetchProjectFile(pid, f.id);
+              if (typeof content === "string") {
+                headings.clear();
+                const savedDate = content.match(/^회의 일시: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\n\n/);
+                if (savedDate) {
+                  form.querySelector("[name=when]").value = savedDate[1];
+                  setResultValue(output, content.slice(savedDate[0].length));
+                } else {
+                  form.querySelector("[name=when]").value = "";
+                  setResultValue(output, content);
+                }
+                // 다시 열기는 본문만이 아니라 회의명까지 되돌린다. 제목 칸을 비워 두면
+                // 내보내기 기본 이름이 "회의_회의_날짜"가 되고, 이어서 저장하면 이미 있는
+                // 기록과 겹쳐 엉뚱한 이름을 묻는다. 저장 이름은 <회의명>.txt 이므로
+                // 확장자만 떼어 그대로 제목 칸에 되돌린다.
+                const titleField = form.querySelector("[name=title]");
+                if (titleField) titleField.value = storedName(f).replace(/\.txt$/i, "");
+                result.hidden = false;
+                failed = false;
+                topicWatch.clear();
+                setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
+                refreshSave();
+              } else {
+                setNotice(notice, "저장된 회의 기록의 본문을 읽을 수 없습니다.", "error");
+              }
+            });
+            li.appendChild(btn);
+            const moveUp = el("button", "council-record-move", "↑");
+            moveUp.type = "button";
+            moveUp.setAttribute("aria-label", f.name + " 위로");
+            const moveDown = el("button", "council-record-move", "↓");
+            moveDown.type = "button";
+            moveDown.setAttribute("aria-label", f.name + " 아래로");
+            moveUp.addEventListener("click", () => {
+              const previous = li.previousElementSibling;
+              if (previous) { ul.insertBefore(li, previous); announceMove(li); }
+            });
+            moveDown.addEventListener("click", () => {
+              const next = li.nextElementSibling;
+              if (next) { ul.insertBefore(next, li); announceMove(li); }
+            });
+            const moves = el("span", "council-record-moves");
+            moves.append(moveUp, moveDown);
+            li.appendChild(moves);
+            ul.appendChild(li);
+          });
+          arc.appendChild(ul);
+          ul.addEventListener("change", (event) => {
+            if (event.target && event.target.classList.contains("council-book-check")) countSelected();
+          });
+          arc.appendChild(moveStatus);
+          countSelected();
+          selectPeriod.addEventListener("click", () => { void runPeriod(); });
+        }
+      }
+
+      function buildBookEditor(arc, pid, files) {
+        let meetingFiles = [];
+        const records = document.createElement("div");
+        arc.replaceChildren(records);
         // The book editor is built before the lists are drawn: a stored book has
         // to reopen into it even when no record exists in this project yet.
         const bookResult = el("div", "council-result");
@@ -3130,185 +3652,24 @@
 
         let bookBusy = false;
         let bookFailed = false;
-        arc.replaceChildren();
-        arc.appendChild(el("h3", null, "저장된 회의 기록"));
-        if (!meetingFiles.length) {
-          arc.appendChild(el("p", "council-empty", "저장된 회의 기록이 없습니다."));
-          arc.appendChild(el("p", "council-empty-hint", "초안을 만든 뒤 저장하면 여기 모입니다."));
-        } else {
-          const range = el("div", "council-book-period");
-          const startLabel = el("label", null, "시작일 ");
-          const start = document.createElement("input");
-          start.type = "date";
-          start.id = "councilBookStart";
-          startLabel.appendChild(start);
-          const endLabel = el("label", null, "종료일 ");
-          const end = document.createElement("input");
-          end.type = "date";
-          end.id = "councilBookEnd";
-          endLabel.appendChild(end);
-          const selectPeriod = el("button", null, "기간에 맞는 기록 선택");
-          selectPeriod.type = "button";
-          selectPeriod.id = "councilBookSelectPeriod";
-          const periodStatus = el("p", null, "기간을 선택하면 회의 일시가 있는 기록을 찾습니다. 날짜가 없는 기록은 직접 확인해 선택해 주세요.");
-          periodStatus.id = "councilBookPeriodStatus";
-          periodStatus.setAttribute("role", "status");
-          range.append(startLabel, endLabel, selectPeriod);
-          // One awaited selection path for the button and the quick pills.
-          // The dates were already read into meetingMeta while the archive was
-          // built, so a quick pill must not race a fresh file read.
-          let periodRun = Promise.resolve();
-          async function applyPeriod() {
-            if (!start.value || !end.value || start.value > end.value) {
-              periodStatus.textContent = "시작일과 종료일을 올바르게 선택해 주세요.";
-              return;
-            }
-            selectPeriod.disabled = true;
-            periodStatus.textContent = "회의 날짜를 확인하는 중입니다.";
-            try {
-              const selected = [];
-              let undated = 0;
-              for (const file of meetingFiles) {
-                const date = (meetingMeta[file.id] && meetingMeta[file.id].date) || "";
-                if (!date) { undated += 1; continue; }
-                if (date >= start.value && date <= end.value) selected.push(file.id);
-              }
-              ul.querySelectorAll(".council-book-check").forEach((cb) => { cb.checked = selected.includes(cb.value); });
-              countSelected();
-              periodStatus.textContent = selected.length + "건을 선택했습니다. 날짜를 확인할 수 없는 " + undated + "건은 직접 확인해 선택해 주세요.";
-            } catch (_) {
-              periodStatus.textContent = "회의 기록을 읽지 못해 기간을 적용하지 못했습니다. 다시 시도해 주세요.";
-            } finally {
-              selectPeriod.disabled = false;
-            }
-          }
-          const runPeriod = () => { periodRun = periodRun.then(applyPeriod); return periodRun; };
-          // 기간 빠른 선택 — 시작/종료를 채우고 같은 선택 동작을 누른다.
-          const iso = (d) => {
-            const pad = (n) => String(n).padStart(2, "0");
-            return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
-          };
-          [["이번 달", (d) => [new Date(d.getFullYear(), d.getMonth(), 1), new Date(d.getFullYear(), d.getMonth() + 1, 0)]],
-           ["지난달", (d) => [new Date(d.getFullYear(), d.getMonth() - 1, 1), new Date(d.getFullYear(), d.getMonth(), 0)]],
-           ["이번 분기", (d) => { const m = Math.floor(d.getMonth() / 3) * 3; return [new Date(d.getFullYear(), m, 1), new Date(d.getFullYear(), m + 3, 0)]; }],
-           ["올해", (d) => [new Date(d.getFullYear(), 0, 1), new Date(d.getFullYear(), 11, 31)]]].forEach(([label, pick]) => {
-            const quick = el("button", "council-book-quick", label);
-            quick.type = "button";
-            quick.addEventListener("click", () => {
-              const [from, to] = pick(new Date());
-              start.value = iso(from);
-              end.value = iso(to);
-              void runPeriod();
-            });
-            range.appendChild(quick);
-          });
-          range.appendChild(periodStatus);
-          arc.appendChild(range);
-          const actionRow = el("div", "council-book-generate-row");
-          const selectedCount = el("span", "council-book-selected-count", "0개 선택됨");
-          selectedCount.id = "councilBookSelectedCount";
-          selectedCount.setAttribute("role", "status");
-          const selectHint = el("p", "council-book-select-hint", "기록을 1개 이상 골라 주세요.");
-          actionRow.append(bookBtn, selectedCount, selectHint);
-          arc.appendChild(actionRow);
-          const ul = document.createElement("ul");
-          const countSelected = () => {
-            const count = ul.querySelectorAll(".council-book-check:checked").length;
-            selectedCount.textContent = count + "개 선택됨";
-            bookBtn.disabled = bookBusy || count === 0;
-            selectHint.hidden = count > 0;
-          };
-          const moveStatus = el("p", "council-visually-hidden");
-          moveStatus.id = "councilBookMoveStatus";
-          moveStatus.setAttribute("aria-live", "polite");
-          moveStatus.setAttribute("role", "status");
-          const announceMove = (li) => {
-            li.classList.remove("council-record-just-moved");
-            li.classList.add("council-record-just-moved");
-            const pos = Array.from(ul.children).indexOf(li) + 1;
-            moveStatus.textContent = pos + "번째로 옮겼습니다";
-            setTimeout(() => { if (li.classList) li.classList.remove("council-record-just-moved"); }, 1000);
-          };
-          meetingFiles.forEach((f) => {
-            const li = document.createElement("li");
-            li.className = "council-archive-item";
-            const cb = document.createElement("input");
-            cb.type = "checkbox";
-            cb.value = f.id;
-            cb.className = "council-book-check";
-            cb.setAttribute("aria-label", f.name + " 활동집에 포함");
-            /* 상자는 24px(#6075)로 두고, 그 주먹을 44×44 라벨로 감싼다. 라벨이 입력을
-               감싸면 상자 밖을 눌러도 선택되므로 이름·본문 단추와 경쟁하지 않는다. */
-            const check = document.createElement("label");
-            check.className = "council-archive-check";
-            check.appendChild(cb);
-            li.appendChild(check);
-            const btn = document.createElement("button");
-            btn.type = "button";
-            // 좁은 화면에서 이름이 글자 중간에서 끊기지 않도록 이름과 글자 수를 나눈다.
-            // 이름은 한 줄 말줄임, 글자 수는 오른쪽 고정 — 전체 이름은 버튼의
-            // 텍스트와 aria-label 에 그대로 남아 화면 낭독기와 조사관이 읽는다.
-            const meta = meetingMeta[f.id] || { name: storedName(f), date: "" };
-            const nameSpan = el("span", "council-archive-name", meta.name + " ");
-            const dateSpan = el("span", "council-archive-count",
-                                meta.date ? "(" + meta.date + ")" : "(일시 없음)");
-            btn.append(nameSpan, dateSpan);
-            btn.setAttribute("aria-label", meta.name + " " + (meta.date || "일시 없음"));
-            btn.addEventListener("click", async () => {
-              const content = await fetchProjectFile(pid, f.id);
-              if (typeof content === "string") {
-                const savedDate = content.match(/^회의 일시: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\n\n/);
-                if (savedDate) {
-                  form.querySelector("[name=when]").value = savedDate[1];
-                  setResultValue(output, content.slice(savedDate[0].length));
-                } else {
-                  form.querySelector("[name=when]").value = "";
-                  setResultValue(output, content);
-                }
-                // 다시 열기는 본문만이 아니라 회의명까지 되돌린다. 제목 칸을 비워 두면
-                // 내보내기 기본 이름이 "회의_회의_날짜"가 되고, 이어서 저장하면 이미 있는
-                // 기록과 겹쳐 엉뚱한 이름을 묻는다. 저장 이름은 <회의명>.txt 이므로
-                // 확장자만 떼어 그대로 제목 칸에 되돌린다.
-                const titleField = form.querySelector("[name=title]");
-                if (titleField) titleField.value = storedName(f).replace(/\.txt$/i, "");
-                result.hidden = false;
-                failed = false;
-                setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
-                refreshSave();
-              } else {
-                setNotice(notice, "저장된 회의 기록의 본문을 읽을 수 없습니다.", "error");
-              }
-            });
-            li.appendChild(btn);
-            const moveUp = el("button", "council-record-move", "↑");
-            moveUp.type = "button";
-            moveUp.setAttribute("aria-label", f.name + " 위로");
-            const moveDown = el("button", "council-record-move", "↓");
-            moveDown.type = "button";
-            moveDown.setAttribute("aria-label", f.name + " 아래로");
-            moveUp.addEventListener("click", () => {
-              const previous = li.previousElementSibling;
-              if (previous) { ul.insertBefore(li, previous); announceMove(li); }
-            });
-            moveDown.addEventListener("click", () => {
-              const next = li.nextElementSibling;
-              if (next) { ul.insertBefore(next, li); announceMove(li); }
-            });
-            const moves = el("span", "council-record-moves");
-            moves.append(moveUp, moveDown);
-            li.appendChild(moves);
-            ul.appendChild(li);
-          });
-          arc.appendChild(ul);
-          ul.addEventListener("change", (event) => {
-            if (event.target && event.target.classList.contains("council-book-check")) countSelected();
-          });
-          arc.appendChild(moveStatus);
-          countSelected();
-          selectPeriod.addEventListener("click", () => { void runPeriod(); });
-        }
         arc.appendChild(bookNotice);
         arc.appendChild(bookResult);
+        // #10344 1: 확인할 곳은 결과칸 아래 따로 된 자리. 문서·복사·저장·내려받기에는 들어가지 않는다.
+        const bookNotes = el("div", "council-book-notes");
+        bookNotes.id = "councilBookNotes";
+        bookNotes.hidden = true;
+        bookNotes.appendChild(el("h3", null, "확인할 곳 (문서에는 들어가지 않습니다)"));
+        const bookNotesList = el("div", "council-book-notes-list");
+        bookNotes.appendChild(bookNotesList);
+        arc.appendChild(bookNotes);
+        function renderBookChecks(lines, message = "") {
+          bookNotesList.replaceChildren();
+          (lines || []).forEach((line) => bookNotesList.appendChild(el("p", null, line)));
+          bookNotes.hidden = !(lines && lines.length);
+          factResult.textContent = message;
+          factResult.hidden = !message;
+        }
+
 
         function refreshBookSave() {
           bookSave.disabled = bookBusy || bookFailed || !String(bookOutput.value || "").trim();
@@ -3326,7 +3687,9 @@
           }
           if (bookBusy) return;
           bookBusy = true;
-          bookBtn.disabled = true;
+          const originalLabel = beginGeneration(bookBtn);
+          const stopClock = startGenerationClock(bookBtn, null);
+          refreshBookSave();
           let stage = "read";
           setNotice(bookNotice, "선택한 회의 기록을 불러오는 중…", "busy");
           try {
@@ -3343,32 +3706,30 @@
               contents.push("[기록: " + data.file.name + "]\n" + data.file.content);
             }
             setNotice(bookNotice, "활동집 초안을 만드는 중…", "busy");
-            factResult.textContent = "";
-            factResult.hidden = true;
+            renderBookChecks([]);
             stage = "generate";
             const answer = await apiChat(buildBookPrompt(contents), "meeting", (partial) => {
-              setResultValue(bookOutput, cleanBookDraft(partial));
+              setResultValue(bookOutput, splitBookDraft(partial).body);
               bookResult.hidden = false;
             });
-            const draft = cleanBookDraft(answer);
-            setResultValue(bookOutput, draft);
+            const first = splitBookDraft(answer);
+            setResultValue(bookOutput, first.body);
             // Same stream route and util scope as the generation call: a second
-            // pass brings overstated sentences back to the source level.
-            let final = draft;
+            // pass brings overstated sentences back to the source level. The check
+            // block is split off first; a failed second pass keeps the first draft
+            // and its checks.
+            let final = first;
             let factMessage = "";
             try {
-              const checked = await apiChat(buildBookFactCheckPrompt(contents, draft), "meeting");
-              const countMatch = /(?:^|\n)\s*고친\s*곳\s*:\s*(\d+)\s*$/.exec(checked);
-              const count = countMatch ? Number(countMatch[1]) : 0;
-              final = cleanBookDraft(countMatch ? checked.slice(0, countMatch.index) : checked).replace(/\s+$/, "");
-              factMessage = count > 0 ? "원문과 대조해 " + count + "곳을 고쳤습니다" : "원문과 대조했습니다";
+              const checked = await apiChat(buildBookFactCheckPrompt(contents, first.body), "meeting");
+              final = mergeBookCheck(first, checked);
+              factMessage = final.count > 0 ? "원문과 대조해 " + final.count + "곳을 고쳤습니다" : "원문과 대조했습니다";
             } catch (_) {
               // Keep the first draft; only the notice tells the writer to check.
               factMessage = "원문 대조를 하지 못했습니다. 사실관계를 직접 확인해 주세요";
             }
-            setResultValue(bookOutput, cleanBookDraft(final));
-            factResult.textContent = factMessage;
-            factResult.hidden = !factMessage;
+            setResultValue(bookOutput, final.body);
+            renderBookChecks(final.notes, factMessage);
             bookResult.hidden = false;
             bookFailed = false;
             finishGeneration(bookNotice, bookResult);
@@ -3383,6 +3744,8 @@
             else setNotice(bookNotice, sentence, "error");
             if (!String(bookOutput.value || "").trim()) bookResult.hidden = true;
           } finally {
+            stopClock();
+            endGeneration(bookBtn, originalLabel);
             bookBusy = false;
             bookBtn.disabled = document.querySelectorAll(".council-book-check:checked").length === 0;
             refreshBookSave();
@@ -3434,31 +3797,24 @@
             return;
           }
           const saved = outcome.file;
-          setNotice(bookNotice, "");
-          // The list is refreshed from the server, which rebuilds the archive -
-          // including this editor - so the draft the user just saved is written
-          // back and the confirmation lands on the node that is actually on screen.
-          await refreshArchive(arc);
-          const current = document.getElementById("councilBookOutput");
-          const currentResult = document.getElementById("councilBookResult");
-          const currentSave = document.getElementById("councilBookSave") || bookSave;
-          if (current && currentResult) {
-            current.value = text;
-            currentResult.hidden = false;
-            // #10201 1: the rebuilt editor starts with an empty draft, so its
-            // save button is disabled until the restored text is accounted for.
-            if (currentSave) currentSave.disabled = !String(current.value || "").trim();
-          }
-          currentSave.textContent = "저장됨";
-          setTimeout(() => { currentSave.textContent = "활동집 저장"; }, 1500);
+          showSavedName(bookNotice, saved);
+          // 저장된 활동집 목록만 갱신해 초안과 확인 글, 원문 대조 결과를 함께 유지한다.
+          bookSave.textContent = "저장됨";
+          setTimeout(() => { bookSave.textContent = "내 기록에 저장"; }, 1500);
+          renderBookList(await listProjectFiles(pid));
           // querySelectorAll returns a NodeList, which has no .find.
           const opened = Array.from(arc.querySelectorAll(".council-book-open"))
             .find((b) => String(b.textContent).indexOf(saved.name) === 0);
           if (opened) opened.setAttribute("aria-current", "true");
         });
 
-        if (bookFiles.length) {
-          const bookSec = el("div", "council-book-list");
+        const bookSec = el("div", "council-book-list");
+        arc.appendChild(bookSec);
+        function renderBookList(records) {
+          const bookFiles = newestSavedFiles(records.filter(isBookFile));
+          bookSec.replaceChildren();
+          bookSec.hidden = !bookFiles.length;
+          if (!bookFiles.length) return;
           bookSec.appendChild(el("h3", null, "저장된 활동집"));
           const bookUl = document.createElement("ul");
           bookFiles.forEach((f) => {
@@ -3469,15 +3825,17 @@
             btn.className = "council-book-open";
             btn.textContent = f.name + " (" + (f.content_chars || 0) + "자)";
             btn.addEventListener("click", async () => {
-              const content = await fetchProjectFile(pid, f.id);
+              const content = await fetchProjectFile(pid, f.id).catch(() => null);
               if (typeof content !== "string") {
-                alert("저장된 활동집의 본문을 읽을 수 없습니다.");
+                showInlineNotice(bookNotice, "저장된 활동집의 본문을 읽을 수 없습니다.", "error");
                 return;
               }
               bookResult.hidden = false;
               // #10246 1: 옛 원고를 열 때도 화면에는 정리된 글을 보여 준다.
               // 저장된 파일 자체는 건드리지 않는다(다시 저장할 때만 새 파일).
-              setResultValue(bookOutput, cleanBookDraft(content));
+              const stored = splitBookDraft(content);
+              setResultValue(bookOutput, stored.body);
+              renderBookChecks(stored.notes);
               bookFailed = false;
               setNotice(bookNotice, "");
               refreshBookSave();
@@ -3487,15 +3845,19 @@
             bookUl.appendChild(li);
           });
           bookSec.appendChild(bookUl);
-          arc.appendChild(bookSec);
         }
+        renderBookList(files);
+        return (nextFiles, meta) => {
+          meetingFiles = nextFiles;
+          renderMeetingRecords(records, pid, meetingFiles, meta, bookBtn, () => bookBusy);
+        };
       }
 
       // The archive and the stored-book list load when the tool opens, the same
       // way the speech list does and the way util-menu.js does it: a re-entry
       // must show what is already stored before anything is saved again.
       refreshArchive(archive);
-      onCountryChange(() => refreshArchive(archive));
+      onCountryChange(() => refreshArchive(archive, true));
 
       return { refreshArchive };
     }
@@ -3504,6 +3866,9 @@
       build(host) { buildForm(host); },
       buildPrompt: buildMeetingPrompt,
       buildBookPrompt,
+      buildBookFactCheckPrompt,
+      splitBookDraft,
+      mergeBookCheck,
       // The PC check runs when the tool is actually opened, never at page load.
       onOpen() { if (pcSection) pcSection.check(); },
     };
@@ -3681,6 +4046,15 @@
 
   // ── independent entry wiring: auth gate, then build all three tools ──────
 
+  // 계정 구분: /api/auth/status 의 user.email(없으면 name). 세션이 끝난 뒤 돌아온 사람이 같은
+  // 계정인지 다른 계정인지 가리는 데만 쓴다 — 화면에 띄우거나 저장·권한의 근거로 쓰지 않는다.
+  function accountKeyOf(user) {
+    const email = user && typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+    if (email) return email;
+    const name = user && typeof user.name === "string" ? user.name.trim() : "";
+    return name || "";
+  }
+
   async function readAuthStatusOnce() {
     const res = await fetch("/api/auth/status", {
       credentials: "include",
@@ -3694,7 +4068,7 @@
       // untouched. 401/403 IS such a verdict about the visitor, so it is returned
       // quietly and never re-asked.
       if (res.status >= 500) throw new Error("auth status unavailable");
-      return { signedIn: false, methods: null, memberGrade: null, unavailable: false };
+      return { signedIn: false, methods: null, memberGrade: null, account: null, unavailable: false };
     }
     const data = await res.json().catch(() => null);
     if (!data) throw new Error("auth status unavailable");
@@ -3704,6 +4078,7 @@
       // The server-verified grade (auth_routes member_grade); a presentation
       // hint only — every request is re-checked by the model gates.
       memberGrade: data && typeof data.member_grade === "string" ? data.member_grade : null,
+      account: accountKeyOf(data && data.user),
       unavailable: false,
     };
   }
@@ -3725,7 +4100,7 @@
     // fail-closed gate, unchanged from the retired councillor screen: nothing is attached unless
     // the server itself says this cookie is authenticated, and an unanswered read
     // is not permission.
-    return outcome || { signedIn: false, methods: null, memberGrade: null, unavailable: true };
+    return outcome || { signedIn: false, methods: null, memberGrade: null, account: null, unavailable: true };
   }
 
   // ── session and selection state (this page's UI state, never an authority) ──
@@ -3734,8 +4109,16 @@
   // the tool it had picked. No new endpoint, store, token or account system.
   const TOOLS = Object.freeze(["speech", "sns", "meeting"]);
   const LABELS = Object.freeze({ speech: "축사·인사말", sns: "SNS 홍보", meeting: "회의정리·활동집" });
+  // #10280: 로그인은 공통 로그인 화면 하나다. 서버의 return_to 허용 목록은 이 앱 주소 하나만
+  // 정확히 받으므로 #/sns 같은 조각을 붙이지 않는다(고른 도구는 저장소에 적어 둔다).
+  const SHARED_LOGIN_URL = "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F";
+  const AUTH_CHECK_FAILED_MESSAGE = "로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.";
+  const SESSION_EXPIRED_MESSAGE = "로그인이 풀렸습니다. 다시 로그인하면 이 화면에서 이어 갑니다.";
+  const NEW_TAB_LOGIN_HINT = "로그인은 새 탭에서 열립니다. 마친 뒤 이 탭으로 돌아오면 쓰던 글이 그대로 있습니다.";
+  const OTHER_ACCOUNT_MESSAGE = "다른 계정으로 로그인했습니다. 쓰던 글을 복사해 둔 뒤 새로고침해 주세요.";
   const session = { signedIn: false, built: false, bound: false, selected: null, pending: null,
-                     unavailable: false, themeBound: false };
+                     unavailable: false, themeBound: false, lost: false, otherAccount: false,
+                     accountKey: null, leaving: false, returnBound: false, authCheckBusy: false };
   let bodies = {};
 
   function host(id) { return document.getElementById(id); }
@@ -3780,13 +4163,25 @@
     action.textContent = session.signedIn ? "내 계정" : "로그인";
     action.setAttribute("aria-expanded", menu && !menu.hidden ? "true" : "false");
   }
+  function setAuthLink(visible) {
+    const link = host("councilAuthLoginLink");
+    if (link) link.hidden = !visible;
+  }
+  function setNewTabHint(visible) {
+    const hint = host("councilAuthNewTabHint");
+    if (hint) hint.hidden = !visible;
+  }
   function showAuthPanel(message, badge) {
     hideAccountMenu();
     const panel = host("councilAuthPanel");
     if (panel) panel.hidden = false;
     syncAuthAction();
     setBadge(badge || "로그인 필요");
-    if (message) setStatus(message);
+    setStatus(message || "");
+    // 초점은 창 안으로: 보이는 로그인 단추, 없으면 닫기 단추.
+    const link = host("councilAuthLoginLink");
+    const target = link && !link.hidden ? link : host("councilAuthClose");
+    if (target && typeof target.focus === "function") target.focus();
   }
   function hideAuthPanel() {
     const panel = host("councilAuthPanel");
@@ -3852,6 +4247,7 @@
 
   function applySelection(tool, moveFocus) {
     session.selected = tool;
+    if (tool) hideSearchStatus();
     paintNavCurrent(tool);
     TOOLS.forEach((key) => {
       const body = bodies[key];
@@ -3880,20 +4276,41 @@
     return session.selected;
   }
 
-  function openLoginHere(tool, message) {
-    if (tool) session.pending = tool;
-    // #6127: "로그인이 필요합니다"는 서버가 답하지 못했을 때 잘못된 지시입니다.
-    // 게이트는 그대로 닫혀 있습니다.
-    if (session.unavailable && !message) {
-      showAuthPanel("로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.", "로그인 확인 실패");
-      return;
-    }
-    showAuthPanel(message || (!session.signedIn && session.pending
-      ? "로그인이 필요합니다. 선택한 업무(" + LABELS[session.pending] + ")는 로그인 후 이 화면에서 바로 이어집니다."
-      : ""));
-    const form = host("councilLoginForm");
-    const field = form ? form.querySelector("[name=identifier]") : null;
-    if (field && typeof field.focus === "function") field.focus();
+  /** #10280: 로그인 전 방문자는 고른 도구를 적어 두고 같은 탭으로 공통 로그인에 간다.
+   *  두 번 눌러도 한 번만 옮긴다. */
+  function goToSharedLogin(tool) {
+    if (session.leaving) return false;
+    if (TOOLS.indexOf(tool) >= 0) { session.pending = tool; rememberTool(tool); }
+    const loc = window.location;
+    if (!loc || typeof loc.assign !== "function") return false;
+    session.leaving = true;
+    loc.assign(SHARED_LOGIN_URL);
+    return true;
+  }
+  function showAuthUnavailablePanel() {
+    setAuthLink(false);
+    setNewTabHint(false);
+    showAuthPanel(AUTH_CHECK_FAILED_MESSAGE, "로그인 확인 실패");
+  }
+  function showOtherAccountPanel() {
+    setAuthLink(false);
+    setNewTabHint(false);
+    showAuthPanel(OTHER_ACCOUNT_MESSAGE, "로그인 필요");
+  }
+  function showSessionLostPanel() {
+    if (session.otherAccount) { showOtherAccountPanel(); return; }
+    setAuthLink(true);
+    setNewTabHint(true);
+    showAuthPanel(SESSION_EXPIRED_MESSAGE, "로그인 필요");
+  }
+  /** 로그인이 필요한 동작(카드·메뉴·검색·로그인 단추·공개 openLogin) 한 곳. */
+  function openLoginHere(tool) {
+    if (TOOLS.indexOf(tool) >= 0) session.pending = tool;
+    // 쓰는 중 세션이 끝난 화면이면 이동하지 않는다: 쓰던 글이 날아간다.
+    if (session.lost || session.otherAccount) { showSessionLostPanel(); return false; }
+    // #6127: 서버가 상태를 답하지 못했을 때는 옮기지 않고 창에 알린다(게이트는 그대로 닫혀 있다).
+    if (session.unavailable) { showAuthUnavailablePanel(); return false; }
+    return goToSharedLogin(tool);
   }
 
   function bindCards() {
@@ -3929,64 +4346,36 @@
         syncAuthAction();
         return;
       }
-      const panel = host("councilAuthPanel");
-      if (panel && !panel.hidden) closeAuthPanel();
-      else openLoginHere(session.selected);
+      if (session.lost || session.otherAccount) { showSessionLostPanel(); return; }
+      // #10280 2: 상태를 답하지 못했을 때 '로그인'을 다시 누르면 한 번 더 확인한다.
+      if (session.unavailable) { void retryAuthStatus(); return; }
+      openLoginHere(session.selected);
     });
   }
 
-  function offerGoogle(methods) {
-    const row = host("councilGoogleRow");
-    if (row) row.hidden = !(methods && methods.google === true);
+  // #10280 2: 서버가 로그인 상태를 답하지 못한 뒤 다시 눌렀을 때의 한 번의 재확인.
+  async function retryAuthStatus() {
+    if (session.authCheckBusy) return;
+    session.authCheckBusy = true;
+    let auth = null;
+    try { auth = await checkSignedIn(); } catch (_) { auth = null; } finally { session.authCheckBusy = false; }
+    if (!auth) return;
+    session.unavailable = !!auth.unavailable;
+    if (auth.unavailable) { showAuthUnavailablePanel(); return; }
+    if (auth.signedIn) { await enterSignedIn(auth); return; }
+    // 이제 서버가 '로그인 전'이라고 답했다: 적어 둔 도구를 가지고 공통 로그인으로 간다.
+    session.leaving = false;
+    openLoginHere(session.pending);
   }
 
-  async function loginWithPassword(form) {
-    const identifier = form.querySelector("[name=identifier]");
-    const password = form.querySelector("[name=password]");
-    const submit = form.querySelector(".council-login");
-    setStatus("로그인 중…");
-    if (submit) submit.disabled = true;
-    let outcome = { ok: false, message: "로그인하지 못했습니다. 다시 시도해 주세요." };
-    try {
-      // The EXISTING PADIEM credential contract: same-origin JSON, host-only
-      // session cookie, one non-disclosing failure projection.
-      const res = await fetch("/api/auth/password/login", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          identifier: identifier ? identifier.value : "",
-          password: password ? password.value : "",
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok && res.status === 409 && data && data.error &&
-          data.error.code === "email_login_moved" && typeof data.login_url === "string") {
-        setStatus("로그인 방식이 바뀌었어요. 공통 로그인으로 이동합니다");
-        window.location.assign(data.login_url);
-        return false;
-      }
-      const message = data && data.error && typeof data.error.message === "string" ? data.error.message : "";
-      outcome = { ok: res.ok, message: res.ok ? "" : (message || "이메일 또는 비밀번호가 올바르지 않습니다.") };
-    } catch (_) {
-      outcome = { ok: false, message: "로그인하지 못했습니다. 네트워크를 확인해 주세요." };
-    }
-    if (submit) submit.disabled = false;
-    if (!outcome.ok) {
-      setStatus(outcome.message);
-      if (password) password.value = "";
-      return false;
-    }
-    if (password) password.value = "";
-    await enterSignedIn();
-    return true;
-  }
-
-  async function enterSignedIn() {
-    const auth = await checkSignedIn();
+  async function enterSignedIn(prechecked) {
+    const auth = prechecked || await checkSignedIn();
     session.signedIn = auth.signedIn;
     session.unavailable = !!auth.unavailable;
-    if (!session.signedIn) { showAuthPanel("로그인 상태 확인에 실패했습니다. 다시 시도해 주세요."); return false; }
+    if (!session.signedIn) { showAuthUnavailablePanel(); return false; }
+    session.lost = false;
+    session.otherAccount = false;
+    session.accountKey = auth.account || session.accountKey;
     setBadge("로그인됨");
     hideAuthPanel();
     syncCountrySelect();
@@ -4013,17 +4402,15 @@
   }
 
   function bindAuthForm() {
-    const form = host("councilLoginForm");
-    if (!form || form.dataset.councilBound === "1") return;
-    form.dataset.councilBound = "1";
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      await loginWithPassword(form);
-    });
     const close = host("councilAuthClose");
-    if (close) close.addEventListener("click", closeAuthPanel);
+    if (close && close.dataset.councilCloseBound !== "1") {
+      close.dataset.councilCloseBound = "1";
+      close.addEventListener("click", closeAuthPanel);
+    }
     const logout = host("councilAccountLogout");
-    if (logout) logout.addEventListener("click", async (event) => {
+    if (logout && logout.dataset.councilLogoutBound !== "1") {
+      logout.dataset.councilLogoutBound = "1";
+      logout.addEventListener("click", async (event) => {
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       hideAccountMenu();
       syncAuthAction();
@@ -4035,7 +4422,10 @@
           window.location.reload();
         }
       } catch (_) { /* Keep the current session if logout did not succeed. */ }
-    });
+      });
+    }
+    if (session.authPanelBound) return;
+    session.authPanelBound = true;
     document.addEventListener("pointerdown", (event) => {
       const panel = host("councilAuthPanel");
       if (panel && !panel.hidden && typeof panel.contains === "function"
@@ -4055,10 +4445,50 @@
   function markSessionLost() {
     if (!session.signedIn) return false;
     session.signedIn = false;
+    session.lost = true;
     hideAccountMenu();
     hideTierSelect();
-    openLoginHere(session.selected, "세션이 만료되었습니다. 다시 로그인하면 이 화면에서 이어나갑니다.");
+    showSessionLostPanel();
     return true;
+  }
+
+  // #10280 3: 원래 탭이 다시 보이거나 초점을 받으면 상태를 한 번 확인한다(겹쳐 부르지 않게).
+  function watchReturnForLogin() {
+    if (session.returnBound) return;
+    session.returnBound = true;
+    if (document && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", () => {
+        if (typeof document.hidden === "boolean" && document.hidden) return;
+        void recheckSessionAfterReturn();
+      });
+    }
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("focus", () => { void recheckSessionAfterReturn(); });
+      // 공통 로그인에서 '뒤로'로 오면 브라우저가 이 화면을 떠나던 상태 그대로 되살린다.
+      // 이동 중 표시를 풀지 않으면 '로그인'이 다시는 눌리지 않는다.
+      window.addEventListener("pageshow", () => { session.leaving = false; });
+    }
+  }
+  async function recheckSessionAfterReturn() {
+    if (!session.lost || session.otherAccount || session.signedIn || session.authCheckBusy) return;
+    session.authCheckBusy = true;
+    let auth = null;
+    try { auth = await checkSignedIn(); } catch (_) { auth = null; } finally { session.authCheckBusy = false; }
+    if (!auth || !session.lost || session.otherAccount || session.signedIn) return;
+    if (auth.unavailable || !auth.signedIn) return;  // 아직 로그인 전·서버 무응답: 창 그대로
+    if (session.accountKey && auth.account && auth.account !== session.accountKey) {
+      session.otherAccount = true;
+      showOtherAccountPanel();
+      return;
+    }
+    // 같은 계정: 창만 닫는다. 도구를 다시 만들거나 화면을 옮기지 않는다.
+    session.signedIn = true;
+    session.lost = false;
+    session.unavailable = false;
+    if (auth.account) session.accountKey = auth.account;
+    hideAuthPanel();
+    renderTierSelect();
+    setBadge("로그인됨");
   }
 
   // ── 디자인 축: 국가 4 · 스타일 5 ───────────────────────────────────────
@@ -4272,9 +4702,17 @@
   // ── 시안(04) 검색 상자: 실제 있는 도구 3종 안에서만 길을 찾아준다 ────────
   // 결과를 꾸미지 않는다: 어느 도구에도 걸리지 않으면 그 사실을 알리고
   // 실제 있는 업무 도구 목록으로 안내한다.
+  const TOOL_KEYWORDS = {
+    speech: ["연설"],
+    sns: ["보도자료"],
+    meeting: ["회의록", "의정보고서"],
+  };
   function bestToolFor(query) {
     const terms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) return null;
+    // 카드 안의 저장 파일 이름에도 같은 낱말이 있을 수 있다.
+    const exact = TOOLS.find((tool) => TOOL_KEYWORDS[tool].includes(terms.join(" ")));
+    if (exact) return exact;
     let best = null;
     let bestScore = -1;
     TOOLS.forEach((tool) => {
@@ -4324,7 +4762,9 @@
       }
       showSearchStatus("일치하는 업무 도구가 없습니다. 아래 도구 3종에서 확인해 보세요.");
       if (session.selected) applySelection(null, false);
-      scrollToWorks();
+      const status = host("councilSearchStatus");
+      if (status && typeof status.scrollIntoView === "function") status.scrollIntoView({ block: "start" });
+      else scrollToWorks();
     });
   }
 
@@ -4347,6 +4787,7 @@
     bindCards();
     bindAuthForm();
     bindTierSelect();
+    watchReturnForLogin();
     // The design axes belong to the page, not to the session: a signed-out visitor sees
     // the cinematic home and may change country and style before logging in.
     wireTheme();
@@ -4358,19 +4799,17 @@
     session.bound = true;
     const auth = await checkSignedIn();
     session.signedIn = auth.signedIn;
-    offerGoogle(auth.methods);
+    session.accountKey = auth.account || null;
     if (!session.signedIn) {
       // fail-closed: the tool builders are not attached while signed out. The
-      // cards stay readable as descriptions, and choosing one opens the in-page
-      // login instead of sending the visitor to Chat.
+      // cards stay readable as descriptions. #10280: choosing one remembers it
+      // and goes straight to the shared login (same tab) instead of a panel here.
       // #6127: when the server could not answer at all, say so. The gate stays
       // closed either way; only the report to the user differs, so a runtime
       // fault is not presented as "you are not signed in".
-      // Keep the first visit focused on the cinematic home and tool cards.
-      // The existing login form opens only after the visitor chooses a tool.
       hideAuthPanel();
       setBadge(auth.unavailable ? "로그인 확인 실패" : "로그인 필요");
-      if (auth.unavailable) setStatus("로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.");
+      if (auth.unavailable) setStatus(AUTH_CHECK_FAILED_MESSAGE);
       session.unavailable = !!auth.unavailable;
       return { signedIn: false, tools: null, selected: null, unavailable: !!auth.unavailable };
     }
@@ -4399,6 +4838,9 @@
       bound: session.bound,
       selected: session.selected,
       pending: session.pending,
+      unavailable: session.unavailable,
+      lost: session.lost,
+      otherAccount: session.otherAccount,
     }),
     select: (tool, moveFocus) => applySelection(tool, moveFocus),
     theme: () => ({ country: theme.country, style: theme.style, open: theme.open,

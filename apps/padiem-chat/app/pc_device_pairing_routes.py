@@ -525,6 +525,7 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
         link["command_ready_reason"] = state.command_ready_reason
         link["last_user_session_failure_at"] = state.last_user_session_failure_at
         link["helper_state"] = state.helper_state
+        link["offline_reason"] = state.offline_reason
         if not isinstance(node, str) or not node:
             continue
         # Only what the executor's drive inventory already reported (#9301):
@@ -760,9 +761,9 @@ async def pc_direct_migration(request: Request) -> JSONResponse:
 
 
 async def pc_direct_handoff_start(request: Request) -> JSONResponse:
-    """Administrator-only: start one Mesh-bound direct handoff for one managed link.
+    """Administrator-only: start one Mesh-bound direct handoff for one of their own links.
 
-    Nothing a PC claims about itself reaches this route. Off switch, unmanaged link, a key
+    Nothing a PC claims about itself reaches this route. Off switch, a paused link, a key
     already present or an attempt in progress all answer the same 404.
     """
     from .central_model_control_routes import _central_admin
@@ -923,18 +924,16 @@ async def _install_helper_pair(state):
     from .pc_helper_version_routes import helper_manifest
     from .pc_helper_rollout import device_offer
 
-    pair = user_helper_config(getattr(state, "pc_pairing_user_helper_url", None),
-                              getattr(state, "pc_pairing_user_helper_sha256", None))
     manifest = helper_manifest(state)
     if manifest is None:
-        return pair
+        return None
     try:
         selected = await device_offer(state, manifest)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_device_pairing_routes", stage="install_helper_pair", exc=exc)
         return None
-    return selected["download_url"], selected["sha256"]
+    return (selected["download_url"], selected["sha256"]) if selected else None
 
 async def pc_pairing_handoff(request: Request) -> JSONResponse:
     """Turn a code the PC already holds into the tag and installer it needs.
@@ -1061,7 +1060,7 @@ def render_install_script(
                 "  # recorded in helper-status.json and never undoes that connection.\n"
                 "  try {\n"
                 "    if (Install-PadiemUserHelper -Url $PadiemUserHelperUrl -Sha256 $PadiemUserHelperSha256 -DeviceId (Get-PadiemHelperDeviceId -Tag $PairingTag)) {\n"
-                "      Write-Host \"사용자 세션 도우미를 설치했습니다.\"\n"
+                "      if ($script:PadiemHelperKeptNewer) { Write-Host \"이미 더 새 버전이 있어 그대로 두었습니다.\" } else { Write-Host \"사용자 세션 도우미를 설치했습니다.\" }\n"
                 "    } else {\n"
                 "      Write-Host \"사용자 세션 도우미는 설치하지 못했습니다. PC 연결은 계속 진행됩니다.\"\n"
                 "    }\n"

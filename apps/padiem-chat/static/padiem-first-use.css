@@ -29,7 +29,10 @@
 .starter-grid .starter {
   min-width: 0;
   padding: 12px;
-  gap: 9px;
+  /* #10292: 3px less between the icon and the text keeps a normal card (one
+   * description line and a two-line connection state) inside the 145px row
+   * the Claw first-use cards share. A longer state word still grows the row. */
+  gap: 6px;
 }
 .starter-grid .starter strong { font-size: 13px; }
 .starter-grid .starter small { font-size: 12px; line-height: 1.45; }
@@ -37,7 +40,9 @@
 /* Retain the original desktop 145px card height on every viewport, including
  * the document-upload shell and its nested button. */
 .app-shell[data-state="home"] .starter-grid {
-  grid-auto-rows: 145px;
+  /* #10292: 145px is the floor, not a ceiling. A longer connection state word
+   * grows the row, and every card in the row stretches to the same height. */
+  grid-auto-rows: minmax(145px, auto);
   align-items: stretch;
 }
 .app-shell[data-state="home"] .starter-grid > .starter,

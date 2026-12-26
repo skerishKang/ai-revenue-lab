@@ -74,6 +74,8 @@ async def compose_scheduled_automation_execution(
     central_route_model_id: str | None = None,
     completed_at: datetime | None = None,
     clock: Callable[[], datetime] | None = None,
+    budget: Callable[[], bool] | None = None,
+    run_grade: Any | None = None,
 ) -> ScheduledAutomationExecutionReceipt:
     """Run discovery once, then compose each exact trigger with existing execution."""
 
@@ -106,6 +108,12 @@ async def compose_scheduled_automation_execution(
             kwargs["completed_at"] = completed_at
         if clock is not None:
             kwargs["clock"] = clock
+        if budget is not None:
+            kwargs["budget"] = budget
+        if run_grade is not None:
+            # Per-rule execution grade: each trigger row is graded from its own
+            # owner, never from a grade another rule's owner carries.
+            kwargs["run_grade"] = run_grade
         executions.append(
             await compose_background_execution(
                 trigger=trigger,

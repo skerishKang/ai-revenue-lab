@@ -85,6 +85,7 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
     "get_oracle_mesh_dispatch_for_owner",
+    "wait_oracle_mesh_dispatch_for_owner",
     "mark_oracle_mesh_store_failed",
     "oldest_pending_oracle_mesh_dispatch",
     "oracle_mesh_dispatch_cancellation",
@@ -94,6 +95,12 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "oracle_mesh_device_line",
     "oracle_mesh_run_line",
     "oracle_mesh_owner_in_flight",
+})
+
+#: 막힌 PC 표를 쓰지만 큐가 스스로 부르는 메서드(큐의 문에도 없다). Chat 이 부르면
+#: Chat DB 로 내려가지 않고 확인 실패로 끝난다.
+QUEUE_INTERNAL_DISPATCH_METHODS = frozenset({
+    "settle_unredeliverable_oracle_mesh_claims",
 })
 
 QUEUE_PAIRING_METHODS = frozenset({
@@ -172,9 +179,11 @@ QUEUE_DRIVE_METHODS = frozenset({
 QUEUE_DESKTOP_TEXT_METHODS = frozenset({"deposit_desktop_text", "take_desktop_text"})
 _QUEUE_SHELL_INPUT_METHODS = frozenset({"deposit_shell_input", "take_shell_input", "discard_shell_input"})
 #: #9124: one signed report from a PC helper, handed to the inbox beside the dispatch rows.
-_QUEUE_HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page"})
+_QUEUE_HELPER_REPORT_METHODS = frozenset({"accept_helper_report", "read_helper_shell_page", "read_helper_result",
+                                           "waiting_helper_results", "helper_result_followed"})
 #: #9124: a helper knocking at its own door with its device key, answered by the queue.
-_QUEUE_HELPER_DOOR_METHODS = frozenset({"connect_pc_helper", "take_pc_helper_job"})
+_QUEUE_HELPER_DOOR_METHODS = frozenset({
+    "connect_pc_helper", "take_pc_helper_job", "read_pc_helper_job_data", "report_pc_helper_status"})
 QUEUE_PC_OUTPUT_METHODS = frozenset({
     "begin_pc_output", "append_pc_output", "append_pc_output_parts", "finish_pc_output",
     "read_pc_output", "search_pc_output",
@@ -186,6 +195,7 @@ PC_OUTPUT_PARTS_PER_CALL = 8  # tier-limit-keep: 3 one call's body stays inside 
 __all__ = [
     "INTERNAL_STORE_PATH", "build_queue_client", "QUEUE_BACKEND_COM2", "QUEUE_BACKEND_D1",
     "QUEUE_DESKTOP_TEXT_METHODS", "QUEUE_DISPATCH_METHODS", "QUEUE_DRIVE_METHODS",
+    "QUEUE_INTERNAL_DISPATCH_METHODS",
     "QUEUE_PAIRING_METHODS", "QUEUE_PRESENCE_METHODS",
     "QUEUE_SERVICE_SECRET_HEADER", "QueueForwardingHistoryStore", "QueueStoreClient",
     "QueueUnavailable", "queue_backend",
@@ -311,8 +321,14 @@ class QueueStoreClient:
         self._on_context_pending: Callable[[int], None] | None = None
         self._on_connection_change: Callable[[], None] | None = None
 
-    def _loop_client(self, timeout_seconds: float | None = None) -> Any:
-        """Pool each loop's ordinary and finish-output clients separately."""
+    def _loop_client(self, timeout_seconds: float | None = None, *, waiting: bool = False) -> Any:
+        """Pool each loop's ordinary, finish-output and waiting clients separately.
+
+        A waiting call keeps its connection for as long as a PC helper waits for a job, so those
+        calls have a pool of their own without the usual size: they never take a connection
+        another call needs. A finished one is closed, not kept: looking through hundreds of idle
+        connections at every answer costs more than opening one, and a kept one may be closed by
+        the queue just as it is used again."""
         loop = asyncio.get_running_loop()
         timeout = self._timeout if timeout_seconds is None else timeout_seconds
         loop_key = (id(loop), timeout)
@@ -327,6 +343,7 @@ class QueueStoreClient:
             client = httpx.AsyncClient(
                 timeout=httpx.Timeout(self._timeout, connect=3.0),
                 follow_redirects=False,
+                **({"limits": httpx.Limits(max_connections=None, max_keepalive_connections=0)} if waiting else {}),  # tier-limit-keep: 3 개수 상한 없음, 끝난 연결만 남기지 않음
             )
             _set_total_timeout(client._timeout, timeout)
             self._clients[loop_key] = (loop, client)
@@ -385,6 +402,12 @@ class QueueStoreClient:
         del probe
         timeout_seconds = (FINISH_PC_OUTPUT_TIMEOUT_SECONDS if method == "finish_pc_output"
                            else self._timeout)
+        waited = (arguments.get("wait", 0)
+                  if method in ("take_pc_helper_job", "wait_oracle_mesh_dispatch_for_owner") else 0)
+        waiting = (isinstance(waited, (int, float)) and not isinstance(waited, bool)
+                   and waited > 0)
+        if waiting:
+            timeout_seconds = waited + self._timeout
         client_options: dict[str, Any] = {
             "timeout": httpx.Timeout(self._timeout, connect=3.0),
             "follow_redirects": False,
@@ -422,7 +445,7 @@ class QueueStoreClient:
                 async with factory(**client_options) as injected_client:
                     yield injected_client
                 return
-            yield self._loop_client(timeout_seconds)
+            yield self._loop_client(timeout_seconds, waiting=bool(waiting))
 
         try:
             async with client_scope() as client:
@@ -585,6 +608,7 @@ class QueueBackedDriveStore:
 #: Reads whose rows arrive already scoped to one owner, so they may carry the handle.
 _OWNER_SCOPED_ROW_READS = frozenset({
     "consume_oracle_mesh_dispatch", "consume_oracle_mesh_image_receipt", "get_oracle_mesh_dispatch_for_owner",
+    "wait_oracle_mesh_dispatch_for_owner",
     "get_oracle_mesh_dispatch_pin", "get_oracle_mesh_run_correlation",
     "get_oracle_mesh_run_command",
 })
@@ -621,6 +645,15 @@ async def _iter_output_parts(parts):
 def _expect_output_offset(receipt, end):
     if not isinstance(receipt, dict) or type(receipt.get("offset")) is not int or receipt["offset"] != end:
         raise QueueUnavailable("output upload offset mismatch")
+
+
+#: Row helpers that the conversation modules (chat_failed_turn and others) call on the
+#: store they are given. The conversation tables live in the store underneath, so these
+#: names go there. PC tables stay behind the statement guard on that store.
+_CONVERSATION_ROW_HELPERS = frozenset({
+    "_all", "_first", "_run", "_put_full_message", "_history_message_limit",
+    "_chat_stream_turn",
+})
 
 
 class QueueForwardingHistoryStore:
@@ -788,10 +821,17 @@ class QueueForwardingHistoryStore:
         # The name the Chat server asks for; the queue answers it as read_search_cursor.
         return await self._client.call("read_search_cursor", **arguments)
 
+    async def clear_purged_pc_records(self, *, user_id):
+        # What this owner's permanently deleted conversations had a PC do.
+        from .purged_conversation_pc_records import clear_purged_pc_records
+        return await clear_purged_pc_records(self._inner.db, self._client, user_id=user_id)
+
     async def search_pc_output(self, **arguments):
         return await self._client.call("search_pc_output", **arguments)
 
     def __getattr__(self, name: str) -> Any:
+        if name in _CONVERSATION_ROW_HELPERS:
+            return getattr(self._inner, name)
         if name.startswith("_"):
             raise AttributeError(name)
         if name in QUEUE_DISPATCH_METHODS:
@@ -805,4 +845,10 @@ class QueueForwardingHistoryStore:
                 return _tagged(row) if isinstance(row, dict) else row
 
             return read
+        if name in QUEUE_INTERNAL_DISPATCH_METHODS:
+            async def refused(**_arguments):
+                from .pc_store_guard import refuse_pc_method
+                refuse_pc_method(name)
+
+            return refused
         return getattr(self._inner, name)

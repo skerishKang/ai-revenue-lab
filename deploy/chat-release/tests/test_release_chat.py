@@ -148,7 +148,11 @@ class ReleaseScriptStaticContract(unittest.TestCase):
         self.assertIn('$remoteSh = $remoteSh -replace "`r`n", "`n"', self.text)
         self.assertNotIn("base64 -d", self.text)
         self.assertIn("WorkingDirectory=$OPS", self.text)
-        self.assertIn("$OPS/deploy/host-com2/deploy_from_main.sh", self.text)
+        # The worktree copy of OPS belongs to the previous release; the
+        # launcher runs the deploy script of the commit being released.
+        self.assertIn('git -C "$OPS" show "$SHA:deploy/host-com2/deploy_from_main.sh" > "$SCRIPT"', self.text)
+        self.assertIn("bash $SCRIPT $SHA --apply --ops-checkout $OPS", self.text)
+        self.assertNotIn("bash $OPS/deploy/host-com2/deploy_from_main.sh", self.text)
         self.assertIn("git -C \"$OPS\" fetch -q origin", self.text)
         self.assertIn('git -C "$OPS" cat-file -e "$SHA^{commit}"', self.text)
         self.assertNotIn("/mnt/d/work/ai-revenue-lab-ops", self.text)

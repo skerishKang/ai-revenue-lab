@@ -258,7 +258,13 @@ async def run_adopt(
         return {"lines": lines, "error": "PC_NOT_PRESENT"}
     lines.append("PRESENCE=ok")
 
-    account_id = await (account_resolver or store).resolve_account_ref(target=target_username)
+    try:
+        account_id = await (account_resolver or store).resolve_account_ref(target=target_username)
+    except Exception as exc:
+        if getattr(exc, "code", None) != "pc_pairing_target_not_unique":
+            raise
+        lines.append("TARGET_ACCOUNT=not_unique")
+        return {"lines": lines, "error": "TARGET_ACCOUNT_NOT_UNIQUE_USE_ACCOUNT_ID"}
     if not account_id:
         lines.append("TARGET_ACCOUNT=unknown")
         return {"lines": lines, "error": "TARGET_ACCOUNT_UNKNOWN"}

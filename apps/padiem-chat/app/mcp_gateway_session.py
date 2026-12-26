@@ -422,12 +422,13 @@ def project_session_reply(body, *, op, session_id):
 
 async def _roundtrip(request, *, identity, session, workspace_id, operation,
                      original_job=None, cwd=None, marker=None,
-                     conversation_id=None, history_text=None, record_user_turn=True, input_receipt=None):
+                     conversation_id=None, history_text=None, record_user_turn=True, input_receipt=None,
+                     client_run_id=None):
     from . import mcp_gateway_shell as shell
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
     from .mcp_gateway_execution import _new_lane_run_id
     history = request.app.state.history_store
-    run_id = input_receipt.run_id if input_receipt is not None else _new_lane_run_id()
+    run_id = input_receipt.run_id if input_receipt is not None else client_run_id or _new_lane_run_id()
     if record_user_turn:
         conversation_id = await history.record_chat_pc_drive_run(
             user_id=identity["user_id"], run_id=run_id, workspace_id=workspace_id,
@@ -612,11 +613,12 @@ async def _input_receipt_context(request, *, identity, workspace_id, arguments,
 
 async def execute_authorized_session(request, *, tool_name, arguments, identity,
                                      session, workspace_id, conversation_id=None, history_text=None,
-                                     record_user_turn=True):
+                                     record_user_turn=True, run_id=None):
     """Shared transport after the caller verified its own receipt or conversation.
 
     MCP keeps its token receipt above. The app caller verifies the canonical
     owner, CSRF and the start run's conversation/workspace before reaching here.
+    The app caller may name the run, so one request is recorded and sent once.
     """
     from .mcp_gateway_execution import _check_mesh_grant
     from .member_grade_access import verified_pc_tool_limits
@@ -661,7 +663,8 @@ async def execute_authorized_session(request, *, tool_name, arguments, identity,
             or not await _check_mesh_grant(request, session, device_id=identity["device_id"],
                                           owner_ref=identity["user_id"], denied_reason=[])):
         return _failure("pc_session_unavailable", status="denied")
-    common = dict(identity=identity, session=session, workspace_id=workspace_id, original_job=job_id)
+    common = dict(identity=identity, session=session, workspace_id=workspace_id, original_job=job_id,
+                  client_run_id=run_id)
     if history_text is not None:
         common.update(conversation_id=conversation_id, history_text=history_text,
                       record_user_turn=record_user_turn)

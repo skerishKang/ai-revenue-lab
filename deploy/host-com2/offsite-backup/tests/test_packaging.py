@@ -48,7 +48,7 @@ class Packaging(unittest.TestCase):
         source = (HERE / "install.sh").read_text(encoding="utf-8")
         for name in (
             "offsite_common.py", "offsite_store.py", "offsite_sources.py",
-            "offsite_upload.py", "offsite_recovery.py",
+            "offsite_upload.py", "offsite_recovery.py", "offsite_mesh.py",
         ):
             self.assertTrue((HERE / name).is_file(), name)
             self.assertIn(name, source)
@@ -73,7 +73,7 @@ class Packaging(unittest.TestCase):
     def test_env_example_carries_paths_names_and_numbers_only(self):
         text = (HERE / "offsite-backup.env.example").read_text(encoding="utf-8")
         allowed = {
-            "", "7", "4", "com2-2026-11",
+            "", "7", "4", "com2-2026-11", "off",
             "/etc/padiem/offsite-backup.key",
             "/etc/padiem/r2-offsite-token-id",
             "/etc/padiem/r2-offsite-token-secret",
@@ -95,6 +95,8 @@ class Packaging(unittest.TestCase):
         self.assertIn("OFFSITE_D1_GENERATIONS_DIR=", text)
         # #9378: the lovetree dump folder is a declared file-kind source.
         self.assertIn("OFFSITE_LOVETREE_BACKUP_DIR=", text)
+        # The mesh target ships switched off.
+        self.assertIn("\nOFFSITE_MESH_BACKUP=off\n", text)
 
     def test_requirements_are_exact_pins_with_hashes(self):
         text = (HERE / "requirements.txt").read_text(encoding="utf-8")

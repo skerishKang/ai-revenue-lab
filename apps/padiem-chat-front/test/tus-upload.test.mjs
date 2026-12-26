@@ -139,6 +139,43 @@ test("TUS_UPLOAD_TIMEOUT_MS overrides the default when configured", async () => 
   assert.equal((await response.json()).error.code, "upstream_timeout");
 });
 
+// Every lane a screen uploads through, exactly as the browser addresses it.
+const UPLOAD_LANES = [
+  ["chat attachment chunk", "PATCH", "/api/chat/attachments/tus/up_1", "application/offset+octet-stream"],
+  ["chat attachment creation", "POST", "/api/chat/attachments/tus", "application/offset+octet-stream"],
+  ["spreadsheet source chunk", "PATCH", "/api/claw/office/web-sources/tus/up_1", "application/offset+octet-stream"],
+  ["document conversion file", "POST", "/api/document-conversions/job_1/files", "application/octet-stream"],
+];
+
+for (const [name, method, path, contentType] of UPLOAD_LANES) {
+  test(`a slow ${name} outlives the plain write timeout and is sent once`, async () => {
+    const fetchImpl = slowUpstreamFetch(30, () => new Response(null, { status: 204 }));
+    const handle = createFront({ fetchImpl });
+
+    const response = await handle(new Request(`https://chat.padiem.net${path}`, {
+      method,
+      headers: { cookie: "padiem_session=abc", "content-type": contentType },
+      body: "slow-bytes",
+      duplex: "half",
+    }), baseEnv({ UPSTREAM_TIMEOUT_MS: "10" }));
+
+    assert.equal(response.status, 204);
+    assert.equal(fetchImpl.calls.length, 1);
+  });
+}
+
+test("a neighbour of an upload lane keeps the plain write timeout", async () => {
+  for (const path of ["/api/document-conversions/job_1/files/item_1/run", "/api/chat/attachments"]) {
+    const fetchImpl = slowUpstreamFetch(30, () => new Response("{}", { status: 200 }));
+    const response = await createFront({ fetchImpl })(new Request(`https://chat.padiem.net${path}`, {
+      method: "POST",
+      headers: { cookie: "padiem_session=abc", "content-type": "application/json" },
+      body: "{}",
+    }), baseEnv({ UPSTREAM_TIMEOUT_MS: "10" }));
+    assert.equal(response.status, 504, path);
+  }
+});
+
 test("a non-tus write keeps the plain write timeout", async () => {
   const fetchImpl = slowUpstreamFetch(30, () => new Response("{}", { status: 201 }));
   const handle = createFront({ fetchImpl });

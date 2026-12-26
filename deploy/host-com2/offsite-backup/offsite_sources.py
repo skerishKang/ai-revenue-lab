@@ -20,13 +20,17 @@ class ServiceSource(NamedTuple):
     """Where one service's backupable SQLite lives, and how to tell it exists."""
 
     name: str
-    kind: str  # "glob": newest SQLite copy, "file": newest file as-is, "d1": generation
+    # "glob": newest SQLite copy, "file": newest file as-is, "d1": generation,
+    # "mesh": live files bundled in memory (offsite_mesh.py)
+    kind: str
     dir_env: str = ""
     default_dir: str = ""
     pattern: str = ""
     label: str = ""  # d1 generations only: the seed name inside the generation
     units: tuple[str, ...] = ()  # systemd unit names that mean "installed on this host"
 
+
+MESH_SERVICE = "mesh"
 
 SERVICES: dict[str, ServiceSource] = {
     "queue": ServiceSource(
@@ -54,6 +58,9 @@ SERVICES: dict[str, ServiceSource] = {
     # read through /mnt/<drive>, and only ever read.
     "d1-chat": ServiceSource("d1-chat", "d1", label="chat"),
     "d1-engine": ServiceSource("d1-engine", "d1", label="engine"),
+    # The MeshCentral identity (config, certificates, keys, main DB). Only judged when
+    # OFFSITE_MESH_BACKUP=on, and always after every other target.
+    MESH_SERVICE: ServiceSource(MESH_SERVICE, "mesh", default_dir="/opt/padiem/meshcentral-data"),
 }
 
 

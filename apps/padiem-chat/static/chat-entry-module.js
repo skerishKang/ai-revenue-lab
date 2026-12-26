@@ -4,9 +4,13 @@
   window.PadiemChatEntryModule = {
     create(deps) {
       let pendingHistoryReference = null;
+  // The newest click decides which conversation is shown. An older open whose answer
+  // arrives late, or after the member sent a message, is dropped without painting.
+  let newestOpen = 0;
   async function openSavedConversation(id) {
     if (!deps.authState.authenticated || deps.inFlight) return;
     const epoch = deps.authViewEpoch;
+    const thisOpen = newestOpen += 1;
     try {
       const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { headers: { "Accept": "application/json" }, cache: "no-store" });
       const data = await response.json().catch(() => null);
@@ -22,6 +26,7 @@
         ? deps.ensureClawConversationLabels(epoch, id) : deps.clawConversationLabelsRead;
       if (labels && labels.epoch === epoch) await labels.promise;
       if (epoch !== deps.authViewEpoch || !deps.authState.authenticated) return false;
+      if (thisOpen !== newestOpen) return false;
       deps.clearAttachment();
       // #2505: the saved thread is the ONE conversation, so it is loaded into
       // the shared store. A thread that has Claw turns still opens on the Claw
@@ -74,6 +79,7 @@
       deps.input.focus();
       return true;
     } catch (error) {
+      if (thisOpen !== newestOpen) return false;
       deps.setNote(globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-load-failed"))
         || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-load-failed")), "error");
       return false;
@@ -99,6 +105,7 @@
     const prompt = text.trim();
     if (!prompt || deps.inFlight) return;
     if (!deps.requireSessionForModelUse()) return;
+    newestOpen += 1;
     // The one-turn reference is consumed only after existing submit gates.
     // Ordinary two-argument callers keep their routing contract unchanged.
     const historyReference = window.PadiemHistorySummary?.consume?.() ?? null;

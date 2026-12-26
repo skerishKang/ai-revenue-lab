@@ -39,6 +39,7 @@
   <link rel="stylesheet" href="./padiem-tokens.css" />
   <link rel="stylesheet" href="./attachments.css" />
   <link rel="stylesheet" href="./history.css" />
+  <link rel="stylesheet" href="./mcp-approval-entry.css" />
   <link rel="stylesheet" href="./history-pages.css" />
   <link rel="stylesheet" href="./projects.css" />
   <link rel="stylesheet" href="./documents.css" />
@@ -238,7 +239,7 @@
           <span class="account-name" id="accountName" hidden></span>
           <span id="loginPending" aria-hidden="true" style="display:inline-block;width:80px;height:36px"></span>
           <button class="login-button" id="loginButton" type="button" disabled aria-disabled="true" data-locale-key="login" data-locale-title="login-title" title="Google 계정으로 로그인" hidden>로그인</button>
-          <button class="profile-guest-menu-button" id="profileGuestMenuButton" type="button" aria-haspopup="menu" aria-controls="profileMenu" aria-expanded="false" data-locale-aria-label="account-profile-toggle" aria-label="계정 메뉴 열기"><span aria-hidden="true">▾</span></button>
+          <button class="profile-guest-menu-button" id="profileGuestMenuButton" type="button" aria-haspopup="menu" aria-controls="profileMenu" aria-expanded="false" data-locale-aria-label="account-profile-toggle" data-locale-title="account-profile-toggle" data-padiem-tooltip="계정 및 설정 열기" aria-label="계정 및 설정 열기"><span aria-hidden="true">▾</span></button>
           <div class="profile-menu" id="profileMenu" role="menu" aria-label="프로필 메뉴" hidden>
             <button class="settings-button" id="settingsButton" type="button" aria-haspopup="dialog" aria-controls="settingsDialog" aria-expanded="false"><span class="side-icon" aria-hidden="true">⚙</span><span id="settingsButtonLabel" data-locale-key="settings">설정</span></button>
             <button class="side-item" id="connectorsNavButton" type="button" aria-current="false" aria-controls="connectorsView"><span class="side-icon" aria-hidden="true">⇄</span><span data-locale-key="nav-connectors">앱 연결</span></button>
@@ -335,6 +336,10 @@
         <button type="button" id="feedbackNoticeOpen" data-locale-key="feedback-own">내 의견</button>
         <button class="feedback-button" type="button" id="feedbackNoticeClose" data-locale-aria-label="capability-close-aria" aria-label="닫기">×</button>
       </aside>
+      <aside class="mcp-approval-notice" id="mcpApprovalNotice" role="status" aria-live="polite" hidden>
+        <button type="button" id="mcpApprovalNoticeOpen">PC 작업 승인 대기</button>
+      </aside>
+      <p class="mcp-approval-entry-status" id="mcpApprovalEntryStatus" role="status" aria-live="polite" hidden></p>
       <dialog class="auth-dialog" id="authDialog" aria-labelledby="authDialogTitle">
         <div class="auth-panel">
           <div class="auth-header">
@@ -516,7 +521,7 @@
           <button id="connectorsRetry" class="connector-retry" type="button" data-locale-key="retry" hidden>다시 시도</button>
         </div>
         <div class="capability-grid" id="connectorsGrid" data-locale-aria-label="connectors-grid-aria" aria-label="Connectors 지원 및 워크스페이스 연결 상태">
-          <div class="capability-card" id="connectorComputerCard" tabindex="-1" data-connector="computer" data-connector-status="preparing" data-service-mark="PC"><strong data-locale-key="claw-home-computer">컴퓨터 연결하기</strong><span class="capability-workspace" role="status" aria-live="polite" id="clawComputerLiveStatus" hidden></span><span class="capability-read" data-locale-key="claw-home-computer-setup">내 PC 작업은 바로 진행되고, 덮어쓰기·삭제 전에는 자동으로 백업돼요.</span><button type="button" class="connector-retry" id="clawComputerDeviceStatusButton" data-locale-key="claw-home-device-status">연결 상태 확인</button></div>
+          <div class="capability-card" id="connectorComputerCard" tabindex="-1" data-connector="computer" data-connector-status="preparing" data-service-mark="PC"><strong data-locale-key="claw-home-computer">컴퓨터 연결하기</strong><span class="capability-workspace" role="status" aria-live="polite" id="clawComputerLiveStatus" hidden></span><span class="capability-read" data-locale-key="claw-home-computer-setup">파일 읽기는 바로 진행되고, 바꾸는 작업은 한 번 물어요. 덮어쓰기 전에는 자동으로 백업하고, 지울 때는 휴지통으로 보내거나 백업해 둔 뒤 지워요.</span><button type="button" class="connector-retry" id="clawComputerDeviceStatusButton" data-locale-key="claw-home-device-status">연결 상태 확인</button></div>
 
           <div class="capability-card" data-connector="google-drive" data-connector-id="connector:google:drive@1" data-connector-status="loading" data-service-mark="D"><strong>Google Drive</strong><span class="capability-workspace" data-connector-workspace data-locale-key="connectors-workspace-loading">확인 중…</span><span class="capability-read" data-connector-support data-locale-key="connectors-status-loading">확인 중…</span><button class="connector-retry connector-connect" type="button" data-google-connector-connect="google-drive" data-google-connect-endpoint="/api/connectors/google/ticket" data-locale-key="connectors-connect-drive" hidden>Google Drive 연결</button><button class="connector-retry connector-connect" type="button" id="connectorDriveRemove" hidden>연결 삭제</button><span class="capability-workspace" id="connectorDriveFeedback" role="status" hidden></span></div>
           <div class="capability-card" id="connectorGithubCard" tabindex="-1" data-connector="github" data-connector-status="loading" data-service-mark="GH"><strong>GitHub</strong><span class="capability-workspace" id="connectorGithubState" role="status" aria-live="polite">연결 상태 확인 중</span><button type="button" class="connector-retry connector-connect" id="connectorGithubPrimary" hidden>GitHub 연결</button><button type="button" class="connector-retry connector-connect" id="connectorGithubRemove" hidden>연결 삭제</button><a href="/api/connectors/github/installations" rel="noopener noreferrer" target="_blank" class="connector-retry connector-connect" id="connectorGithubPermissions" hidden>저장소 권한 관리</a><span class="capability-workspace" id="connectorGithubFeedback" role="status" hidden></span></div>
@@ -967,6 +972,7 @@
             <div id="mcpGatewayApprovalsBlock" hidden>
               <h4 data-locale-key="mcp-settings-approvals">확인이 필요한 작업</h4>
               <p data-locale-key="mcp-settings-approval-help">아래 PC와 파일 경로, 저장할 내용 등 작업 전체를 확인해 주세요. 허락은 표시된 작업 한 번에만 적용됩니다.</p>
+              <p id="mcpGatewayApprovalMessage" class="mcp-settings-status" role="status" aria-live="polite" hidden></p>
               <ul class="mcp-settings-list" id="mcpGatewayApprovals" data-locale-aria-label="mcp-settings-approvals" aria-label="확인이 필요한 작업"></ul>
             </div>
             <div id="mcpGatewayManagedBlock" hidden>
@@ -1095,11 +1101,11 @@
             <button type="button" class="empty-login-hint-action" id="guestLoginEntryButton" data-locale-key="guest-login-hint-action">로그인</button>
           </p>
           <div class="starter-grid" aria-label="추천 질문">
-            <button type="button" class="starter" id="pcConnectStarter" aria-haspopup="dialog" aria-expanded="false" data-pc-connect-starter="true"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg></span><span><strong data-locale-key="pc-connect-title">내 컴퓨터</strong><small data-pc-connect-state aria-live="polite">확인 중…</small></span></button>
+            <button type="button" class="starter" id="pcConnectStarter" aria-haspopup="dialog" aria-expanded="false" data-pc-connect-starter="true"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg></span><span><strong data-locale-key="pc-connect-title">내 컴퓨터</strong><small class="pc-connect-purpose" data-locale-key="pc-connect-purpose">내 PC 파일 정리</small><small data-pc-connect-state aria-live="polite">확인 중…</small></span></button>
             <button type="button" class="starter" data-prompt="이번 주말 가족과 집 근처에서 할 만한 일을 추천해줘" data-skill="plan"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg></span><span><strong data-locale-key="life-title">생활 도움</strong><small data-locale-key="life-copy">일상 질문과 계획 세우기</small></span></button>
             <div class="document-starter-shell">
               <button type="button" class="starter" id="documentStarterButton"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 3h7l5 5v13H5V3z"></path><path d="M14 3v6h6M8 13h8M8 17h8"></path></svg></span><span><strong data-locale-key="document-upload-title">파일 업로드</strong><small data-locale-key="document-upload-copy">파일을 붙여 질문하기</small></span></button>
-              <button type="button" id="documentFormatsToggle" class="document-formats-toggle" aria-expanded="false" aria-controls="documentFormatsPanel" aria-label="지원 형식" data-locale-key="document-formats">지원 형식</button>
+              <button type="button" id="documentFormatsToggle" class="document-formats-toggle" aria-expanded="false" aria-controls="documentFormatsPanel" data-locale-aria-label="document-formats" aria-label="지원 형식"><span data-locale-key="document-formats-short">지원 형식</span></button>
               <div id="documentFormatsPanel" class="document-formats-panel" role="note" hidden><strong data-locale-key="document-formats">지원 형식</strong></div>
             </div>
             <button type="button" class="starter" id="writingStarterButton" data-prompt="목적과 읽는 사람에 맞는 이메일이나 문장 초안을 작성해줘" data-skill="auto"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4 20 4.2-.9L19 8.3 15.7 5 4.9 15.8 4 20z"></path><path d="m13.9 6.8 3.3 3.3"></path><path d="M4 20h16"></path></svg></span><span><strong data-locale-key="writing-starter-title">글쓰기 도움</strong><small data-locale-key="writing-starter-copy">메일 · 문장 · 초안</small></span></button>
@@ -1471,6 +1477,8 @@
   <script src="./locale-utility.js"></script>
   <script src="./locale-feedback-news.js"></script>
   <script src="./locale.js"></script>
+  <!-- #10292: the supported-formats panel reads the accepted formats from the capability truth. -->
+  <script src="./document-formats-panel.js"></script>
   <script src="./connector-vocabulary.js"></script>
   <script src="./pc-connection-display.js"></script>
   <script src="./connector-pages.js" defer></script>
@@ -1498,6 +1506,7 @@
   <script src="./claw-mesh-capture.js"></script>
   <script src="./pc-browser-progress.js"></script>
   <script src="./auth-session.js"></script>
+  <script src="./pc-login-ended.js"></script>
   <script src="./admin-session-shared.js"></script>
   <script src="./chat-feedback-module.js"></script>
   <script src="./chat-usage-log-module.js"></script>
@@ -1535,6 +1544,7 @@
   <!-- R5 B4-2: login dialog DOM, listeners and dialog requests load before app.js. -->
   <script src="./chat-login-dialog-module.js"></script>
   <script src="./chat-profile-menu-module.js"></script>
+  <script src="./answer-notice.js"></script>
   <script src="./chat-conversation-module.js"></script>
   <script src="./chat-entry-module.js"></script>
   <script src="./chat-waiting-guidance.js"></script>
@@ -1630,9 +1640,11 @@
   <script src="./pc-command-ready.js"></script>
   <script src="./pc-helper-update-ui.js"></script>
   <script src="./shared-session-retry.js"></script>
+  <script src="./pc-connect-retry.js"></script>
   <script src="./pc-connect-flow.js"></script>
   <script src="./pc-delegation-settings.js"></script>
   <script src="./mcp-gateway-settings.js"></script>
+  <script src="./mcp-approval-entry.js"></script>
   <script src="./trash-settings.js"></script>
   <!-- The composer computer connection status. It is a view over the snapshot
        the existing device directory module published and it opens the existing

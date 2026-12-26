@@ -52,7 +52,11 @@ def test_activity_prerender_only_links_allowed_sources():
         item = dict(ITEMS[0], url=url, title="<unsafe>")
         markup = prerender.prerender_activity({"activity": {"items": [item]}})
         assert "&lt;unsafe&gt;" in markup
-        assert ("href=" in markup) == url.startswith(("https://", "http://", "./"))
+        expected = ['#' + item['id']]
+        if url.startswith(("https://", "http://", "./")):
+            expected.append(escape(url, quote=True))
+        assert markup.count('href=') == len(expected)
+        assert re.findall(r'href="([^"]*)"', markup) == expected
 
 
 def test_activity_glossary_covers_all_categories_and_prerenders():

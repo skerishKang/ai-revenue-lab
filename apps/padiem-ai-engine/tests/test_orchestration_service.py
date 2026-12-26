@@ -1126,6 +1126,7 @@ async def test_cancel_legacy_store_without_atomic_capability_returns_503() -> No
 async def test_pc_stream_progress_is_dispatch_and_status_backed(monkeypatch):
     import app.orchestration_service as module
     import app.claw_pc_query_step_driver as driver
+    from app import pc_file_handler, pc_file_result
     from padiem_ai_core.orchestration_events import OrchestrationEvent, OrchestrationEventKind
     from padiem_ai_engine_client.orchestration_stream import decode_orchestration_ndjson
 
@@ -1142,7 +1143,8 @@ async def test_pc_stream_progress_is_dispatch_and_status_backed(monkeypatch):
         if kw["mode"] == "result":
             row.update(output='{"ok":true,"entries":[]}', termination="exited", exit_code=0)
         return {"dispatch": row}
-    monkeypatch.setattr(driver, "_signed_files_call", files)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", files)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", files)
     original_sleep = asyncio.sleep
     async def fast_poll(_):
         await original_sleep(0)
@@ -1786,7 +1788,10 @@ async def test_pc_path_normalization_and_refusals_settle_the_real_stream(
         for chunk in chunks: yield chunk
     lines = [item async for item in decode_orchestration_ndjson(source())]
     assert "orchestration" in lines[-1], chunks
-    assert lines[-1]["orchestration"]["execution"]["answer"] == "verified observation received"
+    # A place that is not open to the turn gets the server's own sentence, never the model's account of it.
+    assert lines[-1]["orchestration"]["execution"]["answer"] == (
+        "허용된 폴더 밖이라 볼 권한이 없어요. 허용된 폴더를 확인해 주세요."
+        if expected_stage == "pc_files_path_invalid" else "verified observation received")
     assert len(followups.prompts) == 1
     if expected_stage is None:
         assert pc.ops == ["list"]

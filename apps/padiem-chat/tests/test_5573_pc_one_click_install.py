@@ -542,9 +542,16 @@ def test_the_two_lanes_both_parse(tmp_path: Path) -> None:
         assert done.returncode == 0, text[:400]
         assert "PARSE_OK" in done.stdout.decode("utf-8", errors="replace"), text[:400]
 
-    parse(REPO / "scripts/pc_pairing/install-padiem-pc.ps1")
+    # A test hands PowerShell an install script only under stand-in task and service names, never the shipped
+    # file (apps/claw-connect/tests/_support/real_pc_guard.py). The names are inside strings; the rest is the same.
+    from real_pc_guard import stand_in_names
+
+    wrapper_path = tmp_path / "install-padiem-pc.ps1"
+    wrapper_path.write_bytes(stand_in_names(
+        (REPO / "scripts/pc_pairing/install-padiem-pc.ps1").read_bytes().decode("utf-8")).encode("utf-8"))
+    parse(wrapper_path)
     script = render_install_script(install_tag="pd-1234abcd", agent_url=AGENT_URL)
     assert script is not None
     script_path = tmp_path / PC_PAIRING_INSTALL_FILENAME
-    script_path.write_bytes(script.encode("utf-8"))
+    script_path.write_bytes(stand_in_names(script).encode("utf-8"))
     parse(script_path)

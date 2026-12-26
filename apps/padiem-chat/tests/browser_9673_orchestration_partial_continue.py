@@ -1,6 +1,6 @@
-"""#9673 후속: orchestration 경로에서 중지한 턴이 이어받기로 완성되는지 (실제 브라우저·실서버).
+"""#9673 후속: 채팅 스트림 길에서 중지한 턴이 이어받기로 완성되는지 (실제 브라우저·실서버).
 
-Chat 화면은 /api/orchestration(NDJSON)으로 답을 받는다. 답을 받다 중지하면
+Chat 화면은 /api/chat/stream(SSE)으로 답을 받는다. 답을 받다 중지하면
 부분 답이 대화에 저장되고(status=partial), 새로고침해 다시 열면 "이어서 받기"
 단추가 보이며, 누르면 이어 받아 완성본이 되고, 새로고침 뒤에도 완성본이 남는다.
 """
@@ -30,7 +30,6 @@ pytestmark = pytest.mark.skipif(sync_playwright is None, reason="Playwright not 
 from app import chat_continue_routes as chat_continue_routes_module
 from app import chat_routes as chat_routes_module
 from app import conversation_routes as conversation_routes_module
-from app import orchestration_routes as orchestration_routes_module
 from app.config import Settings
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore
@@ -54,8 +53,8 @@ def _event(content=None, *, done=False):
     )
 
 
-class OrchBridge:
-    """orchestration NDJSON용 가짜 브리지: 첫 조각 뒤 시험이 풀 때까지 멈춘다."""
+class ContinueProvider:
+    """채팅 스트림 가짜 클라이언트: 첫 조각 뒤 멈추고, 이어받기는 나머지를 보낸다."""
 
     def __init__(self):
         self.loop = None
@@ -63,35 +62,23 @@ class OrchBridge:
         self.reached = 0
         self.closed = False
 
-    async def start_stream(self, **kwargs):
-        self.loop = asyncio.get_running_loop()
-        self.gate = asyncio.Event()
-        try:
-            yield {"text_delta": {"delta": PARTIAL}}
-            self.reached += 1
-            await self.gate.wait()
-            yield {"result": SimpleNamespace(
-                answer=PARTIAL + " 완성",
-                conversation_id=kwargs.get("conversation_id"),
-                orchestration={"status": "completed"},
-                decision_status="completed",
-                user_text=kwargs.get("user_text") or QUESTION,
-            )}
-        finally:
-            self.closed = True
-
-    async def start(self, **kwargs):
-        raise AssertionError("buffered fallback must not run in this test")
-
-
-class ContinueProvider:
-    """이어서 받기용 가짜 클라이언트: 이어지는 글 한 조각과 done."""
-
     async def stream_text_auto(self, messages, *, skill=None,
                                additional_system_context=None, continuation=None,
                                **kwargs):
-        yield _event(CONTINUED)
-        yield _event(done=True)
+        if continuation is not None:
+            yield _event(CONTINUED)
+            yield _event(done=True)
+            return
+        self.loop = asyncio.get_running_loop()
+        self.gate = asyncio.Event()
+        try:
+            yield _event(PARTIAL)
+            self.reached += 1
+            await self.gate.wait()
+            yield _event(CONTINUED)
+            yield _event(done=True)
+        finally:
+            self.closed = True
 
 
 def _migrated_db():
@@ -106,16 +93,13 @@ def _migrated_db():
 @pytest.fixture
 def live(monkeypatch):
     for module in (chat_routes_module, conversation_routes_module,
-                   chat_continue_routes_module, orchestration_routes_module):
+                   chat_continue_routes_module):
         monkeypatch.setattr(module, "auth_ready", lambda request: True)
         monkeypatch.setattr(module, "current_user_id", lambda request: USER_ID)
     db = _migrated_db()
-    bridge = OrchBridge()
-    monkeypatch.setattr(orchestration_routes_module, "_bridge", lambda request: bridge)
     app = create_app(Settings(runtime_mode="mock"))
-    orchestration_routes_module.install_orchestration_routes(
-        app, bridge, stream_enabled=True)
-    app.state.b14_client = ContinueProvider()
+    provider = ContinueProvider()
+    app.state.b14_client = provider
     app.state.history_store = D1HistoryStore(SqliteD1(db))
     app.state.usage_gate_enforced = False
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
@@ -127,7 +111,7 @@ def live(monkeypatch):
         time.sleep(0.05)
     port = server.servers[0].sockets[0].getsockname()[1]
     try:
-        yield SimpleNamespace(bridge=bridge, db=db, base=f"http://127.0.0.1:{port}")
+        yield SimpleNamespace(bridge=provider, db=db, base=f"http://127.0.0.1:{port}")
     finally:
         server.should_exit = True
         thread.join(timeout=15)
@@ -169,7 +153,7 @@ def _rows(db):
     ]
 
 
-def test_orchestration_stop_then_continue_completes_and_survives_reload(live, page):
+def test_chat_stop_then_continue_completes_and_survives_reload(live, page):
     page.goto(live.base + "/")
     page.wait_for_selector("#messageInput")
     page.wait_for_timeout(1200)
@@ -182,7 +166,7 @@ def test_orchestration_stop_then_continue_completes_and_survives_reload(live, pa
     )
     deadline = time.monotonic() + 15
     while live.bridge.reached < 1:
-        assert time.monotonic() < deadline, "orchestration stream never reached hold"
+        assert time.monotonic() < deadline, "chat stream never reached hold"
         page.wait_for_timeout(50)
 
     page.wait_for_selector("#cancelStreamButton:not([hidden])", timeout=15000)

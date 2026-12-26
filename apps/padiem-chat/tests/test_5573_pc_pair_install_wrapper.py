@@ -18,6 +18,17 @@ POWERSHELL = shutil.which("powershell.exe") or shutil.which("pwsh")
 SOURCE = SCRIPT.read_text(encoding="utf-8-sig")
 
 
+def _stand_in(folder: Path) -> Path:
+    """The wrapper as a test may hand it to PowerShell: under its own file name, with stand-in names for its task
+    and its service and the test gate before its first line of work (apps/claw-connect/tests/_support). The shipped
+    file itself is never parsed or run here: one slip in its checks would install on the PC that runs the tests."""
+    from install_sandbox import sandboxed_wrapper
+
+    copy = folder / SCRIPT.name
+    copy.write_text(sandboxed_wrapper(SOURCE), encoding="utf-8-sig")
+    return copy
+
+
 def test_the_script_parses_and_carries_only_the_pairing_handoff_endpoint():
     assert "$HandoffPath = \"/api/pc/pairings/handoff\"" in SOURCE
     # The claim endpoint is gone: the renewal walk lets the observation lane
@@ -161,7 +172,7 @@ def test_the_elevation_prompt_covers_the_whole_sequence_and_refusal_is_named():
     assert SOURCE.count("exit 5") == 1
 
 
-def test_the_wrapper_parses():
+def test_the_wrapper_parses(tmp_path):
     """A script this PC is asked to run has to at least read as PowerShell."""
     if POWERSHELL is None:
         import pytest
@@ -169,7 +180,7 @@ def test_the_wrapper_parses():
     command = (
         "$t=$null;$e=$null;"
         "[void][System.Management.Automation.Language.Parser]::ParseFile("
-        "'" + str(SCRIPT) + "',[ref]$t,[ref]$e);"
+        "'" + str(_stand_in(tmp_path)) + "',[ref]$t,[ref]$e);"
         "if($e.Count -gt 0){$e | ForEach-Object {Write-Output $_.Message}; exit 1}"
         "else {Write-Output PARSE_OK; exit 0}"
     )
@@ -182,10 +193,11 @@ def test_the_wrapper_parses():
     assert "PARSE_OK" in result.stdout.decode("utf-8", errors="replace")
 
 
-def test_the_two_refusal_paths_execute_and_refuse():
+def test_the_two_refusal_paths_execute_and_refuse(tmp_path):
     if POWERSHELL is None:
         import pytest
         pytest.skip("PowerShell is not installed on this host")
+    script = _stand_in(tmp_path)
     for args, needle in (
         (["-ChatOrigin", "http://chat.example.net", "-Code", "K7QM2XTR9F4B"],
          "https"),
@@ -197,7 +209,7 @@ def test_the_two_refusal_paths_execute_and_refuse():
         # rather than an English stack trace.
         result = subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
-             "-File", str(SCRIPT), *args],
+             "-File", str(script), *args],
             capture_output=True, timeout=120,
         )
         text = (result.stdout + result.stderr).decode("cp949", errors="replace")

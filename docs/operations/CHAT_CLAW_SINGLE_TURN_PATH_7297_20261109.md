@@ -8,7 +8,7 @@
 
 현재 "Chat"과 "Claw"는 화면 표시만 다른 같은 하나의 실행 대상이 아니다 — 서로 다른 **두 개의 턴 실행 경로**로 텍스트를 처리한다. 화면(답변·대화 기록)을 공유하는 DB는 이미 같다. Divergent 되는 지점은 실행 경로뿐이다:
 
-- **Chat 경로** — 브라우저 → `/api/orchestration` 또는 `/api/chat/stream` (B62 direct-B14 lane) → 모델·도구 → `append_exchange` 저장
+- **Chat 경로** — 브라우저 → `/api/chat/stream` → 모델·도구 → `append_exchange` 저장
 - **Claw 경로** — 브라우저 → `/api/claw/general` → P01 Engine → ToolRuntime → `append_exchange` 저장 + `claw_run_history` 투영
 
 이름표(Chat/Claw)는 Conversation/메시지 행을 구분하지 않는다. 한 스레드에 대화가 이어지고, 한 쪽에서 보낸 대화가 다른 쪽에서도 그대로 보인다. 양방향 연속은 bereits 검증되어 있다(`apps/padiem-chat/app/history.py`, `chat_` 접두어만).
@@ -21,9 +21,9 @@
 |---|---|
 | 브라우저 입력창·전송, 제품 결정 | `apps/padiem-chat/static/app.js` (`submitPrompt` ~3632, `PRODUCT_CHAT="chat"` 448) |
 | 요청 본문 | `tier`, `custom` 가능 (`app.js:3429-3435`), 첨부(문서·이미지) 바인드 |
-| 전송기 선택 (orchestration 우선; 실패 시 /api/chat/stream) | `apps/padiem-chat/static/chat-transport.js` (`requestStreaming` 512) |
-| HTTP `POST /api/chat/stream` | `apps/padiem-chat/app/chat_routes.py` (`api_chat_stream` 694) |
-| (폴백) HTTP `POST /api/chat` (JSON) | `apps/padiem-chat/app/chat_routes.py` (`api_chat` 1480) |
+| 전송기 선택 (`/api/chat/stream` 직접 요청) | `apps/padiem-chat/static/chat-transport.js` (`requestStreaming`) |
+| HTTP `POST /api/chat/stream` | `apps/padiem-chat/app/chat_routes.py` (`api_chat_stream`) |
+| (폴백) HTTP `POST /api/chat` (JSON) | `apps/padiem-chat/app/chat_routes.py` (`api_chat`) |
 | 등급·Custom 판정 (모델 선택) | `apps/padiem-chat/app/chat_routes.py` (`_apply_b62_model_policy`, `custom_provider`, 1460s) |
 | B14 직접 호출 → 답변 생성·스트리밍 | B14는 별도 서비스; 스트리밍 thought 프레임 (`chat_routes.py:517-518, 1224-1237`) |
 | 도구: 웹 검색 | `raw.get("web_search")` (chat_routes.py) |
@@ -59,7 +59,7 @@
 | 메모리 검토 표면 | 없음 | 워크벤치 표면 (c) — 단, 서버 API는 owner-scoped 공통 |
 | PC 명령 | 인라인 PC 턴 | ToolRuntime + desktop op + 승인 |
 | 웹 검색 | 기본(tool id deep_research·explicit_search) | 검색 판단(agent evidence) 포함 |
-| 도구 | 소비자 도구(orchestration 봉합) | Engine ToolRuntime (Broker 명령) |
+| 도구 | 채팅 도구 | Engine ToolRuntime (Broker 명령) |
 | 스트리밍 | SSE + thought 델타 | SSE(live 이벤트) |
 | 생각 요약(thought) | 델타 프레임 | 실행 지표(처리 상태) |
 | 첨부 | 문서·이미지 | 문서만 |
@@ -121,4 +121,4 @@
 
 ## 부록. 근거 (파일:줄)
 - 이 문서는 2026-11-09 설계 스냅샷이다. 2026-11-28 #7809에 따라 **Claw 관련 참조**는 분리 후 소유 파일·현재 줄로 교정했다. 다른 제품/화면 번호는 11-09 당시 기록이다.
-- 서버 구현 위치: `apps/padiem-chat/app/chat_routes.py:1480(api_chat)`, `apps/padiem-chat/app/chat_routes.py:694(api_chat_stream)`, `apps/padiem-chat/app/orchestration_routes.py:1347-1350(api_orchestration)`, `apps/padiem-chat/app/claw_general_routes.py:441(claw_general_execute)`, `apps/padiem-chat/app/claw_routes.py`(Runner 경로), `apps/padiem-chat/app/claw_memory_routes.py`(기억).
+- 서버 구현 위치: `apps/padiem-chat/app/chat_routes.py` (`api_chat`, `api_chat_stream`), `apps/padiem-chat/app/work_lane_handover.py` (`hand_over_every_start`, 로그인 확인 뒤 409), `apps/padiem-chat/app/claw_general_routes.py:441(claw_general_execute)`, `apps/padiem-chat/app/claw_routes.py`(Runner 경로), `apps/padiem-chat/app/claw_memory_routes.py`(기억).

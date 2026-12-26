@@ -116,29 +116,32 @@ def test_mobile_header_order_and_theme_visible(url, signed):
 def test_login_panel_failure_close_and_scroll(url):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
-        ctx, page = open_page(browser, url)
+        # #10280: the dialog is now the session-lost dialog (a visitor leaves for the
+        # shared login). Same checks: close control ≥44px, message above the action,
+        # the panel inside the viewport with its bottom padding, close and Esc close it.
+        ctx, page = open_page(browser, url, signed=True)
         try:
-            page.locator("#councilAuthAction").click()
+            page.evaluate("() => window.PadiemCouncilApps.sessionLost()")
+            page.locator("#councilAuthPanel").wait_for(state="visible")
             assert page.locator("#councilAuthClose").is_visible()
             assert page.locator("#councilAuthClose").bounding_box()["width"] >= 44
-            page.locator("#councilLoginForm [name=identifier]").fill("test@example.invalid")
-            page.locator("#councilLoginForm [name=password]").fill("wrong")
-            page.locator("#councilLoginForm button[type=submit]").click()
             page.wait_for_timeout(200)
             m = page.evaluate("""() => {
              const panel=document.querySelector('#councilAuthPanel'), status=document.querySelector('#councilAuthStatus'),
-              submit=document.querySelector('#councilLoginForm button[type=submit]'), signup=document.querySelector('.council-auth-signup');
+              link=document.querySelector('#councilAuthLoginLink'), hint=document.querySelector('#councilAuthNewTabHint');
              return {panel:panel.getBoundingClientRect().toJSON(),notice:status.getBoundingClientRect().toJSON(),
-              submit:submit.getBoundingClientRect().toJSON(),signup:signup.getBoundingClientRect().toJSON(),
-              statusVisible:!status.hidden, scrollable:panel.scrollHeight>panel.clientHeight,
+              link:link.getBoundingClientRect().toJSON(),hint:hint.getBoundingClientRect().toJSON(),
+              hintVisible:!hint.hidden, scrollable:panel.scrollHeight>panel.clientHeight,
               bottomPadding:parseFloat(getComputedStyle(panel).paddingBottom)};
             }""")
-            assert m["statusVisible"] and m["notice"]["y"] < m["submit"]["y"], m
+            assert m["hintVisible"], m
+            assert m["notice"]["y"] < m["hint"]["y"] < m["link"]["y"], m
             assert m["panel"]["top"] >= 16 and m["panel"]["bottom"] <= 844-16, m
             assert m["bottomPadding"] >= 24, m
             page.locator("#councilAuthClose").click()
             assert page.locator("#councilAuthPanel").is_hidden()
             page.locator("#councilAuthAction").click()
+            assert page.locator("#councilAuthPanel").is_visible()
             page.keyboard.press("Escape")
             assert page.locator("#councilAuthPanel").is_hidden()
         finally:

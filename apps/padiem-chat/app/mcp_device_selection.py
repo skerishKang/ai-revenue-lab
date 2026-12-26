@@ -16,6 +16,8 @@ from typing import Any
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
+from .pc_device_pairing_store import name_tokens
+
 _ID6_CHARS = 6
 _MAX_LINKS = 20
 
@@ -96,25 +98,42 @@ async def _owner_targets(request: Any, owner_id: str) -> list[dict[str, Any]]:
     return _link_targets(links)
 
 
+def _label_matches(label: Any, wanted: str) -> bool:
+    """True when the request names this label, whole or by one of its names.
+
+    A label carries the machine name and the owner's alias (#10484). Both choose
+    the PC, and case and spacing are the speaker's: `name_tokens` is the one
+    rule for that. The whole label keeps matching exactly as it did.
+    """
+    if not isinstance(label, str) or not label.strip():
+        return False
+    if " ".join(label.casefold().split()) == wanted:
+        return True
+    return wanted in name_tokens(label)
+
+
 async def resolve_target_device(request: Any, *, owner_id: str, principal: Any,
                                 device_arg: Any) -> dict[str, Any]:
     """``device`` 인자를 소유자의 연결 PC 하나로 풀어 쓴다.
 
-    pc_devices가 준 끝 6자 식별자나 표시 이름으로 받는다. 소유자의 연결 PC가
-    아니면 ``device_not_linked``, 토큰 범위 밖이면
-    ``device_not_in_token_scope``, 두 기기가 같은 끝 6자(또는 같은 이름)를
-    가지면 ``device_ambiguous``로 거절한다.
+    pc_devices가 준 끝 6자 식별자나 표시 이름, 이름의 한 부분(원래 이름 또는
+    별명)으로 받는다. 소유자의 연결 PC가 아니면 ``device_not_linked``, 토큰
+    범위 밖이면 ``device_not_in_token_scope``, 두 기기가 같은 끝 6자(또는 같은
+    이름)를 가지면 ``device_ambiguous``로 거절한다.
     """
     if not isinstance(device_arg, str) or not device_arg.strip():
         raise McpDeviceRefusal("device_not_linked", "대상 PC를 확인할 수 없습니다.")
-    wanted = device_arg.strip()
+    wanted = " ".join(device_arg.casefold().split())
     targets = await _owner_targets(request, owner_id)
     matches = [item for item in targets
-               if item["id6"] == wanted
-               or (item["label"] is not None and item["label"] == wanted)]
-    if len(matches) != 1:
-        code = "device_ambiguous" if len(matches) > 1 else "device_not_linked"
-        raise McpDeviceRefusal(code, "요청한 PC를 이 계정의 연결 PC로 확인할 수 없습니다.")
+               if item["id6"] == device_arg.strip()
+               or _label_matches(item["label"], wanted)]
+    if len(matches) > 1:
+        raise McpDeviceRefusal("device_ambiguous", _with_candidates(
+            "이 이름과 맞는 PC가 여러 대입니다. 아무 데서도 실행하지 않았습니다.", matches))
+    if not matches:
+        raise McpDeviceRefusal("device_not_linked",
+                               "요청한 PC를 이 계정의 연결 PC로 확인할 수 없습니다.")
     target = matches[0]
     if not _in_token_scope(principal, targets, target):
         raise McpDeviceRefusal("device_not_in_token_scope",
@@ -174,7 +193,7 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
     devices: list[dict[str, Any]] = []
     for item in targets:
-        online = False
+        online = away = False
         load = "no_store"
         row = None
         if callable(loader):
@@ -192,7 +211,9 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
             # 함수 수입: 워커 임포트 그래프에 이 경로의 PC 계층을 끌어들이지
             # 않기 위해, 실행 시점에만 온라인 판정기를 읽는다.
             from .mesh_presence_rule import mesh_presence_connected
+            from .pc_helper_away import row_says_helper_away
             online = mesh_presence_connected(row, device_id=item["device_id"], now=now)
+            away = row_says_helper_away(row, device_id=item["device_id"], now=now)
         from .mesh_presence_diagnostics import log_display_judgement
 
         log_display_judgement(device_id=item["device_id"], load=load, row=row, now=now, display=online)
@@ -201,6 +222,7 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
             "name": item["label"],
             "id6": item["id6"],
             "online": online,
+            **({"helper_away": True} if away else {}),
         })
     return devices
 
@@ -246,18 +268,21 @@ async def resolve_default_device(request: Any, *, owner_id: str, principal: Any)
         raise McpDeviceRefusal("device_not_in_token_scope",
                                "이 연결(토큰)이 허용한 PC 범위 밖입니다.")
     devices = await owner_devices(request, owner_id=owner_id)
-    online = any(item["device_id"] == target["device_id"] and item["online"] for item in devices)
-    return {"device_id": target["device_id"], "replaced": True, "online": online,
-            "label": target["label"], "id6": target["id6"]}
+    found = next((item for item in devices if item["device_id"] == target["device_id"]), {})
+    return {"device_id": target["device_id"], "replaced": True, "online": found.get("online") is True,
+            "label": target["label"], "id6": target["id6"],
+            **({"helper_away": True} if found.get("helper_away") else {})}
 
 
 def offline_default_refusal(default: dict[str, Any]) -> McpDeviceRefusal:
     """The refusal for a default PC that was replaced and is switched off."""
-    name = default.get("label") or default.get("id6")
+    from .pc_helper_away import HELPER_AWAY_TEXT
+
+    named = f"기본 PC({default.get('label') or default.get('id6')}, id6 {default.get('id6')})"
+    lead = f"{named}: {HELPER_AWAY_TEXT}" if default.get("helper_away") else f"{named}가 꺼져 있습니다."
     return McpDeviceRefusal(
         "device_offline",
-        f"기본 PC({name}, id6 {default.get('id6')})가 꺼져 있습니다. 다른 PC를 쓰려면 "
-        "device 인자에 그 PC의 이름이나 id6를 넣어 주세요.")
+        f"{lead} 다른 PC를 쓰려면 device 인자에 그 PC의 이름이나 id6를 넣어 주세요.")
 
 async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> list[dict[str, Any]]:
     """``pc_devices`` 답변: 표시 이름·끝 6자·온라인 여부·기본 PC 여부."""
@@ -271,12 +296,21 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
     except McpDeviceRefusal:
         default_device = token_device
     from .chat_pc_drive import _resolve_chat_owner, pc_execution_readiness
+    from .chat_pc_errors import ChatPCDriveError
+    from .connector_token_account import resolve_connector_owner
+    from .pc_helper_away import HELPER_AWAY_TEXT
     from .pc_work_context import resolve_pc_work_context
 
     session = None
     workspace = None
+    login_refusal = None
     try:
-        session, _subject, workspace = await _resolve_chat_owner(request, owner_id)
+        session, _subject, workspace = await resolve_connector_owner(
+            request, owner_id, _resolve_chat_owner)
+    except ChatPCDriveError as exc:
+        # 401 is only the ended login; its message says what to do. Any other
+        # refusal stays ``owner_unverified``: signing in again would not help.
+        login_refusal = exc if exc.status_code == 401 else None
     except Exception:
         pass
 
@@ -289,7 +323,7 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
         elif not item["online"]:
             reason = "device_offline"
         elif session is None:
-            reason = "owner_unverified"
+            reason = login_refusal.code if login_refusal else "owner_unverified"
         else:
             try:
                 context = await resolve_pc_work_context(
@@ -312,5 +346,7 @@ async def list_owner_devices(request: Any, *, owner_id: str, principal: Any) -> 
             "in_scope": in_scope,
             "ready": reason == "ready",
             "reason": reason,
+            **({"guidance": login_refusal.user_message} if login_refusal
+               else {"guidance": HELPER_AWAY_TEXT} if item.get("helper_away") else {}),
         })
     return results

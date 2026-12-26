@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from _support.chat_source_261102_source import (
-    app_js as _app_js, attachment_capabilities_js, claw_general_routes, document_binary_js,
+    app_js as _app_js, attachment_capabilities_js, document_binary_js,
     index_html, locale_source, settings_js, stream_js,
 )
 from app.attachments import parse_attachments

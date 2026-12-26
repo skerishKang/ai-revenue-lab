@@ -119,6 +119,15 @@ class PcPairingError(RuntimeError):
     """Bounded store/refusal reason. Never carries a code, node or path value."""
 
 
+class PcAccountNotUnique(PcPairingError):
+    """The address names no single account. Says what to do, never which address."""
+
+    code = "pc_pairing_target_not_unique"
+
+    def __init__(self) -> None:
+        super().__init__("계정이 하나로 정해지지 않습니다. 계정 id로 지정해 주세요.")
+
+
 class PcPairingStore(Protocol):
     """The pairing surface the routes and (from PR-2) the dispatch lane read."""
 
@@ -1689,9 +1698,14 @@ class D1PcPairingStore:
         current = await self._first(
             "SELECT label FROM pc_device_links WHERE link_id=?", link_id,
         )
-        named = canonical_label(
-            current.get("label") if isinstance(current, dict) else None, label,
-        )
+        existing = current.get("label") if isinstance(current, dict) else None
+        # #10484: an empty name field clears the alias and keeps the machine
+        # name the PC claimed itself with. A name that has only one part cannot
+        # say whether it is the machine's or the owner's, so it stays as it is.
+        if isinstance(label, str) and not label.strip():
+            named = alias_cleared_label(existing)
+        else:
+            named = canonical_label(existing, label)
         if named is None:
             raise PcPairingError("link label invalid")
         named = _label(named)
@@ -1789,16 +1803,20 @@ class D1PcPairingStore:
         the same D1 binding holds, and an id is tried before an email so no rule
         about what an address "looks like" decides the outcome. The caller cannot
         name an account that does not exist: a link written against a made-up id
-        would be a PC nobody can use.
+        would be a PC nobody can use. An address that does not name exactly one
+        account is refused, and the id is asked for.
         """
         value = target.strip() if isinstance(target, str) else ""
         if not value or len(value) > 320:
             raise PcPairingError("adopt target invalid")
         row = await self._first("SELECT id FROM users WHERE id=? LIMIT 1", value)
         if not isinstance(row, dict) or not row.get("id"):
-            row = await self._first(
-                "SELECT id FROM users WHERE lower(email)=lower(?) LIMIT 1", value,
+            rows = await self._all(
+                "SELECT id FROM users WHERE lower(email)=lower(?) LIMIT 2", value,
             )
+            if len(rows) > 1:  # tier-limit-keep: 6 계정이 하나인지 가리는 비교, 사용량 상한 아님
+                raise PcAccountNotUnique()
+            row = rows[0] if rows else None
         if not isinstance(row, dict) or not row.get("id"):
             return None
         return _user_id(row["id"])
@@ -1860,18 +1878,19 @@ class D1PcPairingStore:
         # Compare-and-set: a stale operator cannot reopen a paused release.
         data = json.dumps(plan, sort_keys=True, separators=(",", ":"))
         stamp = _stamp(now)
+        # The statement itself says who won: two equal writes in one millisecond
+        # would both match a row read back afterwards.
         if revision == 0:
-            await self._run(
+            written = await self._first(
                 "INSERT INTO pc_helper_rollout (singleton, revision, plan_json, updated_at) "
-                "VALUES (1,1,?,?) ON CONFLICT(singleton) DO NOTHING", data, stamp,
+                "VALUES (1,1,?,?) ON CONFLICT(singleton) DO NOTHING RETURNING revision", data, stamp,
             )
         else:
-            await self._run(
+            written = await self._first(
                 "UPDATE pc_helper_rollout SET revision=revision+1, plan_json=?, updated_at=? "
-                "WHERE singleton=1 AND revision=?", data, stamp, revision,
+                "WHERE singleton=1 AND revision=? RETURNING revision", data, stamp, revision,
             )
-        row = await self.load_helper_rollout()
-        return row == {"revision": revision + 1, "plan": plan, "updated_at": stamp}
+        return written is not None
 
     async def managed_owner_for_device(self, *, device_id: str) -> list[dict[str, Any]]:
         """Read-only: at most two current managed links; ambiguity refuses."""
@@ -2350,6 +2369,21 @@ def name_tokens(value: Any) -> list[str]:
     return tokens
 
 
+def alias_cleared_label(existing: Any) -> str | None:
+    """The stored form of a link's names after its alias was emptied.
+
+    Only the owner's alias goes: the machine name the PC claimed itself with
+    keeps its first position. A label with a single part is both or neither,
+    so clearing leaves it exactly as it was rather than guessing.
+    """
+    if not isinstance(existing, str) or not existing.strip():
+        return None
+    parts = [part for part in existing.split(_NAME_SEPARATOR) if part.strip()]
+    if len(parts) < 2:
+        return _label(existing)
+    return _label(parts[0])
+
+
 def canonical_label(existing: Any, submitted: Any) -> str | None:
     """The one stored form of a link's names, from what it had and what came in.
 
@@ -2426,6 +2460,7 @@ __all__ = [
     "drive_root",
     "drives_from_agent_name",
     "install_token_from_agent_name",
+    "alias_cleared_label",
     "canonical_label",
     "label_machine_key",
     "link_named_in",

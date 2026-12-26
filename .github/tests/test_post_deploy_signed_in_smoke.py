@@ -102,7 +102,7 @@ def test_the_proof_runs_after_the_rollback_and_is_never_conditional() -> None:
     step = next(item for item in steps if item.get("name") == STEP_NAME)
     assert "if" not in step, step
     body = str(step.get("run", ""))
-    assert "post_deploy_signed_in_smoke.py" in body
+    assert "post_deploy_signed_in_smoke.py --chat-route stream" in body
     # The QA identity is named, never valued: the gate carries no credential text.
     env = step.get("env") or {}
     assert env["QA_SMOKE_USERNAME"].startswith("${{ secrets."), env
@@ -325,3 +325,37 @@ def test_a_helper_transport_outage_is_red_too(monkeypatch, capsys):
     assert out.err.strip() == (
         "SIGNED_IN_SMOKE_FAILED=qa_login_refused:shared_login_unreachable"
     )
+
+
+def test_the_default_walk_still_asks_the_orchestration_route(monkeypatch, capsys):
+    smoke, calls, _seen = _wire_common_login(monkeypatch)
+    monkeypatch.setattr(smoke, "bounded_stream_call", lambda *a, **k: pytest.fail("not asked for"))
+    assert smoke.main([]) == 0
+    assert (smoke.ORCHESTRATION, "POST") in calls
+
+
+def test_the_stream_route_is_asked_only_by_name_and_retried_only_without_an_answer(monkeypatch, capsys):
+    smoke, calls, _seen = _wire_common_login(monkeypatch)
+    asked = []
+
+    def streamed(opener, path, *, payload):
+        asked.append(path)
+        if len(asked) == 1:
+            raise smoke.CanaryError(smoke.TRANSPORT_FAILURE)
+        return {"status": 200, "answer_chars": 3, "done": True, "error_code": None,
+                "conversation_id": "chat_" + "c" * 32}
+
+    monkeypatch.setattr(smoke, "bounded_stream_call", streamed)
+    monkeypatch.setattr(smoke.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(smoke, "_once_more", lambda ask, *_rest: _retry_now(smoke, ask))
+    assert smoke.main(["--chat-route", "stream"]) == 0
+    assert asked == ["/api/chat/stream"] * 2
+    assert (smoke.ORCHESTRATION, "POST") not in calls
+    assert "SIGNED_IN_CHAT=PASS" in capsys.readouterr().out
+
+
+def _retry_now(smoke, ask):
+    try:
+        return ask()
+    except smoke.CanaryError:
+        return ask()

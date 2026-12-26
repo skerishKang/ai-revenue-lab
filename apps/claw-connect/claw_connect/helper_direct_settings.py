@@ -82,7 +82,7 @@ def _administrators_only(security: Any, path: Path, *, allowed: int | None = Non
     return all(account in trusted or mask & ~allowed == 0 for account, mask, _ in entries)
 
 
-def start_direct_path(*, secret_file: str | None, secret: bytes):
+def start_direct_path(*, secret_file: str | None, secret: bytes, sessions: Any = None):
     """The helper's one call: look for the settings file and start the direct path only if it is there.
 
     Without the file nothing else is imported, read or started.
@@ -91,7 +91,7 @@ def start_direct_path(*, secret_file: str | None, secret: bytes):
         return None
     from .helper_direct_jobs import start_direct_helper
 
-    return start_direct_helper(secret_file=secret_file, secret=secret)
+    return start_direct_helper(secret_file=secret_file, secret=secret, sessions=sessions)
 
 
 def read_direct_settings(folder: str | os.PathLike[str], *, security: Any = None) -> DirectSettings | None:

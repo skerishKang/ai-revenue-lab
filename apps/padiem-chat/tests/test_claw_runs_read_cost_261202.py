@@ -49,7 +49,7 @@ SETTLED_RUNS = 400
 MASKED = "chat_" + "a" * 32
 #: Only runs the conversation screen does not continue are unfinished here.
 UNCONTINUED = "chat_" + "e" * 32
-STARTED = datetime(2026, 10, 10, tzinfo=timezone.utc)
+STARTED = datetime.now(timezone.utc)
 #: The run id shape the conversation screen continues (its own check).
 SCREEN_RUN_ID = re.compile(r"^chat_pcq_[0-9a-f]{32}$")
 UNFINISHED = ("pending", "running")
@@ -218,10 +218,11 @@ def test_retiring_old_cards_does_not_walk_the_owners_history(heavy):
         # One card past its window and one still inside it, among 9,000 other rows.
         now = datetime.now(timezone.utc)
         fresh = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        _old_stamp = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         connection.executemany(
             "INSERT INTO claw_run_history (id, user_id, run_id, channel, action, title, status, created_at, "
             "updated_at, conversation_id, workspace_id) VALUES (?, ?, ?, 'web', 'pc_command', 'card', ?, ?, ?, ?, ?)",
-            [("crh_old_card", UID, "run_old_card", STATUS_AWAITING_CONFIRMATION, _stamp(5), _stamp(5),
+            [("crh_old_card", UID, "run_old_card", STATUS_AWAITING_CONFIRMATION, _old_stamp, _old_stamp,
               BUSY, WORKSPACE),
              ("crh_new_card", UID, "run_new_card", STATUS_AWAITING_CONFIRMATION, fresh, fresh,
               BUSY, WORKSPACE)],

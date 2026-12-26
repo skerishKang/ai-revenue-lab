@@ -65,13 +65,27 @@ def ready(state):
     return asyncio.run(paired_document_parser_ready(state, device_id=PC, now=NOW))
 
 
-def test_previous_pair_stays_ready_when_new_offer_arrives():
+#: The row an adoption of RC6 writes after RC5 was opened to every PC.
+ADOPTED = {"saved": RC6, "stable": RC5, "stage": "internal", "previous_verified": True}
+
+
+def test_recorded_pair_stays_ready_while_a_candidate_waits():
     state, _ = world()
     assert ready(state) is True
 
 
-def test_current_pair_stays_ready():
+def test_unadopted_candidate_pair_is_not_trusted():
     state, _ = world(RC6)
+    assert ready(state) is False
+
+
+def test_previous_pair_stays_ready_when_new_offer_arrives():
+    state, _ = world(**ADOPTED)
+    assert ready(state) is True
+
+
+def test_current_pair_stays_ready():
+    state, _ = world(RC6, **ADOPTED)
     assert ready(state) is True
 
 
@@ -82,7 +96,7 @@ def test_older_pair_is_not_eligible():
 
 @pytest.mark.parametrize("field", ["helper_sha256", "parser_sha256", "release_manifest_sha256"])
 def test_previous_pair_requires_every_digest(field, caplog):
-    state, row = world()
+    state, row = world(**ADOPTED)
     # Keep the first 12 characters identical; compare the entire digest.
     row["state"][field] = row["state"][field][:-1] + "9"
     if field == "helper_sha256":
@@ -94,15 +108,15 @@ def test_previous_pair_requires_every_digest(field, caplog):
 
 
 def test_previous_pair_requires_manifest_evidence():
-    state, row = world()
+    state, row = world(**ADOPTED)
     row["state"].pop("release_manifest_sha256")
     assert ready(state) is False
 
 
 def test_previous_pair_requires_fresh_open_pipe():
-    state, _ = world(age=181)
+    state, _ = world(age=181, **ADOPTED)
     assert ready(state) is False
-    state, row = world()
+    state, row = world(**ADOPTED)
     row["state"]["pipe_open"] = False
     assert ready(state) is False
 
@@ -120,7 +134,7 @@ def test_new_target_is_not_trusted_when_stable_is_still_offered():
 def test_previous_pair_is_refused_below_raised_minimum(monkeypatch):
     from app import pc_helper_version_routes as versions
     monkeypatch.setattr(versions, "MIN_SUPPORTED_VERSION", RC6["version"])
-    state, _ = world()
+    state, _ = world(**ADOPTED)
     assert ready(state) is False
 
 
@@ -130,10 +144,10 @@ def test_superseding_unfinished_rollout_does_not_accept_older_stable():
 
 
 def test_saved_verified_predecessor_survives_stage_changes():
-    from app.pc_helper_rollout import effective_plan, change_plan
+    from app.pc_helper_rollout import adopt_plan, change_plan, stored_plan
     row = {"revision": 1, "plan": {"stage": "all", "percent": 25,
            "stable": _snapshot(RC4), "target": _snapshot(RC5)}}
-    plan = effective_plan(row, RC6)
+    plan = adopt_plan(stored_plan(row, RC6), RC6)
     assert plan["stable"]["version"] == RC5["version"]
     assert plan["parser_previous_verified"] is True
     stored = change_plan(plan, "next", 25)

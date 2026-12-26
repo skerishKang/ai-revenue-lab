@@ -29,7 +29,7 @@ from app.auth import SESSION_COOKIE, create_session_token
 from app.b14_client import B14Client
 from app.calendar_store import InMemoryCalendarStore
 from app.model_policy import MAX_HOLD_MODEL_ID
-from test_b54_claw_general_p01_routing import SIGNED_IN_USER_ID, _settings
+from _support.claw_general_routing import SIGNED_IN_USER_ID, _settings
 
 CONNECTED = ("connected", None)
 NOT_CONNECTED = ("not_connected", None)
@@ -450,6 +450,6 @@ def test_a_create_ask_stays_on_the_native_calendar_path(
         response = _post(client, CREATE_QUESTION)
 
     assert response.status_code == 200, response.text
-    assert "네이티브 일정이 등록되었습니다" in response.text
+    assert "일정을 등록했습니다" in response.text
     assert gateway.requests == []
     assert engine.calls == []

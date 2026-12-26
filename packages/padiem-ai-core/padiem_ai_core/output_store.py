@@ -47,13 +47,27 @@ def _sync_directory(path: Path) -> None:
 
 def write_output_state(path: Path, value: dict) -> None:
     """Publish a small receipt or checkpoint after its contents reach disk."""
+    _replace_state(path, value, sync=True)
+    _sync_directory(path.parent)
+
+
+def write_output_note(path: Path, value: dict) -> None:
+    """Publish a small state file that can be made again, without waiting for the disk.
+
+    A process that stops still finds it whole. Losing power can lose it or leave it unreadable,
+    so nothing may be answered as stored on its word, and a reader takes an unreadable one as absent.
+    """
+    _replace_state(path, value, sync=False)
+
+
+def _replace_state(path: Path, value: dict, *, sync: bool) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False)
         stream.flush()
-        os.fsync(stream.fileno())
+        if sync:
+            os.fsync(stream.fileno())
     os.replace(temporary, path)
-    _sync_directory(path.parent)
 
 
 _WIN_LOCK_WAIT_SECONDS = 9.0  # tier-limit-keep: 3 existing nine one-second retry waits before failure
@@ -170,6 +184,7 @@ def _utf8_page_start(stream, offset: int) -> int:
 _UTF16_LE = "utf-16-le"
 _UTF16_BE = "utf-16-be"
 _UTF8_BOM = b"\xef\xbb\xbf"
+_UTF8_BOM_CODEC = "utf-8-sig"
 _BOM_CODECS = ((b"\xff\xfe", _UTF16_LE), (b"\xfe\xff", _UTF16_BE))
 _LINE_FEED = re.compile(b"\n")
 _CLIXML_HEADER = re.compile(rb"(?:\xef\xbb\xbf)?#< CLIXML\r?\n")
@@ -295,29 +310,34 @@ def _has_display_bad(text: str) -> bool:
     )
 
 
-def _decode_line(body: bytes, codec: str | None) -> str:
+def _decode_line(body: bytes, codec: str | None) -> tuple[str, str | None, bool]:
+    """One line as text, the encoding that read it (None: no one did), and whether text was lost."""
     if body.startswith(_UTF8_BOM):
+        # The marker names the encoding before any guess and is not part of what was printed.
         rest = body[len(_UTF8_BOM):]
         try:
-            return rest.decode("utf-8")
+            return rest.decode("utf-8"), _UTF8_BOM_CODEC, False
         except UnicodeDecodeError:
-            return rest.decode("utf-8", errors="replace")
+            return rest.decode("utf-8", errors="replace"), _UTF8_BOM_CODEC, True
     if codec is not None:
         for bom, bom_codec in _BOM_CODECS:
             if codec == bom_codec and body.startswith(bom):
                 body = body[len(bom):]
                 break
         try:
-            return body.decode(codec)
+            return body.decode(codec), codec, False
         except UnicodeDecodeError:
-            return body.decode(codec, errors="replace")
+            return body.decode(codec, errors="replace"), codec, True
     for narrow_codec in ("utf-8", "cp949"):
         try:
-            return body.decode(narrow_codec)
+            return body.decode(narrow_codec), narrow_codec, False
         except UnicodeDecodeError:
             continue
+    # Keep the narrow codec that can still read the most of an invalid line.
     utf8 = body.decode("utf-8", errors="replace")
     cp949 = body.decode("cp949", errors="replace")
+    # A wide tail of Hangul carries no NUL and no LF, so it reaches here. A clean wide decode is the
+    # reading the PC printed; one with controls or lone surrogates is binary and stays lossy.
     if body and len(body) % 2 == 0:
         for wide_codec in (_UTF16_LE, _UTF16_BE):
             try:
@@ -325,10 +345,10 @@ def _decode_line(body: bytes, codec: str | None) -> str:
             except UnicodeDecodeError:
                 continue
             if wide and not _has_display_bad(wide):
-                return wide
+                return wide, wide_codec, False
     if cp949.count("\ufffd") < utf8.count("\ufffd"):
-        return cp949
-    return utf8
+        return cp949, "cp949", True
+    return utf8, None, True
 
 
 def _split_output_lines(body: bytes) -> list[bytes]:
@@ -361,11 +381,11 @@ def decode_output_bytes(data: bytes) -> str:
     start = 0
     for match in _LINE_FEED.finditer(rendered):
         end, codec = _wide_line(rendered, start, match.start())
-        parts.append(_decode_line(rendered[start:end], codec))
+        parts.append(_decode_line(rendered[start:end], codec)[0])
         start = end
     if start < len(rendered):
         tail = rendered[start:]
-        parts.append(_decode_line(tail, _wide_tail_codec(tail)))
+        parts.append(_decode_line(tail, _wide_tail_codec(tail))[0])
     return "".join(parts)
 
 
@@ -435,13 +455,14 @@ def _decode_page_window(data: bytes, *, final: bool) -> tuple[str, int]:
 
 class OutputStore:
     def __init__(self, directory, *, retention_seconds=DEFAULT_RETENTION_SECONDS,
-                 preview_chars=4096, clock=time.time):
+                 preview_chars=4096, clock=time.time, auto_cleanup=True):
         if retention_seconds <= 0 or preview_chars < 2:
             raise ValueError("retention must be positive and preview_chars at least 2")
         self.directory = Path(directory)
         self.retention_seconds = retention_seconds
         self.preview_chars = preview_chars
         self._clock = clock
+        self.auto_cleanup = auto_cleanup
 
     @staticmethod
     def _owner_key(owner):
@@ -482,7 +503,8 @@ class OutputStore:
             raise TypeError("output must be bytes or str")
         if not isinstance(source, str) or not source:
             raise ValueError("source must be a non-empty string")
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         raw = output.encode("utf-8") if isinstance(output, str) else output
         handle = secrets.token_hex(32)
         path = self._path(handle, owner)
@@ -509,9 +531,14 @@ class OutputStore:
 
     def commit_staged(self, staged: Path, *, handle: str, owner: str, source: str,
                       size: int, sha256: str, defer_metadata: bool = False,
-                      timings: dict | None = None) -> dict:
-        """Verify and durably publish the body before any deferred metadata."""
-        self.cleanup()
+                      timings: dict | None = None, already_durable: bool = False) -> dict:
+        """Verify and durably publish the body before any deferred metadata.
+
+        A body found already published may be there because the sync after its rename failed or
+        never ran, so its folder is synced again unless the caller knows that sync ended well.
+        """
+        if self.auto_cleanup:
+            self.cleanup()
         path = self._path(handle, owner)
         published = path.exists()
         started = time.perf_counter()
@@ -523,9 +550,11 @@ class OutputStore:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.utime(staged, None)
             os.replace(staged, path)
+        if not published or not already_durable:
             started = time.perf_counter()
             _sync_directory(path.parent)
-            _sync_directory(staged.parent)
+            if not published:
+                _sync_directory(staged.parent)
             if timings is not None:
                 timings["fsync_ms"] = (time.perf_counter() - started) * 1000.0
         if not defer_metadata:
@@ -534,13 +563,21 @@ class OutputStore:
 
     def write_metadata(self, handle: str, *, owner: str, source: str) -> None:
         """Write publication metadata separately from the already durable body."""
-        write_output_state(self._path(handle, owner).with_suffix(".json"), {"source": source})
+        write_output_note(self._path(handle, owner).with_suffix(".json"), {"source": source})
+
+    def published_size(self, handle: str, *, owner: str) -> int | None:
+        """Bytes of a published body, or None when there is none."""
+        try:
+            return self._path(handle, owner).stat().st_size
+        except FileNotFoundError:
+            return None
 
     def read_bytes(self, handle: str, *, owner: str, offset: int, length: int) -> bytes:
         """Read raw bytes in the caller's bounded window."""
         if type(offset) is not int or type(length) is not int or offset < 0 or length < 0:
             raise ValueError("offset and length must be non-negative integers")
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         with self._path(handle, owner).open("rb") as stream:
             stream.seek(offset)
             return stream.read(length)
@@ -562,7 +599,8 @@ class OutputStore:
         """Read an immutable output page and report positions in stored bytes."""
         if type(offset) is not int or type(length) is not int or offset < 0 or length < 0:
             raise ValueError("offset and length must be non-negative integers")
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         with self._path(handle, owner).open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             start = min(offset, size)
@@ -599,7 +637,8 @@ class OutputStore:
             raise ValueError("pattern must be a non-empty string")
         if type(max_hits) is not int or max_hits < 0:
             raise ValueError("max_hits must be a non-negative integer")
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         hits = []
         needle = pattern.encode("utf-8")
         with self._path(handle, owner).open("rb") as stream:

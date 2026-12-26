@@ -156,7 +156,8 @@ _SEARCH_PAGE_PROPERTIES = {
 def _browser_tool_definitions():
     """Closed browser vocabulary; registered only with the tested execution lane."""
     definitions = [
-        _tool("pc_browser_open", "PC 브라우저 열기", "작업용 브라우저에서 공개 웹페이지를 엽니다.",
+        _tool("pc_browser_open", "PC 브라우저 열기", "작업용 브라우저에서 공개 웹페이지나 이 PC 안 주소(localhost, 127.0.0.1, ::1)를 엽니다. "
+              "PC 안 주소는 http·https와 모든 포트를 열 수 있고, 공유기나 다른 컴퓨터 주소는 열지 않습니다.",
               {"url": {"type": "string", "minLength": 1}, "device": _DEVICE},
               mutates=True, required=["url"]),
         _tool("pc_browser_read", "PC 웹페이지 읽기", "서버가 기억한 현재 페이지의 제목과 내용을 읽습니다.",
@@ -181,7 +182,8 @@ def _browser_tool_definitions():
 def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
                              session_enabled: bool = False,
                              shell_wait_seconds: int | None = 150,
-                             file_limits: PcToolLimits = MEMBER_LIMITS):
+                             file_limits: PcToolLimits = MEMBER_LIMITS,
+                             delete_recycles: bool = False):
     session_enabled = session_enabled and shell_user_mode_enabled
     start_properties = pc_shell_start_properties(user_mode_enabled=shell_user_mode_enabled)
     read_properties = pc_shell_read_properties(max_read_bytes=file_limits.shell_read_max_bytes)
@@ -345,7 +347,10 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
         _tool("pc_move", "파일 이동", "파일을 다른 경로로 옮깁니다. 사전 위임 밖이면 PADIEM에서 확인합니다.",
                   {"path": _PATH, "destination": _PATH, "device": _DEVICE},
                   mutates=True, required=["path", "destination"]),
-        _tool("pc_delete", "파일 삭제", "기존 백업 절차를 거쳐 파일이나 폴더를 지웁니다(폴더는 휴지통으로). 사전 위임 밖이면 PADIEM에서 확인합니다.",
+        _tool("pc_delete", "파일 삭제",
+              ("파일이나 폴더를 그 PC 사용자의 휴지통으로 보냅니다. 휴지통에 넣을 수 없으면 지우지 않고 까닭을 알립니다. "
+               "PC 도우미가 받지 못한 요청은 백업한 뒤 지웁니다." if delete_recycles else
+               "기존 백업 절차를 거쳐 파일이나 폴더를 지웁니다(폴더는 휴지통으로).") + " 사전 위임 밖이면 PADIEM에서 확인합니다.",
                   {"path": _PATH, "device": _DEVICE}, mutates=True, required=["path"]),
     ], key=lambda item: item["name"])
 
@@ -365,11 +370,13 @@ def _pc_shell_user_mode_enabled(request) -> bool:
 
 def _visible_tools(request, *, shell_wait_seconds: int | None = 150,
                    file_limits: PcToolLimits = MEMBER_LIMITS) -> list:
+    from .pc_file_write_direct import writes_switch_on
+
     enabled = _pc_shell_enabled(request)
     tools = _static_tool_definitions(
         shell_user_mode_enabled=_pc_shell_user_mode_enabled(request),
         session_enabled=enabled and pc_session_enabled(request), shell_wait_seconds=shell_wait_seconds,
-        file_limits=file_limits,
+        file_limits=file_limits, delete_recycles=writes_switch_on(),
     )
     return tools if enabled else [tool for tool in tools if tool["name"] not in PC_SHELL_TOOL_NAMES]
 
@@ -944,7 +951,9 @@ async def _gateway_reply(request):
         if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
                                        session_enabled=session_enabled, shell_wait_seconds=shell_wait,
                                        file_limits=limits):
-            return _error(-32602, "Unknown tool or invalid arguments", request_id, reason="invalid_tool_arguments")
+            from .claw_pc_browser_command import browser_address_refusal
+            return _error(-32602, browser_address_refusal(name, arguments) or "Unknown tool or invalid arguments",
+                          request_id, reason="invalid_tool_arguments")
         call_meta = params.get("_meta", {})
         if not isinstance(call_meta, dict) or (APPROVAL_META_KEY in call_meta and (not isinstance(call_meta[APPROVAL_META_KEY], str) or not re.fullmatch(r"mcpa_[0-9a-f]{32}", call_meta[APPROVAL_META_KEY]))):
             return _error(-32602, "Invalid approval metadata", request_id, reason="invalid_approval_metadata")

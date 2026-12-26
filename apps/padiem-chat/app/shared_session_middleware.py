@@ -7,6 +7,7 @@ from starlette.requests import Request
 from .config import session_local_verify_enabled
 from .shared_auth_adapter import SharedAuthUnavailable
 from .shared_login_flow import ACCESS_COOKIE
+from .identity_call_map import identity_stage
 from .request_timing import measure
 
 
@@ -33,7 +34,7 @@ class SharedSessionMiddleware:
                 request_id = current_request_id()
                 try:
                     try:
-                        with measure('auth'):
+                        with measure('auth'), identity_stage('login'):
                             user = await self.flow.auth.user_id(request, token)
                         if isinstance(user, str) and user:
                             scope.setdefault('state', {})['padiem_shared_user_id'] = user

@@ -70,7 +70,8 @@ SCENARIOS = ("generate", "restore", "errors", "calendar_words", "auth",
              "meeting_archive",
              "cinematic", "storage", "conflict", "roster", "runtime", "speech_form",
              "pc", "pc_import", "streaming", "parity", "nav_search", "export", "pc_save_binary",
-             "tier", "card_click_fix", "unsaved_fix", "asset_loader_versions", "book_factcheck", "book_filename", "meeting_pc_help", "quick_period_first_click", "photo_trash")
+             "tier", "card_click_fix", "unsaved_fix", "asset_loader_versions", "book_factcheck", "book_filename", "meeting_pc_help", "quick_period_first_click", "photo_trash",
+             "single_login_1222", "single_login_unavailable_1222")
 
 
 @lru_cache(maxsize=len(SCENARIOS))

@@ -31,6 +31,7 @@ from .control_plane_identity import IdentityBridgeError
 from .connector_account_shadow import AccountConnectorReadClient, AccountConnectorWriteClient, account_shadow_read
 from .connector_account_subject import remember_connector_session
 from .identity_cache_metrics import record_rpc
+from .identity_call_map import cache_hit, native_attempt
 from . import worker_cache_generation as generation
 from .request_telemetry import current_request_id, is_safe_request_id
 from .request_timing import timed_async
@@ -57,6 +58,7 @@ _CONNECTOR_CONTEXT_KEYS_ABSENT = frozenset({"present"})
 _CONNECTOR_CONTEXT_KEYS_PRESENT = frozenset(
     {"present", "product_id", "subject_id", "actor_ref", "workspace_ref"}
 )
+_CONNECTOR_ACCOUNT_KEYS = frozenset({"canonical_subject_id", "tenant_id", "account_ref", "workspace_ref"})
 _TENANT_KEYS = frozenset({"tenant_id", "state", "created_at"})
 _MEMBERSHIP_KEYS_LEGACY = frozenset({"tenant_id", "canonical_subject_id", "state", "created_at"})
 _MEMBERSHIP_KEYS = _MEMBERSHIP_KEYS_LEGACY | {"role"}
@@ -417,7 +419,8 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
                 "Canonical identity service is unavailable.",
             )
         try:
-            result = _dict(await _maybe_await(method(payload)))
+            with native_attempt(self._binding, method_name, payload):
+                result = _dict(await _maybe_await(method(payload)))
         except IdentityBridgeError:
             raise
         except Exception as exc:
@@ -724,6 +727,7 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
         await generation.read_current(_store(), generation.IDENTITY_SUBJECT_MAPPING)
         cached = _product_user_cache_get(product_id, canonical_subject_id)
         if cached is not None:
+            cache_hit("resolve_product_user_for_subject", product_id)
             return cached
         product_user_id = await self.resolve_product_user_for_subject_uncached(
             product_id=product_id, canonical_subject_id=canonical_subject_id)
@@ -834,6 +838,17 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
         )
         if set(envelope) != {"ok"} or envelope["ok"] is not True:
             raise IdentityBridgeError(503, "control_plane_rpc_invalid", "Canonical identity service returned invalid data.")
+
+    async def resolve_connector_account_for_product_user(self, *, product_user_id: str) -> dict[str, str]:
+        """The account and PC scope of one verified connector token owner; never cached."""
+        if not isinstance(product_user_id, str) or not product_user_id:
+            raise IdentityBridgeError(401, "canonical_product_identity_link_not_found", "Canonical identity is unavailable.")
+        account = _closed(await self._rpc(
+            "resolve_connector_account_for_product_user", {"product_user_id": product_user_id}, "account",
+        ), _CONNECTOR_ACCOUNT_KEYS, "connector account")
+        if any(not isinstance(value, str) or not value for value in account.values()):
+            raise IdentityBridgeError(503, "control_plane_rpc_invalid", "Canonical identity service returned invalid data.")
+        return account
 
     @account_shadow_read("owner_scope")
     async def resolve_connector_owner_scope(self, *, session_id: str) -> dict[str, str]:
@@ -964,11 +979,9 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
                 "Canonical tenant authority is unavailable.",
             )
         try:
-            result = _dict(
-                await _maybe_await(
-                    method({"canonical_subject_id": canonical_subject_id})
-                )
-            )
+            payload = {"canonical_subject_id": canonical_subject_id}
+            with native_attempt(self._binding, "resolve_active_memberships", payload):
+                result = _dict(await _maybe_await(method(payload)))
         except Exception as exc:
             raise IdentityBridgeError(
                 503,

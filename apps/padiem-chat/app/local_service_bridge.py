@@ -32,13 +32,16 @@ import logging
 import re
 import time
 import uuid
+import weakref
 from typing import Any, Callable
 
 import httpx
 
 from .b14_upstream_composition import compose_b14_transports
 from .config import ConfigError
-from .identity_cache_metrics import record_rpc
+from .identity_cache_metrics import RPC_METHODS, record_rpc
+from . import identity_call_map as call_map
+from .identity_call_map import CLIENT as _IDENTITY_RPC_LOG, best_effort, identity_stage
 from .journal_host import ensure_journal_visible
 from .orchestration_timing import LOG as _IDENTITY_KEEPWARM_LOG
 from .swallowed_failure_log import log_swallowed_failure
@@ -170,9 +173,6 @@ def service_proof_headers(
     }
 
 
-_IDENTITY_RPC_LOG = logging.getLogger("padiem_chat.identity_rpc_client")
-
-
 def _colo_of(response: Any) -> str:
     """The Cloudflare edge location from ``cf-ray`` (``<hex>-<COLO>``).
 
@@ -192,28 +192,98 @@ def _colo_of(response: Any) -> str:
     return colo if re.fullmatch(r"[A-Za-z]{3}\Z", colo) else "none"
 
 
-def _connection_reused(response: Any, previous: int | None) -> tuple[str, int | None]:
-    """Whether this response reused a pooled TLS connection, and its marker.
+class _LiveConnections(weakref.WeakSet):
+    """The pooled connections one client still holds, and whether it ever had one."""
+
+    opened = False
+
+    async def track_http2(self, request: httpx.Request, pool: Any) -> None:
+        # httpcore checks idle socket readability for HTTP/1.1 only. A late
+        # GOAWAY or EOF must not cost the next signed POST. Retire ambiguous
+        # idle sockets before send; never read from or close a busy connection.
+        from httpcore import AsyncHTTP2Connection, ConnectionNotAvailable
+
+        for entry in getattr(pool, "connections", ()):
+            connection = getattr(entry, "_connection", None)
+            if not isinstance(connection, AsyncHTTP2Connection) or not entry.is_idle():
+                continue
+            stream = getattr(connection, "_network_stream", None)
+            if stream is None:
+                continue
+            # A paused Windows proactor can already hold the pending bytes.
+            tls = getattr(stream, "_stream", None)
+            socket = getattr(tls, "transport_stream", None)
+            transport = getattr(socket, "_transport", None)
+            protocol = getattr(socket, "_protocol", None)
+            ready = getattr(protocol, "read_event", None)
+            if (
+                stream.get_extra_info("is_readable")
+                or getattr(transport, "_pending_data_length", 0) > 0
+                or (ready is not None and ready.is_set())
+            ):
+                await entry.aclose()
+
+        # httpcore can reassign an unprocessed stream on GOAWAY. Once we
+        # sent the signed POST, only the existing replay-status rule may retry.
+        async def trace(event, info):
+            if event == "http2.send_request_headers.started":
+                # Replies can finish out of order, or stream 1 can be cancelled.
+                reused = "true"
+                if info["stream_id"] == 1:
+                    reused = "false" if self.opened else "first"
+                info["request"].extensions["rpc_reused"] = reused
+                self.opened = True
+            elif event == "http2.receive_response_headers.failed":
+                exc = info.get("exception")
+                if isinstance(exc, ConnectionNotAvailable):
+                    raise httpx.RemoteProtocolError("RPC stream refused after send") from exc
+
+        request.extensions["trace"] = trace
+
+
+def _connection_reused(response: Any, seen: Any) -> tuple[str, Any]:
+    """Whether this response reused a pooled TLS connection, and what to compare next.
 
     httpcore exposes the underlying stream; a reused connection hands back the
     same ``SSLObject``. When the runtime does not expose it (Cloudflare's Python
     runtime, an injected transport), the answer is ``unknown`` rather than a
     guess — the metric must never invent a fact.
+
+    ``seen`` holds every connection this client still has, so a pooled one reads
+    as a reuse even when another answered in between. The references are weak:
+    a dropped connection leaves the set, and its reused id is never mistaken
+    for a live one. ``first`` is only the client's very first connection; one
+    opened after the pool emptied is ``false``. A single marker (an id or
+    ``None``) keeps the older one-connection comparison.
     """
     try:
+        if (response.extensions or {}).get("http_version") == b"HTTP/2":
+            recorded = response.request.extensions.get("rpc_reused")
+            if recorded is not None:
+                return recorded, seen
         stream = (response.extensions or {}).get("network_stream")
         ssl_object = stream.get_extra_info("ssl_object") if stream is not None else None
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="local_service_bridge",
             stage="_connection_reused", exc=exc)
-        return "unknown", previous
+        return "unknown", seen
     if ssl_object is None:
-        return "unknown", previous
-    marker = id(ssl_object)
-    if previous is None:
-        return "first", marker
-    return ("true" if marker == previous else "false"), marker
+        return "unknown", seen
+    if seen is None:
+        return "first", id(ssl_object)
+    if isinstance(seen, int):
+        return ("true" if id(ssl_object) == seen else "false"), id(ssl_object)
+    try:
+        if ssl_object in seen:
+            return "true", seen
+        seen.add(ssl_object)
+    except TypeError:
+        # A stream object that cannot be held weakly: no fact, and the RPC
+        # that already answered must not fail over its own log line.
+        return "unknown", seen
+    first, seen.opened = not seen.opened, True
+    return ("first" if first else "false"), seen
 
 
 class HttpRpcBinding:
@@ -230,13 +300,14 @@ class HttpRpcBinding:
     # loopback COM2 port binding composes its own fields) safe: for them the
     # warm cycle simply stays off, and every real RPC still reaches the wire
     # exactly as it did before.
+    journals_identity_attempts = True
     _keepwarm = 0.0
     _warm_timer: asyncio.TimerHandle | None = None
     _warm_task: asyncio.Task[Any] | None = None
     _warm_stopped = False
     # Class-level default: subclasses that bypass __init__ (the loopback COM2
     # port binding) must not trip the attribute guard in ``__getattr__``.
-    _ssl_marker: int | None = None
+    _ssl_marker: Any = None
 
     def __init__(
         self,
@@ -268,7 +339,8 @@ class HttpRpcBinding:
         self._warm_timer: asyncio.TimerHandle | None = None
         self._warm_task: asyncio.Task[Any] | None = None
         self._warm_stopped = False
-        self._ssl_marker: int | None = None
+        # Every pooled connection this client still holds.
+        self._ssl_marker = _LiveConnections()
         self._arm_warmer()
 
     def arm_warmer(self) -> None:
@@ -317,7 +389,8 @@ class HttpRpcBinding:
             body = json.dumps(
                 IDENTITY_KEEPWARM_PAYLOAD, ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8")
-            response = await self._post_rpc(IDENTITY_KEEPWARM_METHOD, body)
+            with identity_stage("keepwarm"):
+                response = await self._post_rpc(IDENTITY_KEEPWARM_METHOD, body, payload=IDENTITY_KEEPWARM_PAYLOAD)
             status = response.status_code
         except asyncio.CancelledError:
             self._warm_task = None
@@ -363,10 +436,26 @@ class HttpRpcBinding:
             # connection across that reuse window with margin, stays bounded —
             # never unlimited — and must not exceed the identity service's own
             # keep-alive timeout (the identity unit templates carry the same 75).
+            from importlib.util import find_spec
+
+            # Offer multiplexing over TLS only on hosts with the optional codec.
+            http2 = self._origin.lower().startswith("https://") and find_spec("h2") is not None
+
             client = httpx.AsyncClient(
                 timeout=self._timeout, follow_redirects=False,
                 limits=httpx.Limits(keepalive_expiry=75.0),
+                http2=http2,
             )
+            if http2:
+                # A binding talks to one fixed origin, including any proxy mount.
+                transport = client._transport_for_url(httpx.URL(self._origin))
+                pool = getattr(transport, "_pool", None)
+                seen = self._ssl_marker
+
+                async def prepare(request: httpx.Request) -> None:
+                    await seen.track_http2(request, pool)
+
+                client.event_hooks["request"].append(prepare)
             self._client = client
         return client
 
@@ -385,7 +474,22 @@ class HttpRpcBinding:
         if client is not None and self._owns_client:
             await client.aclose()
 
-    async def _post_rpc(self, method: str, body: bytes) -> httpx.Response:
+    @best_effort
+    def _journal_attempt(self, method, sample, attempt, started, response):
+        reused, colo, status = "unknown", "none", 0
+        if response is not None:
+            reused, self._ssl_marker = _connection_reused(response, self._ssl_marker)
+            colo, status = _colo_of(response), response.status_code
+        elapsed = int((time.perf_counter() - started) * 1000.0)
+        fields = f" status={status} ttfb_ms={elapsed} reused={reused} colo={colo}"
+        if method in RPC_METHODS:
+            call_map.finish(sample, fields)
+        elif response is not None:
+            # This binding also carries non-identity traffic. Keep its original line only.
+            ensure_journal_visible(_IDENTITY_RPC_LOG)
+            _IDENTITY_RPC_LOG.info("identity_rpc_client method=%s%s attempt=%d", method, fields, attempt)
+
+    async def _post_rpc(self, method: str, body: bytes, *, payload=None) -> httpx.Response:
         """The signed POST loop shared by real RPCs and the warm ping.
 
         The replay retry keeps the same rule as before: every attempt signs a
@@ -409,22 +513,18 @@ class HttpRpcBinding:
                 self._secret, method="POST", path=path, body=body,
                 service_id=new_service_id() if self._sign_request_id else None,
             ))
+            sample = None
+            if method in RPC_METHODS:
+                sample = call_map.begin(method, "sent", payload=payload, attempt=attempt)
             started = time.perf_counter()
-            response = await client.post(
-                self._origin + path, content=body, headers=headers
-            )
-            # One line per identity RPC: the client-side time to first byte, the
-            # edge location that answered, and whether a pooled TLS connection
-            # was reused. No payload, token, session or address is recorded.
-            reused, self._ssl_marker = _connection_reused(response, self._ssl_marker)
-            ensure_journal_visible(_IDENTITY_RPC_LOG)
-            _IDENTITY_RPC_LOG.info(
-                "identity_rpc_client method=%s status=%s ttfb_ms=%d reused=%s colo=%s attempt=%d",
-                method, response.status_code,
-                int((time.perf_counter() - started) * 1000.0),
-                reused, _colo_of(response),
-                attempt,
-            )
+            try:
+                response = await client.post(
+                    self._origin + path, content=body, headers=headers
+                )
+            except (Exception, asyncio.CancelledError):
+                self._journal_attempt(method, sample, attempt, started, None)
+                raise
+            self._journal_attempt(method, sample, attempt, started, response)
             if response.status_code != RPC_REPLAY_STATUS:
                 break
         return response
@@ -486,7 +586,7 @@ class HttpRpcBinding:
             # cycle starts here, on the loop the real traffic already runs on.
             self._arm_warmer()
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            response = await self._post_rpc(method, body)
+            response = await self._post_rpc(method, body, payload=payload)
             if response.status_code != 200:
                 raise ServiceRpcHttpError(response.status_code)
             data = response.json()

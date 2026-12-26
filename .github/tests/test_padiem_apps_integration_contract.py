@@ -107,13 +107,13 @@ def test_extracted_b66_route_scanner_reads_real_owner(tmp_path, monkeypatch) -> 
 
 def test_extracted_claw_route_scanner_reads_real_owner(tmp_path, monkeypatch) -> None:
     owner = contract._read(contract.APP_FACTORY_CLAW)
-    route = 'Route("/api/claw/general", claw_general_execute, methods=["POST"])'
+    route = 'Route("/api/claw/manual-intake/execute", claw_manual_intake_execute, methods=["POST"])'
     assert route in owner, "the real Claw route owner must contain this registration"
-    assert tuple(contract._registered_methods("/api/claw/general")) == ("POST",)
-    without = owner.replace(route, 'Route("/removed/claw", claw_general_execute, methods=["POST"])', 1)
+    assert tuple(contract._registered_methods("/api/claw/manual-intake/execute")) == ("POST",)
+    without = owner.replace(route, 'Route("/removed/claw", claw_manual_intake_execute, methods=["POST"])', 1)
     assert without != owner
     swap(monkeypatch, "APP_FACTORY_CLAW", without, tmp_path)
-    assert tuple(contract._registered_methods("/api/claw/general")) == ()
+    assert tuple(contract._registered_methods("/api/claw/manual-intake/execute")) == ()
     assert contract.findings() == [], "Claw does not widen the app platform route allowlist"
 
 
@@ -241,9 +241,38 @@ def test_work_scopes_are_routing_labels_and_an_unknown_one_is_refused(tmp_path, 
 
 
 def test_the_calendar_branch_guard_cannot_be_softened(tmp_path, monkeypatch) -> None:
-    real = contract._read(contract.CHAT_ROUTES)
-    swap(monkeypatch, "CHAT_ROUTES", real.replace("util_scope is None", "True"), tmp_path)
-    assert "CALENDAR_BRANCH_NOT_GUARDED" in contract.findings()
+    routes = contract._read(contract.CHAT_ROUTES)
+    softened = (
+        # the shared judgement stops refusing a declared request, or lets a caller forget it
+        ("CALENDAR_TURN", "    if util_scope is not None:\n", "    if False:\n"),
+        ("CALENDAR_TURN", "util_scope: Any) -> CalendarTurn", "util_scope: Any = None) -> CalendarTurn"),
+        # one lane stops handing over what the request declared
+        ("CHAT_ROUTES", "    calendar_ask = calendar_turn(messages, timezone_name=timezone_name, util_scope=util_scope)",
+         "    calendar_ask = calendar_turn(messages, timezone_name=timezone_name, util_scope=None)"),
+        ("CHAT_ROUTES", "calendar_turn(messages, timezone_name=timezone_name, util_scope=util_scope).op",
+         "calendar_turn(messages, timezone_name=timezone_name, util_scope=None).op"),
+        ("CHAT_ROUTES", "    util_scope = declared_util_scope(raw)\n", "    util_scope = None\n"),
+        # The stream must pass the original request, not an empty scope carrier.
+        ("CHAT_ROUTES", "store, latest_user_text, raw, browser_project_id)\n",
+         "store, latest_user_text, {}, browser_project_id)\n"),
+        ("CHAT_ROUTES", "await _api_chat_stream_calendar(", "await bypass_calendar("),
+        ("CHAT_ROUTES", "    calendar_response, util_scope, google_connector_turn = await",
+         "    raw = {}\n    calendar_response, util_scope, google_connector_turn = await"),
+        # one lane enters the calendar without the judgement
+        ("CHAT_ROUTES", "    if needs_native_calendar and not native_read_moved_to_connector:\n",
+         "    if calendar_store is not None and not native_read_moved_to_connector:\n"),
+        ("CHAT_ROUTES", "    if needs_native_calendar:\n", "    if True:\n"),
+        ("CHAT_ROUTES", "    if needs_native_calendar:\n", "    if needs_native_calendar or calendar_store:\n"),
+        ("CHAT_ROUTES", '    needs_native_calendar = calendar_ask.op != "none"\n', "    needs_native_calendar = True\n"),
+    )
+    for owner, guard, without in softened:
+        with monkeypatch.context() as patch:
+            real = contract._read(getattr(contract, owner))
+            assert guard in real, guard
+            swap(patch, owner, real.replace(guard, without), tmp_path)
+            assert contract.findings() == ["CALENDAR_BRANCH_NOT_GUARDED"], (owner, without)
+    swap(monkeypatch, "CHAT_ROUTES", routes, tmp_path)
+    assert contract.findings() == []
 
 
 def test_the_origin_expectation_stays_server_owned(tmp_path, monkeypatch) -> None:
@@ -293,22 +322,25 @@ def test_the_storage_ceilings_and_media_are_the_existing_ones(tmp_path, monkeypa
 
 def test_a_new_canonical_product_id_cannot_be_assumed(tmp_path, monkeypatch) -> None:
     real = contract._read(contract.IDENTITY_AUTHORITY)
-    widened = real.replace('frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61"})',
-                           'frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61", "b72"})')
+    widened = real.replace('frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61", "global-classroom"})',
+                           'frozenset({"b62", "b54-padiem-claw", "lovetree-4-0", "b61", "global-classroom", "b72"})')
     assert widened != real
     swap(monkeypatch, "IDENTITY_AUTHORITY", widened, tmp_path)
     assert "IDENTITY_PRODUCT_ALLOWLIST_DRIFT" in contract.findings()
 
 
 def test_a_link_only_product_cannot_be_quietly_promoted(tmp_path, monkeypatch) -> None:
-    # 7541: b61 is admitted for account-number issuance only. Dropping it from
-    # the link-only tier would hand it sessions and the reverse lookup.
+    # 7541: b61 and global-classroom are admitted for account-number issuance
+    # only. Dropping either from the link-only tier would hand it sessions and
+    # the reverse lookup.
     real = contract._read(contract.IDENTITY_AUTHORITY)
-    promoted = real.replace('_LINK_ONLY_PRODUCTS: frozenset[str] = frozenset({"b61"})',
-                            '_LINK_ONLY_PRODUCTS: frozenset[str] = frozenset({})')
-    assert promoted != real
-    swap(monkeypatch, "IDENTITY_AUTHORITY", promoted, tmp_path)
-    assert "IDENTITY_PRODUCT_ALLOWLIST_DRIFT" in contract.findings()
+    for remaining in ('{}', '{"b61"}', '{"global-classroom"}'):
+        promoted = real.replace(
+            '_LINK_ONLY_PRODUCTS: frozenset[str] = frozenset({"b61", "global-classroom"})',
+            f'_LINK_ONLY_PRODUCTS: frozenset[str] = frozenset({remaining})')
+        assert promoted != real
+        swap(monkeypatch, "IDENTITY_AUTHORITY", promoted, tmp_path)
+        assert "IDENTITY_PRODUCT_ALLOWLIST_DRIFT" in contract.findings(), remaining
 
 
 def test_a_missing_platform_route_is_reported_by_name(tmp_path, monkeypatch) -> None:

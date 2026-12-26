@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from app.d1_sqlite import SqliteD1, connect
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
 from app.history_constants import CONNECTOR_REQUEST_PREFIX, CONNECTOR_RUN_TITLE_PREFIX
+from app.history_run_summary import RUN_TEXT_CLEARED
 from app.local_cpython import apply_migrations
 from app.local_r2 import LocalDiskR2
 
@@ -133,12 +134,15 @@ def scalar(host, sql: str, *values):
 
 
 def remains(host, conversation_id: str) -> tuple[int, int, int, int]:
-    """(conversation rows, messages, runs, stored originals) still there for one conversation."""
+    """(conversation rows, messages, runs, stored originals) still there for one conversation.
+
+    A run whose text is gone does not count: its emptied row stays on purpose.
+    """
     return (
         scalar(host, "SELECT COUNT(*) FROM conversations WHERE id=?", conversation_id),
         scalar(host, "SELECT COUNT(*) FROM messages WHERE conversation_id=?", conversation_id),
-        scalar(host, "SELECT COUNT(*) FROM claw_run_history WHERE conversation_id=?",
-               conversation_id),
+        scalar(host, "SELECT COUNT(*) FROM claw_run_history WHERE conversation_id=? AND NOT "
+               + RUN_TEXT_CLEARED, conversation_id),
         len(host.bucket.list({"prefix": ORIGINAL_PREFIX + conversation_id + "/"}).objects),
     )
 

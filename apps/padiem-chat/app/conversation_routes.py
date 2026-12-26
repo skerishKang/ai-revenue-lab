@@ -16,6 +16,7 @@ from .purge_marker import release_stale_marker, unmark_after_failure
 from .history import HistoryPinUnavailable, HistoryStore, validate_conversation_id
 from .history import PRODUCT_SCOPE_CHAT
 from .history import MAX_HISTORY_TITLE_CHARS
+from .mcp_approval_pending import approval_conversation_index, pending_approvals_for_owner
 from .project_files import project_file_trash_expired
 from .trash_cursor import TrashCursorError
 from .history_conversation_page import (
@@ -23,6 +24,7 @@ from .history_conversation_page import (
     TOOL_PEEK_ROWS,
 )
 from .swallowed_failure_log import log_swallowed_failure
+from .purged_conversation_pc_records import clear_after_delete
 
 _LOG = logging.getLogger(__name__)
 
@@ -74,7 +76,7 @@ async def api_conversations(request: Request) -> JSONResponse:
         return JSONResponse({"conversations": trashed, "next_cursor": next_cursor})
     page_fn = getattr(store, "list_conversations_page", None)
     if callable(page_fn) and any(name in params for name in ("limit", "cursor", "kind")):
-        return await _conversation_page(store, page_fn, uid, params)
+        return await _conversation_page(store, page_fn, uid, params, request)
     try:
         conversations = await store.list_conversations(uid, product_scope=PRODUCT_SCOPE_CHAT)
     except Exception as exc:
@@ -89,12 +91,14 @@ def _invalid(code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=400)
 
 
-async def _conversation_page(store, page_fn, uid: str, params) -> JSONResponse:
+async def _conversation_page(store, page_fn, uid: str, params, request=None) -> JSONResponse:
     """최근 대화 한 페이지(``limit``, ``cursor``, ``kind``).
 
     첫 화면은 일반 대화(``kind=chat``)의 첫 20개만 받고, 외부 AI 작업은 묶음을 펼칠 때
     ``kind=tool``로 따로 받는다. 첫 페이지에는 외부 AI 작업이 있는지(``has_tool``)만 실어
     묶음 줄을 보일지 정한다. 인자가 하나도 없는 예전 호출은 위의 전체 목록 그대로다.
+    #10306: 첫 일반 대화 페이지는 이어서 대기 중인 승인 수와 첫 승인 번호를 싣고,
+    외부 AI 작업 줄에는 그 기록이 기다리는 승인 번호를 붙인다. 새 요청은 만들지 않는다.
     """
 
     try:
@@ -108,11 +112,21 @@ async def _conversation_page(store, page_fn, uid: str, params) -> JSONResponse:
         return _invalid("invalid_kind", "kind 는 chat, tool, all 중 하나여야 합니다.")
     raw_cursor = params.get("cursor")
     cursor = raw_cursor.strip() if isinstance(raw_cursor, str) and raw_cursor.strip() else None
+    pending = await pending_approvals_for_owner(request, uid) if cursor is None else []
+    index = approval_conversation_index(uid, pending) if kind in ("tool", "all") else {}
     try:
         conversations, next_cursor = await page_fn(
             uid, product_scope=PRODUCT_SCOPE_CHAT, limit=limit, cursor=cursor, kind=kind)
+        if index:
+            conversations = [
+                {**row, "pending_approval_id": index[row["id"]]}
+                if isinstance(row, dict) and row.get("id") in index else row
+                for row in conversations
+            ]
         body: dict = {"conversations": conversations, "next_cursor": next_cursor}
         if kind == "chat" and cursor is None:
+            body["pending_approvals"] = len(pending)
+            body["pending_approval_id"] = pending[0]["id"] if pending else None
             tool_rows, _ = await page_fn(
                 uid, product_scope=PRODUCT_SCOPE_CHAT, limit=TOOL_PEEK_ROWS, cursor=None, kind="tool")
             body["has_tool"] = bool(tool_rows)
@@ -400,4 +414,5 @@ async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
             unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT, purging_at=marked_at,
             event="conversation_routes", stage="conversation_permanent_delete_unmark_not_purged")
         return _trash_unavailable()
-    return JSONResponse({"purged": True, "conversation_id": cid})
+    return JSONResponse({"purged": True, "conversation_id": cid},
+                        background=clear_after_delete(store, uid))

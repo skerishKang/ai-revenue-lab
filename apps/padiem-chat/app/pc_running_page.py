@@ -5,6 +5,9 @@ queue stages a read-only page request from the job's own row, and the PC answers
 one frame. The queue keeps that frame until this read takes it, and this module checks the
 frame against the page that was asked for before any byte is returned. A page is never a
 conversation message.
+
+A job the PC helper runs itself is answered by the queue at once, from the output the helper
+already reported, as the same frame: then no page request exists and the PC is not asked.
 """
 from __future__ import annotations
 
@@ -58,9 +61,12 @@ async def read_running_job_page(history, *, user_id, job_id, offset, length, wai
         dispatch_id = await create(user_id=user_id, job_id=job_id, offset=offset, length=length)
     except Exception:
         return {"refused": UNAVAILABLE_PAGE}
+    deadline = time.monotonic() + wait_seconds
+    if isinstance(dispatch_id, dict):
+        return await _reported_job_page(create, dispatch_id, deadline, offset, dict(
+            user_id=user_id, job_id=job_id, offset=offset, length=length))
     if not isinstance(dispatch_id, str) or not dispatch_id:
         return None
-    deadline = time.monotonic() + wait_seconds
     while True:
         try:
             frame = await held(dispatch_id=dispatch_id)
@@ -71,6 +77,25 @@ async def read_running_job_page(history, *, user_id, job_id, offset, length, wai
         if time.monotonic() >= deadline:
             return {"running": True}
         await asyncio.sleep(PAGE_PROBE_SECONDS)
+
+
+async def _reported_job_page(create, answer, deadline, offset, page):
+    """The queue's own answer for a helper-run job; an offset not reached yet is asked again."""
+    while isinstance(answer, dict):
+        if isinstance(answer.get("frame"), str):
+            return _page_fields(answer["frame"], offset)
+        if time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(PAGE_PROBE_SECONDS)
+        try:
+            answer = await create(**page)
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_running_page", stage="reported_job_page", exc=exc)
+            return {"refused": UNAVAILABLE_PAGE}
+    # Not reached in time, or the job ended meanwhile: the next read says which.
+    return {"running": True}
+
 
 async def read_reported_shell_page(history, *, user_id, job_id, offset, length):
     """Read the server's verified stdout inbox, never stage a PC exchange.

@@ -6,17 +6,17 @@ from padiem_ai_core.pc_walk_arguments import SEARCH_PAGE_ROWS, WALK_CURSOR, vali
 
 from .claw_pc_search_command import pc_search_roots
 from .claw_pc_search_pager import pc_search_cancel_command, pc_search_page_command, search_identity
-from .claw_pc_walk import pc_walk_command
+from .claw_pc_walk import PC_WALK_SLICE_MS, pc_walk_command
 from .oracle_mesh_pc_paths import PC_FILES_LIST_PAGE_SIZE
 from .oracle_mesh_pc_read import _pc_files_command, _pc_files_windows_folder
-from .pc_file_direct import list_header
+from .pc_file_direct import list_deep_header, list_header, search_page_header, walk_header
 from .pc_share_timeout import share_command_prefix, share_roots_of
 
 
 def search_pc_page(
     *, payload: dict, roots: list[dict], query: str, mode: str, limits: PcToolLimits,
     owner: str, device: str, legacy_device: str, request_ref: str,
-    parser_ready: bool = False,
+    parser_ready: bool = False, approved: list[dict] | None = None,
 ) -> str:
     if not valid_search_page(payload):
         raise ValueError("invalid search page")
@@ -36,10 +36,16 @@ def search_pc_page(
     # folder operation, so the connector can time the share call. The walk
     # lane carries the same declaration as the one-shot command it replaces.
     prefix = share_command_prefix(roots)
+    # #9124: a search may also say what it asks for, so a helper can do the page itself
+    # (``approved`` is the account's own approved folders, which the queue checks again).
+    asked = {"approved": approved or roots, "mode": mode, "query": query, "page_size": size,
+             "cursor": cursor, "cancel": cancel, "owner": owner}
     if ((multiple or limits.legacy_search_max_results is None)
             and (cursor is None or WALK_CURSOR.fullmatch(cursor))):
         seconds = limits.search_session_seconds
-        return prefix + pc_walk_command(
+        header = walk_header(roots=pairs, depth=1, device=device, slice_ms=PC_WALK_SLICE_MS,
+                             limits=limits, **asked)
+        return prefix + header + pc_walk_command(
             roots=pairs, mode=mode, query=query, owner=owner, device=device, request_ref=request_ref,
             cursor=cursor, page_size=size, cancel=cancel, parser_ready=parser_ready,
             max_results=limits.search_max_results,
@@ -54,9 +60,10 @@ def search_pc_page(
         # carries a cursor that cannot name one of these roots.
         raise ValueError("invalid search cursor")
     shares = share_roots_of(roots)
+    header = search_page_header(path=pairs[0][1], device=legacy_device, limits=limits, **asked)
     if cancel:
         # An existing single-root session still uses its original marker.
-        return pc_search_cancel_command(
+        return header + pc_search_cancel_command(
             search_id=cursor, owner_id=search_identity(owner), device_id=search_identity(legacy_device),
         )
     seconds, duration = limits.search_page_seconds, limits.search_session_seconds
@@ -73,7 +80,7 @@ def search_pc_page(
         session_time_ms=None if duration is None else duration * 1000,
         parser_ready=parser_ready,
     )
-    return prefix + command
+    return prefix + header + command
 
 
 def list_pc_page(
@@ -84,7 +91,13 @@ def list_pc_page(
         raise ValueError("invalid listing page")
     depth = payload.get("depth", 1)
     if depth > 1 and limits.list_max_rows is None:
-        return pc_walk_command(
+        header = walk_header(
+            roots=[("", root.rstrip("/") + ("/" + relative if relative else ""))],
+            approved=[{"path": root}], mode="list", query="", depth=depth, page_size=SEARCH_PAGE_ROWS,
+            cursor=payload.get("cursor"), cancel=False, owner=owner, device=device,
+            slice_ms=PC_WALK_SLICE_MS, limits=None,
+        )
+        return header + pc_walk_command(
             roots=[("", _pc_files_windows_folder(root, relative))], mode="list",
             owner=owner, device=device, request_ref=request_ref,
             cursor=payload.get("cursor"), depth=depth,
@@ -93,7 +106,8 @@ def list_pc_page(
     offset = payload.get("offset", 0)
     # #9124: one page of one folder may also say what it asks for, so a helper can do it itself.
     header = list_header(root=root, relative=relative, offset=offset,
-                         page_size=PC_FILES_LIST_PAGE_SIZE) if depth == 1 else ""
+                         page_size=PC_FILES_LIST_PAGE_SIZE) if depth == 1 else list_deep_header(
+        root=root, relative=relative, depth=depth, max_rows=limits.list_max_rows)
     return share_command_prefix([root]) + header + _pc_files_command(
         op="list", root=root, relative=relative, depth=depth, offset=offset,
         limits=limits,

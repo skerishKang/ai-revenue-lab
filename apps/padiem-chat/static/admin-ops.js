@@ -610,37 +610,68 @@
   }
 
   /* ---- PC release observations (#8192) ---------------------------------- */
+  const ROLLOUT_STAGES = { internal: "내부 PC", percentage: "일부 배포", all: "전체", paused: "멈춤", remaining: "나머지 PC" };
+  const ROLLOUT_ERRORS = {
+    rollout_changed: "다른 관리자가 먼저 바꿨거나 후보가 달라졌습니다. 새로 읽은 내용을 확인하세요.",
+    candidate_incomplete: "도우미·문서 파서·목록 해시가 모두 있는 후보만 채택할 수 있습니다.",
+    candidate_not_newer: "지금 목표보다 새 버전이 아니라서 채택할 수 없습니다.",
+    candidate_below_minimum: "최소 지원 버전보다 낮아서 채택할 수 없습니다.",
+    candidate_files_mismatch: "게시된 파일이 후보의 해시와 다르거나 빠져 있어 채택하지 않았습니다.",
+  };
+  function rolloutStage(plan) {
+    return ROLLOUT_STAGES[plan.stage] + (plan.stage === "percentage" ? " " + plan.percent + "%" : "");
+  }
+  function adoptQuestion(plan) {
+    const paused = plan.stage === "paused";
+    // The server keeps the last fully opened release for the other PCs.
+    const others = plan.stage === "all" ? plan.target : plan.stable;
+    return "후보 " + plan.candidate.version + " 을(를) 채택할까요?\n\n" +
+      "목표: " + (plan.target ? plan.target.version : "없음") + " → " + plan.candidate.version + "\n" +
+      "단계: " + (plan.initialized ? rolloutStage(plan) : "기록 없음") + " → " + (paused ? "멈춤 유지" : "내부 PC") + "\n" +
+      "나머지 PC와 새로 연결하는 PC: " + (others ? others.version + " 제공" : "전체 단계가 될 때까지 도우미를 받지 못함");
+  }
   function renderPcRollout(plan) {
     const panel = $("opsPcRollout");
     if (!panel) return;
     panel.hidden = !plan;
     if (!plan) return;
-    const labels = { internal: "내부 PC", percentage: "일부 배포", all: "전체", paused: "멈춤", remaining: "나머지 PC" };
-    $("opsPcRolloutSummary").textContent = "안정 " + plan.stable.version + " · 대상 " + plan.target.version +
-      " · " + labels[plan.stage] + (plan.stage === "percentage" ? " " + plan.percent + "%" : "") +
-      (plan.initialized ? "" : " · 기준 버전 미등록");
+    $("opsPcRolloutSummary").textContent = plan.initialized
+      ? "지금 단계 " + rolloutStage(plan) + " · 지금 목표 " + plan.target.version +
+        " · 안정 " + (plan.stable ? plan.stable.version : "없음")
+      : "기록된 버전이 없어 어떤 PC에도 도우미를 주지 않습니다.";
+    const waiting = $("opsPcRolloutCandidate");
+    waiting.hidden = !plan.candidate;
+    waiting.textContent = plan.candidate
+      ? "채택 대기 " + plan.candidate.version +
+        (plan.candidate.refusal ? " · " + (ROLLOUT_ERRORS[plan.candidate.refusal] || "채택할 수 없습니다.") : "")
+      : "";
     const input = $("opsPcRolloutPercent");
     input.value = plan.percent;
-    input.disabled = false;
-    const buttons = { initialize: $("opsPcRolloutInitialize"), percentage: $("opsPcRolloutSave"),
+    input.disabled = !plan.initialized;
+    const buttons = { adopt: $("opsPcRolloutAdopt"), percentage: $("opsPcRolloutSave"),
       next: $("opsPcRolloutNext"), pause: $("opsPcRolloutPause") };
     for (const [action, button] of Object.entries(buttons)) {
-      button.hidden = action === "initialize" ? plan.initialized : !plan.initialized;
-      button.disabled = (action === "next" && plan.stage === "all") ||
+      button.hidden = action === "adopt" ? !plan.candidate : !plan.initialized;
+      button.disabled = (action === "adopt" && Boolean(plan.candidate?.refusal)) ||
+        (action === "next" && plan.stage === "all") ||
         (action === "pause" && plan.stage === "paused");
       button.onclick = async () => {
-        if ($("adminContent").hidden || !input.reportValidity()) return;
+        if ($("adminContent").hidden) return;
+        if (action === "adopt" ? !window.confirm(adoptQuestion(plan)) : !input.reportValidity()) return;
         for (const control of Object.values(buttons)) control.disabled = true;
         input.disabled = true;
         setStatus("opsPcRolloutStatus", "");
+        const change = action === "adopt"
+          ? { action, revision: plan.revision, candidate_sha256: plan.candidate.sha256,
+            candidate_manifest_sha256: plan.candidate.release_manifest_sha256 }
+          : { action, percent: Number(input.value), revision: plan.revision, target_sha256: plan.target.sha256 };
         try {
           const result = await call("/api/admin/ops-pc-versions/rollout", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action, percent: Number(input.value), revision: plan.revision,
-              target_sha256: plan.target.sha256 }),
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
           });
           if (result.status !== 200 || result.body?.ok !== true) {
-            setStatus("opsPcRolloutStatus", "배포 설정을 저장하지 못했습니다. 다시 확인하세요.");
+            setStatus("opsPcRolloutStatus", ROLLOUT_ERRORS[result.body?.error] ||
+              "배포 설정을 저장하지 못했습니다. 다시 확인하세요.");
           }
         } catch (_) {
           setStatus("opsPcRolloutStatus", "배포 설정 연결에 실패했습니다.");
@@ -654,7 +685,7 @@
     for (const name of ["internal", "percentage", "remaining"]) {
       const group = plan.groups[name];
       const row = node("tr");
-      for (const [index, value] of [labels[name], group.total, group.updated, group.failed, group.rollback].entries()) {
+      for (const [index, value] of [ROLLOUT_STAGES[name], group.total, group.updated, group.failed, group.rollback].entries()) {
         row.append(node("td", value, ["col-opt", "col-name", "", "", "col-opt"][index] || undefined));
       }
       body.append(row);
@@ -679,7 +710,7 @@
     owner_setting_missing: "자동 갱신 설정 없음", owner_setting_invalid: "자동 갱신 설정 확인 불가",
     owner_unresolved: "소유자 세션 확인 불가", scope_subject: "소유자 범위 불일치", target_mismatch: "대상 PC 불일치",
     oracle_mesh_unconfigured: "원격 실행 준비 안 됨", reservation_denied: "동시 실행 한도", retry_waits: "재시도 간격 대기",
-    in_flight: "진행 중", receipt_timeout: "응답 시간 초과", precontact_refused: "보내기 전 거절",
+    updater_unreadable: "업데이터 상태를 읽지 못함", in_flight: "진행 중", receipt_timeout: "응답 시간 초과", precontact_refused: "보내기 전 거절",
     attempts_exhausted: "재시도 한도 도달"};
   const retryLabels = {scheduled: "다음 주기에 다시 시도", exhausted: "재시도 한도 도달"};
   function registrationLabel(row) {
@@ -719,7 +750,7 @@
       previewSha = null;
       if (result.status !== 200 || result.body?.ok !== true || !Array.isArray(result.body.devices)) {
         const base = rolloutInitialized === false
-          ? " 기준 버전이 없어 미리 보기가 제한됐습니다. 기준 버전을 먼저 등록하세요."
+          ? " 기록된 도우미 버전이 없어 미리 보기가 제한됐습니다. 후보를 먼저 채택하세요."
           : "";
         setStatus("opsPcRefreshStatus", "갱신 작업을 완료하지 못했습니다: " + refreshError(result).replace(/\.+$/, "") + "." + base);
         return;
@@ -729,7 +760,7 @@
       const summary = Object.entries(refreshLabels).map(([key, value]) =>
         value + " " + rows.filter(row => row.action === key).length + "대").join(" · ");
       const base = dryRun && rolloutInitialized === false
-        ? " 기준 버전이 없습니다. 기준 버전을 먼저 등록하세요 — 등록하면 현재 안정 버전이 기준선으로 저장되고 배포 단계가 전체로 열립니다."
+        ? " 기록된 도우미 버전이 없습니다. 후보를 먼저 채택하세요 — 채택하면 내부 PC 단계부터 시작합니다."
         : "";
       setStatus("opsPcRefreshStatus", (dryRun ? "미리 보기: " : "실행 결과: ") + summary + "." + base);
       await loadPcVersions();
@@ -763,24 +794,16 @@
       }
       renderPcRollout(result.body.rollout);
       rolloutInitialized = result.body.rollout ? result.body.rollout.initialized : null;
-      for (const item of result.body.devices) {
+      const pc = window.PadiemOpsPc;
+      for (const item of pc.order(result.body.devices)) {
         const row = node("tr");
-        const missing = item.received_at ? "정보 없음" : "보고 없음";
-        const version = item.helper_version
-          ? item.helper_version + (item.helper_build ? " (" + item.helper_build + ")" : "")
-          : item.helper_build || missing;
-        const updateLabels = {current: "최신", pending: "확인 중", success: "업데이트 완료",
-          hash_mismatch: "해시 불일치", signature_mismatch: "서명 불일치",
-          download_failed: "내려받기 실패", manifest_rejected: "버전 정보 거부", deferred: "대기", rollback: "롤백",
-          available: "새 버전 있음", registration_failed: "자동 업데이트 등록 실패"};
-        const reportedVersion = updateLabels[item.update_result]
-          ? version + " · " + updateLabels[item.update_result] +
-            (item.update_registration_error ? " (" + item.update_registration_error + ")" : "") : version;
-        const deviceLabel = item.display_name || (item.device_id ? "…" + item.device_id.slice(-6) : "정보 없음");
-        for (const [index, value] of [deviceLabel, reportedVersion, meshVersion(item.mesh_agent_version) || missing,
+        const missing = pc.missing(item);
+        const deviceLabel = item.display_name || (item.device_id ? "…" + item.device_id.slice(-6) : "이름 없음");
+        for (const [index, value] of [deviceLabel, pc.helper(item), meshVersion(item.mesh_agent_version) || missing,
           (item.received_at || item.last_healthy_at) ? fmtDate(item.received_at || item.last_healthy_at) : missing, registrationLabel(item.updater_registration)].entries()) {
           row.append(node("td", value, ["col-name", "", "col-opt", "", "col-opt"][index] || undefined));
         }
+        if (pc.problem(item)) row.cells[1].replaceChildren(node("strong", row.cells[1].textContent));
         body.append(row);
       }
       setStatus("opsPcVersionsStatus", result.body.devices.length ? "" : "연결된 PC가 없습니다.");

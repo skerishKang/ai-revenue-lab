@@ -83,13 +83,14 @@ from .member_grade_access import claw_execution_tier_denial, verified_pc_tool_li
 from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 from .pc_run_queue import run_queue_block
 from .model_policy import (
-    ADMIN_B14_MODEL_ID,
+    current_admin_model_id,
     resolve_claw_execution_grade,
 )
 
 from .auth_routes import auth_ready, current_user_id
 from .swallowed_failure_log import log_swallowed_failure
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
+from .chat_attachment_pc_result import run_result_reader
 from .claw_execute_receipt_store import (
     D1ClawExecuteReceiptStore,
     LEASE_RENEW_SECONDS,
@@ -1023,11 +1024,14 @@ async def _claw_manual_intake_validate(request: Request) -> tuple[JSONResponse |
     from .central_model_route_runtime import resolve_claw_tier_model
 
     if grade.admin_lane:
-        # The administrator lane selects the one exact administrator model.
-        # It is not a centrally routed member grade.
+        # The administrator lane selects the administrator grade's current
+        # primary (#10261), following the model server's stored order.
+        from . import tier_order_runtime
+
+        await tier_order_runtime.refresh_from_request(request)
         claw_route = SimpleNamespace(
             ok=True,
-            model_id=ADMIN_B14_MODEL_ID,
+            model_id=current_admin_model_id(),
             fallback_model_id=None,
             source="admin",
         )
@@ -2035,7 +2039,22 @@ async def claw_pending_result(request: Request) -> JSONResponse:
                     "result_unconfirmed_reason"
                 ) in ("pc_dispatch_expired", "pc_result_unconfirmed"):
                     uncertainty = queue_state["result_unconfirmed_reason"]
-                    status = "result_unconfirmed"
+        if status in ("pending", "running"):
+            from .history_pc_run_state import settle_open_pc_run
+
+            closed_status = await settle_open_pc_run(history, user_id=uid, run_id=run_id)
+            if closed_status is not None:
+                fresh = await history.get_claw_run(uid, run_id)
+                if isinstance(fresh, dict):
+                    row = fresh
+                status = (
+                    "result_unconfirmed"
+                    if (uncertainty is not None and closed_status == "failed"
+                        and row.get("result_summary") != "pc_read_failed")
+                    else closed_status
+                )
+            elif uncertainty is not None:
+                status = "result_unconfirmed"
         result = {"run_id": run_id, "conversation_id": cid, "status": status}
         if uncertainty is not None:
             result["reason"] = uncertainty
@@ -2064,7 +2083,7 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             # conversation scope. A model reply is reported as a model reply;
             # it is never presented as a verified PC execution result, and an
             # unverified run keeps the truthful unavailable state.
-            reader = getattr(history, "get_claw_run_result", None)
+            reader = run_result_reader(history)
             resolved: object = None
             if callable(reader):
                 resolved = await reader(uid, run_id, cid)
@@ -2087,7 +2106,7 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             # run's own conversation message (for example not_executed). Show
             # that receipt instead of leaving only a bare failure; a missing
             # read never turns the failure into a 503.
-            reader = getattr(history, "get_claw_run_result", None)
+            reader = run_result_reader(history)
             resolved = None
             if callable(reader):
                 try:
@@ -2183,6 +2202,25 @@ async def claw_runs_history(request: Request) -> JSONResponse:
     # away lands in the conversation that started it — without the user doing
     # anything and without any caller choosing a destination.
     await _reconcile_local_runner_runs(request, uid, runs)
+
+    from .history_pc_run_state import settle_open_pc_run
+    from .pc_dispatch_ttl import answer_window_ended
+
+    for run in runs:
+        if not isinstance(run, dict) or run.get("status") not in ("pending", "running"):
+            continue
+        run_id = run.get("run_id")
+        if not isinstance(run_id, str) or not run_id:
+            continue
+        # A run whose answer window is still open is working, not ended: the
+        # queue is not asked about it and the listed row is left as it is.
+        if not answer_window_ended(run):
+            continue
+        closed = await settle_open_pc_run(
+            history_store, user_id=uid, run_id=run_id, run_row=run,
+        )
+        if closed is not None:
+            run["status"] = closed
 
     return JSONResponse({"ok": True, "runs": runs, "has_more": has_more}, status_code=200, headers=_NO_STORE_HEADERS)
 

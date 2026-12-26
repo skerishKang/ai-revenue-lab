@@ -49,6 +49,11 @@
     setStatus("");
     clearError();
     if (body) body.focus();
+    // A partially visible textarea can receive focus behind the fixed tabs.
+    const tabs = document.querySelector(".mobile-tabbar");
+    if (tabs?.offsetHeight && form.getBoundingClientRect().bottom > tabs.getBoundingClientRect().top) {
+      form.scrollIntoView({ block: "center" });
+    }
   };
   const resetForm = () => {
     form.reset();

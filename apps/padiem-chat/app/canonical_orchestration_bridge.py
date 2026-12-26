@@ -7,10 +7,12 @@ replaced with a freshly resolved Shared Control Plane canonical subject.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 import re
 from typing import Any, Protocol
+
+from padiem_ai_core.conversation_bounds import ConversationTurnOptions
 
 from .control_plane_identity import IdentityBridgeError
 from .orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationError
@@ -85,6 +87,8 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
         pc_delegation: Mapping[str, Any] | None = None,
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
+        conversation_options: ConversationTurnOptions | None = None,
+        pc_first_decision: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         resolved_subject_id = self._current_engine_subject.get()
         if resolved_subject_id is None:
@@ -117,6 +121,8 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
             pc_gateway=pc_gateway,
             **({"byok_selection": byok_selection} if byok_selection is not None else {}),
             timeout_seconds=timeout_seconds,
+            **({"conversation_options": conversation_options} if conversation_options is not None else {}),
+            **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
         )
 
     async def start(
@@ -138,6 +144,10 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
         pc_delegation: Mapping[str, Any] | None = None,
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
+        conversation_options: ConversationTurnOptions | None = None,
+        byok_selection: Mapping[str, str] | None = None,
+        on_text: Callable[[str], None] | None = None,
+        pc_first_decision: Mapping[str, Any] | None = None,
     ):
         resolved_subject_id = await self._resolve_engine_subject(user_id)
         if subject_id is not None and subject_id != resolved_subject_id:
@@ -165,6 +175,10 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
                 pc_delegation=pc_delegation,
                 pc_gateway=pc_gateway,
                 timeout_seconds=timeout_seconds,
+                **({"conversation_options": conversation_options} if conversation_options is not None else {}),
+                **({"byok_selection": byok_selection} if byok_selection is not None else {}),
+                **({"on_text": on_text} if on_text is not None else {}),
+                **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
             )
         finally:
             self._current_engine_subject.reset(token)
@@ -188,6 +202,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
         pc_delegation: Mapping[str, Any] | None = None,
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
+        conversation_options: ConversationTurnOptions | None = None,
     ):
         # Async generators do not pass through start(): resolve the same
         # canonical identity before the inherited stream builds its request.
@@ -216,6 +231,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
             product_identity=product_identity,
             timeout_seconds=timeout_seconds,
             **({"byok_selection": byok_selection} if byok_selection is not None else {}),
+            **({"conversation_options": conversation_options} if conversation_options is not None else {}),
         )
         try:
             async for record in iterator:
@@ -234,6 +250,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
         pause_id: str,
         outcome: str,
         user_credential_resolver: Any = None,
+        pc_run: Any = None,
     ):
         current_subject = await self._resolve_engine_subject(user_id)
         # Read-only preflight. The base bridge still owns the actual decision/state
@@ -256,4 +273,5 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
             outcome=outcome,
             **({"user_credential_resolver": user_credential_resolver}
                if user_credential_resolver is not None else {}),
+            **({"pc_run": pc_run} if pc_run is not None else {}),
         )

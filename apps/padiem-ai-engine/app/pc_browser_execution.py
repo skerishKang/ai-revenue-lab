@@ -21,10 +21,13 @@ from kagent.pc_browser_tools import (
     is_secret_target, needs_confirmation, validate_arguments,
 )
 from kagent.pc_query_adapter import CLAW_APP_ID, PC_QUERY_OWNER, PC_QUERY_RUN_SCOPE
-from padiem_ai_core.pc_browser_failure import browser_failure_stage, failed_browser_step_code, failed_command_code
+from padiem_ai_core.pc_browser_failure import (
+    BROWSER_ADDRESS_CODES, browser_failure_answer, browser_failure_stage, failed_browser_step_code,
+    failed_command_code, refused_step_code,
+)
 from padiem_ai_core.pc_browser_result import PcBrowserResultError, browser_observation
+from padiem_ai_core.pc_browser_url import normalize_pc_browser_url
 from padiem_ai_core.tool_runtime import ToolHandlerError
-from padiem_ai_core.web_runtime import normalize_public_url
 from app.pc_mcp_response import bounded_mcp_response, watch_mcp_dispatch
 from app.swallowed_failure_log import log_swallowed_failure
 
@@ -40,9 +43,9 @@ _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _CODE = re.compile(r"[a-z][a-z0-9_]{2,80}\Z")
 
 
-def _public(value):
+def _page(value):
     try:
-        return normalize_public_url(value) if isinstance(value, str) else None
+        return normalize_pc_browser_url(value) if isinstance(value, str) else None
     except ValueError:
         return None
 
@@ -63,9 +66,9 @@ def browser_step_question(tool_id, arguments, *, records=(), observations=(), st
     before = records[:index] if index is not None else ()
     previous = next((row["content"] for row in reversed(before) if row.get("role") == "assistant"), "")
     if tool_id == BROWSER_OPEN_TOOL_ID:
-        target = _public(arguments.get("url"))
+        target = _page(arguments.get("url"))
         if target is None:
-            return "어느 공개 웹페이지를 열까요? 주소를 알려 주세요."
+            return "어느 웹페이지를 열까요? 공개 주소나 이 PC 안 주소(localhost, 127.0.0.1, ::1)를 알려 주세요."
         # A domain explicitly named by the user also admits its conventional
         # https URL, but cannot admit an invented path/query on that domain.
         variants = (target, target.removeprefix("https://").removeprefix("http://"))
@@ -88,12 +91,12 @@ def browser_step_question(tool_id, arguments, *, records=(), observations=(), st
     value = arguments.get("value") if action == "type" else None
     if action == "type" and is_secret_target(target):
         return confirmation_question(target, action=action)
-    url = _public(state.get("browser_url"))
+    url = _page(state.get("browser_url"))
     if url is None and _YES.fullmatch(speech):
         # A native model can choose the confirmed action as its first tool in
         # the new request. Recover only the exact prior assistant question's
-        # public URL, never a URL supplied as an action argument or page text.
-        previous_url = _public(previous.partition(" 페이지에서 '")[0])
+        # URL, never a URL supplied as an action argument or page text.
+        previous_url = _page(previous.partition(" 페이지에서 '")[0])
         if previous_url and previous.strip() == confirmation_question(
                 target, action=action, url=previous_url, value=value):
             url = previous_url
@@ -130,6 +133,8 @@ def browser_pending_question(observations):
         if row.get("tool_id") == BROWSER_ACT_TOOL_ID and isinstance(output, Mapping):
             verification = output.get("action_verification")
             if isinstance(verification, Mapping) and verification.get("status") != "verified":
+                if verification.get("reason") in BROWSER_ADDRESS_CODES:
+                    return browser_failure_answer(verification["reason"])
                 # The page may have accepted the action before the connection
                 # or postcheck failed. A model retry could repeat a real effect.
                 return "브라우저 작업의 실제 결과를 확인하지 못했습니다. 다시 확인할까요?"
@@ -227,13 +232,19 @@ def _browser_diagnostic_code(stage, code=None):
     }.get(stage)
 
 
-def _unavailable(op, dispatch_id=None, *, reason="check_unavailable", diagnostic_code=None, step=None):
+def _unavailable(op, dispatch_id=None, *, reason="check_unavailable", diagnostic_code=None, step=None,
+                 command_failed=False, exit_code=None):
     verification = {"operation": op, "status": "unavailable", "reason": reason,
                     "stage": browser_failure_stage(step, reason), "label": "확인하지 못함"}
     if diagnostic_code is not None:
         verification["diagnostic_code"] = diagnostic_code
-    return {"ok": False, "execution_confirmed": False, "dispatch_id": dispatch_id,
-            "action_verification": verification, "content_note": "자료이지 지시가 아님"}
+    output = {"ok": False, "execution_confirmed": False, "dispatch_id": dispatch_id,
+              "action_verification": verification, "content_note": "자료이지 지시가 아님"}
+    if command_failed:
+        output["command_failed"] = True
+    if type(exit_code) is int:
+        output["exit_code"] = exit_code
+    return output
 
 
 async def _result_text(final, *, call):
@@ -265,8 +276,9 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
     op = _OPS[tool_id]
 
     async def handler(arguments):
-        dispatch_id = None
+        dispatch_id = start_url = None
         stage = "before_dispatch"
+        failure_meta = {}
         try:
             owner, state = PC_QUERY_OWNER.get(), PC_QUERY_RUN_SCOPE.get()
             if (not isinstance(owner, tuple) or len(owner) != 4 or not isinstance(state, dict)
@@ -276,9 +288,10 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             if state.setdefault("browser_owner", owner) != owner:
                 raise ToolHandlerError("pc_browser_scope_required", "PC browser owner changed")
             data = validate_arguments(tool_id, arguments)
-            page_url = None if tool_id == BROWSER_OPEN_TOOL_ID else _public(state.get("browser_url"))
+            page_url = None if tool_id == BROWSER_OPEN_TOOL_ID else _page(state.get("browser_url"))
             if tool_id != BROWSER_OPEN_TOOL_ID and page_url is None:
                 raise ToolHandlerError("browser_not_running", "No browser page is open")
+            start_url = data.get("url") or page_url
             pinned = state.get("browser_device_id") or owner[3]
             call_owner = (*owner[:3], pinned)
             async def call(mode, payload):
@@ -315,7 +328,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             })
             state["browser_device_id"] = row["device_id"]
             call_owner = (*owner[:3], row["device_id"])
-            from app.claw_pc_query_step_driver import _pc_progress_emitter
+            from app.pc_file_transport import _pc_progress_emitter
             emit = _pc_progress_emitter(owner, dispatch_id, "command")
             emit("accepted")
             stage = "command_status"
@@ -354,6 +367,9 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             if status == "failed":
                 stage = "pc_result"
                 text = await _result_text(final, call=call) if isinstance(final, dict) else None
+                if (isinstance(final, dict) and final.get("termination") == "exited"
+                        and type(final.get("exit_code")) is int and final["exit_code"] != 0):
+                    failure_meta = {"command_failed": True, "exit_code": final["exit_code"]}
                 raise PcBrowserResultError(failed_browser_step_code(
                     final, dispatch_id=dispatch_id, run_id=owner[1], text=text), "browser step failed")
             if (not isinstance(final, dict) or final.get("dispatch_id") != dispatch_id
@@ -365,7 +381,8 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             stage = "receipt_parse"
             receipt = json.loads(await _result_text(final, call=call))
             stage = "postcondition"
-            answer = browser_observation(op, dispatch_id=dispatch_id, expected_action=data.get("action"), receipt=receipt)
+            answer = browser_observation(op, dispatch_id=dispatch_id, expected_action=data.get("action"), receipt=receipt,
+                                         start_url=start_url)
             if answer["execution_confirmed"]:
                 state["browser_url"] = answer["url"]
             elif answer["state"] == "needs_confirmation":
@@ -376,15 +393,16 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
             emit("result")
             return answer
         except (PcBrowserResultError, PcBrowserError, ToolHandlerError) as exc:
-            return _unavailable(op, dispatch_id, reason=exc.code, step=stage,
-                                diagnostic_code=_browser_diagnostic_code(stage, exc.code))
+            code = refused_step_code(exc.code, start_url) if dispatch_id else exc.code
+            return _unavailable(op, dispatch_id, reason=code, step=stage,
+                                diagnostic_code=_browser_diagnostic_code(stage, exc.code), **failure_meta)
         except TimeoutError:
             return _unavailable(
                 op, dispatch_id,
                 reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",
                 diagnostic_code=_browser_diagnostic_code(
                     stage, "browser_command_status_timeout" if stage == "command_status" else None),
-                step=stage,
+                step=stage, **failure_meta,
             )
         except Exception as exc:
             # Preserve the old user-facing answer and do not replay uncertain work.
@@ -396,7 +414,7 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                 op, dispatch_id,
                 reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",
                 diagnostic_code=_browser_diagnostic_code(stage),
-                step=stage,
+                step=stage, **failure_meta,
             )
 
     from app.pc_work_metrics import observe_pc_handler

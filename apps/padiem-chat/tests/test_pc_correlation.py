@@ -3,9 +3,25 @@ import hashlib
 import logging
 import pytest
 
-import test_5881_queue_store_proxy as q
-from _support import pc_http_boundary as h
+import httpx
+from app import queue_store_proxy as proxy
 from app.pc_correlation import run_hash, dispatch_id
+
+SECRET = "queue-service-secret-value-261029"
+
+
+def _client(status, payload):
+    sent = []
+
+    def handle(request):
+        sent.append(request)
+        return httpx.Response(status, json=payload)
+
+    def factory(**options):
+        return httpx.AsyncClient(transport=httpx.MockTransport(handle), **options)
+
+    return proxy.QueueStoreClient(origin="https://queue.padiem.net", service_secret=SECRET,
+                                  client_factory=factory), sent
 
 RUN = "chat_pcq_" + "a" * 32
 DISPATCH = "dsp_" + "b" * 32
@@ -22,73 +38,41 @@ def test_hash_is_stable_and_rejects_untrusted_values():
 
 def test_queue_header_and_safe_success_log(caplog):
     caplog.set_level(logging.INFO)
-    client, recorder = q._client(lambda sent: q._Response(200, {"ok": True, "result": {"dispatch_id": DISPATCH}}))
+    client, recorder = _client(200, {"ok": True, "result": {"dispatch_id": DISPATCH}})
     result = asyncio.run(client.call("create_oracle_mesh_dispatch", run_id=RUN, user_id=MARKER))
     assert result["dispatch_id"] == DISPATCH
-    assert recorder.sent[0]["headers"]["X-Padiem-PC-Run-Hash"] == run_hash(RUN)
+    assert recorder[0].headers["X-Padiem-PC-Run-Hash"] == run_hash(RUN)
     assert "run_hash=" + run_hash(RUN) in caplog.text
     assert "dispatch_id=" + DISPATCH in caplog.text
     assert MARKER not in caplog.text and RUN not in caplog.text
-    assert q.SECRET not in caplog.text
+    assert SECRET not in caplog.text
 
 
 def test_queue_failure_keeps_hash_without_secret(caplog):
     caplog.set_level(logging.WARNING)
-    client, recorder = q._client(lambda sent: q._Response(502, {"ok": False}))
-    with pytest.raises(q.proxy.QueueUnavailable):
+    client, recorder = _client(502, {"ok": False})
+    with pytest.raises(proxy.QueueUnavailable):
         asyncio.run(client.call("create_oracle_mesh_dispatch", run_id=RUN, user_id=MARKER))
-    assert recorder.sent[0]["headers"]["X-Padiem-PC-Run-Hash"] == run_hash(RUN)
+    assert recorder[0].headers["X-Padiem-PC-Run-Hash"] == run_hash(RUN)
     assert "run_hash=" + run_hash(RUN) in caplog.text
     assert "status=502" in caplog.text and "dispatch_id=none" in caplog.text
-    assert MARKER not in caplog.text and q.SECRET not in caplog.text
+    assert MARKER not in caplog.text and SECRET not in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_chat_stages_share_safe_hash(monkeypatch, caplog):
-    caplog.set_level(logging.INFO)
-    app, bridge, _ = h._wire(monkeypatch)
-    async with h._client(app) as client:
-        response = await client.post("/api/orchestration", headers={"Origin": h.ORIGIN},
-           json={"messages": [{"role": "user", "content": "내 PC의 파일 목록 보여줘 " + MARKER}], "skill":"auto", "pc_run_id": RUN})
-        assert response.status_code == 200
-    for stage in ("request_received", "contract_accepted", "stream_started", "stream_ended"):
-        assert "stage=" + stage + " run_hash=" + run_hash(RUN) in caplog.text
-    assert "reason=completed" in caplog.text
-    assert MARKER not in caplog.text and RUN not in caplog.text
+@pytest.mark.parametrize("supplied", [RUN, None])
+async def test_stream_uses_one_safe_run_id_for_staging_and_dispatch(monkeypatch, caplog, supplied):
+    from _support import pc_http_boundary as h
 
-@pytest.mark.asyncio
-async def test_cancelled_stream_reports_reason_and_closes(caplog):
-    from app.claw_live_events import chat_pc_orchestration_sse
     caplog.set_level(logging.INFO)
-    started = asyncio.Event()
-    closed = asyncio.Event()
-    async def source():
-        try:
-            started.set()
-            await asyncio.Event().wait()
-            yield {}
-        finally:
-            closed.set()
-    async def complete(_result):
-        return {}
-    response = chat_pc_orchestration_sse(source(), pc_run_id=RUN, on_completed=complete)
-    task = asyncio.create_task(response.body_iterator.__anext__())
-    await started.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert closed.is_set()
-    assert "stage=stream_ended run_hash=" + run_hash(RUN) + " dispatch_id=none reason=cancelled" in caplog.text
-
-@pytest.mark.asyncio
-async def test_missing_browser_run_id_is_assigned_once(monkeypatch, caplog):
-    caplog.set_level(logging.INFO)
-    app, bridge, _ = h._wire(monkeypatch)
-    async with h._client(app) as client:
-        response = await client.post("/api/orchestration", headers={"Origin": h.ORIGIN},
-           json={"messages": [{"role": "user", "content": "브라우저로 example.com 열어서 제목 알려 줘"}], "skill": "auto"})
-        assert response.status_code == 200
-    token = run_hash(bridge.requests[0]["session_id"])
-    assert token
-    for stage in ("request_received", "contract_accepted", "stream_started", "stream_ended"):
-        assert "stage=" + stage + " run_hash=" + token in caplog.text
+    app, bridge, store = h._wire(monkeypatch)
+    response = await h._post(app, h.LIST_ONLY + " " + MARKER, pc_run_id=supplied)
+    assert response.status_code == 200, response.text
+    assert h.sse_frames(response.text)[-1][0] == "done"
+    assert len(store.staged) == len(bridge.requests) == 1
+    staged = store.staged[0]["run_id"]
+    assert run_hash(staged) is not None
+    assert bridge.requests[0]["session_id"] == staged
+    if supplied is not None:
+        assert staged == supplied
+    assert MARKER not in caplog.text and staged not in caplog.text

@@ -27,6 +27,7 @@
   <link rel="stylesheet" href="./admin-view-only.css">
   <link rel="stylesheet" href="./admin-frame.css">
   <script src="./pc-connection-display.js" defer></script>
+  <script src="./pc-connect-retry.js" defer></script>
   <script src="./pc-connect-flow.js" defer></script>
   <script src="./admin-config.js"></script>
   <script src="./admin-view-only.js" defer></script>
@@ -39,6 +40,7 @@
   <script src="./admin-ops-site-reply.js" defer></script>
   <!-- #9494: 감사 기록 페이지 모듈(운영센터에서 분리). -->
   <script src="./admin-ops-audit.js" defer></script>
+  <script src="./admin-ops-pc.js" defer></script>
   <script src="./admin-time.js" defer></script>
 <script src="./admin-ops-inbox.js" defer></script>
   <script src="./admin-ops.js" defer></script>
@@ -94,7 +96,7 @@
                 <div class="section-head"><h2 id="policyHeading">운영 원칙</h2></div>
                 <ul class="policy-list">
                   <li>B14 모델 추가·변경은 기존 <a href="./admin-models">B14 모델 관리</a> 화면에서만 수행합니다.</li>
-                  <li>Chat·Claw 실행 경로도 같은 화면의 등급별 실행 경로에서 관리합니다.</li>
+                  <li>Chat·Claw 등급별 모델 순서도 같은 화면의 모델 순서에서 관리합니다.</li>
                   <li>B66 회원·문의 데이터는 B66 소유자 권한이 있는 계정에만 표시됩니다.</li>
                 </ul>
               </section>
@@ -240,10 +242,11 @@
                   <div id="opsPcRollout" hidden>
                     <h4>도우미 단계적 배포</h4>
                     <p id="opsPcRolloutSummary" class="caption-note"></p>
-                    <p class="caption-note">내부 PC는 관리 PC 목록을 사용합니다. 새 버전을 올리기 전에 현재 안정 버전을 기준으로 등록하세요. 최소 지원 버전은 모든 PC에 적용됩니다.</p>
+                    <p id="opsPcRolloutCandidate" class="caption-note" hidden></p>
+                    <button class="ops-reload" id="opsPcRolloutAdopt" type="button" data-admin-write="1" hidden>후보 채택</button>
+                    <p class="caption-note">새 후보는 채택하기 전에는 어떤 PC에도 주지 않습니다. 내부 PC는 관리 PC 목록을 사용합니다. 최소 지원 버전은 모든 PC에 적용됩니다.</p>
                     <label for="opsPcRolloutPercent">일부 배포 비율 (%)</label>
                     <input id="opsPcRolloutPercent" type="number" min="1" max="99" step="1" size="3" data-admin-write="1">
-                    <button class="ops-reload" id="opsPcRolloutInitialize" type="button" data-admin-write="1">기준 버전 등록</button>
                     <button class="ops-reload" id="opsPcRolloutSave" type="button" data-admin-write="1">비율 저장</button>
                     <button class="ops-reload" id="opsPcRolloutNext" type="button" data-admin-write="1">다음 단계로</button>
                     <button class="ops-reload" id="opsPcRolloutPause" type="button" data-admin-write="1">멈춤</button>
@@ -267,7 +270,7 @@
                   </table>
                   </div>
                   <p class="ops-status" id="opsPcVersionsStatus" role="status" hidden></p>
-                  <p class="caption-note">연결된 PC의 도우미 버전과 갱신 상태를 표시합니다. 값이 없으면 상태 보고가 아직 도착하지 않은 것입니다. 미리 보기는 읽기 전용이며 실제 PC를 변경하지 않습니다.</p>
+                  <p class="caption-note">연결된 PC의 도우미 버전과 갱신 상태를 표시합니다. 문제가 있는 PC를 맨 위에 보여 줍니다. "정보 없음"은 상태 보고가 아직 없는 PC입니다. 미리 보기는 읽기 전용이며 실제 PC를 변경하지 않습니다.</p>
                 </div>
               </section>
             </section>

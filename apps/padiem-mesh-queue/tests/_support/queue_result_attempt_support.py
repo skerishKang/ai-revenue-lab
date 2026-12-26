@@ -1,11 +1,15 @@
 """Shared fixture and helpers for authenticated mesh result attempts."""
 from __future__ import annotations
 
+import atexit
 from contextlib import closing, contextmanager
+import functools
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 from types import SimpleNamespace
 
 import httpx
@@ -61,25 +65,42 @@ def legacy_queue_transport(system):
     return httpx.ASGITransport(app=app)
 
 
+@functools.lru_cache(maxsize=1)
+def _seed_databases():
+    """Build the schema and the two test users once for every result_stack test."""
+    root = Path(tempfile.mkdtemp(prefix="mesh-result-seed-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    chat_db = connect(str(root / "chat.db"))
+    try:
+        migrations = QUEUE_ROOT.parent / "padiem-chat" / "migrations"
+        for migration in sorted(migrations.glob("*.sql")):
+            chat_db.executescript(migration.read_text(encoding="utf-8"))
+        chat_db.execute(
+            "INSERT INTO users (id,auth_provider,provider_subject,email,created_at,updated_at) "
+            "VALUES (?, 'google', ?, 'test@example.invalid', ?, ?)", (OWNER, OWNER, NOW, NOW),
+        )
+        chat_db.execute(
+            "INSERT INTO conversations (id,user_id,title,created_at,updated_at) "
+            "VALUES (?, ?, 'Test', ?, ?)", (CONV, OWNER, NOW, NOW),
+        )
+    finally:
+        chat_db.close()
+    with closing(connect(str(root / "queue.db"))) as queue_db:
+        schema.apply(queue_db)
+    return root
+
+
 @pytest.fixture(params=["queue", "direct"])
 def result_stack(tmp_path, request):
     @contextmanager
     def stack():
         chat_file, queue_file = tmp_path / "chat.db", tmp_path / "queue.db"
         new = not chat_file.exists()
+        if new:
+            seed = _seed_databases()
+            shutil.copyfile(seed / "chat.db", chat_file)
+            shutil.copyfile(seed / "queue.db", queue_file)
         with closing(connect(str(chat_file))) as chat_db, closing(connect(str(queue_file))) as queue_db:
-            if new:
-                migrations = QUEUE_ROOT.parent / "padiem-chat" / "migrations"
-                for migration in sorted(migrations.glob("*.sql")):
-                    chat_db.executescript(migration.read_text(encoding="utf-8"))
-                chat_db.execute(
-                    "INSERT INTO users (id,auth_provider,provider_subject,email,created_at,updated_at) "
-                    "VALUES (?, 'google', ?, 'test@example.invalid', ?, ?)", (OWNER, OWNER, NOW, NOW),
-                )
-                chat_db.execute(
-                    "INSERT INTO conversations (id,user_id,title,created_at,updated_at) "
-                    "VALUES (?, ?, 'Test', ?, ?)", (CONV, OWNER, NOW, NOW),
-                )
             schema.apply(queue_db)
             queue = create_app(
                 connection=queue_db, channel_secret=PROOF, service_secret=QUEUE_PROOF,

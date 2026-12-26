@@ -1,43 +1,28 @@
-"""#9673 후속: orchestration 경로에서 끊긴 턴도 부분 답·실패 턴으로 저장되는지.
-
-Chat 화면은 /api/orchestration으로 보내는데, 끊긴 턴 저장·부분 답·이어서
-받기(#9591·#9632·#9673)는 chat_routes 경로에만 있었다. 계약:
-
-- 답을 받다 중지하거나 연결이 끊기면, 받은 글까지 부분 답(status=partial,
-  출처 포함)으로 저장되고 대화 상세에서 continuable=true가 된다.
-- 공급자 오류·시간 초과로 첫 글자 뒤에 끝나면 부분 답이, 첫 글자 전에
-  끝나면 실패 턴이 chat_routes와 같은 문구·상태로 저장된다.
-- PC 스트림 종료(finish_chat_stream_turn)도 부분 상태와 출처를 찍을 수 있고,
-  PC SSE 릴레이는 끊긴 자리에서 받은 글을 건네준다.
-- 이어서 받기(/api/chat/continue)로 완성하면 부분 답의 출처가 완성본에 남는다.
-"""
+"""#9673 채팅 도중 끊긴 턴의 부분 답·실패 상태와 이어받기 출처를 확인한다."""
 from __future__ import annotations
 
 import asyncio
-import json
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
 from starlette.testclient import TestClient
 
 from app import chat_continue_routes as chat_continue_routes_module
 from app import chat_routes as chat_routes_module
 from app import conversation_routes as conversation_routes_module
-from app import orchestration_routes as routes
+from _support.pc_http_boundary import chat_request, sse_frames
 from app.chat_failed_turn import (
     annotate_failed_messages,
     continuation_capable,
     save_partial_exchange,
 )
-from app.claw_live_events import chat_pc_orchestration_sse
+from app.b14_client import ChatStreamEvent, ChatRuntimeError
 from app.config import Settings
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
 from app.main import create_app
-from app.orchestration_bridge import B62OrchestrationError
 
 OWNER = "usr_" + "8" * 32
 QUESTION = "부분 저장 시험 질문"
@@ -60,60 +45,6 @@ def _store():
     return D1HistoryStore(SqliteD1(db)), db
 
 
-class _Result:
-    def __init__(self, answer="완성 답변", user_text=QUESTION):
-        self.answer = answer
-        self.conversation_id = None
-        self.orchestration = {"status": "completed"}
-        self.decision_status = "completed"
-        self.user_text = user_text
-
-
-class _HoldBridge:
-    """첫 조각을 내보낸 뒤 시험이 풀어 줄 때까지 멈추는 스트림 브리지."""
-
-    def __init__(self, first_text=PARTIAL):
-        self.first_text = first_text
-        self.reached = asyncio.Event()
-
-    async def start_stream(self, **kwargs):
-        yield {"text_delta": {"delta": self.first_text}}
-        self.reached.set()
-        await asyncio.Event().wait()
-
-    async def start(self, **kwargs):
-        raise AssertionError("buffered fallback must not run after a cancel")
-
-
-class _ErrorAfterBridge:
-    async def start_stream(self, **kwargs):
-        yield {"text_delta": {"delta": PARTIAL}}
-        raise RuntimeError("engine boom")
-
-    async def start(self, **kwargs):
-        raise AssertionError("buffered fallback must not run after text")
-
-
-class _FailBeforeBridge:
-    async def start_stream(self, **kwargs):
-        raise RuntimeError("engine down")
-        yield  # pragma: no cover - async generator shape
-
-    async def start(self, **kwargs):
-        raise RuntimeError("engine still down")
-
-
-class _DirectBridge:
-    def __init__(self, exc=None, *, hold=False):
-        self.exc = exc
-        self.hold = hold
-
-    async def start(self, **kwargs):
-        if self.hold:
-            await asyncio.Event().wait()
-        raise self.exc
-
-
 class _FakeAutoGrounding:
     async def prepare(self, messages, *, skill, additional_system_context=None,
                       explicit_search=False, util_scope=None):
@@ -131,52 +62,27 @@ class _FakeAutoGrounding:
         return SimpleNamespace(prepared=prepared)
 
 
-async def _no_pc_lane(*args, **kwargs):
-    return None
+class _FailingModel:
+    def __init__(self, *, partial, timeout):
+        self.partial, self.timeout = partial, timeout
+
+    async def stream_text_auto(self, messages, **options):
+        if self.partial:
+            yield ChatStreamEvent(delta_content=PARTIAL)
+        if self.timeout:
+            raise ChatRuntimeError(504, "upstream_timeout", "시간이 초과했습니다.")
+        raise ChatRuntimeError(502, "provider_server_error", "상류 오류")
 
 
-def _install(monkeypatch, bridge):
-    import app.chat_pc_drive as lane
-
-    monkeypatch.setattr(routes, "_bridge", lambda request: bridge)
-    monkeypatch.setattr(routes, "auth_ready", lambda request: True)
-    monkeypatch.setattr(routes, "current_user_id", lambda request: OWNER)
-    monkeypatch.setattr(lane, "auth_ready", lambda request: True)
-    monkeypatch.setattr(lane, "current_user_id", lambda request: OWNER)
-    monkeypatch.setattr(lane, "execute_chat_pc_drive_lane", _no_pc_lane)
-
-    async def _pc_context(request, *, uid, requested_device_id=None, user_text=None):
-        return None
-
-    monkeypatch.setattr(lane, "resolve_chat_pc_stream_context", _pc_context)
-
-
-def _request(store, bridge, *, ndjson=False, model_first=False, b14_client=None,
-             grounding=None):
-    headers = [(b"content-type", b"application/json")]
-    if ndjson:
-        headers.append((b"accept", b"application/x-ndjson"))
-    request = Request({
-        "type": "http", "method": "POST", "path": "/api/orchestration",
-        "headers": headers,
-    })
-    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(
-        orchestration_bridge=bridge,
-        orchestration_stream_enabled=ndjson,
-        model_first_enabled=model_first,
-        history_store=store,
-        usage_gate_enforced=False,
-        usage_gate=None,
-        b14_client=b14_client,
-        b66_member_admin_store=SimpleNamespace(is_admin=False, runtime_access=None),
-        settings=SimpleNamespace(runtime_mode="mock"),
-        auto_grounding=grounding,
-        central_model_policy_store=None,
-        b14_catalog_source=None,
-    ))
-    request._body = json.dumps(
-        {"messages": [{"role": "user", "content": QUESTION}]}).encode("utf-8")
-    return request
+async def _response(monkeypatch, store, model, grounding=None):
+    monkeypatch.setattr(chat_routes_module, "auth_ready", lambda request: True)
+    monkeypatch.setattr(chat_routes_module, "current_user_id", lambda request: OWNER)
+    request = chat_request({"messages": [{"role": "user", "content": QUESTION}]}, store, model)
+    if grounding is not None:
+        request.app.state.auto_grounding = grounding
+    response = await chat_routes_module.api_chat_stream(request)
+    assert response.status_code == 200
+    return response
 
 
 async def _detail_for(db, store):
@@ -213,14 +119,12 @@ async def _cancel_response(response, reached: asyncio.Event):
 
 
 @pytest.mark.asyncio
-async def test_ndjson_stop_saves_partial_with_sources(monkeypatch):
+async def test_stream_stop_saves_partial_with_sources(monkeypatch):
     store, db = _store()
     try:
-        bridge = _HoldBridge()
-        _install(monkeypatch, bridge)
-        response = await routes.api_orchestration(_request(
-            store, bridge, ndjson=True, grounding=_FakeAutoGrounding()))
-        await _cancel_response(response, bridge.reached)
+        model = _HoldB14()
+        response = await _response(monkeypatch, store, model, _FakeAutoGrounding())
+        await _cancel_response(response, model.reached)
         detail = await _detail_for(db, store)
         last = detail["messages"][-1]
         assert last["role"] == "assistant"
@@ -234,16 +138,15 @@ async def test_ndjson_stop_saves_partial_with_sources(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_ndjson_error_after_text_saves_partial(monkeypatch):
+async def test_stream_error_after_text_saves_partial(monkeypatch):
     store, db = _store()
     try:
-        bridge = _ErrorAfterBridge()
-        _install(monkeypatch, bridge)
-        response = await routes.api_orchestration(_request(store, bridge, ndjson=True))
-        frames = []
-        async for chunk in response.body_iterator:
-            frames.append(json.loads(chunk.decode("utf-8")))
-        assert frames[-1]["type"] == "error"
+        model = _FailingModel(partial=True, timeout=False)
+        response = await _response(monkeypatch, store, model)
+        raw = b"".join([bytes(chunk) async for chunk in getattr(response, "body_iterator")])
+        name, data = sse_frames(raw)[-1]
+        assert name == "error"
+        assert data["error"]["code"] == "provider_server_error"
         detail = await _detail_for(db, store)
         last = detail["messages"][-1]
         assert last["content"] == PARTIAL
@@ -253,16 +156,15 @@ async def test_ndjson_error_after_text_saves_partial(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_ndjson_fail_before_first_token_saves_failed_turn(monkeypatch):
+async def test_stream_fail_before_first_token_saves_failed_turn(monkeypatch):
     store, db = _store()
     try:
-        bridge = _FailBeforeBridge()
-        _install(monkeypatch, bridge)
-        response = await routes.api_orchestration(_request(store, bridge, ndjson=True))
-        frames = []
-        async for chunk in response.body_iterator:
-            frames.append(json.loads(chunk.decode("utf-8")))
-        assert frames[-1]["type"] == "error"
+        model = _FailingModel(partial=False, timeout=False)
+        response = await _response(monkeypatch, store, model)
+        raw = b"".join([bytes(chunk) async for chunk in getattr(response, "body_iterator")])
+        name, data = sse_frames(raw)[-1]
+        assert name == "error"
+        assert data["error"]["code"] == "provider_server_error"
         detail = await _detail_for(db, store)
         last = detail["messages"][-1]
         assert last["status"] == "failed"
@@ -276,11 +178,12 @@ async def test_ndjson_fail_before_first_token_saves_failed_turn(monkeypatch):
 async def test_direct_timeout_saves_failed_turn(monkeypatch):
     store, db = _store()
     try:
-        bridge = _DirectBridge(B62OrchestrationError(
-            "upstream_timeout", "시간이 초과했습니다.", status_code=504))
-        _install(monkeypatch, bridge)
-        response = await routes.api_orchestration(_request(store, bridge))
-        assert response.status_code == 504
+        model = _FailingModel(partial=False, timeout=True)
+        response = await _response(monkeypatch, store, model)
+        raw = b"".join([bytes(chunk) async for chunk in getattr(response, "body_iterator")])
+        name, data = sse_frames(raw)[-1]
+        assert name == "error"
+        assert data["error"]["code"] == "upstream_timeout"
         detail = await _detail_for(db, store)
         last = detail["messages"][-1]
         assert last["status"] == "failed"
@@ -293,14 +196,9 @@ async def test_direct_timeout_saves_failed_turn(monkeypatch):
 async def test_direct_cancel_saves_interrupted_failed_turn(monkeypatch):
     store, db = _store()
     try:
-        bridge = _DirectBridge(hold=True)
-        _install(monkeypatch, bridge)
-        task = asyncio.create_task(
-            routes.api_orchestration(_request(store, bridge)))
-        await asyncio.sleep(0.3)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        model = _HoldB14(before_text=True)
+        response = await _response(monkeypatch, store, model)
+        await _cancel_response(response, model.reached)
         detail = await _detail_for(db, store)
         last = detail["messages"][-1]
         assert last["status"] == "failed"
@@ -310,9 +208,10 @@ async def test_direct_cancel_saves_interrupted_failed_turn(monkeypatch):
 
 
 class _HoldB14:
-    """model-first용 가짜 클라이언트: 첫 조각 뒤 멈춘다."""
+    """채팅용 가짜 클라이언트: 첫 조각 뒤 멈춘다."""
 
-    def __init__(self):
+    def __init__(self, before_text=False):
+        self.before_text = before_text
         self.reached = asyncio.Event()
 
     async def stream_text_auto(self, messages, *, skill=None,
@@ -320,6 +219,9 @@ class _HoldB14:
         from padiem_ai_core.b14_execution import B14RouteMetadata
         from padiem_ai_core.b14_streaming import B14StreamEvent
 
+        if self.before_text:
+            self.reached.set()
+            await asyncio.Event().wait()
         yield B14StreamEvent(
             model="test-model", delta_content=PARTIAL,
             route=B14RouteMetadata(route_mode="auto"))
@@ -328,14 +230,11 @@ class _HoldB14:
 
 
 @pytest.mark.asyncio
-async def test_model_first_ndjson_stop_saves_partial(monkeypatch):
+async def test_plain_stream_stop_saves_partial(monkeypatch):
     store, db = _store()
     try:
-        bridge = _DirectBridge(hold=True)
         b14 = _HoldB14()
-        _install(monkeypatch, bridge)
-        response = await routes.api_orchestration(_request(
-            store, bridge, ndjson=True, model_first=True, b14_client=b14))
+        response = await _response(monkeypatch, store, b14)
         await _cancel_response(response, b14.reached)
         detail = await _detail_for(db, store)
         last = detail["messages"][-1]
@@ -365,38 +264,6 @@ async def test_finish_stream_turn_stamps_partial_and_sources():
         assert last.get("sources") == EXPECTED_SOURCES
     finally:
         db.close()
-
-
-@pytest.mark.asyncio
-async def test_pc_sse_interrupt_receives_partial_text():
-    started = asyncio.Event()
-    interrupted: list[str] = []
-
-    async def stream():
-        yield {"text_delta": {"delta": PARTIAL}}
-        started.set()
-        await asyncio.Event().wait()
-
-    async def on_interrupted(partial_text, *, failed=False):
-        interrupted.append(partial_text)
-
-    async def on_completed(result):
-        raise AssertionError("must not complete")
-
-    response = chat_pc_orchestration_sse(
-        stream(), pc_run_id=RUN_ID, on_completed=on_completed,
-        on_interrupted=on_interrupted)
-
-    async def consume():
-        async for _chunk in response.body_iterator:
-            pass
-
-    task = asyncio.create_task(consume())
-    await asyncio.wait_for(started.wait(), timeout=10)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert interrupted == [PARTIAL]
 
 
 class _ContinueFinish:

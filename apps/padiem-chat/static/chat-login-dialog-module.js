@@ -160,7 +160,7 @@
               && typeof error.loginUrl === "string"
               && error.loginUrl.startsWith("/") && !error.loginUrl.startsWith("//")
               && !error.loginUrl.startsWith("/\\")) {
-            window.location.assign(error.loginUrl);
+            window.location.assign(withLoginLang(error.loginUrl));
           }
           throw error;
         }
@@ -189,6 +189,23 @@
         }
       }
 
+      // The common login lives on another host, so the language picked here only
+      // reaches it on the start address. Never picked = the address is unchanged.
+      function withLoginLang(href) {
+        const lang = window.__padiemLocale?.getChosen?.();
+        if (lang !== "ko" && lang !== "en") return href;
+        if (href !== "/auth/shared/start" && href !== "/auth/shared/start?provider=google") return href;
+        return href + (href.includes("?") ? "&" : "?") + "lang=" + lang;
+      }
+
+      // A PC screen asked for this sign-in: the start address names the way back,
+      // and the server's exact allowlist decides. Nobody else carries one.
+      function withPcReturn(href) {
+        const back = window.PadiemPcLogin?.returnTo?.();
+        if (!back) return href;
+        return href + (href.includes("?") ? "&" : "?") + "return_to=" + encodeURIComponent(back);
+      }
+
       // #8312: the /admin gate's return asks for /admin as the OAuth
       // continuation. The server keeps the exact allowlist (app/auth.py); a
       // login without the ask — everyone else — never carries one.
@@ -196,10 +213,23 @@
         const pending = window.PadiemAdminSession
           && typeof window.PadiemAdminSession.pendingAdminReturn === "function"
           && window.PadiemAdminSession.pendingAdminReturn() === true;
+        // Same common login as the bare google start, which accepts no parameter.
+        const shared = "/auth/shared/start?provider=google";
+        if (!pending && withPcReturn("") && deps.authState?.shared_login_enabled === true) {
+          return withPcReturn(withLoginLang(shared));
+        }
+        if (!pending && withPcReturn("")) return withPcReturn("/auth/google/start");
+        if (!pending && deps.authState?.shared_login_enabled === true && withLoginLang(shared) !== shared) {
+          return withLoginLang(shared);
+        }
         return pending ? "/auth/google/start?return_to=%2Fadmin" : "/auth/google/start";
       }
 
       function wireGoogleLogin() {
+        const emailContinue = emailContinueElement();
+        emailContinue?.addEventListener?.("click", () => {
+          emailContinue.setAttribute("href", withPcReturn(withLoginLang("/auth/shared/start")));
+        });
         if (deps.googleLoginButton) {
           deps.googleLoginButton.addEventListener("click", () => {
             if (!deps.authMethodEnabled("google")) return;

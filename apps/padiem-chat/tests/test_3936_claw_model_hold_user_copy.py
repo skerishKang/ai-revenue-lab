@@ -1,8 +1,7 @@
 """#3936: a Claw model HOLD must reach the user as a model refusal, not an Engine failure.
 
-`/api/claw/general` refuses a tier with no executable model route (#3566/#3568)
-before dispatch, with quota refunded, and the general route projects that family
-as bounded ``503 tier_unavailable``. The composer previously discarded every
+A tier with no executable model route is refused before dispatch (#3566/#3568),
+with quota refunded, and the server projects that family as bounded ``503 tier_unavailable``. The composer previously discarded every
 Claw error code and rendered the unverified-run state ("this run may already have
 started"), which is a false claim for a refusal that provably never dispatched.
 
@@ -19,7 +18,6 @@ from pathlib import Path
 
 import pytest
 
-from app.claw_general_routes import _MODEL_HOLD_USER_MESSAGE
 
 # R5 0단계(R-01): 함수·상수 경계는 app.js든 분리 모듈이든 같은 도우미로 찾는다.
 from _r5_function_source import combined_source, function_body
@@ -190,9 +188,7 @@ def test_hold_copy_locale_parity_and_single_wording_authority():
     for key in ("claw-general-model-unavailable", "claw-general-model-unavailable-note"):
         # Exactly one Korean and one English label per key.
         assert LOCALE.count(f'"{key}":') == 2, key
-    # The refusal sentence stays the server's own bounded wording; a second
-    # invented copy here is how the two lanes would diverge again.
-    assert f'"claw-general-model-unavailable": "{_MODEL_HOLD_USER_MESSAGE}"' in LOCALE
+    assert '"claw-general-model-unavailable": "선택한 AI 모델을 현재 사용할 수 없습니다. 다른 모델을 선택해 주세요."' in LOCALE
     for forbidden in ("tier_hold", "max_tier_hold", "kagent", "P01AdapterError"):
         assert forbidden not in LOCALE
         assert forbidden not in APP
@@ -279,7 +275,6 @@ assert(fnStart>=0&&fnEnd>fnStart,"renderer located");
 // Keep the transport's real errorFor (it owns the closed code); replace only I/O.
 let sent=[];
 ctx.chatTransport=Object.assign({},win.PadiemChatTransport,{
-  requestClawGeneral:async()=>({}),
   requestStreaming:async()=>({}),
   readSseEvents:async(_r,fn)=>{for(const f of sent){if(await fn(f))break}},
 });

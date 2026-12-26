@@ -152,6 +152,9 @@ let activeRequestCancelReason = null;
 let activeRequestArticle = null;
 let activeRequestController = null;
 let conversationEpoch = 0;
+// submitPrompt invalidates an older conversation open; its counter lives in the
+// entry module's scope, outside the sliced function.
+let newestOpen = 0;
 let selectedAttachments = [];
 let activeProject = null;
 
@@ -187,7 +190,6 @@ const requestCompletedAnswer = async () => false;
 const addAssistantShell = () => ({ querySelector: () => ({ replaceChildren() {}, appendChild() {} }) });
 const addUserMessage = () => {};
 const chatTransport = {
-  requestClawGeneral: async () => { trace.push("transport:clawGeneral"); return {}; },
   requestStreaming: async (payload) => {
     trace.push(payload && payload.product === "claw" ? "transport:streaming:claw" : "transport:streaming");
     return {};

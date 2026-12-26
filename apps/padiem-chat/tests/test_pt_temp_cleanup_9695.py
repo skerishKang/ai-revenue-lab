@@ -60,7 +60,8 @@ def test_only_stale_own_folders_are_pruned(lane, tmp_path):
     bad_suffix = _folder(tmp_path, f"{prefix}{_USER_KEY}zzzz", 49 * _HOUR, now=now)
 
     removed = module._prune_stale_basetemps(
-        tmp_path, prefix, _USER_KEY, current=None, now=now)
+        tmp_path, prefix, _USER_KEY, current=None, now=now,
+        alive={0xDEAD: False, 0xBEEF: True}.get)
 
     assert removed == 1
     assert not stale_own.exists()
@@ -70,6 +71,50 @@ def test_only_stale_own_folders_are_pruned(lane, tmp_path):
     assert bad_suffix.exists()
 
 
+def test_pid_liveness_decides_what_goes_at_once(lane, tmp_path):
+    """#261224: a dead pid frees its folder at once; alive or unknown pids
+    keep the 48h rule, because a pid may have been recycled by another
+    program and an alive folder must never be deleted on a hunch."""
+    module, prefix = lane
+    now = time.time()
+    dead_fresh = _folder(tmp_path, f"{prefix}{_USER_KEY}dead", 1 * _HOUR, now=now)
+    alive_fresh = _folder(tmp_path, f"{prefix}{_USER_KEY}beef", 1 * _HOUR, now=now)
+    alive_stale = _folder(tmp_path, f"{prefix}{_USER_KEY}cafe", 49 * _HOUR, now=now)
+    unknown_fresh = _folder(tmp_path, f"{prefix}{_USER_KEY}feed", 1 * _HOUR, now=now)
+    unknown_stale = _folder(tmp_path, f"{prefix}{_USER_KEY}face", 49 * _HOUR, now=now)
+
+    removed = module._prune_stale_basetemps(
+        tmp_path, prefix, _USER_KEY, current=None, now=now,
+        alive={0xDEAD: False, 0xBEEF: True, 0xCAFE: True}.get)
+
+    assert removed == 3
+    assert not dead_fresh.exists()
+    assert alive_fresh.exists()
+    assert not alive_stale.exists()
+    assert unknown_fresh.exists()
+    assert not unknown_stale.exists()
+
+
+def test_read_only_entries_are_cleared_and_removed(lane, tmp_path):
+    """#261224: git-object-style read-only files do not block the prune;
+    the read-only attribute is cleared and the delete retried once."""
+    module, prefix = lane
+    now = time.time()
+    folder = _folder(tmp_path, f"{prefix}{_USER_KEY}dead", 49 * _HOUR, now=now)
+    objects = folder / "objects" / "ab"
+    objects.mkdir(parents=True)
+    blob = objects / "cd1234567890"
+    blob.write_text("blob content", encoding="utf-8")
+    os.chmod(blob, 0o444)
+
+    removed = module._prune_stale_basetemps(
+        tmp_path, prefix, _USER_KEY, current=None, now=now,
+        alive={0xDEAD: False}.get)
+
+    assert removed == 1
+    assert not folder.exists()
+
+
 def test_current_session_folder_survives_even_when_old(lane, tmp_path):
     module, prefix = lane
     now = time.time()
@@ -77,7 +122,8 @@ def test_current_session_folder_survives_even_when_old(lane, tmp_path):
     stale = _folder(tmp_path, f"{prefix}{_USER_KEY}dead", 72 * _HOUR, now=now)
 
     removed = module._prune_stale_basetemps(
-        tmp_path, prefix, _USER_KEY, current=current, now=now)
+        tmp_path, prefix, _USER_KEY, current=current, now=now,
+        alive={0xCAFE: True, 0xDEAD: False}.get)
 
     assert removed == 1
     assert current.exists()
@@ -114,7 +160,8 @@ def test_prune_never_follows_a_junction_inside_a_stale_folder(lane, tmp_path):
     os.utime(stale, (stamp, stamp))
 
     removed = module._prune_stale_basetemps(
-        tmp_path, prefix, _USER_KEY, current=None, now=now)
+        tmp_path, prefix, _USER_KEY, current=None, now=now,
+        alive={0xDEAD: False}.get)
 
     assert removed == 1
     assert not stale.exists()

@@ -9,6 +9,11 @@ answered by resending the bytes it already holds.
 """
 from __future__ import annotations
 from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
+from padiem_ai_core.pc_desktop_result import PICTURE_MEDIA, blob_payload
+from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
+from padiem_ai_core.pc_file_result import (
+    PC_FILE_BINARY_NOT_SUPPORTED_MARKER, PC_FILE_ERROR_PREFIX, PC_IMAGE_ENVELOPE_PREFIX, read_shape,
+)
 from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
     USER_SESSION_UNAVAILABLE,
@@ -53,7 +58,6 @@ from .local_agent_meshcentral_private_reader import (
     MeshCentralReadRefused,
     MeshCentralReadTimeout,
 )
-from .local_agent_pc_image_transport import image_for_transport, IMAGE_WIRE_PREVIEW_THRESHOLD
 from .local_agent_pc_image_preview import preview_script, preview_bytes
 from .local_agent_meshcentral_command_port import (
     _MAX_ARGV_ELEMENT_BYTES as _OS_ARGV_ELEMENT_BYTES, refusal_body as _refusal_body,
@@ -284,7 +288,6 @@ MAX_READ_BYTES = _MEMBER_LIMITS.download_max_bytes
 #: Existing PC-file error markers the Engine already maps. A read failure is a
 #: truthful body, not an empty success: the executor reports the marker so the
 #: verified result lane can deliver the same outcome the model lane expects.
-PC_FILE_ERROR_PREFIX = "PADIEM_PC_FILE_ERROR:"
 PC_FILE_TOO_LARGE_MARKER = PC_FILE_ERROR_PREFIX + "too_large"
 #: #5994 D3 후속 — a junction/symlink below the granted root refuses the
 #: whole read before the download starts (the PC-side ReparsePoint walk).
@@ -293,16 +296,6 @@ PC_FILE_READ_FAILED_MARKER = PC_FILE_ERROR_PREFIX + "read_failed"
 PC_FILE_DOWNLOAD_FAILED_MARKER = PC_FILE_ERROR_PREFIX + "download_failed"
 PC_FILE_DOWNLOAD_STALLED_MARKER = PC_FILE_ERROR_PREFIX + "download_stalled"
 PC_FILE_NOT_FOUND_MARKER = PC_FILE_ERROR_PREFIX + "not_found"
-#: #7447: a non-image binary refuses with its own reason instead of the
-#: generic read failure, so the caller can name what happened.
-PC_FILE_BINARY_NOT_SUPPORTED_MARKER = PC_FILE_ERROR_PREFIX + "binary_not_supported"
-#: #7447: the ASCII envelope an image read travels in. The queue output is a
-#: string, so raw image bytes are base64-framed here and the engine side owns
-#: the downscale and the MCP image projection.
-PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
-from .local_agent_oracle_mesh_media import (
-    _IMAGE_MAGIC, _BOM_TEXT_ENCODINGS, _bom_decoded_text, _sniff_image_mime,
-)
 
 #: A request this host refused before the client ran. Same read lane, but a
 #: different event: the PC was never asked, so the wording that surfaces it
@@ -1495,45 +1488,21 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 termination="exited", exit_code=1,
                 body=PC_FILE_TOO_LARGE_MARKER.encode("utf-8"),
             )
-        bom_text = _bom_decoded_text(raw)
-        if bom_text is not None:
-            body, encoding = bom_text
-            self._trace_read(dispatch, "read_ok_text", started,
-                             encoding=encoding, bytes=len(body))
-            return OracleMeshExecutionOutcome(
-                termination="exited", exit_code=0, body=body, content_is_image=False,
-            )
-        try:
-            raw.decode("utf-8")
-        except UnicodeDecodeError:
-            # #7447: image bytes ride the text channel as one bounded ASCII
-            # envelope; the engine parses it, downscales and shapes the MCP
-            # image content. Any other binary refuses with its own reason so a
-            # quiet decode never pretends a read succeeded.
-            mime = _sniff_image_mime(raw)
-            if mime is None:
-                self._trace_read(dispatch, "read_failed", started, error="binary_not_supported")
-                return OracleMeshExecutionOutcome(
-                    termination="exited", exit_code=1,
-                    body=PC_FILE_BINARY_NOT_SUPPORTED_MARKER.encode("utf-8"),
-                )
-            wire_bytes, wire_mime = image_for_transport(raw, mime)
-            if len(raw) > IMAGE_WIRE_PREVIEW_THRESHOLD and wire_bytes is raw:
-                # The optional in-process codec is absent: use the already
-                # authorized PC preview path, never send an oversized original
-                # merely because Pillow is not installed in the agent.
-                preview = self._read_image_preview_fallback(dispatch)
-                if preview is not None:
-                    wire_bytes, wire_mime = preview, "image/jpeg"
-            encoded = base64.b64encode(wire_bytes).decode("ascii")
-            envelope = (PC_IMAGE_ENVELOPE_PREFIX + wire_mime + ":" + encoded).encode("utf-8")
-            self._trace_read(dispatch, "read_ok_image", started, mime=wire_mime,
-                             bytes=len(raw), wire_bytes=len(wire_bytes))
-            return OracleMeshExecutionOutcome(
-                termination="exited", exit_code=0, body=envelope, content_is_image=True,
-            )
+        return self._shape_read(dispatch, raw, started, preview=self._read_image_preview_fallback)
+
+    def _shape_read(
+        self, dispatch: OracleMeshDispatch, raw: bytes, started: float, *, preview=None,
+    ) -> OracleMeshExecutionOutcome:
+        """The outcome of one file's bytes, whoever read them: text, a picture, or a refused binary.
+
+        ``preview`` asks the PC for a small picture where no codec is here. A file the PC helper read
+        itself has none: the PC is not asked again over the console for bytes that already arrived.
+        """
+        shape = read_shape(raw, preview=None if preview is None else lambda: preview(dispatch))
+        if shape.phase is not None:
+            self._trace_read(dispatch, shape.phase, started, **shape.facts)
         return OracleMeshExecutionOutcome(
-            termination="exited", exit_code=0, body=raw, content_is_image=False,
+            termination="exited", exit_code=shape.exit_code, body=shape.body, content_is_image=shape.image,
         )
 
     def _read_in_one_roundtrip(
@@ -2220,10 +2189,6 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         against the same bytes the server pinned first.
         """
         note = outcome.note if isinstance(outcome.note, str) else ""
-        try:
-            note_raw = note.encode("utf-8")
-        except (UnicodeEncodeError, ValueError):
-            note_raw = b""
         if (
             any(ord(ch) < 32 and ch not in "\n\r\t" for ch in note)
             or "\x7f" in note
@@ -2232,20 +2197,10 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._persist_pending()
             return self._quarantine_pending(reason="desktop_note_invalid")
         body = bytes(outcome.body) if isinstance(outcome.body, (bytes, bytearray)) else b""
-        payload = {
-            "dispatch_id": dispatch.dispatch_id,
-            "nonce": dispatch.nonce,
-            "node_ref": dispatch.node_ref,
-            "termination": outcome.termination,
-            "exit_code": outcome.exit_code,
-            "content_utf8": note,
-            "content_sha256": hashlib.sha256(body).hexdigest() if body else hashlib.sha256(note_raw).hexdigest(),
-            "content_bytes": len(body) if body else len(note_raw),
-        }
+        # #9124: a document the PC helper fetched rides in the same frame, under its own name.
+        payload = blob_payload(dispatch, outcome, note=note, media=(
+            DOCUMENT_SOURCE_MEDIA if dispatch.kind == "document" else PICTURE_MEDIA))
         if body:
-            payload["content_blob_sha256"] = hashlib.sha256(body).hexdigest()
-            payload["content_blob_bytes"] = len(body)
-            payload["content_blob_media_type"] = "image/jpeg"
             # #4379: the screenshot is the body, not a base64 field. Removing
             # the 4/3 inflation also removes the metadata-only envelope refusal
             # for a JPEG that fits the same byte budget.
@@ -2261,12 +2216,10 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         # base64 expansion of it. Persist the image before any refusal.
 
         self._pending = (dispatch, outcome)
-        persist_started = time.monotonic()
-        persist_error = self._persist_pending()
         # #39: the desktop leg is the same persist-then-post shape as the text
         # leg, so it carries the same phase names. Without them the journal of a
         # slow screenshot submit stopped at ``result`` and named no product.
-        self._trace_persist(dispatch, persist_started, persist_error)
+        persisted = self._start_persist(dispatch)
         submit_started = time.monotonic()
         self._trace_command(dispatch, phases.SUBMIT, submit_started)
         try:
@@ -2279,16 +2232,20 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._transients += 1
             return self._with_persist_warning(
                 {"ok": False, "retryable": True, "resend_pending": True,
-                 "wait_seconds": wait}, persist_error)
+                 "wait_seconds": wait}, persisted())
+        except BaseException:
+            persisted()
+            raise
         if status == 200 and data.get("ok") is True:
             self._trace_command(dispatch, phases.SUBMIT_OK, submit_started, status=status)
+            persisted()
             self._pending = None
             self._rejections = 0
             self._transients = 0
             self._clear_persisted_pending()
             return data
         self._trace_command(dispatch, phases.SUBMIT_REFUSED, submit_started, status=status)
-        return self._submit_refused(status, data, persist_error)
+        return self._submit_refused(status, data, persisted())
 
     def _submit_refused(
         self, status: Any, data: dict[str, Any], persist_error: Optional[str]
@@ -2340,13 +2297,13 @@ class OracleMeshExecutor(PendingPersistenceMixin):
     ) -> dict[str, Any]:
         """Submit one outcome, and keep it until the server decides it.
 
-        The bytes are persisted before the post and resent unchanged on a
-        transient refusal — the PC file is never read a second time and a
+        The bytes are persisted before the post (or beside it, by a switch: see
+        ``_start_persist``) and resent unchanged on a transient refusal — the PC file is never read a second time and a
         held command is never re-executed. ``resend_pending`` reports that
         held outcome so the caller can drive the retry without touching
         either port.
         """
-        if dispatch.kind == "desktop":
+        if dispatch.kind in ("desktop", "document"):
             return self._submit_desktop(dispatch, outcome)
         payload = result_payload(dispatch, outcome)
         if payload is None:
@@ -2358,12 +2315,10 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         # A persistence failure is reported, never hidden: the bytes stay in
         # memory and are still submitted, but the operator must be able to see
         # that this result is not durable across a restart.
-        persist_started = time.monotonic()
-        persist_error = self._persist_pending()
         # The read_ok→submit gap suspects the persist (it owns the fsyncs): one
         # phase line in the existing format names how long it took. It carries
         # no values and no paths — instrumentation only, never a behaviour.
-        self._trace_persist(dispatch, persist_started, persist_error)
+        persisted = self._start_persist(dispatch)
         submit_started = time.monotonic()
         self._trace_command(dispatch, phases.SUBMIT, submit_started)
         try:
@@ -2377,11 +2332,15 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._transients += 1
             return self._with_persist_warning(
                 {"ok": False, "retryable": True, "resend_pending": True,
-                 "wait_seconds": wait}, persist_error)
+                 "wait_seconds": wait}, persisted())
+        except BaseException:
+            persisted()
+            raise
         if status == 200 and data.get("ok") is True:
             self._trace_command(
                 dispatch, phases.SUBMIT_OK, submit_started, status=status,
             )
+            persisted()
             if outcome.helper_receipt is not None and outcome.termination in ("exited", "cancelled"):
                 acknowledge_user_mode_result(self, dispatch, outcome.helper_receipt)
             self._pending = None
@@ -2392,7 +2351,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         self._trace_command(
             dispatch, phases.SUBMIT_REFUSED, submit_started, status=status,
         )
-        return self._submit_refused(status, data, persist_error)
+        return self._submit_refused(status, data, persisted())
 
     @staticmethod
     def _with_persist_warning(report: dict[str, Any], persist_error: Optional[str]):
@@ -3126,6 +3085,10 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     job's result is sent by its own thread the moment the job
                                     ends, whatever this worker is doing. off, 0, false or no
                                     restores sending it in the worker's next round
+      ORACLE_MESH_PERSIST_BESIDE_SUBMIT
+                                    optional; on writes the held copy of a result while the
+                                    result is posted, not before it, so the caller does not
+                                    wait for this disk. Default off
       ORACLE_MESH_HELPER_RESULTS    optional; on carries a job a PC helper ran itself
                                     (#9124) from the queue's finals route to the result
                                     route. Needs ORACLE_MESH_QUEUE_ORIGIN; default off

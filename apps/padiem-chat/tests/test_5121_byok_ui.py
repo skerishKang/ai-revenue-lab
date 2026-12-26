@@ -327,12 +327,6 @@ def test_custom_failures_reopen_the_existing_model_card() -> None:
     assert "deps.handleCustomRequestFailure(error);" in _stream()
 
 
-def test_custom_lane_keeps_direct_path_without_server_owned_byok_opt_in() -> None:
-    transport = _transport()
-    assert "payload && payload.custom && !byokViaB14" in transport
-    assert "window.PadiemCustomSelection?.viaEngine?.() === true" in transport
-
-
 _HARNESS = r"""
 const fs = require("fs");
 const vm = require("vm");
@@ -415,23 +409,18 @@ def _run_transport_cases() -> dict:
         "calendar_turn_id": "turn-5121",
     }
     cases = [
-        {
-            "name": "byok_auth_error", "byokViaB14": True,
+        *({
+            "name": name, "byokViaB14": True,
             "payload": {**base, "custom": {"provider": CUSTOM_PROVIDER, "model": CUSTOM_MODEL}},
             "responses": {
-                "/api/orchestration/status": {"json": {"orchestration_ready": True, "authenticated": True}},
-                "/api/orchestration": {"status": 403, "json": {"error": {"code":"byok_auth_failed", "message":"키를 확인해 주세요."}}},
-                "/api/chat/stream": {"sse": True},
+                "/api/chat/stream": answer,
             },
-        },
-        {
-            "name": "byok_engine_enabled", "byokViaB14": True,
-            "payload": {**base, "custom": {"provider": CUSTOM_PROVIDER, "model": CUSTOM_MODEL}},
-            "responses": {
-                "/api/orchestration/status": {"json": {"orchestration_ready": True, "authenticated": True}},
-                "/api/orchestration": {"sse": True},
-            },
-        },
+        } for name, ready, answer in (
+            ("choice_on_work_ready", True, {"sse": True}),
+            ("choice_on_work_not_ready", False, {"sse": True}),
+            ("choice_on_key_refused", True, {"status": 502, "json": {"error": {
+                "code": "custom_provider_auth_failed", "message": "키를 확인해 주세요."}}}),
+        )),
         {
             "name": "custom",
             "payload": {
@@ -444,7 +433,6 @@ def _run_transport_cases() -> dict:
             "name": "control",
             "payload": {**base, "tier": "free"},
             "responses": {
-                "/api/orchestration/status": {"json": {"orchestration_ready": False, "authenticated": True}},
                 "/api/chat/stream": {"sse": True},
             },
         },
@@ -484,7 +472,7 @@ def _run_transport_cases() -> dict:
     return json.loads(completed.stdout)
 
 
-def test_custom_request_skips_orchestration_and_control_still_probes_it() -> None:
+def test_custom_request_and_control_both_go_directly_to_chat_stream() -> None:
     result = _run_transport_cases()
 
     custom = result["custom"]
@@ -497,11 +485,8 @@ def test_custom_request_skips_orchestration_and_control_still_probes_it() -> Non
 
     control = result["control"]
     assert control["ok"] is True
-    assert [call["url"] for call in control["calls"]] == [
-        "/api/orchestration/status",
-        "/api/chat/stream",
-    ]
-    control_body = json.loads(control["calls"][1]["body"])
+    assert [call["url"] for call in control["calls"]] == ["/api/chat/stream"]
+    control_body = json.loads(control["calls"][0]["body"])
     assert control_body["tier"] == "free"
     assert "custom" not in control_body
 
@@ -581,16 +566,13 @@ def test_byok_one_screen_flow_verifies_chooses_model_then_saves():
     assert 'localStorage' not in flow and 'sessionStorage' not in flow
 
 
-def test_byok_enabled_browser_uses_orchestration_once_and_never_direct_fallback():
-    case = _run_transport_cases()["byok_engine_enabled"]
-    assert case["ok"] is True
-    assert [row["url"] for row in case["calls"]] == ["/api/orchestration/status", "/api/orchestration"]
-    body = json.loads(case["calls"][1]["body"])
-    assert body["custom"] == {"provider": CUSTOM_PROVIDER, "model": CUSTOM_MODEL}
-    assert "user_credential_ref" not in body
+def test_an_own_key_turn_goes_to_the_chat_lane_whether_or_not_the_work_lane_is_ready():
+    cases = _run_transport_cases()
+    for name in ("choice_on_work_ready", "choice_on_work_not_ready"):
+        assert cases[name] == cases["custom"], name  # 선택이 꺼진 때와 보내는 것까지 같다
 
 
-def test_byok_engine_error_is_terminal_without_direct_or_provider_fallback():
-    case = _run_transport_cases()["byok_auth_error"]
-    assert case["ok"] is False and case["error"]["code"] == "byok_auth_failed"
-    assert [row["url"] for row in case["calls"]] == ["/api/orchestration/status", "/api/orchestration"]
+def test_an_own_key_refusal_is_shown_and_not_tried_elsewhere():
+    case = _run_transport_cases()["choice_on_key_refused"]
+    assert case["ok"] is False and case["error"]["code"] == "custom_provider_auth_failed"
+    assert [row["url"] for row in case["calls"]] == ["/api/chat/stream"]

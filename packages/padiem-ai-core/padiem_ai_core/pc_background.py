@@ -131,6 +131,36 @@ def delete_account_background_jobs(directory, user_id):
     return deleted
 
 
+def delete_finished_background_jobs(directory, user_id, job_ids):
+    """Remove one user's named receipts and logs; answers the ids that must stay for now.
+
+    A job that still runs, or whose result was not handed over yet, keeps its files
+    and is named in the answer. A receipt nobody can read belongs to no named job.
+    """
+    if not isinstance(user_id, str) or not user_id:
+        raise ValueError("a valid account owner is required")
+    root, wanted, kept = Path(directory), set(job_ids), set()
+    if not wanted or not root.exists():
+        return kept
+    with exclusive_file_lock(root / ".jobs.lock"):
+        for receipt in root.glob("*.json"):
+            try:
+                record = json.loads(receipt.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                continue
+            if (not isinstance(record, dict) or record.get("job_id") not in wanted
+                    or _owner_user_id(record.get("owner")) != user_id):
+                continue
+            if record.get("state") == "running" or record.get("delivered") is not True:
+                kept.add(record["job_id"])
+                continue
+            log = receipt.with_suffix(".log")
+            # The receipt goes last: it is what finds the log again after a stop halfway.
+            for artifact in (log.with_suffix(".log.tmp"), receipt.with_suffix(".json.tmp"), log, receipt):
+                _remove_if_present(artifact)
+    return kept
+
+
 class RemoteBackgroundJobs:
     """Durable jobs over an already-authorized remote command runner.
 

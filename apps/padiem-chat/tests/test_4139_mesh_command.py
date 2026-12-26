@@ -33,7 +33,7 @@ WORKSPACE = "connector-ws-1"
 TENANT_WS = "tenant-ws-1"
 DEVICE = "device-oracle-1"
 RUN = "run-command-1"
-COMMAND = "hostname.exe"
+COMMAND = "cmd /c echo fixture-line"
 STDOUT = "Padiem-Command-Center\r\n"
 
 
@@ -515,7 +515,7 @@ def test_read_lane_projection_is_unchanged(monkeypatch):
 
 
 def test_intent_requires_an_explicit_delimited_command():
-    from app.claw_general_routes import _requested_local_command
+    from app.claw_general_pc_intent import _requested_local_command
 
     assert _requested_local_command("내 PC에서 `hostname.exe` 실행해줘") == (True, "hostname.exe")
     assert _requested_local_command("COM1에서 `hostname.exe` 실행해 주세요") == (True, "hostname.exe")

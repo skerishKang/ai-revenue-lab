@@ -400,6 +400,7 @@
               return;
             }
             stream = opened;
+            handle.hold(held);
             try {
               const Ctor = win.AudioContext || win.webkitAudioContext;
               audioContext = new Ctor();
@@ -428,7 +429,13 @@
         );
       }
 
+      let held = false;
       const handle = {
+        hold: function (on) {
+          held = on === true;
+          const tracks = stream ? stream.getTracks() : [];
+          for (let index = 0; index < tracks.length; index += 1) tracks[index].enabled = !held;
+        },
         stop: function (reason) {
           if (closing) return;
           closing = true;
@@ -537,9 +544,9 @@
     let stopped = false;
     let identityKey = "";
     let identityRefreshSeq = 0;
-    // First screen proves identity once: the module verifies at init and the
-    // auth notification asks again while that read is still open. Reusing the
-    // open read keeps the newest sequence fence without a second round trip.
+    // #261223: the first screen does not verify voice identity. The identity
+    // is read when the microphone is first used; overlapping lifecycle events
+    // still share one open read.
     let identityInflight = null;
     const identityListeners = [];
 
@@ -549,7 +556,6 @@
       fetchImpl: fetchImpl,
       mediaDevices: mediaDevices,
       now: options.now,
-      verifyIdentity: function () { return verifyIdentity(); },
     });
 
     /* #4643: the realtime session is the default path and the recorded-chunk
@@ -570,7 +576,72 @@
           },
         })
       : null;
-    const factory = liveFactory || recordedFactory;
+    function announceProgress(key) {
+      try {
+        if (typeof win.CustomEvent === "function" && typeof win.dispatchEvent === "function") {
+          win.dispatchEvent(new win.CustomEvent("padiem:composer-hint", { detail: { key, progress: true } }));
+        }
+      } catch (_) { /* presentation only */ }
+    }
+
+    function gatedFactory(baseFactory) {
+      return function identityGatedFactory(callbacks, runContext) {
+        callbacks = callbacks || {};
+        let stopped = false;
+        let pending = true;
+        let inner = null;
+        let held = false;
+        const settle = function () {
+          if (!pending) return;
+          pending = false;
+          announceProgress("");
+        };
+        announceProgress("voice-checking");
+        verifyIdentity().then(function (key) {
+          if (stopped) return;
+          if (typeof key !== "string" || !key) {
+            settle();
+            try { if (typeof callbacks.onError === "function") callbacks.onError("not-allowed"); } catch (_) {}
+            return;
+          }
+          settle();
+          try {
+            inner = baseFactory(callbacks, runContext);
+          } catch (_) {
+            try { if (typeof callbacks.onError === "function") callbacks.onError("voice-start-failed"); } catch (_) {}
+            return;
+          }
+          if (!inner || typeof inner.stop !== "function") {
+            inner = null;
+            try { if (typeof callbacks.onError === "function") callbacks.onError("voice-start-failed"); } catch (_) {}
+            return;
+          }
+          if (stopped) {
+            try { inner.stop(); } catch (_) {}
+            inner = null;
+          } else if (held && typeof inner.hold === "function") inner.hold(true);
+        }).catch(function () {
+          if (stopped) return;
+          settle();
+          try { if (typeof callbacks.onError === "function") callbacks.onError("not-allowed"); } catch (_) {}
+        });
+        return {
+          hold: function (on) {
+            held = on === true;
+            if (inner && typeof inner.hold === "function") inner.hold(held);
+          },
+          stop: function (reason) {
+            stopped = true;
+            if (pending) announceProgress("");
+            if (inner && typeof inner.stop === "function") {
+              try { inner.stop(reason); } catch (_) {}
+            }
+          },
+        };
+      };
+    }
+
+    const factory = gatedFactory(liveFactory || recordedFactory);
     const canCapture = !!(mediaDevices && typeof win.MediaRecorder === "function");
 
     function registerFactory(available) {
@@ -582,6 +653,11 @@
         if (current && current !== factory) return;
       }
       composer.registerRecognizerFactory(available && canCapture ? factory : null);
+      try {
+        if (typeof win.CustomEvent === "function" && typeof win.dispatchEvent === "function") {
+          win.dispatchEvent(new win.CustomEvent("padiem:voice-availability"));
+        }
+      } catch (_) { /* presentation only */ }
     }
 
     // STT stays default-off until the same-origin Chat app reports that its
@@ -674,10 +750,14 @@
         lastSignedIn = next;
         identityInflight = null;
         identityRefreshSeq += 1;
+        if (identityKey !== "") announceIdentity("");
       }
-      // #9565 PR1: 부팅 중(첫 그리기 전)의 인증 이벤트 읽기는 첫 화면 뒤로 미룬다.
-      // 실제 로그인·로그아웃 변화는 그리기 뒤에 일어나므로 곧장 읽힌다.
-      (win.PadiemBootIdle || { run: function (fn) { fn(); } }).run(verifyIdentity);
+      // #261223: never prove voice identity for an account that has never
+      // pressed the microphone. Once the identity is known, session/focus
+      // changes still refresh it so an account switch invalidates a live run.
+      if (identityKey !== "") {
+        (win.PadiemBootIdle || { run: function (fn) { fn(); } }).run(verifyIdentity);
+      }
     };
     for (const eventName of ["padiem:auth-state", "padiem:auth-changed", "padiem:account-changed"]) {
       listen(win, eventName, onAuthChange);
@@ -686,11 +766,8 @@
     // using identity material in browser storage.
     listen(win, "focus", onAuthChange);
     listen(doc, "visibilitychange", function () {
-      if (!doc.hidden) verifyIdentity();
+      if (!doc.hidden && identityKey !== "") verifyIdentity();
     });
-    // #9565 PR1: 부팅 첫 읽기도 첫 화면 뒤로 미룬다. 마이크를 바로 쓰면 그 경로가
-    // verifyIdentity를 다시 부르고, 미룬 읽기와 1.5초 안이면 같은 읽기를 재사용한다.
-    (win.PadiemBootIdle || { run: function (fn) { fn(); } }).run(verifyIdentity);
 
     return {
       factory: factory,

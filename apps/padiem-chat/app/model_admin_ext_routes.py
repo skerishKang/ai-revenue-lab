@@ -17,6 +17,8 @@ from .b14_model_ops_source import (
     CREDENTIAL_WRITE_PATH,
     MAX_REQUEST_BYTES,
     MODEL_APPLY_PATH,
+    MODEL_ORDER_PATH,
+    MODEL_ORDER_REVERT_PATH,
     MODEL_RETIRE_PATH,
     PROBE_PATH,
     PROVIDER_REGISTER_PATH,
@@ -39,6 +41,8 @@ MODEL_RETIRE_ROUTE = "/api/admin/model-admin/model-retire"
 PROVIDER_APPLY_ROUTE = "/api/admin/model-admin/provider-apply"
 CREDENTIAL_WRITE_ROUTE = "/api/admin/model-admin/credential-write"
 AUDIT_ROUTE = "/api/admin/model-admin/audit"
+MODEL_ORDER_ROUTE = "/api/admin/model-admin/model-order"
+MODEL_ORDER_REVERT_ROUTE = "/api/admin/model-admin/model-order/revert"
 
 REAUTH_WINDOW_SECONDS = 300
 MAX_RESPONSE_DEPTH = 8
@@ -338,6 +342,18 @@ async def model_admin_credential_write(request: Request):
     )
 
 
+async def model_admin_order(request: Request):
+    return await _dispatch(request, MODEL_ORDER_PATH, method="GET")
+
+
+async def model_admin_order_save(request: Request):
+    return await _dispatch(request, MODEL_ORDER_PATH, method="POST")
+
+
+async def model_admin_order_revert(request: Request):
+    return await _dispatch(request, MODEL_ORDER_REVERT_PATH, method="POST")
+
+
 MODEL_ADMIN_ROUTES = (
     (REGISTRY_ROUTE, model_admin_registry, "GET"),
     (AUDIT_ROUTE, model_admin_audit, "GET"),
@@ -346,4 +362,7 @@ MODEL_ADMIN_ROUTES = (
     (MODEL_RETIRE_ROUTE, model_admin_model_retire, "POST"),
     (PROVIDER_APPLY_ROUTE, model_admin_provider_apply, "POST"),
     (CREDENTIAL_WRITE_ROUTE, model_admin_credential_write, "POST"),
+    (MODEL_ORDER_ROUTE, model_admin_order, "GET"),
+    (MODEL_ORDER_ROUTE, model_admin_order_save, "POST"),
+    (MODEL_ORDER_REVERT_ROUTE, model_admin_order_revert, "POST"),
 )

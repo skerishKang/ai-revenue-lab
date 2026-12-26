@@ -12,12 +12,13 @@ from padiem_ai_core.pc_detached_page import (
     PAGE_COMMAND_TEXT, DetachedPageError, parse_detached_output_page,
 )
 
+from .chat_attachment_pc_result import is_chat_save_part, settle_attachment_result
 from .auth_routes import current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import (
-    HistoryError, HistoryForbidden, is_multi_command_action,
-    validate_conversation_id,
+    HistoryError, HistoryForbidden, validate_conversation_id,
 )
+from .history_pc_run_state import MULTI_COMMAND_PC_RUN_ACTIONS, settle_open_pc_run
 from .history_errors import HistoryRunTerminal
 from .history_append_reason import (
     APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME,
@@ -37,13 +38,17 @@ from .oracle_mesh_result_receipt import (
     result_receipt, store_result_attempt,
 )
 from .oracle_mesh_result_projection import (
-    _command_head, _command_original_stored_content, _command_output_parts,
+    _command_head, _command_natural_content, _command_natural_messages,
+    _command_original_stored_content, _command_output_parts,
+    _pc_natural_query_dispatch,
     _command_output_withheld_content, _command_part_budget, _command_part_messages,
     _desktop_act_content, _desktop_capture_content, _desktop_failed_content,
     _file_read_part_messages, _file_read_stored_content,
-    _oracle_mesh_read_result_outcome, _oracle_mesh_read_result_verify,
+    PC_SHARE_UNAVAILABLE_CODE, _claimed_result, _oracle_mesh_read_result_outcome,
+    _oracle_mesh_read_result_verify, _pc_share_unavailable_output, _shaped_result,
 )
 from .swallowed_failure_log import log_swallowed_failure
+from .pc_display_name import pc_display_name_for_dispatch
 
 
 #: #9124 A2: the queue's own markers for a direct-migration handoff dispatch.  A PC-sent
@@ -214,6 +219,56 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     resp, bundle = await _oracle_mesh_read_result_verify(request)
     if resp is not None:
         return resp
+    return await _store_verified_result(request, bundle)
+
+
+async def store_helper_result(request: Any, history_store: Any, wire: dict, blob: bytes | None) -> JSONResponse:
+    """#9124: one finished helper job this host read from the queue itself, stored by the same steps.
+
+    The caller took it over the service door, so no channel secret is asked for; every other check, the
+    receipt and the end are the ones an executor's result goes through. ``request`` lends its ``app`` only.
+    """
+    ensure_result_log_host_visible()
+    resp, wire = _shaped_result(wire)
+    if resp is None:
+        resp, bundle = await _claimed_result(history_store, wire, blob)
+    return resp if resp is not None else await _store_verified_result(request, bundle)
+
+
+async def _with_pc_display_name(request: Any, dispatch: Any) -> Any:
+    """The dispatch row with the name of the PC it ran on, for the result header.
+
+    The name comes from the link of the dispatch's own device id, never from the
+    PC selected now: the selection can change after the command ran. A missing
+    name leaves the header with no PC name at all.
+    """
+    if not isinstance(dispatch, dict):
+        return dispatch
+    name = await pc_display_name_for_dispatch(request, dispatch)
+    return {**dispatch, "_pc_display_name": name}
+
+
+async def _pc_natural_question(history_store: Any, dispatch: dict[str, Any], run_row: Any) -> str | None:
+    """The stored question that confirms a Chat natural-language PC query."""
+    if not isinstance(run_row, dict) or run_row.get("action") != "pc_command":
+        return None
+    reader = getattr(history_store, "_chat_stream_turn", None)
+    if not callable(reader):
+        return None
+    try:
+        turn = await reader(dispatch["user_id"], dispatch["run_id"])
+    except Exception as exc:
+        log_swallowed_failure(
+            _RESULT_LOG, event="oracle_mesh_result_routes",
+            stage="natural_question", exc=exc,
+        )
+        return None
+    if isinstance(turn, dict) and isinstance(turn.get("content"), str):
+        return turn["content"]
+    return None
+
+
+async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONResponse:
     wire = bundle["wire"]
     result_blob_raw = bundle["result_blob_raw"]
     result_log = bundle["result_log"]
@@ -222,6 +277,7 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     audit = result_log, result_run_hash, result_dispatch_id
     history_store = bundle["history_store"]
     dispatch = bundle["dispatch"]
+    dispatch = await _with_pc_display_name(request, dispatch)
     claim = bundle["claim"]
     page = await _page_request_of(history_store, dispatch)
     if page is not None:
@@ -253,12 +309,17 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         resp, dispatch, raw = await receive_result_attempt(history_store, wire, bundle)
         if resp is not None:
             return resp
+        dispatch = await _with_pc_display_name(request, dispatch)
         # #106: a search answer that names next_cursor links that cursor to its recorded call.
         from .pc_search_cursor import attach_search_cursor, dispatched_search_ref
         await attach_search_cursor(history_store, uid=dispatch.get("user_id"),
                                    tool_call_ref=dispatched_search_ref(dispatch), raw=raw)
         claim = dispatch["claim"]
         if dispatch["finished_at"]:
+            if dispatch["disposition"] != "history":
+                # The host may have stopped between the end and what follows it.
+                await _finish_what_follows(
+                    history_store, dispatch, outcome=outcome, summary=summary, output=command_output)
             return result_receipt(dispatch, status=status, appended=False, claim=claim)
     else:
         resp = await pin_legacy_result(history_store, wire, result_digest, result_size)
@@ -355,6 +416,7 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
             except Exception:
                 pass
             return _error(503, "oracle_mesh_original_unavailable")
+    question = await _pc_natural_question(history_store, dispatch, run_row)
     resp, bundle = await _oracle_mesh_read_result_store(
         base_message_id=base_message_id,
         command_output=command_output,
@@ -364,7 +426,7 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         desktop_blob=desktop_blob,
         desktop_note=desktop_note,
         desktop_op=desktop_op,
-        dispatch=dispatch,
+        dispatch=_pc_natural_query_dispatch(dispatch, run_row, question),
         history_store=history_store,
         read_output=read_output,
         result_digest=result_digest,
@@ -378,12 +440,14 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     messages = bundle["messages"]
     if session_messages is not None:
         messages = session_messages
+    if is_chat_save_part(dispatch):
+        messages = []
     appended = False
     # #5015: a run that may hold more than one PC tool call stores each
     # command's own result beside the others and never seals the run row, so
     # one command's completion is never read as the whole work's completion.
     command_scope = None
-    if is_multi_command_action((run_row or {}).get("action")):
+    if (run_row or {}).get("action") in MULTI_COMMAND_PC_RUN_ACTIONS:
         command_scope = dispatch.get("command_id")
     # #6460 step 3: a model-driven desktop loop stages one dispatch per step.
     # Each step's message is evidence of that step alone, so it never writes
@@ -427,13 +491,6 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
                 command_scope=command_scope,
             )
             appended = stored or appended
-        if command_scope is not None and outcome == "failed":
-            # Seal before acknowledging the queue result: an unavailable Chat
-            # store leaves the dispatch retryable with the same pinned result.
-            await history_store.seal_run_terminal(
-                user_id=dispatch["user_id"], run_id=dispatch["run_id"],
-                summary="pc_read_failed", status="failed",
-            )
     except HistoryForbidden:
         if durable:
             return _error(403, "oracle_mesh_conversation_forbidden")
@@ -498,9 +555,65 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         history_store, dispatch, outcome=outcome, message_id=base_message_id,
         status=status, appended=appended, claim=claim, audit=audit,
     )
-    if command_scope is not None and outcome != "failed" and receipt.status_code == 200:
-        await _close_connector_run(history_store, dispatch, summary)
+    if command_scope is not None and receipt.status_code == 200:
+        await _after_result(history_store, dispatch, outcome=outcome, summary=summary, output=command_output)
+        await settle_open_pc_run(
+            history_store, user_id=dispatch["user_id"], run_id=dispatch["run_id"],
+        )
     return receipt
+
+
+async def _after_result(history_store, dispatch, *, outcome, summary, output) -> None:
+    """What follows the end of one command: its connector run, and the attachment save it was part of."""
+    await _close_connector_run(history_store, dispatch, summary, outcome=outcome)
+    await settle_attachment_result(history_store, dispatch, outcome=outcome, output=output)
+
+
+async def _finish_what_follows(history_store, dispatch, *, outcome, summary, output) -> None:
+    """The same for a result that was stored before, only while its run still waits for it.
+
+    Both steps keep what they already did, so doing them again beside the host that is just doing them
+    changes nothing.
+    """
+    try:
+        run = await history_store.get_claw_run(dispatch["user_id"], dispatch["run_id"])
+    except Exception as exc:
+        log_swallowed_failure(_RESULT_LOG, event="oracle_mesh_result_routes", stage="follow_up_run", exc=exc)
+        return
+    if (isinstance(run, dict) and run.get("action") in MULTI_COMMAND_PC_RUN_ACTIONS
+            and run.get("status") in ("pending", "running")):
+        await _after_result(history_store, dispatch, outcome=outcome, summary=summary, output=output)
+        await settle_open_pc_run(
+            history_store, user_id=dispatch["user_id"], run_id=dispatch["run_id"],
+        )
+
+
+async def follow_stored_result(history_store: Any, *, user_id: str, dispatch_id: str, tool_call_ref: Any) -> None:
+    """A helper heard that its result is stored: do what follows it, when nobody did."""
+    dispatch = await history_store.get_oracle_mesh_dispatch_for_owner(user_id=user_id, dispatch_id=dispatch_id)
+    if (not isinstance(dispatch, dict) or dispatch.get("kind") not in ("command", "read")
+            or dispatch.get("state") not in ("done", "failed") or dispatch.get("termination") == "cancelled"):
+        return
+    run = await history_store.get_claw_run(user_id, dispatch["run_id"])
+    if (not isinstance(run, dict) or run.get("action") not in MULTI_COMMAND_PC_RUN_ACTIONS
+            or run.get("status") not in ("pending", "running")):
+        return
+    conversation_id = validate_conversation_id(run.get("conversation_id"))
+    stored = await history_store.read_oracle_mesh_original(
+        user_id=user_id, dispatch_id=dispatch_id, conversation_id=conversation_id,
+        message_id=result_message_id(conversation_id=conversation_id, command_id=dispatch["command_id"],
+                                     revision_ref=dispatch["revision_ref"])) if conversation_id else None
+    if stored is None:
+        return
+    output = stored[0].decode("utf-8")
+    code = dispatch["exit_code"]
+    summary = PC_SHARE_UNAVAILABLE_CODE if _pc_share_unavailable_output(output) else (
+        str(dispatch["termination"]) if code is None else f"{dispatch['termination']}/{code}")
+    await _after_result(history_store, {**dispatch, "tool_call_ref": tool_call_ref},
+                        outcome=dispatch["state"], summary=summary, output=output)
+    await settle_open_pc_run(
+        history_store, user_id=user_id, run_id=run["run_id"],
+    )
 
 
 async def _page_request_of(history, dispatch):
@@ -588,22 +701,24 @@ async def _page_result(history, dispatch, wire, raw, claim, page):
                           appended=False, claim=claim)
 
 
-async def _close_connector_run(history_store, dispatch, summary) -> None:
-    """The command of a connector run ended well, so the run has ended.
+async def _close_connector_run(history_store, dispatch, summary, *, outcome="done") -> None:
+    """The command of a connector run ended, so the run has ended.
 
     This is where the PC's work is known to be over, whether or not the caller
     that started it is still there to read it. The store closes only a run the
     connector gateway staged, and only once every command of it has a terminal
     result — which is why this runs after the dispatch itself is closed. A
-    refusal changes nothing here: the result is stored and acknowledged, and a
-    command still open closes the run when its own result arrives.
+    failed command ends the connector run as failed. A refusal changes nothing
+    here: the result is stored and acknowledged, and a command still open
+    closes the run when its own result arrives.
     """
     seal = getattr(history_store, "seal_connector_run", None)
     if not callable(seal):
         return
     try:
         await seal(user_id=dispatch["user_id"], run_id=dispatch["run_id"],
-                   summary=summary, status="completed")
+                   summary=summary,
+                   status="failed" if outcome == "failed" else "completed")
     except Exception as exc:
         log_swallowed_failure(
             _RESULT_LOG, event="oracle_mesh_result_routes", stage="close_connector_run", exc=exc)
@@ -708,7 +823,13 @@ async def _oracle_mesh_read_result_store(
                     except Exception:
                         pass
                     return _error(503, "oracle_mesh_original_unavailable"), {}
-            if over_message_budget:
+            natural = (
+                None if over_message_budget
+                else _command_natural_content(dispatch, wire, command_output)
+            )
+            if natural is not None:
+                messages = _command_natural_messages(natural)
+            elif over_message_budget:
                 messages = [_command_original_stored_content(
                     dispatch, wire, command_output,
                 )]

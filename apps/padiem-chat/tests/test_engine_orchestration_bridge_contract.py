@@ -329,26 +329,27 @@ def test_browser_transport_never_calls_engine_internal_routes_directly() -> None
     # 실제로 나가는 요청으로 확인한다: 브라우저는 Chat 서버의 공개 경로만
     # 호출하고, 재개·취소는 POST 본문을 그대로 신는다.
     surface = observe()["request_surface"]
+    observed_paths = {(request["method"], request["url"]) for request in surface["requests"]}
+    # 보내기는 작업 길 상태 조회·시도를 거치지 않고 채팅 스트림으로 직행한다.
+    # 재개·취소 경로는 그대로 남아 있고, 완료 JSON 경로도 함께 확인한다.
+    assert ("POST", "/api/chat/stream") in observed_paths
+    assert ("POST", "/api/chat") in observed_paths
+    assert ("GET", "/api/orchestration/status") not in observed_paths
+    assert ("POST", "/api/orchestration") not in observed_paths
     required = {
-        ("GET", "/api/orchestration/status"),
-        ("POST", "/api/orchestration"),
         ("POST", "/api/orchestration/resume"),
         ("POST", "/api/orchestration/cancel"),
     }
-    assert required <= {(request["method"], request["url"]) for request in surface["requests"]}
+    assert required <= observed_paths
 
     by_key = {(request["method"], request["url"]): request for request in surface["requests"]}
-    status = by_key[("GET", "/api/orchestration/status")]
-    assert status["accept"] == "application/json"
-    assert status["cache"] == "no-store"
-    stream = by_key[("POST", "/api/orchestration")]
-    assert stream["accept"] == "application/x-ndjson"
+    stream = by_key[("POST", "/api/chat/stream")]
+    assert stream["accept"] == "text/event-stream"
     assert stream["contentType"] == "application/json"
-    # NDJSON 요청 본문은 호출자가 준 payload 그대로다(stream:1 같은 군더더기 없음).
-    assert json.loads(stream["body"]) == {
-        "messages": [{"role": "user", "content": "질문"}],
-        "tier": "plus",
-    }
+    body = json.loads(stream["body"])
+    assert body["messages"] == [{"role": "user", "content": "질문"}]
+    assert body["tier"] == "plus"
+    assert "stream" not in body
     for path in ("/api/orchestration/resume", "/api/orchestration/cancel"):
         request = by_key[("POST", path)]
         assert request["accept"] == "application/json"
@@ -553,121 +554,6 @@ async def test_verified_pc_bridge_uses_one_progress_opt_in_stream():
     assert records[-1]["result"].answer == "final"
 
 
-async def _pc_sse(records, *, answer="verified PC result", pending_fields=None,
-                  final_records=None):
-    from app.claw_live_events import chat_pc_orchestration_sse
-    from app.orchestration_bridge import B62OrchestrationResult
-    events = [_event("run_started", 1), _event("run_completed", 2)]
-    raw = {"execution": {"answer": answer}, "events": events, "approval_pause": None}
-    result = B62OrchestrationResult(project_public_orchestration(raw), answer, "user", None)
-    async def stream():
-        yield {"event": events[0]}
-        for record in records:
-            yield record
-        if final_records is None:
-            yield {"event": events[1]}
-            yield {"result": result}
-        else:
-            for record in final_records:
-                yield record
-    completions = []
-    async def complete(value):
-        completions.append(value.answer)
-        return {"conversation_id": "chat_1"}
-    response = chat_pc_orchestration_sse(
-        stream(), pc_run_id="chat_pcq_" + "a" * 32, on_completed=complete,
-        pending_fields=pending_fields,
-    )
-    chunks = [chunk async for chunk in response.body_iterator]
-    return b"".join(chunks).decode(), completions
-
-
-async def test_cut_pc_stream_hands_the_run_to_pending_recovery_instead_of_failing():
-    """#5895: a stream that stops mid-turn must not read as a refusal.
-
-    The Engine kept running and stored the answer; the relay used to send one
-    terminal invalid_engine_stream error frame, which every client renders as a
-    connection failure -- including a tab that loaded the page before any fix to
-    the client shipped. The relay now sends the pending continuation naming the
-    run the server already opened, leaves the run row unmarked so the
-    owner-scoped read-back can still deliver the stored result, and never
-    claims the turn completed.
-    """
-    import json
-    run = "chat_pcq_" + "a" * 32
-    pending = {"run_id": run, "conversation_id": "chat_" + "c" * 32}
-    text, completions = await _pc_sse(
-        [{"heartbeat": {"run_id": "run_1", "trace_id": "trace_1", "elapsed_ms": 1000}}],
-        pending_fields=pending, final_records=[],
-    )
-    assert "event: error" not in text
-    assert "event: done" in text
-    values = [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
-    final = values[-1]
-    assert final["done"] is True and final["pc_pending"] is True
-    assert final["run_id"] == run and final["conversation_id"] == pending["conversation_id"]
-    assert completions == []
-    # A run that really ended without any opened run still fails closed.
-    text, _ = await _pc_sse(
-        [{"heartbeat": {"run_id": "run_1", "trace_id": "trace_1", "elapsed_ms": 1000}}],
-        final_records=[],
-    )
-    assert "event: error" in text and "event: done" not in text
-
-
-async def test_engine_pc_progress_heartbeat_and_result_relay_is_closed_and_ordered():
-    import json
-    run = "chat_pcq_" + "a" * 32
-    records = []
-    for sequence, stage in enumerate(("accepted", "picked_up", "executing", "result"), 1):
-        records.append({"pc_progress": {
-            "pc_run_id": run, "dispatch_id": "dispatch_1", "kind": "command",
-            "stage": stage, "sequence": sequence, "elapsed_ms": sequence * 1000,
-        }})
-        if stage == "picked_up":
-            records.append({"heartbeat": {"run_id": "run_1", "trace_id": "trace_1", "elapsed_ms": 3000}})
-    text, completions = await _pc_sse(records)
-    kinds = [line[7:] for line in text.splitlines() if line.startswith("event: ")]
-    assert kinds == ["pc_progress", "pc_progress", "heartbeat", "pc_progress", "pc_progress", "delta", "done"]
-    values = [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
-    assert [v["stage"] for v in values if "stage" in v] == ["accepted", "picked_up", "executing", "result"]
-    assert "stage" not in values[2] and "done" not in values[2]
-    assert completions == ["verified PC result"]
-    assert "PRIVATE" not in text and "tool_arguments" not in text
-
-
-@pytest.mark.parametrize("extra", ["path", "output", "ops", "secret"])
-async def test_pc_relay_rejects_fields_outside_the_display_allowlist(extra):
-    value = {"pc_run_id": "chat_pcq_" + "a" * 32, "dispatch_id": "dispatch_1",
-             "kind": "command", "stage": "accepted", "sequence": 1, "elapsed_ms": 0,
-             extra: "PRIVATE_DO_NOT_LEAK"}
-    text, completions = await _pc_sse([{"pc_progress": value}])
-    assert "event: error" in text and "event: done" not in text
-    assert "PRIVATE_DO_NOT_LEAK" not in text and completions == []
-
-
-async def test_ordinary_text_on_pc_stream_is_emitted_once_without_pc_execution():
-    text, completions = await _pc_sse([{"text_delta": {"delta": "ordinary answer"}}],
-                                    answer="ordinary answer")
-    assert text.count("event: delta") == 1
-    assert '"delta":"ordinary answer"' in text
-    assert "pc_progress" not in text and completions == ["ordinary answer"]
-
-
-async def test_pc_relay_refuses_wrong_run_replay_and_heartbeat_identity():
-    run = "chat_pcq_" + "a" * 32
-    base = {"pc_run_id": run, "dispatch_id": "dispatch_1", "kind": "read",
-            "stage": "accepted", "sequence": 1, "elapsed_ms": 0}
-    for records in [
-        [{"pc_progress": {**base, "pc_run_id": "chat_pcq_" + "b" * 32}}],
-        [{"pc_progress": base}, {"pc_progress": base}],
-        [{"heartbeat": {"run_id": "other", "trace_id": "trace_1", "elapsed_ms": 0}}],
-    ]:
-        text, completions = await _pc_sse(records)
-        assert "event: error" in text and "event: done" not in text
-        assert completions == []
-
-
 async def test_stream_approval_resume_keeps_the_original_user_turn_receipt():
     class PausedClient(FakeClient):
         async def stream_orchestration(self, request, *, pc_progress=False):
@@ -699,13 +585,12 @@ async def test_stream_approval_resume_keeps_the_original_user_turn_receipt():
      "invalid_engine_stream", "AI 작업을 처리하지 못했습니다. 다시 시도해 주세요.",
      {"exception_class": "EngineNdjsonContractError", "record_kind": "pc_progress"}),
 ])
-async def test_real_engine_error_and_malformed_fixture_cross_client_bridge_and_sse(
+async def test_real_engine_error_and_malformed_fixture_cross_client_and_bridge(
     wire_record, expected_code, expected_copy, expected_cause,
 ):
     import json
     from padiem_ai_engine_client import EngineStreamTransportResponse, PadiemAiEngineClient
-    from app.claw_live_events import chat_pc_orchestration_sse
-    calls, closed, completions = [], [], []
+    calls, closed = [], []
     class Transport:
         async def request(self, **kwargs):
             raise AssertionError("must not fall back to JSON")
@@ -729,19 +614,19 @@ async def test_real_engine_error_and_malformed_fixture_cross_client_bridge_and_s
         messages=[{"role": "user", "content": "question"}], skill=get_task_mode("auto"),
         model_id="route/pinned", user_text="question", conversation_id=None,
         pc_tools={"device_id": "node/meshdomain1/pc-1", "allowed_scopes": ["files_list"]})
-    async def complete(result):
-        completions.append(result)
-    response = chat_pc_orchestration_sse(
-        stream, pc_run_id="chat_pcq_" + "a" * 32, on_completed=complete)
-    text = b"".join([part async for part in response.body_iterator]).decode()
-    errors = [json.loads(line[6:])["error"] for line in text.splitlines() if line.startswith("data: ")]
-    assert len(errors) == 1
-    assert errors[0]["code"] == expected_code
-    assert errors[0]["message"] == expected_copy  # keep authored product copy
-    assert errors[0].get("cause") == expected_cause
-    assert "PRIVATE_DO_NOT_LEAK" not in text
-    assert "event: done" not in text and "event: delta" not in text
-    assert calls and len(calls) == 1 and closed == [True] and completions == []
+    with pytest.raises(B62OrchestrationError) as raised:
+        async for row in stream:
+            pytest.fail(f"terminal error unexpectedly yielded {tuple(row)}")
+    error = raised.value
+    assert error.code == expected_code
+    assert error.user_message == expected_copy
+    assert "PRIVATE_DO_NOT_LEAK" not in str(error)
+    assert isinstance(error.__cause__, PadiemAiEngineClientError)
+    if expected_cause is not None:
+        cause = error.__cause__.__cause__
+        assert type(cause).__name__ == expected_cause["exception_class"]
+        assert cause.record_kind == expected_cause["record_kind"]
+    assert len(calls) == 1 and closed == [True]
 
 
 # #9585: the Engine->Chat boundary must carry the provider's own 503/429/timeout
@@ -802,83 +687,23 @@ def test_non_congestion_engine_codes_never_become_congestion_aliases(
     assert bridged.code not in {"provider_server_error", "upstream_busy", "provider_rate_limited"}
 
 
-async def test_pc_relay_generic_failure_names_class_and_record_kind_without_payload():
-    import json
-    text, completions = await _pc_sse([{"pc_progress": {"path": "PRIVATE_DO_NOT_LEAK"}}])
-    error = next(json.loads(line[6:])["error"] for line in text.splitlines() if line.startswith("data: "))
-    assert error["code"] == "invalid_engine_stream"
-    assert error["cause"] == {"exception_class": "ValueError", "record_kind": "pc_progress"}
-    assert "PRIVATE_DO_NOT_LEAK" not in text and completions == []
-    assert "event: done" not in text
-
-
-async def test_iterator_failure_does_not_blame_previous_valid_record():
-    import json
-    from app.claw_live_events import chat_pc_orchestration_sse
-    async def stream():
-        yield {"text_delta": {"delta": "hello"}}
-        raise RuntimeError("PRIVATE_DO_NOT_LEAK")
-    async def complete(result):
-        raise AssertionError("must not commit a failure")
-    response = chat_pc_orchestration_sse(
-        stream(), pc_run_id="chat_pcq_" + "a" * 32, on_completed=complete)
-    text = b"".join([part async for part in response.body_iterator]).decode()
-    error = next(json.loads(line[6:])["error"] for line in text.splitlines()
-                 if line.startswith("data: ") and "error" in json.loads(line[6:]))
-    assert error["code"] == "invalid_engine_stream"
-    assert error["cause"] == {"exception_class": "RuntimeError", "record_kind": "unknown"}
-    assert "PRIVATE_DO_NOT_LEAK" not in text and "event: done" not in text
-
-
 @pytest.mark.parametrize("status", ["pending", "running", "completed", None])
-@pytest.mark.parametrize("typed_error", [True, False])
-async def test_terminal_stream_error_settles_only_the_existing_owner_pc_run(status, typed_error):
+async def test_failed_status_settles_only_the_existing_owner_pc_run(status):
     """Real D1 SQL: errors settle pending/running, never completed or text-only turns."""
     from _support import multi_tool_result_storage as db
-    from app.claw_live_events import chat_pc_orchestration_sse
     connection = db._database()
     try:
         store = db._store(connection)
         if status is not None:
             db._stage_run(connection, status=status, action="pc_files_query")
-        async def stream():
-            if typed_error:
-                raise B62OrchestrationError("upstream_auth_error", "safe error", status_code=403)
-            yield {"invalid": "PRIVATE_DO_NOT_LEAK"}
-        async def complete(result):
-            raise AssertionError("error cannot complete a run")
-        async def fail():
-            # Mirrors the owner-bound route callback, using the real atomic guard.
-            assert not await store.update_claw_run_status(db.OTHER_OWNER, db.RUN, "failed")
-            await store.update_claw_run_status(db.OWNER, db.RUN, "failed")
-        response = chat_pc_orchestration_sse(stream(), pc_run_id=db.RUN,
-            on_completed=complete, on_failed=fail)
-        text = b"".join([part async for part in response.body_iterator]).decode()
-        assert "event: error" in text and "event: done" not in text
-        assert "PRIVATE_DO_NOT_LEAK" not in text
+        assert not await store.update_claw_run_status(db.OTHER_OWNER, db.RUN, "failed")
+        await store.update_claw_run_status(db.OWNER, db.RUN, "failed")
         row = await store.get_claw_run(db.OWNER, db.RUN)
         assert (row["status"] if row else None) == (
             "failed" if status in ("pending", "running") else status)
         assert connection.execute("SELECT COUNT(*) FROM claw_runs").fetchone()[0] == 0
     finally:
         connection.close()
-
-
-async def test_disconnected_pc_stream_does_not_claim_a_terminal_failure():
-    from app.claw_live_events import chat_pc_orchestration_sse
-    failures = []
-    async def stream():
-        raise asyncio.CancelledError()
-        yield
-    async def complete(result):
-        raise AssertionError("no final result")
-    async def fail():
-        failures.append(True)
-    response = chat_pc_orchestration_sse(stream(), pc_run_id="chat_pcq_" + "a" * 32,
-        on_completed=complete, on_failed=fail)
-    with pytest.raises(asyncio.CancelledError):
-        _ = [part async for part in response.body_iterator]
-    assert failures == []
 
 
 def test_legacy_byok_snapshot_resume_requires_fresh_owner_key():

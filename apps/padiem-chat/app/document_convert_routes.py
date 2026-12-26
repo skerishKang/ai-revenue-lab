@@ -48,6 +48,7 @@ from .document_convert_scan import (
     scan_page_ceiling,
     scan_page_reader,
 )
+from .document_convert_threads import run_conversion_step
 from .document_convert_store import (
     ConvertItemRecord,
     ConvertJobRecord,
@@ -701,7 +702,7 @@ async def _run_conversion(
             obj = await _r2_call(bucket, "get", item.original_key)
             payload = await _object_bytes(obj)
             if scan_model_id:
-                plan = await asyncio.to_thread(
+                plan = await run_conversion_step(
                     plan_scan_pages,
                     name=item.name,
                     media_type=PDF_MEDIA_TYPE,
@@ -710,7 +711,7 @@ async def _run_conversion(
                     enabled=True,
                 )
                 if plan.scan_pages:
-                    result = await asyncio.to_thread(
+                    result = await run_conversion_step(
                         convert_pdf_to_markdown,
                         name=item.name, media_type=PDF_MEDIA_TYPE, payload=payload,
                         mode=job.mode, notices=_PRODUCT_NOTICES,
@@ -743,7 +744,7 @@ async def _run_conversion(
                             and refund_quota is not None):
                         await refund_quota()
                     return
-            result = await asyncio.to_thread(
+            result = await run_conversion_step(
                 convert_pdf_to_markdown,
                 name=item.name, media_type=PDF_MEDIA_TYPE, payload=payload,
                 mode=job.mode, notices=_PRODUCT_NOTICES,

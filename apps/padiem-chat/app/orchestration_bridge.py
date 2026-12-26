@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from padiem_ai_core.conversation_bounds import ConversationTurnOptions, input_too_long_message
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -20,6 +20,7 @@ import uuid
 
 from padiem_ai_engine_client import PadiemAiEngineClient, PadiemAiEngineClientError
 from padiem_ai_core.orchestration_events import OrchestrationEventKind
+from padiem_ai_core.pc_work_failure import pc_work_failure_answer
 
 from .local_engine_transport import LocalEngineTransportError
 
@@ -27,6 +28,9 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _CONTINUATION_RE = re.compile(r"^cont_[A-Za-z0-9_-]{8,123}$")
 _ALLOWED_EVENT_KINDS = frozenset(item.value for item in OrchestrationEventKind)
 _TERMINAL_EVENT_KINDS = frozenset({"run_completed", "run_failed", "run_cancelled"})
+_PC_OUTCOMES = frozenset({
+    "needs_confirmation", "needs_info", "forbidden", "failed", "completed",
+})
 
 
 class B62OrchestrationError(RuntimeError):
@@ -236,27 +240,40 @@ class D1OrchestrationStateStore:
         evidence_ref: str,
         decided_at: str,
     ) -> None:
-        await self._run(
-            "INSERT INTO orchestration_decisions "
-            "(decision_id, continuation_ref, user_id, pause_id, outcome, authority_ref, evidence_ref, decided_at, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            decision_id,
-            snapshot.continuation_ref,
-            snapshot.user_id,
-            snapshot.pause_id,
-            outcome,
-            authority_ref,
-            evidence_ref,
-            decided_at,
-            _now_iso(),
-        )
-        await self._run(
+        # 승인은 한 번만 잡힌다. 두 번 누르거나 다시 보낸 승인은 여기서 거절된다.
+        claimed = await self._first(
             "UPDATE orchestration_continuations SET state='resuming', updated_at=? "
-            "WHERE continuation_ref=? AND user_id=? AND state='active'",
+            "WHERE continuation_ref=? AND user_id=? AND state='active' RETURNING continuation_ref",
             _now_iso(),
             snapshot.continuation_ref,
             snapshot.user_id,
         )
+        if claimed is None:
+            raise B62OrchestrationError(
+                "continuation_not_available",
+                "이 작업은 더 이상 이어갈 수 없습니다.",
+                status_code=409,
+            )
+        try:
+            await self._run(
+                "INSERT INTO orchestration_decisions "
+                "(decision_id, continuation_ref, user_id, pause_id, outcome, authority_ref, evidence_ref, decided_at, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                decision_id,
+                snapshot.continuation_ref,
+                snapshot.user_id,
+                snapshot.pause_id,
+                outcome,
+                authority_ref,
+                evidence_ref,
+                decided_at,
+                _now_iso(),
+            )
+        except Exception:
+            # 결정을 남기지 못했으면 엔진을 부르지 않으므로 다시 승인받을 수 있게 되돌린다.
+            await self.set_state(
+                user_id=snapshot.user_id, continuation_ref=snapshot.continuation_ref, state="active")
+            raise
 
     async def set_state(
         self,
@@ -355,6 +372,11 @@ def project_public_orchestration(raw: Any) -> dict[str, Any]:
         public["answer"] = answer.strip()
     if latest in _TERMINAL_EVENT_KINDS and public["approval_pause"] is not None:
         raise B62OrchestrationError("invalid_engine_response", "AI 작업 상태가 서로 충돌합니다.", status_code=502)
+    outcome = raw.get("pc_outcome")
+    if isinstance(outcome, str) and outcome in _PC_OUTCOMES:
+        public["pc_outcome"] = outcome
+        if outcome == "failed" and pc_work_failure_answer(raw.get("pc_failure_reason")) is not None:
+            public["pc_failure_reason"] = raw["pc_failure_reason"]
     return public
 
 
@@ -385,6 +407,7 @@ _ENGINE_ERROR_MESSAGES: dict[str, str] = {
     "upstream_response_too_large": "답변이 너무 커서 안전하게 표시할 수 없습니다.",
     "tier_not_available": "현재 이용 등급 이하의 AI 등급을 선택해 주세요.",
     "pc_scope_denied": "선택한 PC에 접근할 수 없습니다. 연결을 확인해 주세요.",
+    "pc_work_not_completed": "PC 작업을 하지 못했어요. 다시 시도해 주세요.",
     "continuation_identity_mismatch": "이전 작업과 현재 확인 요청이 일치하지 않습니다.",
     "continuation_expired": "확인 가능한 시간이 지나 작업을 이어갈 수 없습니다.",
     "approval_decision_expired": "확인 가능한 시간이 지나 작업을 이어갈 수 없습니다.",
@@ -484,6 +507,7 @@ class B62EngineOrchestrationBridge:
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         conversation_options: ConversationTurnOptions | None = None,
+        pc_first_decision: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         _safe_id("user_id", user_id)
         trace_id = f"b62_orch_{uuid.uuid4().hex[:24]}"
@@ -606,6 +630,9 @@ class B62EngineOrchestrationBridge:
         if pc_gateway is not None:
             from padiem_ai_core.pc_gateway import parse_pc_gateway
             request["pc_gateway"] = parse_pc_gateway(pc_gateway)
+        if pc_first_decision is not None:
+            from padiem_ai_core.pc_first_decision import parse_pc_first_decision
+            request["pc_first_decision"] = parse_pc_first_decision(pc_first_decision)
         return request
 
     async def _persist_pause(
@@ -653,6 +680,8 @@ class B62EngineOrchestrationBridge:
         pc_gateway: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         conversation_options: ConversationTurnOptions | None = None,
+        on_text: Callable[[str], None] | None = None,
+        pc_first_decision: Mapping[str, Any] | None = None,
     ) -> B62OrchestrationResult:
         engine_request = self.build_engine_request(
             user_id=user_id,
@@ -672,9 +701,11 @@ class B62EngineOrchestrationBridge:
             pc_gateway=pc_gateway,
             timeout_seconds=timeout_seconds,
             **({"conversation_options": conversation_options} if conversation_options is not None else {}),
+            **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
         )
         try:
-            raw = await self._client.orchestrate(engine_request)
+            raw = await self._client.orchestrate(
+                engine_request, **({"on_text": on_text} if on_text is not None else {}))
         except PadiemAiEngineClientError as exc:
             raise _engine_error(exc) from exc
         except LocalEngineTransportError as exc:
@@ -745,6 +776,7 @@ class B62EngineOrchestrationBridge:
         pause_id: str,
         outcome: str,
         user_credential_resolver: Any = None,
+        pc_run: Any = None,
     ) -> B62OrchestrationResult:
         snapshot = await self._store.load_active(user_id=user_id, continuation_ref=continuation_ref)
         if snapshot.pause_id != pause_id:
@@ -753,6 +785,8 @@ class B62EngineOrchestrationBridge:
                 "확인 요청이 현재 작업과 일치하지 않습니다.",
                 status_code=409,
             )
+        if pc_run is not None:
+            await pc_run.bind(snapshot.engine_request)
         if _parse_aware(snapshot.expires_at) <= datetime.now(timezone.utc):
             await self._store.set_state(user_id=user_id, continuation_ref=continuation_ref, state="expired")
             raise B62OrchestrationError("continuation_expired", "확인 가능한 시간이 지나 작업을 이어갈 수 없습니다.", status_code=409)
@@ -801,13 +835,16 @@ class B62EngineOrchestrationBridge:
                     snapshot.conversation_id,
                     decision_status="denied",
                 )
-            await self._store.set_state(user_id=user_id, continuation_ref=continuation_ref, state="active")
-            raise _engine_error(exc) from exc
+            raise await self._reopened(_engine_error(exc), user_id, continuation_ref, pc_run) from exc
         except LocalEngineTransportError as exc:
-            await self._store.set_state(user_id=user_id, continuation_ref=continuation_ref, state="active")
-            raise _transport_error(exc) from exc
+            raise await self._reopened(_transport_error(exc), user_id, continuation_ref, pc_run) from exc
 
-        public = project_public_orchestration(raw)
+        try:
+            public = project_public_orchestration(raw)
+        except B62OrchestrationError:
+            if pc_run is not None:
+                pc_run.answer_unreadable()
+            raise
         next_pause = public.get("approval_pause")
         await self._store.set_state(
             user_id=user_id,
@@ -829,8 +866,20 @@ class B62EngineOrchestrationBridge:
                 if "pc_tools" in snapshot.engine_request else None),
         )
 
-    async def cancel(self, *, user_id: str, continuation_ref: str) -> B62OrchestrationResult:
+    async def _reopened(
+        self, error: B62OrchestrationError, user_id: str, continuation_ref: str, pc_run: Any,
+    ) -> B62OrchestrationError:
+        """다시 승인받을 수 있게 연다. PC로 명령이 나갔을 수 있으면 열지 않는다."""
+        if pc_run is None or await pc_run.may_retry(error.code):
+            await self._store.set_state(user_id=user_id, continuation_ref=continuation_ref, state="active")
+        return error
+
+    async def cancel(
+        self, *, user_id: str, continuation_ref: str, pc_run: Any = None,
+    ) -> B62OrchestrationResult:
         snapshot = await self._store.load_active(user_id=user_id, continuation_ref=continuation_ref)
+        if pc_run is not None:
+            await pc_run.bind(snapshot.engine_request)
         try:
             raw = await self._client.cancel_orchestration_pause(
                 {"continuation_ref": snapshot.continuation_ref, "reason": "user_cancelled"}

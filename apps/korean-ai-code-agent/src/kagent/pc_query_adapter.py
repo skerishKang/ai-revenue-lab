@@ -52,7 +52,10 @@ from padiem_ai_core.agent_profile_adapter import (
 )
 from padiem_ai_core.agent_runtime import AgentStepContext, AgentStepDecision
 from padiem_ai_core.contracts import ApprovalPolicy, ToolSideEffect, ToolSpec
-from padiem_ai_core.pc_device_identity import PC_DEVICE_ID_PATTERN, is_pc_device_id
+from padiem_ai_core.pc_device_identity import (
+    PC_DEVICE_ID_PATTERN, PC_MESH_NODE_ID_PATTERN, is_pc_device_id,
+)
+from padiem_ai_core.pc_work_failure import PC_WORK_FAILURE_ANSWERS
 from padiem_ai_core.tool_registry import RegisteredTool, ToolRegistrySnapshot
 from padiem_ai_core.tool_resource_policy import ToolResourcePolicy
 from padiem_ai_core.tool_runtime import (
@@ -235,6 +238,13 @@ PC_REQUEST_SCOPE_TOOLS = {
 }
 
 
+#: What only shows names: the drives a PC has and what one folder holds. Neither
+#: opens a file, so a Chat turn that began with either may take both. This is a
+#: ceiling for that turn, not a scope of its own: the signed claim stays
+#: ``files_list``, and the folder and the PC are still checked at each dispatch.
+PC_NAMES_TOOL_IDS = PC_REQUEST_SCOPE_TOOLS["files_list"] | PC_REQUEST_SCOPE_TOOLS["query_drives"]
+
+
 # #5015: the closed set of PC step details this product may name. Core keeps
 # only the identifier, so a support read can tell these apart without the model
 # answer, the prompt or a file path.
@@ -254,6 +264,8 @@ class PCQueryStepError(ValueError):
         super().__init__(message)
         # Outside the closed set the detail is dropped rather than passed on.
         self.code = detail if detail in PC_STEP_FAILURE_DETAILS else None
+        # Only a tool the admitted scope does not offer is a permission refusal.
+        self.out_of_scope = detail == "tool_scope_denied"
 
 
 def selected_device_id(arguments: Any) -> str | None:
@@ -340,7 +352,7 @@ def pc_response_error_code(data: Any) -> str:
     code = error.get("code") if isinstance(error, dict) else None
     if isinstance(code, str) and len(code) <= 80 and (
         code == "canonical_session_required"
-        or re.fullmatch(r"(?:oracle_mesh|claw_engine|pc_scope)_[a-z0-9_]+", code)
+        or re.fullmatch(r"(?:oracle_mesh|claw_engine|pc_scope|pc_output)_[a-z0-9_]+", code)
     ):
         return code
     return "unavailable"
@@ -493,7 +505,8 @@ def pc_drives_tool_spec() -> ToolSpec:
         description="Query filesystem drives on the currently verified owner PC",
         owner="core", side_effect=ToolSideEffect.READ, approval_policy=ApprovalPolicy.NOT_REQUIRED,
         auth_scope=(PC_QUERY_SCOPE,), input_schema={"type":"object","properties":{
-            "device_id":{"type":"string","pattern":PC_DEVICE_ID_PATTERN},
+            # Both canonical forms: a linked PC is named by its composed node id.
+            "device_id":{"type":"string","pattern":PC_DEVICE_ID_PATTERN + "|" + PC_MESH_NODE_ID_PATTERN},
         },"additionalProperties":False},
         output_contract={"type":"object"}, timeout_seconds=None)
 
@@ -651,11 +664,17 @@ def pc_move_file_tool_spec() -> ToolSpec:
         required=["path", "destination"])
 
 
+#: When a delete happens, in words that hold whichever way the PC takes it: the PC helper sends the file to
+#: the Recycle Bin or refuses, the server's own command copies it to a backup first or refuses. Which one
+#: runs is a switch of the queue and the Chat host that this side is never told; the result names it.
+#: Every word here is taken from the room the model has left, so it stays no longer than what it replaced.
+PC_DELETE_WAY_BACK = "only if Recycle Bin or a backup keeps it; the result says which"
+
+
 def pc_delete_file_tool_spec() -> ToolSpec:
     return _pc_file_tool_spec(tool_id=PC_DELETE_FILE_TOOL_ID,
         title="Delete a file on the verified PC",
-        description=("Delete one file inside the approved scope on the verified owner "
-                     "PC after copying it to a backup location"),
+        description="Delete one approved file on the owner PC " + PC_DELETE_WAY_BACK,
         scope=PC_DELETE_FILE_SCOPE,
         properties={"path": _pc_path_property()},
         required=["path"])
@@ -893,9 +912,13 @@ class StructuredPCQueryStepDriver:
         static_arguments: Mapping[str, Any] | None = None,
         allowed_tool_ids: frozenset[str] | None = None,
         record_scope: Callable[..., Awaitable[None]] | None = None,
+        answer_presenter: Callable[..., str] | None = None,
+        checkpoint_answer: Callable[..., str] | None = None,
     ):
         self._select_step = select_step
         self._record_scope = record_scope
+        self._answer_presenter = answer_presenter
+        self._checkpoint_answer = checkpoint_answer
         # Supplied by the trusted plan, never by the model step. The model may
         # choose the tool id; it may not choose or widen the execution target.
         self._static_arguments = dict(static_arguments or {})
@@ -903,11 +926,20 @@ class StructuredPCQueryStepDriver:
         # Legacy drive/list calls may omit it; a read requires an admitted ceiling.
         self._allowed_tool_ids = allowed_tool_ids
         self._request_scope_enabled = False
+        self._names_only = False
         self._remote_tool_ids = frozenset()
         self.scope_state: dict[str, Any] = {}
         self.request_context = ""
         self.declared_plan: str | None = None
         self._allow_absolute_paths = False
+        self.pc_outcome: str | None = None
+        self.pc_failure_reason: str | None = None
+
+    def _finish(self, answer: str, outcome: str = "completed",
+                reason: str | None = None) -> AgentStepDecision:
+        self.pc_outcome = outcome
+        self.pc_failure_reason = reason
+        return AgentStepDecision.complete(answer)
 
     def configure_request_scope(self, authorization: ToolAuthorizationContext, *, ceiling_tool_ids=None, request_context=None, declared_plan=None, allow_absolute_paths=False) -> None:
         """Engine-only: intersect the trusted plan with actual server grants."""
@@ -934,6 +966,7 @@ class StructuredPCQueryStepDriver:
         self._remote_tool_ids = REMOTE_TOOL_IDS & grants
         ceiling = ceiling_tool_ids if ceiling_tool_ids is not None else self._allowed_tool_ids
         self._allowed_tool_ids = frozenset(ceiling or ()) & grants
+        self._names_only = self._allowed_tool_ids == PC_NAMES_TOOL_IDS
         # A standalone content search omits the whole-file step, but still
         # needs the backing read grant in addition to the search grant.
         content_read_grants = (grants if ceiling == PC_REQUEST_SCOPE_TOOLS["files_search_contents"]
@@ -946,7 +979,12 @@ class StructuredPCQueryStepDriver:
             self._allowed_tool_ids -= {PC_READ_CHUNK_TOOL_ID}
         existing = self.scope_state.get("claim")
         if isinstance(existing, dict):
-            self._allowed_tool_ids &= PC_REQUEST_SCOPE_TOOLS.get(existing.get("admitted"), frozenset())
+            self._allowed_tool_ids &= self._admitted_tool_ids(existing.get("admitted"))
+
+    def _admitted_tool_ids(self, admitted: Any) -> frozenset[str]:
+        if self._names_only and admitted == "files_list":
+            return PC_NAMES_TOOL_IDS
+        return PC_REQUEST_SCOPE_TOOLS.get(admitted, frozenset())
 
     def _admit_request_scope(self, decision: Mapping[str, Any]) -> None:
         """First decision only; neither later plans nor intent can widen it."""
@@ -978,10 +1016,12 @@ class StructuredPCQueryStepDriver:
                 proposed = remote_requested_scope(first_tool, decision.get("arguments"))
         if not isinstance(proposed, str) or proposed not in PC_REQUEST_SCOPE_TOOLS or proposed == "none":
             proposed, source = "none", "missing"
+        if self._names_only and proposed == "query_drives":
+            proposed = "files_list"
         allowed = PC_REQUEST_SCOPE_TOOLS[proposed] & (self._allowed_tool_ids or frozenset())
         admitted = next((name for name, tools in PC_REQUEST_SCOPE_TOOLS.items() if tools == allowed), "none")
         # Unrepresentable partial grants fail closed; no implicit list grant.
-        self._allowed_tool_ids = PC_REQUEST_SCOPE_TOOLS[admitted]
+        self._allowed_tool_ids = self._admitted_tool_ids(admitted)
         self.scope_state["claim"] = {
             "version": 1, "requested": proposed, "admitted": admitted,
             "source": source,
@@ -998,7 +1038,7 @@ class StructuredPCQueryStepDriver:
                     ("browser_read", PC_BROWSER_READ_TOOL_ID),
                     ("browser_screenshot", PC_BROWSER_SCREENSHOT_TOOL_ID),
                     ("browser_act", PC_BROWSER_ACT_TOOL_ID))
-                    if tool in self._allowed_tool_ids],
+                    if tool in PC_REQUEST_SCOPE_TOOLS[admitted]],
         }
 
     async def _record_admitted_scope(self) -> None:
@@ -1008,6 +1048,7 @@ class StructuredPCQueryStepDriver:
             await self._record_scope()
 
     async def next_step(self, context: AgentStepContext, compiled_profile: Any) -> AgentStepDecision:
+        self._last_user_text = getattr(context, "input_text", "")
         if self._request_scope_enabled and self.declared_plan is not None and "claim" not in self.scope_state:
             # Consume the caller's interpretation before the first model step.
             # It is intersected with the server grants, never a new grant.
@@ -1031,7 +1072,7 @@ class StructuredPCQueryStepDriver:
                 if missing:
                     raise PCQueryStepError("request scope is missing", detail="tool_scope_denied")
                 return self._decision(decision, observations)
-            except PCQueryStepError:
+            except PCQueryStepError as refused:
                 # A narrowed permission is an observation to the same run, not
                 # an HTTP 400. One recovery decision cannot widen the fixed run.
                 observation = {"event": "pc_scope_denied", "pc_scope": dict(claim),
@@ -1040,11 +1081,34 @@ class StructuredPCQueryStepDriver:
                     context=context, compiled_profile=compiled_profile,
                     observations=tuple(observations) + (observation,),
                 )
+                asked_tool = isinstance(decision, Mapping) and decision.get("action") == "tool"
                 try:
-                    return self._decision(repaired, observations)
-                except PCQueryStepError:
-                    return AgentStepDecision.complete("요청 범위와 허용 권한 안에서 PC 작업을 완료하지 못했습니다. 파일 내용은 추가로 읽지 않았습니다.")
-        return self._decision(decision, observations)
+                    step = self._decision(repaired, observations)
+                    if step.invocation is None and asked_tool and not observations:
+                        # The tool this turn needed was refused and nothing ran on the PC. Whatever
+                        # the model says about it now is not a result, and a missing permission is not
+                        # a question for the member.
+                        if refused.out_of_scope:
+                            return self._finish("이 PC 작업을 할 권한이 없어요.", "forbidden")
+                        if self.pc_outcome == "completed":
+                            return self._finish(
+                                PC_WORK_FAILURE_ANSWERS["step_invalid"], "failed", "step_invalid")
+                    return step
+                except PCQueryStepError as exc:
+                    if observations and callable(self._checkpoint_answer):
+                        return self._finish(self._checkpoint_answer(
+                            observations, reason="model_step_invalid"), "completed")
+                    if exc.out_of_scope:
+                        return self._finish("이 PC 작업을 할 권한이 없어요.", "forbidden")
+                    return self._finish(
+                        PC_WORK_FAILURE_ANSWERS["step_invalid"], "failed", "step_invalid")
+        try:
+            return self._decision(decision, observations)
+        except PCQueryStepError:
+            if observations and callable(self._checkpoint_answer):
+                return self._finish(self._checkpoint_answer(
+                    observations, reason="model_step_invalid"), "completed")
+            raise
 
     def _decision(self, decision, observations) -> AgentStepDecision:
         if not isinstance(decision, Mapping):
@@ -1052,7 +1116,12 @@ class StructuredPCQueryStepDriver:
         if decision.get("action") == "complete":
             answer = decision.get("answer")
             if isinstance(answer, str) and answer.strip():
-                return AgentStepDecision.complete(answer)
+                if getattr(self, "_pc_gateway", None) is None and callable(self._answer_presenter):
+                    answer = self._answer_presenter(
+                        answer, user_text=getattr(self, "_last_user_text", ""))
+                if answer.strip():
+                    return self._finish(
+                        answer, "needs_info" if decision.get("needs_info") is True else "completed")
             # A completion with a missing or non-text answer is its own refusal,
             # not an unauthorized tool selection.
             raise PCQueryStepError(
@@ -1068,14 +1137,17 @@ class StructuredPCQueryStepDriver:
             if not isinstance(tool_id, str):
                 raise PCQueryStepError("model tool selection is invalid or unauthorized", detail="tool_selection_invalid")
             if tool_id in REMOTE_TOOL_IDS:
+                if tool_id not in self._remote_tool_ids:
+                    raise PCQueryStepError("PC remote tool is outside this execution scope",
+                                           detail="tool_scope_denied")
                 try:
                     normalized = validate_remote_arguments(tool_id, arguments)
-                    if tool_id not in self._remote_tool_ids or not remote_tool_allowed(
-                        tool_id, normalized, self._allowed_tool_ids):
-                        raise ValueError("PC wrapper exceeds the admitted file scope")
                 except (TypeError, ValueError):
-                    raise PCQueryStepError("PC remote tool is invalid or unauthorized",
-                                           detail="tool_scope_denied") from None
+                    raise PCQueryStepError("PC remote tool arguments are invalid",
+                                           detail="tool_selection_invalid") from None
+                if not remote_tool_allowed(tool_id, normalized, self._allowed_tool_ids):
+                    raise PCQueryStepError("PC wrapper exceeds the admitted file scope",
+                                           detail="tool_scope_denied")
                 return AgentStepDecision.use_tool(ToolInvocation(tool_id=tool_id, arguments=normalized))
             if (
                 (self._allowed_tool_ids is not None
@@ -1094,7 +1166,9 @@ class StructuredPCQueryStepDriver:
                     raise PCQueryStepError("PC browser arguments are invalid",
                                            detail="tool_selection_invalid") from None
                 return AgentStepDecision.use_tool(ToolInvocation(tool_id=tool_id, arguments=normalized))
-            if tool_id == PC_DRIVES_TOOL_ID and arguments == {} and not observations:
+            if tool_id == PC_DRIVES_TOOL_ID and arguments == {} and (
+                    not observations or self._names_only
+                    and all(row.get("tool_id") != PC_DRIVES_TOOL_ID for row in observations)):
                 # The server-verified target travels as a trusted plan argument;
                 # the model still cannot name a device.
                 pc_core_log("drives_branch", tool_id, "enter")
@@ -1229,6 +1303,7 @@ __all__ = [
     "PC_DELETE_FILE_CANONICAL_TOOL_ID",
     "PC_DELETE_FILE_SCOPE",
     "PC_DELETE_FILE_TOOL_ID",
+    "PC_DELETE_WAY_BACK",
     "PC_DRIVES_CANONICAL_TOOL_ID",
     "PC_DRIVES_TOOL_ID",
     "PC_FILE_TOOL_ARGUMENT_KEYS",
@@ -1241,6 +1316,7 @@ __all__ = [
     "PC_LIST_FILES_SCOPE",
     "PC_LIST_FILES_TOOL_ID",
     "PC_MOVE_FILE_CANONICAL_TOOL_ID",
+    "PC_NAMES_TOOL_IDS",
     "PC_MOVE_FILE_SCOPE",
     "PC_MOVE_FILE_TOOL_ID",
     "PC_MKDIR_CANONICAL_TOOL_ID",

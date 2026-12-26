@@ -118,6 +118,8 @@
     let lastFinalId = null;
     let trustedEditOff = null;
     let observer = null;
+    let answerSpeaking = false;
+    let shellState = shell && shell.dataset ? shell.dataset.state : "";
     let destroyed = false;
     let mounted = false;
     let noticeVisible = false;
@@ -153,9 +155,13 @@
       return "ready";
     }
 
+    // #10292: before sign-in the reason is the login itself, even while no
+    // recognizer is wired yet, so the status text and the voice picker beside
+    // the microphone say the same sign-in words. A signed-in session without a
+    // wired recognizer keeps the "not connected yet" answer.
     function availabilityReason() {
-      if (typeof factory !== "function") return "wiring";
-      return "signin";
+      if (state.authKnown !== true || state.authenticated !== true) return "signin";
+      return "wiring";
     }
 
     function isReady() {
@@ -194,9 +200,10 @@
       const copyKey = active ? STATUS_KEYS.MIC_STOP : STATUS_KEYS.MIC_START;
       button.setAttribute("aria-label", text(copyKey));
       // Owner 2026-10-20: the hint uses the shared PADIEM chip tooltip.
-      button.setAttribute("data-padiem-tooltip", text("voice-mic"));
+      // #10292: the hover hint says the same words as the accessible name.
+      button.setAttribute("data-padiem-tooltip", text(copyKey));
       button.setAttribute("data-locale-aria-label", copyKey);
-      button.setAttribute("data-locale-title", "voice-mic");
+      button.setAttribute("data-locale-title", copyKey);
       if (nodes.label) nodes.label.textContent = text("voice-mic");
       if (nodes.status) {
         const key = currentStatusKey();
@@ -443,9 +450,17 @@
         return false;
       }
       myRun.session = session;
+      holdMicrophone();
       state.voiceState = "listening";
       render();
       return true;
+    }
+
+    // #4816: while an answer is read aloud the open microphone goes deaf, and it
+    // hears again when the sound ends. The run and its turn authority stay.
+    function holdMicrophone() {
+      const session = run && run.session;
+      if (session && typeof session.hold === "function") session.hold(answerSpeaking);
     }
 
     function stop(reason) {
@@ -580,7 +595,13 @@
     }
 
     function handleShellState() {
-      invalidate("shell-state-changed");
+      const previous = shellState;
+      shellState = shell.dataset.state;
+      // #261223: sending the first spoken turn moves the first screen to the
+      // chat screen. That is the same voice conversation, so it stays open.
+      const firstTurnSent = previous === "home" && shellState === "chat" &&
+        input.disabled === true && win.PadiemVoiceMenu?.getState?.().live === true;
+      if (!firstTurnSent) invalidate("shell-state-changed");
     }
 
     function handleCompositionStart() {
@@ -689,6 +710,10 @@
       detach.push(listen(win, "padiem:voice-identity", function (event) {
         const detail = event && event.detail ? event.detail : {};
         if (detail && typeof detail.identityKey === "string") handleIdentityKey(detail.identityKey);
+      }));
+      detach.push(listen(win, "padiem:answer-speech", function (event) {
+        answerSpeaking = !!(event && event.detail && event.detail.speaking === true);
+        holdMicrophone();
       }));
       detach.push(listen(win, "padiem:localechange", function () { render(); }));
 

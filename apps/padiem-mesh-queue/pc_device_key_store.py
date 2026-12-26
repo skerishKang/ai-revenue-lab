@@ -15,8 +15,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.pc_device_key_wire import (
-    CONNECT_SIGNATURE_DOMAIN, JOBS_SIGNATURE_DOMAIN, KEY_WRAP_CONTEXT, connect_message,
-    hex_32_bytes, jobs_message, report_message, valid_report_proof,
+    CONNECT_SIGNATURE_DOMAIN, JOBS_SIGNATURE_DOMAIN, KEY_WRAP_CONTEXT, STATUS_SIGNATURE_DOMAIN,
+    connect_message, hex_32_bytes, jobs_message, report_message, status_message, valid_report_proof,
 )
 from app.pc_device_pairing_store import (
     _STATE_CANDIDATE, _hash, _mesh_node_id, _root_row, _stamp, normalize_root_path,
@@ -98,6 +98,11 @@ class PcDeviceKeyStore:
     def __init__(self, db, *, now=None):
         self.db = db
         self._now = now or (lambda: datetime.now(timezone.utc))
+        #: When each link's helper last asked for work or reported on it, by this server's clock.
+        self.last_working: dict[str, int] = {}
+
+    def note_working(self, link_id: str, epoch: int) -> None:
+        self.last_working[link_id] = max(epoch, self.last_working.get(link_id, 0))
 
     async def observe_pairing(self, *, agent_name, mesh_node_id, now):
         """Remember the trusted Mesh observation, with the existing owner and node pair."""
@@ -377,7 +382,7 @@ class PcDeviceKeyStore:
         # The signed job's owner and actual target are from the queue. The
         # caller supplies neither. The insert and the live-scope check are one write.
         # #105: a console-mode job only while its claim is this link's own helper attempt
-        # (a browser step that helper took); any other console-mode job is never reported.
+        # (a browser or screen step that helper took); any other console-mode job is never reported.
         cleanup = self.db.prepare(
             "DELETE FROM pc_device_key_nonces WHERE expires_at<?"
         ).bind(epoch)
@@ -387,7 +392,7 @@ class PcDeviceKeyStore:
             FROM oracle_mesh_dispatch AS d
             JOIN pc_device_links AS l ON l.user_id=d.user_id AND l.mesh_node_id=d.node_ref
             JOIN pc_device_keys AS k ON k.link_id=l.link_id
-            WHERE d.dispatch_id=? AND d.kind='command' AND d.nonce_sha256 IS NOT NULL
+            WHERE d.dispatch_id=? AND d.kind IN ('command', 'read', 'desktop') AND d.nonce_sha256 IS NOT NULL
               AND (d.user_mode=1 OR EXISTS (
                   SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=d.dispatch_id
                     AND h.link_id=l.link_id AND h.nonce_sha256=d.nonce_sha256))
@@ -400,6 +405,7 @@ class PcDeviceKeyStore:
         if not written["results"]:
             await self._record_failure("report", source, epoch)
             return {"outcome": "unknown"}
+        self.note_working(written["results"][0]["link_id"], epoch)
         return {"outcome": "verified"}
 
     async def authorize_connect(self, *, node, body_sha256, device_proof):
@@ -410,8 +416,17 @@ class PcDeviceKeyStore:
 
     async def authorize_take(self, *, node, body_sha256, device_proof):
         """The jobs door (#9124 step five): the connect door's check under its own domain."""
-        return await self._authorize_door(
+        verdict = await self._authorize_door(
             JOBS_SIGNATURE_DOMAIN, jobs_message,
+            node=node, body_sha256=body_sha256, device_proof=device_proof)
+        if verdict["outcome"] == "verified":
+            self.note_working(verdict["link_id"], int(self._now().timestamp()))
+        return verdict
+
+    async def authorize_status(self, *, node, body_sha256, device_proof):
+        """The status door: the same check under its own domain. It is not an ask for work."""
+        return await self._authorize_door(
+            STATUS_SIGNATURE_DOMAIN, status_message,
             node=node, body_sha256=body_sha256, device_proof=device_proof)
 
     async def _authorize_door(self, domain, message, *, node, body_sha256, device_proof,

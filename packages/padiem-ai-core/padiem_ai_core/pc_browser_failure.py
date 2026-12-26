@@ -11,6 +11,8 @@ from collections.abc import Mapping
 import json
 import re
 
+from .pc_browser_url import is_own_pc_url
+
 #: The PC could not run the browser child. The console command that starts the
 #: child names these itself when the child gives no answer of its own.
 BROWSER_RUNTIME_CODES = frozenset({
@@ -33,6 +35,15 @@ BROWSER_CHILD_CODES = frozenset({
     "browser_target_not_found", "browser_target_ambiguous",
     "browser_confirmation_required", "browser_action_unsupported",
     "browser_internal_error",
+    # A page on this PC led to an address the PC browser does not open.
+    "browser_landing_rejected",
+})
+
+#: The PC's connector predates own-PC addresses, so it refused one.
+BROWSER_HELPER_OUTDATED = "browser_helper_update_required"
+#: Refusals whose own sentence says more than "the result is unknown".
+BROWSER_ADDRESS_CODES = frozenset({
+    "browser_url_rejected", "browser_landing_rejected", BROWSER_HELPER_OUTDATED,
 })
 
 #: The browser handler's internal step names, as the caller should read them.
@@ -56,7 +67,16 @@ _CODE_ANSWERS = {
     "browser_child_timeout": "PC의 브라우저 작업 구성요소가 제한 시간 안에 응답하지 않았습니다.",
     "browser_unavailable": "PC에서 작업용 브라우저를 시작하지 못했습니다. Chrome 또는 Edge와 Node.js가 필요합니다.",
     "browser_not_running": "열려 있는 웹페이지가 없습니다. 먼저 페이지를 열어 주세요.",
-    "browser_url_rejected": "PC가 이 주소를 공개 웹페이지로 받아들이지 않았습니다.",
+    "browser_url_rejected": (
+        "PC가 이 주소를 열지 않았습니다. 공개 웹페이지와 이 PC 안 주소(localhost, 127.0.0.1, ::1)만 열 수 있고, "
+        "공개 웹페이지에서 PC 안 주소로 넘어가는 것은 막습니다. PC 안 주소를 직접 열었는데 이 글이 나오면 "
+        "PC의 연결 프로그램을 업데이트해 주세요."),
+    "browser_landing_rejected": (
+        "PC 안 페이지가 열 수 없는 주소로 이어져 멈췄습니다. "
+        "공개 웹페이지와 이 PC 안 주소(localhost, 127.0.0.1, ::1)만 열 수 있습니다."),
+    BROWSER_HELPER_OUTDATED: (
+        "이 PC의 연결 프로그램이 옛 버전이라 PC 안 주소(localhost, 127.0.0.1, ::1)를 열지 못합니다. "
+        "PC의 연결 프로그램을 업데이트한 뒤 다시 시도해 주세요."),
     "browser_target_not_found": "페이지에서 지정한 항목을 찾지 못했습니다.",
     "browser_target_ambiguous": "페이지에서 지정한 항목이 여러 개라 하나를 고르지 못했습니다.",
     "browser_action_unsupported": "지원하지 않는 브라우저 동작입니다.",
@@ -90,6 +110,16 @@ def browser_failure_answer(code=None, stage=None) -> str | None:
     if isinstance(code, str) and code in _CODE_ANSWERS:
         return _CODE_ANSWERS[code]
     return _STAGE_ANSWERS.get(stage) if isinstance(stage, str) else None
+
+
+def refused_step_code(code, start_url):
+    """Name an outdated connector instead of blaming the address it refused.
+
+    A current connector opens every own-PC address the server lets through, so
+    ``browser_url_rejected`` for a step that started on one comes only from a
+    connector that does not know own-PC addresses yet.
+    """
+    return BROWSER_HELPER_OUTDATED if code == "browser_url_rejected" and is_own_pc_url(start_url) else code
 
 
 _TERMINATION = re.compile(r"[a-z][a-z0-9_]{1,40}\Z")
@@ -130,10 +160,13 @@ def failed_browser_step_code(final, *, dispatch_id, run_id, text) -> str:
 
 
 __all__ = [
+    "BROWSER_ADDRESS_CODES",
     "BROWSER_CHILD_CODES",
+    "BROWSER_HELPER_OUTDATED",
     "BROWSER_RUNTIME_CODES",
     "browser_failure_answer",
     "browser_failure_stage",
     "failed_browser_step_code",
     "failed_command_code",
+    "refused_step_code",
 ]

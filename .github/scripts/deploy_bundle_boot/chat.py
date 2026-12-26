@@ -131,6 +131,19 @@ def probe_script() -> str:
         "    path = pathlib.Path(module.__file__).resolve()\n"
         "    assert path.is_relative_to(root), (module.__name__, path, root)\n"
         "print('CHAT_IMPORT=PASS root=' + str(root))\n"
+        # A document is read by a child process, started from this folder by this user.
+        "import asyncio, io, openpyxl\n"
+        "from app import document_read_process\n"
+        "from app.document_read_threads import parse_document_off_loop\n"
+        "from app.util_excel_routes import XLSX_MEDIA_TYPE\n"
+        "book, stream = openpyxl.Workbook(), io.BytesIO()\n"
+        "book.active.append(['bundle', 1])\n"
+        "book.save(stream)\n"
+        "document = asyncio.run(parse_document_off_loop(\n"
+        "    name='a.xlsx', media_type=XLSX_MEDIA_TYPE, payload=stream.getvalue()))\n"
+        "assert document.text == '[Sheet!A1] bundle\\n[Sheet!B1] 1', document.text\n"
+        "assert len(document_read_process._idle) == 1\n"
+        "print('CHAT_DOCUMENT_CHILD=PASS')\n"
     )
 
 

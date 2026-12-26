@@ -43,6 +43,7 @@ import os
 import time
 from typing import Any, Callable
 from .identity_cache_metrics import record
+from .identity_call_map import cache_hit, joined
 from . import worker_cache_generation as generation
 
 _MAX_TTL_SECONDS = 60
@@ -110,8 +111,12 @@ class CachedIdentityAuthority:
     shared with the SQLite session cache) are the per-request reads; they
     repeat inside one request and, for the Engine PC-files poll, once per
     poll. The revoke/delete/membership calls and the schema helpers delegate
-    untouched. Session revocation therefore lands immediately on revocation
-    events rather than at window expiry.
+    untouched, and so does ``ensure_connector_context_for_product_user``
+    (#261223): its ok is the authority's judgement of the account at that
+    moment, and the PC repair paths ask only after the authority has just said
+    the scope is missing, so a remembered ok would skip the repair. Session
+    revocation therefore lands immediately on revocation events rather than at
+    window expiry.
     """
 
     def __init__(self, inner: Any, *, ttl_seconds: int = 60,
@@ -218,6 +223,9 @@ class CachedIdentityAuthority:
                            ttl: float | None = None, ref_of=None) -> Any:
         methods = {'authsession': 'resolve_current_auth_session', 'authsess': 'resolve_auth_session',
                    'ownerscope': 'resolve_connector_owner_scope', 'productuser': 'resolve_product_user_for_subject'}
+        prefix, _, rest = key.partition(':')
+        method = methods[prefix]
+        product = rest.partition(':')[0] if prefix in ('authsession', 'productuser') else None
         now = self._clock()
         current = await self._current_generation(key)
         entry = self._entries.get(key)
@@ -233,9 +241,10 @@ class CachedIdentityAuthority:
                 # 없으면(표 없음) 아래 적중 경로가 지금 동작을 유지한다.
                 self._entries.pop(key, None)
             else:
-                record('wrapper', methods[key.split(':', 1)[0]], True)
+                record('wrapper', method, True)
+                cache_hit(method, product)
                 return entry[1]
-        record('wrapper', methods[key.split(':', 1)[0]], False)
+        record('wrapper', method, False)
         self._entries.pop(key, None)
         task = self._inflight.get(key)
         if task is None:
@@ -253,6 +262,9 @@ class CachedIdentityAuthority:
                     done.exception()
 
             task.add_done_callback(_finished)
+        else:
+            with joined(method, product):
+                return await asyncio.shield(task)
         return await asyncio.shield(task)
 
     async def _load(self, key: str, user_ref: str, loader, epoch: int,

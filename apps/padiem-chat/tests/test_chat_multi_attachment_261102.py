@@ -45,7 +45,6 @@ from app.documents import (
 from app.history import UserProfile
 from app.main import create_app
 from app.model_policy import DEFAULT_B14_MODEL_ID
-from app.claw_attachment_context import parse_claw_turn_attachments_async
 
 USER = "usr_" + "a" * 32
 
@@ -411,11 +410,11 @@ async def test_chat_env_one_restores_the_single_attachment_refusal(monkeypatch):
     assert "한 번에 하나" in response.json()["error"]["message"]
 
 
-# ---------------------------------------------------------------- Claw 경계
+# ---------------------------------------------------------------- 문맥 경계
 
 
 @pytest.mark.asyncio
-async def test_claw_turn_carries_every_document_file_by_file(monkeypatch):
+async def test_a_turn_carries_every_document_file_by_file(monkeypatch):
     monkeypatch.delenv(MAX_ATTACHMENTS_PER_MESSAGE_ENV, raising=False)
     ids = [make_file_id(f"doc{index}") for index in range(3)]
     lane = LaneStub({
@@ -426,11 +425,10 @@ async def test_claw_turn_carries_every_document_file_by_file(monkeypatch):
     async def resolver(item):
         return await lane.resolve(USER, item)
 
-    context, images = await parse_claw_turn_attachments_async(
+    context = build_documents_context(await parse_attachments_async(
         [{"type": "file", "file_id": file_id} for file_id in ids],
         file_resolver=resolver,
-    )
-    assert images == ()
+    ))
     for name in ("one.txt", "two.txt", "three.txt"):
         assert name in context
     assert "[첨부 파일 1/3]" in context and "[첨부 파일 3/3]" in context

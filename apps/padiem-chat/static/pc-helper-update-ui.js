@@ -32,10 +32,16 @@
   const copy = {
     ko: {auto: "자동 업데이트", newVersion: "PC 연결 새 버전이 있어요", now: "지금 업데이트",
       required: "업데이트 후 사용할 수 있어요", close: "닫기", failed: "보내지 못했어요. PC 연결을 확인해 주세요.",
-      sent: "PC에 요청을 보냈어요.", install: "자동 업데이트 포함(여기에서 끌 수 있어요)", pending: "PC에 적용 중"},
+      waiting: "PC에 전하는 중이에요.", update: "PC가 업데이트 확인을 시작했어요. 새 버전이 있으면 잠시 뒤 바뀌어요.",
+      auto_done: "자동 업데이트 설정을 바꿨어요.", working: "PC의 답을 기다리고 있어요. 잠시 뒤 다시 확인해 주세요.",
+      not_run: "PC에서 실행하지 못했어요. PC 연결을 확인한 뒤 다시 눌러 주세요.",
+      shared: "여러 계정이 함께 쓰는 PC라서 자동 업데이트를 바꿀 수 없어요.", install: "자동 업데이트 포함(여기에서 끌 수 있어요)", pending: "PC에 적용 중"},
     en: {auto: "Automatic updates", newVersion: "A new PC Connect version is available", now: "Update now",
       required: "Update to use PC commands", close: "Dismiss", failed: "Couldn't complete the request. Check the PC connection.",
-      sent: "Request sent to the PC.", install: "Automatic updates included (can be turned off in settings)", pending: "Applying to PC"},
+      waiting: "Telling the PC…", update: "The PC started checking for an update. If there is one, it changes shortly.",
+      auto_done: "Automatic updates changed.", working: "Waiting for the PC to answer. Check again shortly.",
+      not_run: "The PC didn't run it. Check the PC connection and try again.",
+      shared: "Several accounts use this PC, so automatic updates can't be changed here.", install: "Automatic updates included (can be turned off in settings)", pending: "Applying to PC"},
   };
   function render() {
     const t = copy[language()];
@@ -52,7 +58,7 @@
         const check = el("input");
         check.type = "checkbox";
         check.checked = row.auto_update === true;
-        check.disabled = busy || row.online !== true;
+        check.disabled = busy || row.online !== true || row.shared === true;
         check.addEventListener("change", () => mutate(row, {action:"auto", enabled:check.checked}));
         line.append(check, el("span", (row.label || "PC") + " · " + t.auto));
         if (row.auto_update_applied !== null && row.auto_update_applied !== undefined &&
@@ -60,6 +66,7 @@
           line.append(el("span", t.pending));
         }
         settings.append(line);
+        if (row.shared === true) settings.append(el("p", t.shared));
       }
       if (note) settings.append(el("p", note));
     }
@@ -96,17 +103,26 @@
     } catch (_) { if (token !== epoch) return; rows = []; }
     render();
   }
+  // Only what the PC itself answered is told as done; a queued request is not.
+  function said(action, ok, answer) {
+    const t = copy[language()];
+    if (!ok) return {pc_update_not_run: t.not_run, pc_update_shared: t.shared}[answer?.error?.code] || t.failed;
+    if (action === "dismiss") return "";
+    if (answer?.state !== "applied") return t.working;
+    return action === "auto" ? t.auto_done : t.update;
+  }
   async function mutate(row, body) {
     if (!authed() || busy) return;
     const token = epoch;
-    busy = true; note = ""; render();
+    busy = true; note = copy[language()].waiting; render();
     try {
       const response = await fetch(path + "/" + encodeURIComponent(row.link_id), {
         method:"POST", credentials:"same-origin",
         headers:{"Content-Type":"application/json", Accept:"application/json"},
         body:JSON.stringify(body),
       });
-      if (token === epoch && authed()) note = copy[language()][response.ok ? "sent" : "failed"];
+      const answer = await response.json().catch(() => null);
+      if (token === epoch && authed()) note = said(body.action, response.ok, answer);
     } catch (_) { if (token === epoch) note = copy[language()].failed; }
     finally {
       if (token === epoch) { busy = false; await refresh(); }

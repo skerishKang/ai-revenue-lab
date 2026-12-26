@@ -12,7 +12,9 @@ name: COM2 Mesh Queue Contract Tests
 # Offline and read-only: no Cloudflare credential, no network, no D1, no deploy. The
 # dependency set is exactly `apps/padiem-mesh-queue/requirements.txt` plus pytest — that
 # was checked against a clean virtualenv before this file was written, so the lane cannot
-# pass here by borrowing a package some other lane installed.
+# pass here by borrowing a package some other lane installed. Two test files also build
+# their own pictures and workbooks; the two packages for that are named apart, at the
+# version Chat runs (deploy/host-com2/chat/requirements.txt).
 #
 # `packages/padiem-ai-core/**` and `packages/padiem-control-plane/**` are NOT triggers:
 # they are imported transitively, and the Chat CI lane already runs on them. A change
@@ -54,6 +56,15 @@ on:
       - "apps/claw-connect/claw_connect/helper_door_client.py"
       - "apps/claw-connect/claw_connect/helper_device_key.py"
       - "apps/claw-connect/claw_connect/enrollment_http.py"
+      # #9124 files: the helper's file work runs end to end in the Windows job below.
+      - "apps/claw-connect/claw_connect/helper_*.py"
+      - "apps/korean-ai-code-agent/src/kagent/local_agent_helper_results.py"
+      - "apps/korean-ai-code-agent/src/kagent/local_agent_oracle_mesh_executor.py"
+      - "apps/padiem-chat/app/pc_file_*.py"
+      - "apps/padiem-chat/app/pc_document_result.py"
+      - "apps/padiem-chat/app/pc_helper_jobs.py"
+      - "apps/padiem-chat/app/pc_helper_update_routes.py"
+      - "packages/padiem-ai-core/padiem_ai_core/pc_file_op_wire.py"
   workflow_dispatch:
 
 permissions:
@@ -83,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet --disable-pip-version-check \
-            -r apps/padiem-mesh-queue/requirements.txt pytest
+            -r apps/padiem-mesh-queue/requirements.txt pytest pillow==13.0.0 openpyxl==3.1.5
           python -m pip freeze \
             | sed -n 's/^\(starlette\|uvicorn\|httpx\|python-multipart\)==/MESH_QUEUE_PINNED=\0/p'
 
@@ -95,3 +106,38 @@ jobs:
           echo 'CLOUDFLARE_CALLS=0'
           echo 'PRODUCTION_MUTATION=0'
           echo 'D1_MUTATION=0'
+
+  # The helper reads and changes files on a local Windows drive only, so the Linux job above
+  # collects these files and skips them. Here they run: the real helper code, the real door,
+  # queue, executor and result route, on files of the runner's own temporary folder. No
+  # installed helper is started.
+  windows-file-work:
+    name: PC file work through the real queue (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: apps/padiem-chat;apps/claw-connect;packages/padiem-ai-core;packages/padiem-control-plane;apps/korean-ai-code-agent/src;apps/padiem-ai-engine/clients/python
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the service's dependency set and what the test files are made with
+        run: >
+          python -m pip install --quiet --disable-pip-version-check
+          -r apps/padiem-mesh-queue/requirements.txt pytest pillow==13.0.0 openpyxl==3.1.5 pypdf==6.21.4
+
+      - name: Reads and changes, from the staged row to the stored result
+        run: >
+          python -m pytest -q
+          apps/padiem-mesh-queue/tests/test_261224_helper_file_writes_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_whole_file_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_document_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_large_write_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_large_edit_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_more_commands_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_sessions_e2e.py
+          apps/padiem-mesh-queue/tests/test_261224_helper_session_input_e2e.py
+          apps/padiem-mesh-queue/tests/test_261225_update_button_both_paths.py

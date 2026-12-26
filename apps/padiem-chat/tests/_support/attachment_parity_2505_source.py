@@ -32,11 +32,5 @@ def chat_routes() -> str:
     return (_ROOT / "app" / "chat_routes.py").read_text(encoding="utf-8")
 
 
-def claw_general_routes() -> str:
-    from _support.claw_general_modules import sources
-
-    return sources()
-
-
 def conversation_js() -> str:
     return (_ROOT / "static" / "chat-conversation-module.js").read_text(encoding="utf-8")

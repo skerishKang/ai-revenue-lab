@@ -1,8 +1,7 @@
 """#5568 follow-up — report_json stays valid JSON and converts do not block.
 
 Covers the two guarantees added by #6946: a 100-page verify report is stored
-as valid JSON <= 12,000 chars on both the D1 and COM2 ledgers (never cut,
-never None), and a slow conversion does not delay other HTTP requests
+as valid JSON <= 12,000 chars (never cut, never None), and a slow conversion does not delay other HTTP requests
 (nonblocking IO, in the style of test_com2_nonblocking_io.py).
 """
 
@@ -11,11 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-import sqlite3
 
 import pytest
 
-from app.document_convert_com2 import Com2SqliteLedger
 from app.document_convert_store import D1DocumentConvertStore, MAX_REPORT_JSON_CHARS
 
 from _support.document_convert_routes import (
@@ -104,33 +101,6 @@ async def test_hundred_page_verify_report_json_is_valid_bounded_and_descriptive_
     raw = d1.conn.execute(
         "SELECT report_json FROM document_convert_items WHERE id = ?", (item.id,)
     ).fetchone()[0]
-    _assert_valid_bounded_report(raw)
-
-
-@pytest.mark.asyncio
-async def test_hundred_page_verify_report_json_is_valid_bounded_and_descriptive_on_com2(tmp_path):
-    path = tmp_path / "chat.sqlite3"
-    store = Com2SqliteLedger(path)
-    job = await store.create_job(OWNER, mode="verify")
-    item = await store.add_item(OWNER, job.id, name="long.pdf", page_count=100)
-    done = await store.complete_item(
-        OWNER,
-        item.id,
-        status="reviewed",
-        page_count=100,
-        character_count=50000,
-        markdown_key="k.md",
-        report=_hundred_page_report(),
-        error_code=None,
-    )
-    assert done is not None
-    assert done.report is not None
-    assert done.report["agreement_summary"]["page_count"] == 100
-
-    with sqlite3.connect(path) as conn:
-        raw = conn.execute(
-            "SELECT report_json FROM document_convert_items WHERE id = ?", (item.id,)
-        ).fetchone()[0]
     _assert_valid_bounded_report(raw)
 
 

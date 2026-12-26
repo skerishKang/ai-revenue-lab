@@ -12,8 +12,10 @@ empty or non-positive value means that kind is not deleted, so nothing here
 runs until an operator names a period:
 
 * ``PADIEM_CHAT_CONNECTOR_CONVERSATION_RETENTION_DAYS`` - a connector
-  conversation: its messages, its run rows, the row itself and its stored
-  originals.
+  conversation: its messages, the text of its run rows, the row itself and its
+  stored originals. An emptied run row stays, as after a member's own permanent
+  delete (``app.purged_conversation_text``): it carries the mark that has the PC
+  queue empty its records too (``app.purged_conversation_pc_records``).
 * ``PADIEM_CHAT_CONNECTOR_ORIGINAL_RETENTION_DAYS`` - only the stored full
   originals of a connector conversation. Its rows stay, as the bounded previews
   the browser already shows.
@@ -43,6 +45,7 @@ every receipt is kept when the store cannot answer.
 **Writes are short.** Rows are read first, then deleted in transactions of at
 most ``_ROWS_PER_WRITE`` rows, and each delete statement re-checks the
 conditions above, so activity that arrives after the read stops the rest. The
+run rows of one conversation are emptied in the transaction that removes its row. The
 stored originals are removed only after the rows are committed, as in
 ``app.conversation_purge``. One run works for at most
 ``_RUN_BUDGET_SECONDS`` and leaves the rest to the next daily run.
@@ -71,6 +74,9 @@ from .history_conversation_page import TOOL_CONVERSATION_PREFIXES
 from .history_ids import validate_conversation_id
 from .history_mesh_in_flight import IN_FLIGHT_METHOD, owner_in_flight
 from .local_cron import _entry_mode
+from .pc_store_guard import install_pc_store_guard, production_host
+from .purged_conversation_pc_records import clear_purged_pc_records
+from .purged_conversation_text import leftover_text_statements
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -462,17 +468,13 @@ def _counter(counts: dict[str, int], key: str) -> Callable[[int], None]:
 
 _IN_LIST = "(SELECT value FROM json_each(?))"
 
-#: The three deletes of one conversation, in the order they run. Each one is
+#: The two deletes of one conversation, in the order they run. Each one is
 #: completed with the guard, so each re-checks the whole decision. The row goes
-#: last and only once nothing of the conversation is left under it.
+#: last and only once no message is left under it.
 _DELETE_MESSAGES_SQL = f"DELETE FROM messages WHERE conversation_id=? AND id IN {_IN_LIST} AND "
-_DELETE_RUNS_SQL = (
-    f"DELETE FROM claw_run_history WHERE user_id=? AND conversation_id=? AND id IN {_IN_LIST} AND "
-)
 _DELETE_ROW_SQL = (
     "DELETE FROM conversations WHERE id=? "
-    "AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=?) "
-    "AND NOT EXISTS (SELECT 1 FROM claw_run_history WHERE user_id=? AND conversation_id=?) AND "
+    "AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=?) AND "
 )
 
 
@@ -493,36 +495,25 @@ async def _queue_conversation(
             _DELETE_MESSAGES_SQL + guard,
             [conversation_id, json.dumps(chunk), *guard_values], _counter(counts, "messages"),
         )], len(chunk))
-    run_chunks = _chunks([row["id"] for row in await _all(
-        binding, "SELECT id FROM claw_run_history WHERE user_id=? AND conversation_id=?",
-        user_id, conversation_id)], _ROWS_PER_WRITE)
-
-    def run_delete(chunk: list[str]) -> tuple[str, list[Any], Callable[[int], None]]:
-        return (
-            _DELETE_RUNS_SQL + guard,
-            [user_id, conversation_id, json.dumps(chunk), *guard_values],
-            _counter(counts, "runs"),
-        )
-
-    # The last run rows wait for the conversation row (below).
-    last = run_chunks.pop() if run_chunks else []
-    for chunk in run_chunks:
-        if out_of_time():
-            return False
-        await writes.add([run_delete(chunk)], len(chunk))
+    found = await _first(
+        binding, "SELECT COUNT(*) AS n FROM claw_run_history WHERE user_id=? AND conversation_id=?",
+        user_id, conversation_id)
+    runs = int((found or {}).get("n") or 0)
 
     def row_deleted(changed: int) -> None:
         if changed:
             counts["conversations"] += changed
+            counts["runs"] += runs
             emptied.append(conversation_id)
 
-    # The last run rows and the conversation row commit together: a conversation
-    # is never left with a row and no run to show whose it was.
-    await writes.add(([run_delete(last)] if last else []) + [(
-        _DELETE_ROW_SQL + guard,
-        [conversation_id, conversation_id, user_id, conversation_id, *guard_values],
-        row_deleted,
-    )], len(last) + 1)
+    # The row and what it leaves in other tables commit together, the row first:
+    # the rest runs only for a conversation whose row is gone, and until then its
+    # runs still show whose it was.
+    await writes.add([
+        (_DELETE_ROW_SQL + guard, [conversation_id, conversation_id, *guard_values], row_deleted),
+        *((sql, list(values), lambda _changed: None) for sql, values in
+          await leftover_text_statements(binding, user_id, [conversation_id])),
+    ], runs + 1)
     return True
 
 
@@ -749,6 +740,7 @@ async def purge_under_lock(connection: sqlite3.Connection, **arguments: Any) -> 
     from .local_bootstrap import connector_retention_lock
 
     binding = SqliteD1(connection)
+    install_pc_store_guard(binding, os.environ)
     if arguments.get("dry_run"):
         return await purge_connector_retention(binding, **arguments)
     lock = connector_retention_lock(connection)
@@ -773,6 +765,11 @@ def _host_in_flight_reader(binding: Any) -> tuple[InFlightReader | None, Any]:
             _LOG, event="connector_retention", stage="host_in_flight_reader", exc=exc)
         return None, None
     if client is None:
+        if production_host(os.environ):
+            # 운영의 PC 작업 기록은 큐에만 있다. Chat DB 의 빈 표를 읽으면 "진행 중 없음"
+            # 이 되어 끝나지 않은 대화를 지우므로, 모른다고 답해 실행 기록이 정하게 한다.
+            _LOG.warning("connector_retention pc_queue_not_switched in_flight=unknown")
+            return None, None
         return local_in_flight_reader(binding), None
     return queue_in_flight_reader(client), client
 
@@ -792,6 +789,14 @@ async def _run_once_async(periods: Periods, *, dry_run: bool) -> str:
             connection, periods=periods, in_flight=reader,
             bucket=ThreadedLocalDiskR2(data_dir / "objects"), dry_run=dry_run,
         )
+        if counts is not None and client is not None and periods.conversations and not dry_run:
+            # The daily purge asks the queue before this pass runs. Asking again here
+            # empties tonight what this pass marked; what is left waits for tomorrow's.
+            try:
+                await clear_purged_pc_records(SqliteD1(connection), client)
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="connector_retention", stage="purged_pc_records", exc=exc)
         if counts is not None and client is not None and periods.call_records and not dry_run:
             # #106: a search nobody finished or stopped leaves one queue row; the call-record period ends it.
             try:

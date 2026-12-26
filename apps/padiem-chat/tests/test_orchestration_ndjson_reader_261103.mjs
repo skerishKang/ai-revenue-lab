@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 // #6742: 서버 NDJSON 리더. 실제 static/chat-transport.js를 그대로 불러온다.
+// 작업 길 선요청 전용이던 readOrchestrationNdjson은 지워졌고, 남은 readSseEvents가
+// 같은 NDJSON 정규화를 맡는다. 보내기 직행은 /api/chat/stream(SSE)만 받는다.
 globalThis.window = globalThis;
 await import(new URL("../static/chat-transport.js", import.meta.url));
 
@@ -30,79 +32,65 @@ function ndjsonResponse(chunks) {
 
 test("one NDJSON line is one frame, even when a line is split across chunks", async () => {
   const frames = [];
-  await transport.readOrchestrationNdjson(
+  await transport.readSseEvents(
     ndjsonResponse(['{"type":"meta","str', 'eam":true}\n{"type":"delta","text":"안"}\n']),
     (frame) => { frames.push(frame); return false; },
   );
-  assert.deepEqual(frames.map((frame) => frame.type), ["meta", "delta"]);
-  assert.equal(frames[1].text, "안");
+  assert.deepEqual(frames.map((frame) => frame.event), ["meta", "delta"]);
+  assert.equal(JSON.parse(frames[1].data).delta, "안");
 });
 
 test("a frame handler can stop the reader", async () => {
   const frames = [];
-  await transport.readOrchestrationNdjson(
+  await transport.readSseEvents(
     ndjsonResponse(['{"type":"meta"}\n', '{"type":"delta","text":"무시"}\n']),
     (frame) => { frames.push(frame); return true; },
   );
-  assert.deepEqual(frames.map((frame) => frame.type), ["meta"]);
+  assert.deepEqual(frames.map((frame) => frame.event), ["meta"]);
 });
 
 test("a trailing line without a newline is still delivered", async () => {
   const frames = [];
-  await transport.readOrchestrationNdjson(
+  await transport.readSseEvents(
     ndjsonResponse(['{"type":"done","done":true}']),
     (frame) => { frames.push(frame); return false; },
   );
   assert.equal(frames.length, 1);
-  assert.equal(frames[0].done, true);
+  assert.equal(JSON.parse(frames[0].data).done, true);
 });
 
-test("requestOrchestrationStream asks for NDJSON and adapts a JSON fallback to the old SSE answer", async () => {
-  transport.invalidateOrchestrationReady();
+test("requestStreaming sends chat stream directly without work-lane probe or stream flag", async () => {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), headers: options.headers || {}, body: options.body });
-    if (String(url).endsWith("/api/orchestration/status")) {
-      return {
-        ok: true, status: 200,
-        json: async () => ({ orchestration_ready: true, authenticated: true }),
-        headers: { get: () => "application/json" },
-      };
-    }
-    return {
-      ok: true, status: 200,
-      json: async () => ({ ok: true, answer: "완성" }),
-      headers: { get: () => "application/json" },
-    };
+    return new Response("event: done\ndata: {\"done\":true}\n\n", {
+      status: 200, headers: { "Content-Type": "text/event-stream" },
+    });
   };
-  const streamed = await transport.requestOrchestrationStream({ messages: [] }, null);
-  assert.equal(streamed.headers.get("content-type").startsWith("text/event-stream"), true);
-  const frames = [];
-  await transport.readSseEvents(streamed, (frame) => { frames.push(frame); return false; });
-  assert.deepEqual(frames.map((frame) => frame.event), ["delta", "done"]);
-  assert.equal(JSON.parse(frames[0].data).delta, "완성");
-  const post = calls.find((call) => call.url.endsWith("/api/orchestration"));
-  assert.equal(post.headers.Accept, "application/x-ndjson");
-  assert.equal(Object.hasOwn(JSON.parse(post.body), "stream"), false);
+  const response = await transport.requestStreaming({ messages: [] }, null);
+  assert.equal(response.headers.get("content-type").startsWith("text/event-stream"), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.endsWith("/api/chat/stream"), true);
+  assert.equal(calls[0].headers.Accept, "text/event-stream");
+  assert.equal(Object.hasOwn(JSON.parse(calls[0].body), "stream"), false);
 });
 
-test("the browser switch off keeps the legacy JSON request shape", async () => {
-  transport.invalidateOrchestrationReady();
+test("the removed orchestration switch no longer changes the chat stream request shape", async () => {
   globalThis.PADIEM_CHAT_ORCHESTRATION_STREAM = false;
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), headers: options.headers || {}, body: options.body });
-    if (String(url).endsWith("/api/orchestration/status")) {
-      return { ok: true, status: 200, json: async () => ({ orchestration_ready: true, authenticated: true }), headers: { get: () => "application/json" } };
-    }
-    return { ok: true, status: 200, json: async () => ({ answer: "기존 응답" }), headers: { get: () => "application/json" } };
+    return new Response("event: done\ndata: {\"done\":true}\n\n", {
+      status: 200, headers: { "Content-Type": "text/event-stream" },
+    });
   };
   try {
     const response = await transport.requestStreaming({ messages: [] }, null);
     assert.equal(response.headers.get("content-type").startsWith("text/event-stream"), true);
-    const post = calls.find((call) => call.url.endsWith("/api/orchestration"));
-    assert.equal(post.headers.Accept, "application/json");
-    assert.equal(Object.hasOwn(JSON.parse(post.body), "stream"), false);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url.endsWith("/api/chat/stream"), true);
+    assert.equal(calls[0].headers.Accept, "text/event-stream");
+    assert.equal(Object.hasOwn(JSON.parse(calls[0].body), "stream"), false);
   } finally {
     delete globalThis.PADIEM_CHAT_ORCHESTRATION_STREAM;
   }
@@ -140,8 +128,7 @@ function jsonReply(body) {
 }
 
 test("fake NDJSON server streams each delta and maps status, tool and completion records", async () => {
-  transport.invalidateOrchestrationReady();
-  const calls = [];
+  // 보내기 직행은 SSE만 받으므로 NDJSON 정규화는 남은 리더 계약을 직접 실행해 본다.
   const server = streamResponse([
     '{"type":"meta","stream":true}\n',
     '{"type":"event","event":{"kind":"tool_started","event_id":"private-1"}}\n',
@@ -151,24 +138,15 @@ test("fake NDJSON server streams each delta and maps status, tool and completion
     '{"type":"delta","text":"도착"}\n',
     '{"type":"done","done":true,"conversation_id":"chat_1"}\n',
   ]);
-  globalThis.fetch = async (url, options = {}) => {
-    calls.push({ url: String(url), headers: options.headers || {}, body: options.body });
-    if (String(url).endsWith("/api/orchestration/status")) return jsonReply({ orchestration_ready: true, authenticated: true });
-    return server;
-  };
-  const response = await transport.requestStreaming({ messages: [] }, null);
   const seen = [];
   let answer = "";
-  await transport.readSseEvents(response, (frame) => {
+  await transport.readSseEvents(server, (frame) => {
     seen.push(frame.event);
     if (frame.event === "delta") answer += JSON.parse(frame.data).delta;
     return false;
   });
   assert.equal(answer, "길게 도착");
   assert.deepEqual(seen, ["meta", "orchestration_event", "tool", "thought_summary", "delta", "delta", "done"]);
-  const post = calls.find((call) => call.url.endsWith("/api/orchestration"));
-  assert.equal(post.headers.Accept, "application/x-ndjson");
-  assert.equal(Object.hasOwn(JSON.parse(post.body), "stream"), false);
 });
 
 test("a mid-stream error maps to the existing Korean timeout and error copy", async () => {
@@ -227,18 +205,18 @@ test("abort stops reading and leaves the received partial answer available", asy
 });
 
 test("an immediate resend after cancellation completes as a second request", async () => {
-  transport.invalidateOrchestrationReady();
   let postCount = 0;
+  const urls = [];
   globalThis.fetch = async (url, options = {}) => {
-    if (String(url).endsWith("/api/orchestration/status")) return jsonReply({ orchestration_ready: true, authenticated: true });
+    urls.push(String(url));
     postCount += 1;
     if (postCount === 1) {
-      return streamResponse(['{"type":"delta","text":"partial"}\n'], "application/x-ndjson", options.signal);
+      return streamResponse(['event: delta\ndata: {"delta":"partial"}\n\n'], "text/event-stream", options.signal);
     }
     return streamResponse([
-      '{"type":"delta","text":"second answer"}\n',
-      '{"type":"done","done":true}\n',
-    ], "application/x-ndjson", options.signal);
+      'event: delta\ndata: {"delta":"second answer"}\n\n',
+      'event: done\ndata: {"done":true}\n\n',
+    ], "text/event-stream", options.signal);
   };
 
   const firstController = new AbortController();
@@ -262,6 +240,7 @@ test("an immediate resend after cancellation completes as a second request", asy
     return false;
   });
   assert.equal(postCount, 2);
+  assert.deepEqual(urls, ["/api/chat/stream", "/api/chat/stream"]);
   assert.equal(secondAnswer, "second answer");
   assert.deepEqual(secondEvents, ["delta", "done"]);
 });

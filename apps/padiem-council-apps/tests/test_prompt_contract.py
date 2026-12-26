@@ -51,6 +51,7 @@ def test_speech_prompt_matches_the_shipped_template() -> None:
         "분량: 보통(600자 내외)\n"
         "말투: 공식적이고 격식 있는\n"
         "\n축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요.\n"
+        "입력한 내용에 없는 단체·사람 이름, 숫자, 날짜, 있었던 일을 지어내지 마세요. 모르는 것은 쓰지 말고 넘어가세요.\n"
         "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
     )
 
@@ -85,6 +86,8 @@ def test_sns_prompt_matches_the_shipped_template_for_each_platform() -> None:
     assert "문체: 전문적이고 신뢰감 있는\n" in blog
     assert blog.endswith(
         "제목, 본문, 해시태그를 구분하여 작성해 주세요.\n"
+        "입력한 내용에 없는 단체·사람 이름, 숫자, 날짜, 있었던 일을 지어내지 마세요. 모르는 것은 쓰지 말고 넘어가세요.\n"
+        "게시글에 올릴 글만 쓰세요. 오늘 날짜나 행사 날짜·요일에 대한 설명, 확인 질문, '참고로'로 시작하는 덧붙임을 쓰지 마세요. 소제목 앞에 ###를 붙이지 마세요. 제목부터 마지막 해시태그까지 그대로 게시할 내용만 쓰세요. 기호를 빼라는 말, 편집·게시 방법, 작성자에게 보내는 안내나 주석은 앞뒤 어디에도 넣지 마세요.\n"
         "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
     )
 
@@ -113,19 +116,21 @@ def test_meeting_prompt_matches_the_shipped_template() -> None:
         "2. 주요 논의사항 (bullet)\n"
         "3. 결정사항 (bullet)\n"
         "4. 후속 업무 (담당자/일정이 원문에 있으면 포함)\n"
-        "5. 미해결 사항\n"
+        "5. 미해결 사항\n소제목은 위 번호와 이름만 쓰고 #을 붙이지 마세요. 목록은 줄 앞에 ‘- ’ 대신 ‘· ’를 쓰세요.\n"
         "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
     )
 
 
 def test_book_prompt_keeps_the_no_fabrication_boundary() -> None:
     prompt = council.meeting.buildBookPrompt(["[기록: 10월 주민 민원 회의.txt]\n본문"])
-    assert prompt.startswith("다음은 사용자가 선택한 활동 기록 본문입니다. 각 기록의 이름을 출처로 유지하세요.")
+    # #10344 1: 기록 이름은 본문이 아니라 [확인할 곳] 줄에 쓴다.
+    assert prompt.startswith("다음은 사용자가 선택한 활동 기록 본문입니다.\n\n")
     assert "[기록: 10월 주민 민원 회의.txt]\n본문" in prompt
-    assert "1. 책/활동집 제목 후보 3개" in prompt
-    assert "2. 목차 (5-8장)" in prompt
-    assert "3. 각 장별 원고 초안 (200-400자)" in prompt
+    assert "1. 책/활동집 제목 하나 (첫 줄에 제목만 한 줄로)" in prompt
+    assert "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요." in prompt
+    assert "2. 목차 (기록에 있는 만큼의 장. 기록이 적으면 2-4장)" in prompt
+    assert "3. 각 장별 원고 (기록에 있는 내용만큼 짧게. 분량을 채우려고 문장을 만들지 마세요)" in prompt
     assert "4. 마무리 인사" in prompt
     # The boundary wording pinned by apps/padiem-chat tests/test_5785_meeting_tool.py.
     assert "원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요" in prompt
-    assert "각 장 끝에 근거가 된 기록 파일명을 표시하세요" in prompt
+    assert "한 줄에 [확인할 곳] 이라고 쓰고" in prompt

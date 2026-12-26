@@ -426,6 +426,11 @@ function Assert-Com2DeploySummary([string]$Summary) {
     #                                           was online before the deploy)
     #   tools_serialization                     PASS, SKIP or ERROR (#7155: a
     #                                           harness mismatch is a warning)
+    #   cron_timer                              PASS, SKIP or ERROR (the COM2
+    #                                           scheduled timer could not be
+    #                                           started again after the deploy:
+    #                                           a warning with its own command,
+    #                                           never a reason to stop here)
     # Any ":FAIL" anywhere (the ai word included) still stops the release, as it
     # always did; the ai word has no other rule here.
     if (-not $Summary) {
@@ -439,6 +444,7 @@ function Assert-Com2DeploySummary([string]$Summary) {
         "queue" = @("PASS", "SKIP"); "executor" = @("PASS", "SKIP"); "file-lane" = @("PASS", "SKIP", "INSTALL_PENDING")
         "queue_presence" = @("PASS", "SKIP", "UNVERIFIABLE")
         "tools_serialization" = @("PASS", "SKIP", "ERROR")
+        "cron_timer" = @("PASS", "SKIP", "ERROR")
     }
     foreach ($token in ($Summary -split "\s+")) {
         if ($token -notmatch "^([A-Za-z0-9_-]+):(.*)$") { continue }
@@ -671,6 +677,177 @@ function Invoke-PagesAliasVerify {
         if ($attempts -lt $max) { Start-Sleep -Seconds $Script:PagesAliasRetrySeconds }
     }
     return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Failure = "retry_exhausted" }
+}
+
+function Get-HtmlStampVersions([string]$Html) {
+    # Every distinct ?v= stamp the page carries. One stamp names the deployment
+    # that answered; two different stamps mean a half-switched page.
+    $seen = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches($Html, '\?v=([A-Za-z0-9_.-]{1,64})')) {
+        $stamp = $m.Groups[1].Value
+        if (-not $seen.Contains($stamp)) { $seen.Add($stamp) }
+    }
+    return $seen.ToArray()
+}
+
+function Get-FrontIndexProbe {
+    # One public-host attempt: the served HTML hash (beacon-stripped, the same
+    # rule as every other surface), the release stamp it carries and whether
+    # the page mixes stamps.
+    try { $bytes = Get-HttpBytes ($Script:PublicHost + "/index.html") }
+    catch { return [pscustomobject]@{ Fetched = $false; Hash = ""; Stamp = ""; Mixed = $false } }
+    $html = (New-Object System.Text.UTF8Encoding $false).GetString($bytes)
+    $stamps = @(Get-HtmlStampVersions $html)
+    $first = ""
+    if ($stamps.Count -gt 0) { $first = $stamps[0] }
+    return [pscustomobject]@{
+        Fetched = $true
+        Hash    = (Get-BytesSha256Hex (Remove-InjectedBeacon $bytes))
+        Stamp   = $first
+        Mixed   = ($stamps.Count -gt 1)
+    }
+}
+
+function Invoke-FrontIndexVerify {
+    # The public host can answer from the outgoing Worker for a short window
+    # right after the new version deploys (release 680: the new version was
+    # live at 21:06:50 and the first read got the previous ?v= page). Re-check
+    # ONLY while an older, non-empty ?v= stamp answers: same attempt budget
+    # and interval as the pages alias, no new numbers. A same-version page
+    # with other bytes, a page mixing stamps, a missing stamp or a failed
+    # fetch is a real failure at once; exhausting the re-checks fails too.
+    param([string]$Pinned, [string]$Version, [scriptblock]$Probe = { Get-FrontIndexProbe })
+    $max = [int]$Script:PagesAliasAttempts
+    if ($max -lt 1) { $max = 1 }
+    # The loop variable must not be named $probe (the -Probe parameter).
+    $attempts = 0
+    $result = $null
+    while ($attempts -lt $max) {
+        $attempts += 1
+        $result = & $Probe
+        if (-not [bool]$result.Fetched) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = ""; Hash = ""; Failure = "fetch_error" }
+        }
+        if ([bool]$result.Mixed) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "mixed_stamp" }
+        }
+        if ($result.Hash -eq $Pinned) {
+            return [pscustomobject]@{ Matched = $true; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "" }
+        }
+        if (-not (Test-PagesAliasRetryNeeded $result.Stamp $Version)) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "mismatch" }
+        }
+        if ($attempts -lt $max) { Start-Sleep -Seconds $Script:PagesAliasRetrySeconds }
+    }
+    return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "retry_exhausted" }
+}
+
+function Get-GitBlobSha256Hex([string]$Sha, [string]$BlobPath) {
+    # Bytes of one file at a commit, straight from git, hashed in memory.
+    # Returns "" when the commit or the file cannot be read (callers treat that
+    # as "unknown", never as a match).
+    if (-not $Sha -or -not $BlobPath) { return "" }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "git"
+    $psi.Arguments = '-C "' + $Script:RepoRoot + '" show "' + $Sha + ':' + $BlobPath + '"'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $ms = New-Object System.IO.MemoryStream
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        if ($null -eq $proc) { return "" }
+        try {
+            $proc.StandardOutput.BaseStream.CopyTo($ms)
+            $proc.WaitForExit()
+            if ($proc.ExitCode -ne 0 -or $ms.Length -eq 0) { return "" }
+        }
+        finally {
+            try { $proc.Dispose() } catch { }
+        }
+    }
+    catch { return "" }
+    $hasher = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return ([System.BitConverter]::ToString($hasher.ComputeHash($ms.ToArray()))).Replace("-", "").ToLowerInvariant()
+    }
+    finally {
+        $hasher.Dispose()
+    }
+}
+
+function Get-PreviousTransportHash([string]$PreviousSha) {
+    # The previous release's chat-transport.js, as the previous deployed SHA
+    # has it in git. Unknown SHA or unreadable blob answers "" (no re-check).
+    if (-not $PreviousSha) { return "" }
+    return (Get-GitBlobSha256Hex $PreviousSha "apps/padiem-chat/static/chat-transport.js")
+}
+
+function Get-FrontTransportProbe {
+    # One public-host read of chat-transport.js: the served bytes hash.
+    try { $bytes = Get-HttpBytes ($Script:PublicHost + "/chat-transport.js") }
+    catch { return [pscustomobject]@{ Fetched = $false; Hash = "" } }
+    return [pscustomobject]@{ Fetched = $true; Hash = (Get-BytesSha256Hex $bytes) }
+}
+
+function Invoke-FrontTransportVerify {
+    # chat-transport.js is served byte-for-byte. Right after the new Worker
+    # version deploys the public host can answer with the previous release's
+    # file for a short window - the same switch window index.html follows.
+    # Re-check ONLY while the served bytes equal the previous release's file
+    # (taken from the previous deployed SHA in git); an unknown previous SHA,
+    # any other bytes or a failed fetch fails at once. Attempt count and
+    # interval are the Pages alias values; no new numbers.
+    param([string]$Pinned, [string]$PreviousSha, [scriptblock]$Probe = { Get-FrontTransportProbe })
+    $max = [int]$Script:PagesAliasAttempts
+    if ($max -lt 1) { $max = 1 }
+    $previousHash = Get-PreviousTransportHash $PreviousSha
+    # The loop variable must not be named $probe (the -Probe parameter).
+    $attempts = 0
+    $result = $null
+    while ($attempts -lt $max) {
+        $attempts += 1
+        $result = & $Probe
+        if (-not [bool]$result.Fetched) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Hash = ""; Failure = "fetch_error" }
+        }
+        if ($result.Hash -eq $Pinned) {
+            return [pscustomobject]@{ Matched = $true; Attempts = $attempts; Hash = $result.Hash; Failure = "" }
+        }
+        if (-not $previousHash -or ($result.Hash -ne $previousHash)) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Hash = $result.Hash; Failure = "mismatch" }
+        }
+        if ($attempts -lt $max) { Start-Sleep -Seconds $Script:PagesAliasRetrySeconds }
+    }
+    return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Hash = $result.Hash; Failure = "retry_exhausted" }
+}
+
+function Invoke-FrontSurfaceVerify {
+    # The public host surface, in order: index.html first (its own re-check),
+    # then chat-transport.js (re-check only against the previous release's
+    # file). An index.html failure stops here and the transport file is never
+    # read. Returns one entry per asset that was checked.
+    param(
+        [string]$PinnedIndex,
+        [string]$PinnedTransport,
+        [string]$PreviousSha,
+        [string]$Version,
+        [scriptblock]$IndexProbe = { Get-FrontIndexProbe },
+        [scriptblock]$TransportProbe = { Get-FrontTransportProbe }
+    )
+    $index = Invoke-FrontIndexVerify -Pinned $PinnedIndex -Version $Version -Probe $IndexProbe
+    $out = @([pscustomobject]@{
+        Asset = "index.html"; Matched = [bool]$index.Matched; Attempts = $index.Attempts
+        Hash = $index.Hash; Failure = $index.Failure
+    })
+    if (-not [bool]$index.Matched) { return $out }
+    $transport = Invoke-FrontTransportVerify -Pinned $PinnedTransport -PreviousSha $PreviousSha -Probe $TransportProbe
+    $out += [pscustomobject]@{
+        Asset = "chat-transport.js"; Matched = [bool]$transport.Matched; Attempts = $transport.Attempts
+        Hash = $transport.Hash; Failure = $transport.Failure
+    }
+    return $out
 }
 
 function Use-WranglerLoginForReadOnlyApi {
@@ -1280,8 +1457,34 @@ until git -C "$OPS" fetch -q origin; do
   sleep $((n * 3))
 done
 git -C "$OPS" cat-file -e "$SHA^{commit}"
-systemd-run --unit="$UNIT" --collect --quiet -p "WorkingDirectory=$OPS" \
-  /bin/bash -c "bash $OPS/deploy/host-com2/deploy_from_main.sh $SHA --apply --ops-checkout $OPS"
+# The ops working tree is still on the PREVIOUS release: the deploy script
+# only moves that checkout to $SHA inside its own run, and it reads its own
+# HEAD as the previous release. Running the worktree copy therefore always
+# runs the previous release's script (release 680: the new cron_timer word and
+# its timer pause were missing from the summary). Run the script of the
+# commit being released, taken from the git object.
+#
+# The extracted script runs as root, so it lives in a fresh 0700 directory
+# under /run made by mktemp - not in the world-writable /tmp. The unit removes
+# that directory on exit (success or failure); the extract must succeed and
+# be non-empty before the unit is started.
+LAUNCH_DIR_BASE="${PADIEM_COM2_LAUNCHER_DIR:-/run}"
+RUN_DIR=$(mktemp -d "$LAUNCH_DIR_BASE/padiem-deploy.XXXXXX")
+SCRIPT="$RUN_DIR/deploy_from_main.sh"
+if ! git -C "$OPS" show "$SHA:deploy/host-com2/deploy_from_main.sh" > "$SCRIPT" || [ ! -s "$SCRIPT" ]; then
+  echo "COM2_LAUNCHER_FAILED reason=script_extract_failed unit=$UNIT"
+  rm -rf -- "$RUN_DIR"
+  rm -f -- "$0"
+  exit 1
+fi
+chmod 0700 "$SCRIPT"
+if ! systemd-run --unit="$UNIT" --collect --quiet -p "WorkingDirectory=$OPS" \
+  /bin/bash -c "trap 'rm -rf -- $RUN_DIR' EXIT; bash $SCRIPT $SHA --apply --ops-checkout $OPS"; then
+  echo "COM2_LAUNCHER_FAILED reason=unit_start_failed unit=$UNIT"
+  rm -rf -- "$RUN_DIR"
+  rm -f -- "$0"
+  exit 1
+fi
 rm -f -- "$0"
 '@
 $remoteSh = $remoteShTemplate.Replace("__SHA__", $shaCommit).Replace("__UNIT__", $unitName)
@@ -1387,6 +1590,14 @@ else {
         Write-Info "file-lane source changed: installer needs approval (not run here)"
     }
     Assert-Com2DeploySummary $summaryLine
+    # The COM2 scheduled timer was running and could not be started again after
+    # the deploy. The services already run the new release, so this is a
+    # warning: it stays in the release summary with the command that starts it.
+    if ($summaryLine -match "(^|\s)cron_timer:ERROR(\s|$)") {
+        Add-Summary "CRON_TIMER_WARNING=COM2 scheduled timer not restarted after the deploy"
+        Add-Summary "CRON_TIMER_ACTION=systemctl start padiem-chat-cron-com2.timer (on COM2)"
+        Write-Info "WARNING: the COM2 scheduled timer could not be started again after the deploy; start it with: systemctl start padiem-chat-cron-com2.timer"
+    }
     # 11-24: a provider delay reads as ai:DEGRADED, never ai:FAIL, so the
     # validation above passes it through. Name it in the log as well — the
     # full summary line with its error_code is already in Add-Summary above.
@@ -1625,9 +1836,8 @@ try {
         Write-Info "[DRYRUN] would verify:"
         foreach ($pair in $frontStatusPairs) { Write-Info "  GET $($pair[1]) (expect 200)" }
         foreach ($pair in $frontAssetHosts) {
-            foreach ($asset in @("chat-transport.js", "index.html")) {
-                Write-Info "  GET $($pair[1])/$asset (expect sha256 == the pinned SHA static)"
-            }
+            Write-Info "  GET $($pair[1])/index.html (expect sha256 == the pinned SHA static; re-check while an older ?v= answers, up to $Script:PagesAliasAttempts attempts, $Script:PagesAliasRetrySeconds s apart)"
+            Write-Info "  GET $($pair[1])/chat-transport.js (expect sha256 == the pinned SHA static; re-check while the previous release's file answers, up to $Script:PagesAliasAttempts attempts, $Script:PagesAliasRetrySeconds s apart; only after index.html passes)"
         }
         Write-Info "  check: workers/domains chat.padiem.net -> $Script:FrontWorker"
         foreach ($pair in $pagesStatusPairs) { Write-Info "  GET $($pair[1]) (expect 200)" }
@@ -1648,16 +1858,24 @@ try {
         }
 
         foreach ($pair in $frontAssetHosts) {
-            foreach ($asset in @("chat-transport.js", "index.html")) {
-                $liveHash = Get-LiveAssetSha256 ($pair[1] + "/" + $asset) $asset
-                # index.html is compared against the STAMPED copy (the bytes
-                # both surfaces must serve); every other asset in the stamped
-                # tree is byte-identical to the pinned SHA blob.
-                $pinned = Get-FileSha256Hex (Join-Path $stampStaticDir $asset)
-                $ok = $liveHash -eq $pinned
-                $verify.Add("$($pair[0])/$asset sha256=$(if ($ok) { 'match' } else { 'MISMATCH' })") | Out-Null
+            # Public host surface: index.html first, then chat-transport.js.
+            # index.html is compared against the STAMPED copy (the bytes both
+            # surfaces must serve); chat-transport.js against its pinned blob.
+            # Both re-check only while the previous deployment still answers;
+            # an index.html failure stops before the transport file is read.
+            $pinnedIndex = Get-FileSha256Hex (Join-Path $stampStaticDir "index.html")
+            $pinnedTransport = Get-FileSha256Hex (Join-Path $stampStaticDir "chat-transport.js")
+            $frontChecks = @(Invoke-FrontSurfaceVerify -PinnedIndex $pinnedIndex -PinnedTransport $pinnedTransport -PreviousSha $Script:PreviousReleaseSha -Version $assetVersion)
+            foreach ($check in $frontChecks) {
+                $asset = [string]$check.Asset
+                $pinned = $pinnedTransport
+                if ($asset -like "*.html") { $pinned = $pinnedIndex }
+                $ok = [bool]$check.Matched
+                $verifyLine = "$($pair[0])/$asset sha256=$(if ($ok) { 'match' } else { 'MISMATCH' }) attempts=$($check.Attempts)"
+                $verify.Add($verifyLine) | Out-Null
                 if (-not $ok) {
-                    throw "STEP5_FAIL: $($pair[0])/$asset sha256 mismatch (live $liveHash vs sha $pinned)"
+                    Write-Info $verifyLine
+                    throw "STEP5_FAIL: $($pair[0])/$asset sha256 mismatch (live $($check.Hash) vs sha $pinned) ($($check.Failure) after $($check.Attempts) attempt(s))"
                 }
             }
         }

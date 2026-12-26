@@ -6,14 +6,13 @@
 
 관찰 항목:
 
-- `request_surface`: 오케스트레이션 스트림·재개·취소, 완료(JSON) 답변,
-  오케스트레이션 미준비 시 `/api/chat/stream` fallback이 실제로 나가는
-  method·경로·Accept·본문.
+- `request_surface`: 보내기 스트림(`/api/chat/stream` 직행)·재개·취소,
+  완료(JSON) 답변이 실제로 나가는 method·경로·Accept·본문.
 - `stream_loss`: 스트림 손실로 분류되는 코드와, 거절·한도 오류가 아닌지.
 - `attachment_body`: 텍스트 첨부는 JSON으로, 파일 첨부는 4바이트 길이 + JSON
   헤더 + 원본 바이트 프레임으로 나가는지(메타데이터 상한 포함).
-- `synthetic_done`: 서버 JSON 완료 응답이 어떤 `done` 프레임 필드로
-  브라우저에 도착하는지.
+- `stream_done`: `/api/chat/stream`의 `done` 프레임 필드가 브라우저까지
+  그대로 도착하는지.
 - `sse_frames`: SSE 주석·CRLF·여러 data 줄과 NDJSON 레코드 정규화.
 - `status_retry`: 상태 조회 재시도의 횟수·지연·쓰기/서버오류 비재시도.
 - `exports`: transport가 창에 공개하는 함수 목록.
@@ -132,39 +131,27 @@ function loadTransport(routes) {
 }
 
 async function requestSurface() {
-  let statusReady = true;
   const routes = {
-    "GET /api/orchestration/status": () => response({
-      type: "application/json",
-      body: statusReady
-        ? { orchestration_ready: true, authenticated: true }
-        : { orchestration_ready: false, authenticated: true },
-    }),
-    "POST /api/orchestration": () => response({ type: "application/x-ndjson" }),
     "POST /api/orchestration/resume": () => response({ body: { ok: true } }),
     "POST /api/orchestration/cancel": () => response({ body: { ok: true } }),
     "POST /api/chat": () => response({ body: { answer: "답" } }),
     "POST /api/chat/stream": () => response({ type: "text/event-stream" }),
   };
-  const { sandbox, calls, transport } = loadTransport(routes);
+  const { calls, transport } = loadTransport(routes);
   const payload = { messages: [{ role: "user", content: "질문" }], tier: "plus" };
   const intent = { continuation_id: "cont_1" };
 
-  await transport.requestOrchestrationStream(payload, null, true);
+  await transport.requestStreaming(payload, null);
+  const startPaths = calls.map((call) => [call.method, call.url]);
   await transport.resumeOrchestration(intent, null);
   await transport.cancelOrchestration(intent, null);
   const completed = await transport.requestCompleted(payload, null);
 
-  statusReady = false;
-  sandbox.window.PADIEM_CHAT_ORCHESTRATION_STREAM = false;
-  transport.invalidateOrchestrationReady();
-  await transport.requestStreaming(payload, null);
-
   return {
     requests: calls,
     paths: calls.map((call) => [call.method, call.url]),
+    startPaths,
     completed,
-    defaultStreaming: loadTransport(routes).transport.orchestrationStreamingEnabled(),
     exported: Object.keys(transport).sort(),
   };
 }
@@ -215,26 +202,32 @@ async function attachmentBody() {
   };
 }
 
-async function syntheticDone() {
+async function streamDone() {
+  const doneData = {
+    done: true,
+    answer: "답",
+    conversation_id: "conv_1",
+    answer_status: "grounded",
+    evidence: [{ url: "https://example.test/a", title: "A" }],
+    tool: { name: "web_search" },
+    memory_proposals: [{ id: "mem_1" }],
+  };
+  const body = [
+    `event: delta\ndata: ${JSON.stringify({ delta: "답" })}\n\n`,
+    `event: done\ndata: ${JSON.stringify(doneData)}\n\n`,
+  ].join("");
   const routes = {
-    "GET /api/orchestration/status": () => response({ body: { orchestration_ready: true, authenticated: true } }),
-    "POST /api/orchestration": () => response({
-      body: {
-        answer: "답",
-        conversation_id: "conv_1",
-        answer_status: "grounded",
-        evidence: [{ url: "https://example.test/a", title: "A" }],
-        tool: { name: "web_search" },
-        memory_proposals: [{ id: "mem_1" }],
-      },
+    "POST /api/chat/stream": () => new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
     }),
   };
   const { transport } = loadTransport(routes);
-  const stream = await transport.requestOrchestrationStream({ messages: [] }, null, true);
-  const text = await stream.text();
-  const frames = text.split("\n\n").filter(Boolean).map((block) => {
-    const frame = transport.parseSseFrame(block);
-    return frame ? { event: frame.event, data: JSON.parse(frame.data) } : null;
+  const stream = await transport.requestStreaming({ messages: [] }, null);
+  const frames = [];
+  await transport.readSseEvents(stream, (frame) => {
+    frames.push({ event: frame.event, data: JSON.parse(frame.data) });
+    return false;
   });
   return { contentType: stream.headers.get("content-type"), frames };
 }
@@ -308,7 +301,7 @@ async function statusRetry() {
     request_surface: await requestSurface(),
     stream_loss: streamLoss(),
     attachment_body: await attachmentBody(),
-    synthetic_done: await syntheticDone(),
+    stream_done: await streamDone(),
     sse_frames: await sseFrames(),
     status_retry: await statusRetry(),
   };

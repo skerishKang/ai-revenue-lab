@@ -15,7 +15,6 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 import pytest
 
 from app.attachments import AttachmentValidationError, parse_attachments
-from app.ooxml_stdlib import OOXMLExtractionError, validate_ooxml_archive
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -111,13 +110,3 @@ def test_the_ordinary_docx_still_uploads_after_the_copy_change() -> None:
     attachment = _upload("report.docx", DOCX_MIME, _plain_docx())[0]
     assert attachment.name == "report.docx"
     assert "SAFE" in attachment.text
-
-
-def test_the_stdlib_projection_carries_the_same_two_reasons() -> None:
-    with pytest.raises(OOXMLExtractionError) as link:
-        validate_ooxml_archive(_docx_with_link())
-    assert str(link.value) == "link entries are not permitted in OOXML archives"
-
-    with pytest.raises(OOXMLExtractionError) as locked:
-        validate_ooxml_archive(_docx_local_header_encrypted())
-    assert str(locked.value) == "encrypted OOXML entries are not supported"

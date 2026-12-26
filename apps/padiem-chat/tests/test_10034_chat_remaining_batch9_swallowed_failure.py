@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +14,6 @@ from app import claw_web_push_sender
 from app import d1_sqlite
 from app import feedback_routes
 from app import local_service_bridge
-from app import native_calendar_intent
 from app import news_routes
 from app import ops_alert_routes
 from app import ops_member_routes
@@ -123,57 +121,6 @@ def test_connection_reused_success_is_silent(caplog):
     with caplog.at_level(logging.WARNING, logger=log):
         assert local_service_bridge._connection_reused(response, None) == (
             "first", id(ssl_object))
-    assert_silent(caplog, log)
-
-
-# --- native_calendar_intent.parse_native_calendar_intent / _local_iso ----------------
-
-def test_parse_native_calendar_intent_failure_logs(monkeypatch, caplog):
-    monkeypatch.setattr(native_calendar_intent, "validate_timezone", broken_sync)
-    log = native_calendar_intent._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        answer = native_calendar_intent.parse_native_calendar_intent(
-            "내일 일정 등록해줘 3시", timezone_name="Asia/Seoul")
-    assert answer["op"] == "clarify"
-    only_entry(
-        caplog, log, event="native_calendar_intent",
-        stage="parse_native_calendar_intent")
-
-
-def test_parse_native_calendar_intent_success_is_silent(monkeypatch, caplog):
-    monkeypatch.setattr(native_calendar_intent, "validate_timezone", returns_value(None))
-    monkeypatch.setattr(
-        native_calendar_intent, "_parse_date",
-        returns_value((date(2026, 1, 1), None)))
-    monkeypatch.setattr(
-        native_calendar_intent, "_time_bounds",
-        returns_value(("10:00:00", None)))
-    monkeypatch.setattr(
-        native_calendar_intent, "_local_iso",
-        returns_value("2026-01-01T10:00:00+09:00"))
-    log = native_calendar_intent._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        answer = native_calendar_intent.parse_native_calendar_intent(
-            "내일 회의 일정 등록해줘 3시", timezone_name="Asia/Seoul")
-    assert answer["op"] == "create_appointment"
-    assert_silent(caplog, log)
-
-
-def test_local_iso_failure_logs(caplog):
-    log = native_calendar_intent._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        assert native_calendar_intent._local_iso(
-            date(2026, 1, 1), "not-a-time", "UTC") is None
-    only_entry(
-        caplog, log, event="native_calendar_intent", stage="_local_iso",
-        exception="ValueError")
-
-
-def test_local_iso_success_is_silent(caplog):
-    log = native_calendar_intent._LOG.name
-    with caplog.at_level(logging.WARNING, logger=log):
-        assert native_calendar_intent._local_iso(
-            date(2026, 1, 1), "10:00:00", "UTC") == "2026-01-01T10:00:00+00:00"
     assert_silent(caplog, log)
 
 

@@ -46,6 +46,7 @@ from app.pilot.call_ledger import (
     utc_now_iso,
 )
 from app.pilot.call_ledger_store import record_call
+from app.pilot.provider_http import connection_status, lost_post_reply
 from app.pilot.deferred_writes import enqueue, skipped
 from app.pilot.tool_channel import (
     model_supports_tools,
@@ -1011,11 +1012,13 @@ def _write_ledger_record(request_id: str, record) -> None:
     if _provider_mode() == "mock":
         return
 
+    connection = connection_status()
+
     async def write() -> None:
         status = await record_call(record)
         logger.info(
-            "b14_ledger request_id=%s log_id=%s outcome=%s attempts=%d status=%s",
-            request_id, record.log_id, record.outcome, record.attempt_count, status,
+            "b14_ledger request_id=%s log_id=%s outcome=%s attempts=%d status=%s connection=%s",
+            request_id, record.log_id, record.outcome, record.attempt_count, status, connection,
         )
 
     enqueue(write, request_id=request_id)
@@ -1489,6 +1492,7 @@ async def _handle_alpha_chat(
                 explicit_retry_opt_in
                 and error.code in _SAME_ROUTE_RETRYABLE_CODES
                 and not getattr(error, "timeout_reason", None)
+                and not lost_post_reply(error)
             )
             if (
                 decision.route_mode != "auto"
@@ -2071,10 +2075,11 @@ async def pilot_chat_completions(
         response_data["business14"]["estimated_krw"] = None
 
         logger.info(
-            "pilot_success request_id=%s mode=%s latency_ms=%d",
+            "pilot_success request_id=%s mode=%s latency_ms=%d connection=%s",
             request_id,
             mode,
             latency_ms,
+            connection_status(),
         )
 
         return JSONResponse(response_data)

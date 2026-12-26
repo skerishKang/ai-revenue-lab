@@ -193,6 +193,29 @@ class ChatAttachmentStore:
             return None
         return meta, body
 
+    async def read_owner_attachment_meta(
+        self, user_id: str, attachment_id: str,
+    ) -> dict[str, Any] | None:
+        """Read only one owner's attachment metadata (never the body bytes)."""
+        if not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
+            return None
+        try:
+            segment = _safe_segment(user_id)
+            base = _base_key(segment, attachment_id)
+        except ValueError:
+            return None
+        raw = await self._get_bytes(base + "/meta.json")
+        if raw is None:
+            return None
+        try:
+            meta = json.loads(raw)
+        except ValueError:
+            return None
+        if (not isinstance(meta, dict) or meta.get("attachment_id") != attachment_id
+                or meta.get("user_id") != segment):
+            return None
+        return meta
+
     async def resolve(self, user_id: str, attachment_id: str) -> DocumentAttachment | None:
         """Read one attachment back as the model's document context.
 

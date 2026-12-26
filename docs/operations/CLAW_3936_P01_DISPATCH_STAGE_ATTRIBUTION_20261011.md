@@ -89,7 +89,7 @@ future or hostile Engine reply cannot inject text into the log stream.
 
 The ordinary Claw execute path's SSE error contract (`error` frames carrying
 `engine_execution_failed`, and the `claw_general_approval_required` / `done` terminators in
-`claw_live_events.py`) is **untouched** by this change: no frame kind, code, completion or failure
+the now-retired start handler) was **untouched** by this change: no frame kind, code, completion or failure
 rule was added, removed or reordered. Regression evidence below.
 
 ## Verification (local, offline, hermetic — no Production access)

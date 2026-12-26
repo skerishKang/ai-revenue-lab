@@ -48,6 +48,7 @@ tag value.
 - PC label not found → `STOP PC_NOT_FOUND` (preview prints `PC_FOUND=no`)
 - no executor receipt → `STOP PC_NOT_PRESENT` (preview prints `PRESENCE=none`)
 - target account unknown → `STOP TARGET_ACCOUNT_UNKNOWN`
+- target address does not name exactly one account → `STOP TARGET_ACCOUNT_NOT_UNIQUE_USE_ACCOUNT_ID` (name the account by its id)
 - more than one active link with the label → `STOP PC_AMBIGUOUS`
 - queue-backed pairing store (no local DB) → `STOP PC_PAIRING_QUEUE_BACKEND_UNSUPPORTED`
 

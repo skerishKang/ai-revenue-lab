@@ -29,7 +29,9 @@ OAUTH_STATE_MAX_AGE_SECONDS = 600
 #: product is refused. Anything else (including absent) keeps the Chat root.
 # #8312: "/admin" — the admin hub gate asks for its own screen as the
 # continuation, through the same signed-state channel as the council entry.
-OAUTH_RETURN_TARGETS = frozenset({"/apps/council/", "/admin"})
+# 2026-12-25: "/?pc_return=1" — the PC connection screen asks to come back to
+# itself after a sign-in that ended. The page drops the mark as soon as it reads it.
+OAUTH_RETURN_TARGETS = frozenset({"/apps/council/", "/admin", "/?pc_return=1"})
 MAX_AUTH_RESPONSE_BYTES = 1024 * 1024
 # Android handoff states are signed with a distinct purpose so a normal
 # cookie-bound OAuth state can never be replayed as a handoff state or back.

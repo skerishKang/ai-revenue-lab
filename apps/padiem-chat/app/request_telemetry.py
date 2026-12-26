@@ -51,6 +51,7 @@ from typing import Any
 
 from starlette.datastructures import MutableHeaders
 from starlette.routing import Match, Route
+from .identity_call_map import identity_request
 from .request_timing import start_timing, reset_timing, record_duration
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -303,6 +304,13 @@ def install_export_scheduler(scheduler: Callable[[Awaitable[None]], None]):
 
 def reset_export_scheduler(token) -> None:
     _CURRENT_EXPORT_SCHEDULER.reset(token)
+
+
+def background_scheduler() -> Callable[[Awaitable[None]], None] | None:
+    """What keeps work alive after this request ends, or None on a host that needs no help."""
+    return _CURRENT_EXPORT_SCHEDULER.get()
+
+
 _SAFE_STAGE = re.compile(r"^[a-z][a-z0-9_.-]{0,47}$")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:-]{0,119}$")
 
@@ -406,7 +414,7 @@ _TURN_INT_METRICS = frozenset({
     "evidence_count", "evidence_chars", "input_chars", "history_turns",
     "b14_attempts", "first_byte_ms",
 })
-_TURN_TEXT_METRICS = frozenset({"tier", "conversation", "result"})
+_TURN_TEXT_METRICS = frozenset({"tier", "conversation", "result", "pc_first_decision"})
 
 
 def _bounded_metric(name: str, value: object) -> object:
@@ -539,7 +547,8 @@ class RequestTelemetryMiddleware:
 
         started = time.perf_counter()
         try:
-            await self.app(scope, receive, send_with_request_id)
+            with identity_request(scope):
+                await self.app(scope, receive, send_with_request_id)
         finally:
             elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
             # No response start means the request failed before any status was
@@ -646,6 +655,7 @@ __all__ = [
     "set_current_product",
     "install_export_scheduler",
     "reset_export_scheduler",
+    "background_scheduler",
     "build_stage_event",
     "emit_stage_event",
     "is_safe_request_id",

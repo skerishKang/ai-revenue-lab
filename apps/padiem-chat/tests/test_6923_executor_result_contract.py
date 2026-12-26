@@ -188,15 +188,20 @@ def test_the_executor_and_the_route_name_the_same_terminations():
     # Every termination the executor can produce is one the route lists; the
     # list is read out of the route source so a rename on either side shows.
     import inspect
+
+    from app import oracle_mesh_result_projection, oracle_mesh_result_routes
     source = inspect.getsource(routes.oracle_mesh_read_result)
     source += inspect.getsource(routes._oracle_mesh_read_result_verify)
+    source += inspect.getsource(oracle_mesh_result_projection._shaped_result)
     source += inspect.getsource(routes._oracle_mesh_read_result_outcome)
     for kind, termination, _code, _body in TEXT_OUTCOMES:
         assert '"%s"' % termination in source, termination
     for termination, _blob, _note in DESKTOP_OUTCOMES:
         assert '"%s"' % termination in source, termination
+    assert "_shaped_result(wire)" in inspect.getsource(routes._oracle_mesh_read_result_verify)
+    assert "_store_verified_result(" in inspect.getsource(routes.oracle_mesh_read_result)
     assert "_oracle_mesh_read_result_outcome(" in inspect.getsource(
-        routes.oracle_mesh_read_result
+        oracle_mesh_result_routes._store_verified_result
     )
 
 

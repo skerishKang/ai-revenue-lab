@@ -2,7 +2,10 @@
 from __future__ import annotations
 import hashlib
 import json
-from typing import Any, Optional
+import os
+import threading
+import time
+from typing import Any, Callable, Optional
 
 #: Pending-result files under the pending dir. The body travels as raw bytes
 #: beside the JSON meta so no hex/base64 copy inflates a large output. A body
@@ -12,6 +15,15 @@ _PENDING_META_NAME = "pending-result.json"
 _PENDING_BODY_NAME = "pending-result.body"
 _PENDING_BODY_PREFIX = "pending-result-"
 _PENDING_BODY_SUFFIX = ".body"
+
+#: Off unless a deployment names an ON word: the held copy is then written while the result is
+#: posted, not before it.
+PERSIST_BESIDE_SUBMIT_ENV = "ORACLE_MESH_PERSIST_BESIDE_SUBMIT"
+
+
+def persist_beside_submit(env: Any = None) -> bool:
+    source = os.environ if env is None else env
+    return str(source.get(PERSIST_BESIDE_SUBMIT_ENV, "") or "").strip().lower() in ("on", "1", "true", "yes")
 
 
 class PendingPersistenceMixin:
@@ -48,12 +60,12 @@ class PendingPersistenceMixin:
         """Create-or-replace one file, fully written, or leave the old one alone.
 
         Node/POSIX guarantee ``os.replace`` is atomic within a directory, and
-        the fsyncs put both the bytes and the rename on disk before the executor
-        posts. The previous code opened the live file with ``O_TRUNC`` and
-        ignored the error, so a full disk or a crash mid-write destroyed the
-        only copy of an execution the PC had already performed.
+        the fsync puts the bytes on disk; ``_sync_directory`` puts the renames
+        there, once for all the files of one held result. The previous code opened
+        the live file with ``O_TRUNC`` and ignored the error, so a full disk or a
+        crash mid-write destroyed the only copy of an execution the PC had already
+        performed.
         """
-        import os
         import tempfile
 
         fd, temp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".part")
@@ -69,6 +81,10 @@ class PendingPersistenceMixin:
             except OSError:
                 pass
             raise
+
+    @staticmethod
+    def _sync_directory(directory: str) -> None:
+        """Put the renames of the files written just before this on disk."""
         try:
             dir_fd = os.open(directory, os.O_RDONLY)
         except OSError:
@@ -80,8 +96,52 @@ class PendingPersistenceMixin:
         finally:
             os.close(dir_fd)
 
+    def _start_persist(self, dispatch: Any) -> Callable[[], Optional[str]]:
+        """Make the held result durable; the answer waits for that and names its failure, if any.
+
+        By default it is durable when this returns, so before the post. With
+        ``ORACLE_MESH_PERSIST_BESIDE_SUBMIT`` it is written by a thread of its own while the
+        caller posts. The write starts at the same instant and takes as long, so a crash can lose
+        the result only in the same stretch as before: until the copy is on disk, and no longer
+        once the server has it. The caller asks for the answer on every way out, before it touches
+        the held result again.
+        """
+        started = time.monotonic()
+
+        def write() -> Optional[str]:
+            error = self._persist_pending()
+            self._trace_persist(dispatch, started, error)
+            return error
+
+        if not persist_beside_submit():
+            error = write()
+            return lambda: error
+        ended: list[tuple[Optional[str], Optional[Exception]]] = []
+
+        def run() -> None:
+            try:
+                ended.append((write(), None))
+            except Exception as exc:
+                ended.append((None, exc))
+
+        writer = threading.Thread(target=run, name="oracle-mesh-persist", daemon=True)
+        try:
+            writer.start()
+        except RuntimeError:  # no thread to be had: written before the post, as by default
+            error = write()
+            return lambda: error
+
+        def finished() -> Optional[str]:
+            writer.join()
+            error, exc = ended[0]
+            if exc is not None:
+                raise exc
+            return error
+
+        return finished
+
     def _persist_pending(self) -> Optional[str]:
-        """Make the held result durable before submitting it.
+        """Make the held result durable.
 
         Returns ``None`` when the result is durable (or already was), and the
         OSError name when it is not — the caller reports that instead of
@@ -92,14 +152,17 @@ class PendingPersistenceMixin:
         Commit order: the content-addressed body first, then the manifest that
         names it. A crash between the two leaves the previous complete pair
         readable and the new body unreferenced, never a manifest whose bytes
-        are gone.
+        are gone. The directory is synced once, after both renames: until then
+        the new result is not held yet, whichever of them reached the disk.
         """
-        import os
-
         directory = self._pending_dir_path()
         if directory is None or self._pending is None:
             return None
         dispatch, outcome = self._pending
+        if dispatch.kind == "document":
+            # #9124: the body is a member's whole file on its way to the parser. It never touches this
+            # disk: the queue still holds it until the result is recorded and hands it over again.
+            return None
         digest = hashlib.sha256(outcome.body).hexdigest()
         body_name = self._pending_body_name(digest)
         meta = {
@@ -138,6 +201,7 @@ class PendingPersistenceMixin:
             if not os.path.exists(os.path.join(directory, body_name)):
                 self._atomic_write(directory, body_name, outcome.body)
             self._atomic_write(directory, _PENDING_META_NAME, encoded)
+            self._sync_directory(directory)
         except OSError as exc:
             return type(exc).__name__
         previous = self._pending_body
@@ -235,6 +299,7 @@ class PendingPersistenceMixin:
         persist_error: Any = None
         if self._pending is not None and self._pending_dir:
             body = outcome.body if outcome is not None else b""
+            keep_body = dispatch.kind != "document"          # a member's own file is never kept as evidence
             record.update({
                 "dispatch_id": dispatch.dispatch_id,
                 "nonce_sha256": hashlib.sha256(dispatch.nonce.encode("utf-8")).hexdigest(),
@@ -251,10 +316,10 @@ class PendingPersistenceMixin:
             base = os.path.join(self._pending_dir, "quarantine-" + stem)
             quarantine_path = base + ".json"
             body_name = os.path.basename(base) + ".body"
-            record["body_name"] = body_name
+            record["body_name"] = body_name if keep_body else None
             persist_error: Any = None
             try:
-                if not os.path.exists(base + ".body"):
+                if keep_body and not os.path.exists(base + ".body"):
                     self._atomic_write(self._pending_dir, body_name, body)
                 if not os.path.exists(quarantine_path):
                     self._atomic_write(
@@ -273,6 +338,7 @@ class PendingPersistenceMixin:
                     )
                 except OSError:
                     quarantine_path = None
+            self._sync_directory(self._pending_dir)
         self._pending = None
         self._rejections = 0
         self._transients = 0

@@ -29,7 +29,8 @@ import logging
 from typing import Any, Mapping
 
 from .history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
-from .mesh_presence_rule import MESH_PRESENCE_MAX_AGE_SECONDS
+from .mesh_presence_rule import presence_online
+from .pc_helper_away import HELPER_AWAY_TEXT, row_says_helper_away
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -50,11 +51,11 @@ _OFFLINE_ANSWER = (
     "PC와 연결이 잠시 끊겼어요. PC의 마지막 소식이 오래됐습니다. "
     "다시 붙으면 같은 job_id로 이어서 받아요."
 )
+_HELPER_AWAY_ANSWER = f"{HELPER_AWAY_TEXT} 다시 붙으면 같은 job_id로 이어서 받아요."
 
-# Reused windows: the claim lease the executor renews (its remaining value is
-# the liveness witness, so only its name is referenced here) and the presence
-# freshness window. Neither value is created in this module.
-_PRESENCE_AGE_SECONDS = MESH_PRESENCE_MAX_AGE_SECONDS
+# Reused window: the claim lease the executor renews (its remaining value is the
+# liveness witness, so only its name is referenced here). The presence side is
+# the shared online rule itself, not a second reading of the receipt.
 _CLAIM_LEASE_SECONDS_REF = ORACLE_MESH_CLAIM_LEASE_SECONDS
 
 
@@ -78,15 +79,7 @@ def _lease_alive(dispatch: Mapping, now: datetime) -> bool | None:
 
 def _beat_fresh(beat: Any, *, device_id: str, now: datetime) -> tuple[bool, str | None]:
     """(fresh, received_at) for one presence beat; anything unreadable is stale."""
-    if not isinstance(beat, Mapping):
-        return False, None
-    if beat.get("device_id") != device_id or beat.get("connected") is not True:
-        return False, None
-    seen = _instant(beat.get("received_at") or beat.get("observed_at"))
-    if seen is None:
-        return False, None
-    age = (now - seen).total_seconds()
-    if not 0 <= age <= _PRESENCE_AGE_SECONDS:
+    if not isinstance(beat, Mapping) or not presence_online(beat, device_id=device_id, now=now):
         return False, None
     return True, beat.get("received_at") or beat.get("observed_at")
 
@@ -130,17 +123,19 @@ async def liveness_fields(
             "last_liveness_at": dispatch.get("claimed_until"),
             "answer": _STALE_ANSWER,
         }
-    fresh, seen_at = _beat_fresh(await _beat(request, device_id), device_id=device_id, now=moment)
+    beat = await _beat(request, device_id)
+    fresh, seen_at = _beat_fresh(beat, device_id=device_id, now=moment)
     if fresh:
         return {
             "code": RUNNING_QUIET,
             "last_liveness_at": seen_at,
             "answer": _QUIET_ANSWER,
         }
+    away = row_says_helper_away(beat, device_id=device_id, now=moment)
     return {
         "code": PC_OFFLINE,
         "last_liveness_at": dispatch.get("claimed_until"),
-        "answer": _OFFLINE_ANSWER,
+        "answer": _HELPER_AWAY_ANSWER if away else _OFFLINE_ANSWER,
     }
 
 

@@ -32,6 +32,9 @@ on:
       - "apps/korean-ai-code-agent/src/kagent/local_agent_helper_attachment.py"
       # #7346: the brand-compat test reads the resident agent module directly.
       - "apps/korean-ai-code-agent/src/padiem_agent/resident.py"
+      # The guard that keeps tests off real scheduled tasks holds the names of the product's own tasks,
+      # and its test reads the self-heal task's name from this file.
+      - "apps/korean-ai-code-agent/src/kagent/pc_self_heal_task.py"
       # #7564: the install lock-down tests run the one-click install's own
       # PowerShell block and compile the double-click program's source on
       # Windows, so a change to either is a claw-connect surface even when no
@@ -84,12 +87,68 @@ jobs:
           lane: claw-connect
           claw_connect_documents: 'true'
 
+      # Every test file under tests/ runs here, so a new file needs no change to this workflow.
+      # The seven files listed below start real Windows PowerShell processes (the server's own
+      # commands for the #9124 file reads and changes compared one by one, the stage-2 pipe round trip, the
+      # helper tree stop, the updater run log); they run once in powershell-process-tests below,
+      # so the two jobs together collect every test file exactly once. Each job keeps the same
+      # 10-minute limit and finishes in about 6-7 minutes.
       - name: Run connector contract tests
-        run: python -m pytest -q tests
+        run: >
+          python -m pytest -q tests
+          --ignore=tests/test_261222_helper_file_ops_powershell_parity.py
+          --ignore=tests/test_261222_helper_file_search_powershell_parity.py
+          --ignore=tests/test_261224_helper_content_search_powershell_parity.py
+          --ignore=tests/test_261224_helper_file_write_powershell_parity.py
+          --ignore=tests/test_7105_stage2_windows_roundtrip.py
+          --ignore=tests/test_9311_helper_tree_stop.py
+          --ignore=tests/test_updater_run_log.py
 
       - name: Record gate scope
         run: |
           echo 'CLAW_CONNECT_PYTEST=EXECUTED'
+          echo 'PRODUCTION_DEPLOYMENT=0'
+
+  powershell-process-tests:
+    name: Connector PowerShell process tests (pytest)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/claw-connect
+    steps:
+      - name: Check out reviewed revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install shared Python dependencies
+        uses: ./.github/actions/shared-python-install
+        with:
+          lane: claw-connect
+          claw_connect_documents: 'true'
+
+      # The same seven files python-contract-tests leaves out. Each starts real PowerShell
+      # processes, which is most of its wall time; run apart, neither job reaches its limit.
+      - name: Run the files that start real PowerShell processes
+        run: >
+          python -m pytest -q
+          tests/test_261222_helper_file_ops_powershell_parity.py
+          tests/test_261222_helper_file_search_powershell_parity.py
+          tests/test_261224_helper_content_search_powershell_parity.py
+          tests/test_261224_helper_file_write_powershell_parity.py
+          tests/test_7105_stage2_windows_roundtrip.py
+          tests/test_9311_helper_tree_stop.py
+          tests/test_updater_run_log.py
+
+      - name: Record gate scope
+        run: |
+          echo 'CLAW_CONNECT_PYTEST_POWERSHELL=EXECUTED'
           echo 'PRODUCTION_DEPLOYMENT=0'
 
   node-wrapper-tests:

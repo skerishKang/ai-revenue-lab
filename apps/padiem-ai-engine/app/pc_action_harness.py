@@ -27,6 +27,10 @@ _EXTERNAL_MATERIAL_TOOLS = frozenset({
 })
 
 
+class NeedsInfoQuestion(str):
+    """A question about a missing target, not a yes/no confirmation."""
+
+
 def _external_material_tool(tool_id) -> bool:
     return isinstance(tool_id, str) and tool_id != "claw.pc.list_files" and (
         tool_id in _EXTERNAL_MATERIAL_TOOLS
@@ -285,10 +289,10 @@ class PcActionHarness:
             destination = arguments.get("destination")
             destination_match = _mention(speech, destination) if isinstance(destination, str) else None
             if destination_match is None:
-                return "어디로 옮길까요? 도착할 폴더나 파일 경로를 알려 주세요."
+                return NeedsInfoQuestion("어디로 옮길까요? 도착할 폴더나 파일 경로를 알려 주세요.")
             source_match = next((_mention(speech, p) for p in relevant if _same_target(p, path)), None)
             if source_match is None or source_match.start() >= destination_match.start():
-                return "어떤 파일을 어디로 옮길까요? 출발 경로와 도착 경로를 순서대로 알려 주세요."
+                return NeedsInfoQuestion("어떤 파일을 어디로 옮길까요? 출발 경로와 도착 경로를 순서대로 알려 주세요.")
         return None
 
     @staticmethod
@@ -297,6 +301,7 @@ class PcActionHarness:
             return f"`{target}` 파일을 정말 {_VERBS[op]}?"
         candidates = _unique(candidates)
         if not candidates:
-            return f"어떤 파일을 {_VERBS[op]}? 대상 파일의 경로를 알려 주세요."
+            return NeedsInfoQuestion(f"어떤 파일을 {_VERBS[op]}? 대상 파일의 경로를 알려 주세요.")
         labels = [chr(ord("①") + i) if i < 20 else f"{i + 1}." for i in range(len(candidates))]
-        return f"어떤 파일을 {_VERBS[op]}?\n" + "\n".join(f"{label} `{p}`" for label, p in zip(labels, candidates))
+        return NeedsInfoQuestion(
+            f"어떤 파일을 {_VERBS[op]}?\n" + "\n".join(f"{label} `{p}`" for label, p in zip(labels, candidates)))

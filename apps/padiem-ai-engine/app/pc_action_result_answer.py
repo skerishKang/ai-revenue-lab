@@ -6,8 +6,8 @@ tools, never file contents or a model-supplied completion claim.
 from __future__ import annotations
 
 from collections.abc import Mapping
-import json
 
+from padiem_ai_core.pc_action_verification import REFUSAL_ANSWERS
 
 _MUTATIONS = {
     "claw.pc.write_file": "write",
@@ -24,6 +24,8 @@ def _fact(operation: str, status: str, reason: str) -> str:
     action = _ACTION_NAMES[operation]
     if status == "unavailable":
         return f"{action} 결과를 확인하지 못했습니다. 실제로 완료됐는지 다시 확인할까요?"
+    if reason in ("access_denied", "recycle_unavailable"):
+        return REFUSAL_ANSWERS[reason]
     if operation == "delete" and reason == "backup_missing":
         return "원본 삭제는 확인했지만 백업을 찾지 못했습니다. 백업 상태를 다시 확인할까요?"
     if operation == "move" and reason == "source_remaining":
@@ -113,7 +115,7 @@ def append_pc_action_facts(answer: str, observations) -> str:
             continue
         fact = _fact(operation, status, reason)
         if isinstance(path, str) and path:
-            fact = f"파일 {json.dumps(path, ensure_ascii=False)}: {fact}"
+            fact = f"파일 {path}: {fact}"
         if fact not in answer and fact not in notes:
             notes.append(fact)
     pending_note = "PC 작업은 아직 진행 중입니다. 완료 여부는 작업 상태에서 확인할 수 있습니다."

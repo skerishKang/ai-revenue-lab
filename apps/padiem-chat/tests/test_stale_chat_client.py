@@ -1,25 +1,24 @@
 """An old browser gets a refresh instruction and cannot trigger recovery."""
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.transport_source import app_js, pc_recovery_js, read, react_claw_ts, react_transport_ts, streaming_module_js, transport_js
-import json
+from _support.transport_source import streaming_module_js, transport_js
 import subprocess
-from pathlib import Path
 
 import pytest
 from _support import pc_http_boundary as h
 
 
 @pytest.mark.asyncio
-async def test_real_orchestration_contract_and_other_unknowns(monkeypatch):
+async def test_real_chat_contract_and_other_unknowns(monkeypatch):
     app, bridge, _store = h._wire(monkeypatch)
+    model = app.state.b14_client = h.RecordingModel()
     base = {"messages": [{"role": "user", "content": "synthetic"}],
             "tier": "free", "skill": "auto", "pc_run_id": h.PC_RUN}
     async with h._client(app) as client:
         for extra in ({"mode": "auto"}, {"country": "kr"},
                       *({"skill": x} for x in ("explain", "write", "translate",
                                                 "summarize", "code", "brainstorm"))):
-            response = await client.post("/api/orchestration",
+            response = await client.post("/api/chat/stream",
                                          headers={"Origin": h.ORIGIN}, json={**base, **extra})
             assert response.status_code == 422
             assert response.json()["error"] == {
@@ -32,16 +31,17 @@ async def test_real_orchestration_contract_and_other_unknowns(monkeypatch):
                                          json={**base, "mode": "auto"})
             assert response.status_code == 422
             assert response.json()["error"]["code"] == "stale_chat_client"
-        assert bridge.requests == []
+        assert bridge.requests == [] and model.calls == []
         rejected = await client.get("/api/claw/runs/" + h.PC_RUN + "/pending-result")
         assert rejected.status_code == 404
-        unknown = await client.post("/api/orchestration", headers={"Origin": h.ORIGIN},
+        unknown = await client.post("/api/chat/stream", headers={"Origin": h.ORIGIN},
                                     json={**base, "unexpected": 1})
         assert unknown.status_code == 422
         assert unknown.json()["error"]["code"] == "invalid_request"
-        accepted = await client.post("/api/orchestration", headers={"Origin": h.ORIGIN}, json=base)
+        accepted = await client.post("/api/chat/stream", headers={"Origin": h.ORIGIN}, json=base)
         assert accepted.status_code == 200
-        assert len(bridge.requests) == 1
+        assert "event: done" in accepted.text and "event: error" not in accepted.text
+        assert len(model.calls) == 1 and bridge.requests == []
 
 
 def test_http_422_is_terminal_and_shows_refresh(tmp_path):
@@ -54,9 +54,7 @@ global.window = globalThis;
 let calls = [];
 global.fetch = async (url) => {
   calls.push(url);
-  if (url === "/api/orchestration/status")
-    return {ok:true,json:async()=>({orchestration_ready:true,authenticated:true})};
-  if (url === "/api/orchestration")
+  if (url === "/api/chat/stream")
     return {ok:false,status:422,headers:{get:()=> "application/json"},
             json:async()=>({error:{code:"stale_chat_client"}})};
   throw new Error("unexpected fetch: "+url);
@@ -68,7 +66,7 @@ global.fetch = async (url) => {
     if (error.code !== "stale_chat_client" || !error.terminalRecord ||
         !error.message.includes('\uc0c8\ub85c\uace0\uce68')) throw error;
   }
-  if (calls.length !== 2) throw Error("unexpected recovery");
+  if (calls.length !== 1 || calls[0] !== "/api/chat/stream") throw Error("unexpected recovery");
   process.stdout.write("PASS");
 })().catch(e=>{console.error(e);process.exit(1)});
 """

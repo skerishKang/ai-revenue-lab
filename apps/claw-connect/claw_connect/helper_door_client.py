@@ -28,6 +28,13 @@ docs/architecture/PADIEM_PC_HELPER_DIRECT_9124.md).
   never more than one window. One request at a time. A refused helper therefore stays
   far below ten failures in ten minutes per source, and a connected one far below six
   connects a minute per PC.
+* **Back soon after a server that was there.** When a connected helper's ask for work is not
+  answered (no connection, a timeout, a 5xx), the ask itself is sent again: at once, then after
+  ``SHORT_WAITS``, each a little longer by chance. These tries stand inside the pause above and
+  never move its end, so no outage lasts longer than without them. It is the ask and not a knock:
+  it proves the same key, a success is already a held ask, and the connect door's six a minute
+  are left alone. A refusal or a 429 gets none of this; an unanswered request is not one of the
+  failures the door counts, and the first refusal ends the short tries.
 * **The clock is the door's.** A PC clock more than two minutes off would be refused
   forever. Every answer's ``Date`` header, and a success's ``server_time``, says how far
   this clock is off; the next request is signed with the door's time.
@@ -73,6 +80,9 @@ FIRST_WAIT = DOOR_FAILURE_WINDOW_SECONDS / DOOR_FAILURE_LIMIT
 LONGEST_WAIT = DOOR_FAILURE_WINDOW_SECONDS
 RECONFIRM_AFTER = DOOR_FAILURE_WINDOW_SECONDS
 
+#: The pauses between the short tries of a helper that was connected and hears nothing.
+SHORT_WAITS = (5, 10, 20)
+
 CONNECTED, REFUSED, THROTTLED, UNREACHABLE = "connected", "refused", "throttled", "unreachable"
 _PC6 = re.compile(r"[A-Za-z0-9_.$:@+-]{1,6}")
 _RETRY_AFTER = re.compile(r"[1-9][0-9]{0,9}")
@@ -98,21 +108,25 @@ class DoorAnswer:
 Post = Callable[[str, "dict[str, str]", bytes], DoorAnswer]
 
 
-def https_post(host: str, *, context: ssl.SSLContext | None = None) -> Post:
-    """POST to one pinned HTTPS host on 443: verified TLS, no proxy, no redirect, bounded read."""
+def https_post(host: str, *, context: ssl.SSLContext | None = None,
+               answer_bytes: int = MAX_RESPONSE_BYTES, waits: float = 0) -> Post:
+    """POST to one pinned HTTPS host on 443: verified TLS, no proxy, no redirect, bounded read.
+
+    ``waits`` is how long the caller asked the server to hold its answer, on top of the usual time.
+    """
 
     def post(path: str, headers: dict[str, str], body: bytes) -> DoorAnswer:
         connection = http.client.HTTPSConnection(
-            host, 443, timeout=DEFAULT_TIMEOUT_SECONDS, context=context or ssl.create_default_context())
+            host, 443, timeout=DEFAULT_TIMEOUT_SECONDS + waits, context=context or ssl.create_default_context())
         try:
             connection.request("POST", path, body=body, headers=headers)
             response = connection.getresponse()
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            raw = response.read(answer_bytes + 1)
             names = {name.lower(): value for name, value in response.getheaders()}
             status = response.status
         finally:
             connection.close()
-        if len(raw) > MAX_RESPONSE_BYTES:
+        if len(raw) > answer_bytes:
             raise OSError("door answer too large")
         return DoorAnswer(status, names, raw)
 
@@ -145,13 +159,20 @@ class HelperDoorClient:
     """Knock, read the answer, decide the pause. One request at a time."""
 
     def __init__(self, *, key: DeviceKey, post: Post, clock: Callable[[], float] = time.time,
-                 spread: Callable[[], float] = random.random) -> None:
+                 spread: Callable[[], float] = random.random,
+                 elapsed: Callable[[], float] = time.monotonic) -> None:
         self._key = key
         self._post = post
         self._clock = clock
         self._spread = spread
         self._offset = 0
         self._wait = 0.0
+        self._elapsed = elapsed
+        self._tries = 0
+        #: When the usual pause that began with the silence ends; None while the server answers.
+        self._due: float | None = None
+        #: Whether that pause is the one before a knock (nothing was heard), not the one between two asks.
+        self._silent = False
         self.state = "starting"
         self.pc: str | None = None
 
@@ -235,6 +256,40 @@ class HelperDoorClient:
         if knock.outcome == THROTTLED and knock.retry_after is not None:
             pause = max(pause, min(knock.retry_after, LONGEST_WAIT))
         return pause
+
+    def heard(self) -> None:
+        """The server gave this helper's ask its usual answer: the next silence starts from the beginning."""
+        self._tries, self._due, self._silent, self._wait = 0, None, False, 0.0
+
+    def let_go(self, usual: float) -> float:
+        """The pause after an ask that a server about to stop let go: short, never past the usual one."""
+        now = self._elapsed()
+        if self._due is None or now >= self._due:
+            self._due, self._silent = now + usual, False
+        return self._next_try(now)[0]
+
+    def lost(self) -> tuple[float, bool]:
+        """An ask of a connected helper was not answered: (pause, ask again); False means knock, as ever."""
+        now, first = self._elapsed(), self._due is None
+        if not self._silent and (first or now >= self._due):
+            self._due, self._silent = now + FIRST_WAIT + self._spread() * FIRST_WAIT, True
+        if first:
+            # Most often only this connection is gone (the PC slept, its network changed).
+            return 0.0, True
+        pause, again = self._next_try(now)
+        # The knock that ends the short tries is the ladder's second step, as it always was.
+        self._wait = 0.0 if again else FIRST_WAIT
+        return pause, again
+
+    def _next_try(self, now: float) -> tuple[float, bool]:
+        """(pause, whether to go on asking): a short one while one fits, else what is left of the usual one."""
+        left = max(0.0, self._due - now)
+        if self._tries < len(SHORT_WAITS):
+            short = SHORT_WAITS[self._tries] * (1 + self._spread() / 2)
+            if short < left:
+                self._tries += 1
+                return short, True
+        return left, not self._silent
 
     def _note(self, knock: Knock, pause: float) -> None:
         state = knock.outcome

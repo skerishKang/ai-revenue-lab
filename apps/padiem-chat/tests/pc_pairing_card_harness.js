@@ -15,6 +15,8 @@ const script = fs.readFileSync(SOURCE, "utf8");
 // so a temporary copy of the card still has the same dependency behind it.
 const dependency = fs.readFileSync(
   path.join(__dirname, "..", "static", "pc-install-deadline.js"), "utf8");
+const connectionDisplay = fs.readFileSync(
+  path.join(__dirname, "..", "static", "pc-connection-display.js"), "utf8");
 const shareApproval = fs.readFileSync(
   path.join(__dirname, "..", "static", "pc-pairing-share-approval.js"), "utf8");
 
@@ -173,6 +175,7 @@ function makeDom(responses, options = {}) {
   vm.createContext(sandbox);
   vm.runInContext(dependency, sandbox);
   vm.runInContext(shareApproval, sandbox);
+  vm.runInContext(connectionDisplay, sandbox);
   vm.runInContext(script, sandbox);
   // The directory detail module draws the row's smaller information line;
   // like the page, the harness loads it after the card itself.
@@ -238,6 +241,17 @@ const OFFLINE_LINK = {
     { path: "C:", name: "Windows", kind: "fixed", free_bytes: 100, total_bytes: 200 },
     { path: "D:", name: "Data", kind: "fixed", free_bytes: null, total_bytes: null },
   ],
+  roots: [],
+};
+
+// #10484: a label carries the machine name and the owner's alias.
+const ALIAS_LINK = {
+  link_id: "pclink_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  mesh_node_id: "node/meshdomain/mesh-pc-13",
+  label: "작업실-9 · 출장용",
+  state: "active",
+  online: true,
+  last_seen_at: "2026-11-02T08:30:00Z",
   roots: [],
 };
 
@@ -517,7 +531,8 @@ async function main() {
 
   // -- the list: two PCs, one row menu each, and what stays off the screen ---
   const listed = makeDom({
-    "GET *": { status: 200, body: { ok: true, links: [LINK, PAUSED_LINK, OFFLINE_LINK, REPLACED_LINK], codes: [] } },
+    "GET *": { status: 200, body: { ok: true,
+      links: [LINK, PAUSED_LINK, OFFLINE_LINK, REPLACED_LINK, ALIAS_LINK], codes: [] } },
     [`DELETE /api/pc/pairings/${LINK.link_id}`]: { status: 200, body: { ok: true, revoked: true } },
     [`POST /api/pc/pairings/${LINK.link_id}/pause`]: { status: 200,
       body: { ok: true, link: { ...LINK, paused: true } } },
@@ -525,6 +540,8 @@ async function main() {
       body: { ok: true, link: { ...PAUSED_LINK, paused: false, paused_at: null } } },
     [`POST /api/pc/pairings/${LINK.link_id}/label`]: { status: 200, body: { ok: true,
       link: { ...LINK, label: "직장 PC" } } },
+    [`POST /api/pc/pairings/${ALIAS_LINK.link_id}/label`]: { status: 200, body: { ok: true,
+      link: { ...ALIAS_LINK, label: "작업실-9" } } },
     [`POST /api/pc/pairings/install-file`]: { status: 200, text: scriptText },
     [`POST /api/pc/pairings/install-exe`]: { status: 200, bytes: programBytes },
   });
@@ -532,8 +549,8 @@ async function main() {
   const shown = listed.card.ids().find((n) => n.attrs.id === "pcPairingSection");
   check("the PCs are listed with their states; a replaced record stays hidden",
     shown.allText().includes("집 PC") && shown.allText().includes("연결됨")
-    && shown.allText().includes("회사 노트북") && shown.allText().includes("멈춤")
-    && shown.allText().includes("사무실 PC") && shown.allText().includes("오프라인")
+    && shown.allText().includes("회사 노트북") && shown.allText().includes("일시 중지")
+    && shown.allText().includes("사무실 PC") && shown.allText().includes("현재 연결 끊김")
     && shown.allText().includes("마지막 접속")
     && !shown.allText().includes("교체된 PC"),
     shown.allText());
@@ -579,6 +596,8 @@ async function main() {
   activeRow.ids().find((n) => (n.className || "") === "pc-pairing-menu-rename").click();
   check("rename opens the inline editor",
     activeRow.ids().find((n) => (n.className || "") === "pc-pairing-rename-editor").hidden === false);
+  check("a PC with no alias opens the rename field empty",
+    nameField.value === "", JSON.stringify(nameField.value));
   nameField.value = "직장 PC";
   nameSave.click();
   await settle();
@@ -586,6 +605,25 @@ async function main() {
     listed.calls.some((call) => call.method === "POST"
       && call.url === "/api/pc/pairings/" + LINK.link_id + "/label"
       && JSON.parse(call.body).label === "직장 PC"),
+    JSON.stringify(listed.calls));
+
+  const aliasRow = shown.ids().find((n) => (n.className || "") === "pc-pairing-link"
+    && n.allText().includes("작업실-9"));
+  const aliasField = aliasRow.ids().find((n) => (n.className || "") === "pc-pairing-name-input");
+  check("the rename field holds only the alias, never the machine name",
+    aliasField.value === "출장용", JSON.stringify(aliasField.value));
+  aliasField.value = "다른이름";
+  aliasRow.ids().find((n) => n.matchesClass("pc-pairing-name-cancel")).click();
+  check("cancel puts the alias field back to the alias it opened with",
+    aliasField.value === "출장용", JSON.stringify(aliasField.value));
+  aliasRow.ids().find((n) => (n.className || "") === "pc-pairing-menu-rename").click();
+  aliasField.value = "";
+  aliasRow.ids().find((n) => n.matchesClass("pc-pairing-name-save")).click();
+  await settle();
+  check("saving an empty rename field posts an empty alias",
+    listed.calls.some((call) => call.method === "POST"
+      && call.url === "/api/pc/pairings/" + ALIAS_LINK.link_id + "/label"
+      && JSON.parse(call.body).label === ""),
     JSON.stringify(listed.calls));
 
   const pauseButton = shown.ids().find((n) => (n.className || "") === "pc-pairing-menu-pause");

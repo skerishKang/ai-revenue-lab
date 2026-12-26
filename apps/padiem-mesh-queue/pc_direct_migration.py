@@ -7,7 +7,7 @@ one-use handoff issues a key to the link that already exists, without a fresh te
 * Off unless the operator sets ``MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION=on``. Off, no ticket
   is sealed, no exchange opens and no key is written; every refusal is the same 404.
 * One ticket is bound to (link, the helper device id that link already showed). ``seal`` makes
-  it only for an active, unpaused, key-enabled, managed link whose own claimed pairing code
+  it only for an active, unpaused, key-enabled link whose own claimed pairing code
   carries that device id. ``claim`` opens it only when the presented device id hashes to the
   same tag, the link is still eligible, and the ticket is unexpired and unspent.
 * Single use and expiry. The consuming write clears the sealed body and fills ``registered_at``
@@ -37,11 +37,11 @@ from pc_device_key_store import ROTATION_GRACE_SECONDS, _seal_device_key
 DEVICE_ID = re.compile(r"pd-[0-9a-f]{8}")
 _REGISTRATION = ({"wrap_public", "source_sha256"},)
 
-#: Only a link an administrator marked managed, still active and allowed a key, qualifies.
+#: Only a link that is still active, not paused and allowed a key qualifies.
 _LINK = """
     SELECT l.link_id, l.mesh_node_id, l.user_id FROM pc_device_links AS l
     WHERE l.link_id=? AND l.state='active' AND l.paused_at IS NULL
-      AND l.device_keys_disabled=0 AND l.managed_at IS NOT NULL
+      AND l.device_keys_disabled=0
 """
 #: The device id is the tag of a pairing this very account and node already completed.
 _TAG = """
@@ -134,7 +134,7 @@ async def claim(store, device_keys, *, handle, device_id, registration, now, ena
         INSERT INTO pc_device_keys(link_id, current_sha256, paired_at)
         SELECT l.link_id, ?, ? FROM pc_device_links AS l
         WHERE l.link_id=? AND l.state='active' AND l.paused_at IS NULL
-          AND l.device_keys_disabled=0 AND l.managed_at IS NOT NULL
+          AND l.device_keys_disabled=0
         ON CONFLICT(link_id) DO UPDATE SET
             previous_sha256=pc_device_keys.current_sha256,
             previous_until=?,

@@ -35,12 +35,14 @@ HOOKS = {
     ("ops_alert_delivery.py", "on_startup", "start"): 1,
     ("pc_helper_maintenance_host.py", "on_shutdown", "closure"): 1,
     ("pc_helper_maintenance_host.py", "on_startup", "start"): 1,
+    # #9124 판정: 큐에 남은 도우미 결과를 찾는 루프의 시작과 취소. 스위치가 켜졌을 때만 등록된다.
+    ("pc_helper_result_store.py", "on_startup", "start_looking"): 1,
+    ("pc_helper_result_store.py", "on_shutdown", "stop_looking"): 1,
 }
 
 # 파일별 asyncio.create_task 횟수. 요청 수명 태스크와 시동 루프를 함께 센다.
 TASK_COUNTS = {
     "auth_validation_cache.py": 2,
-    "claw_live_events.py": 1,
     # #261221 판정: 실행 연장 1 + 실행 본 작업 1. 본 작업은 요청 수명 안에서
     # asyncio.wait로 끝나고, 연장이 먼저 끝나거나 finally 에서 cancel·await 한다.
     # 두 태스크 모두 워커 전역 상태를 남기지 않는다.
@@ -55,6 +57,16 @@ TASK_COUNTS = {
     "lovetree_ops_outbox.py": 2,
     "ops_alert_delivery.py": 2,
     "pc_helper_maintenance_host.py": 1,
+    # #261226 판정: PC 답을 받으면서 쓰는 대로 화면에 보내는 태스크 1개. 요청 하나 안에서만 돈다.
+    # 화면이 떠나면 취소하고 끝날 때까지 기다린 뒤 닫는다. 서버 전체에 남는 상태는 없다.
+    "pc_live_answer.py": 1,
+    # #9124 판정: 큐에 남은 결과를 찾는 루프 1개(종료 때 취소, 워커마다 하나)와
+    # 도우미의 끝난 결과 하나를 저장하는 태스크 1개(일감마다 하나, 완료 콜백으로 정리).
+    # 서버가 도중에 꺼지면 태스크는 사라지지만 결과는 큐의 받은 보고와 도우미에 남는다. 둘 다 큐가
+    # 확정한 뒤에만 지운다. 도우미의 다음 마지막 보고가 처음부터 다시 저장하고, 60초 뒤에는 실행기도
+    # 가져간다. 도우미도 실행기도 없으면 다시 켜진 서버의 찾는 루프가 저장한다. 영수증 키와 메시지
+    # 번호가 같아 두 번 저장되지 않는다. 루프가 기억하는 것은 없고 무엇이 남았는지는 큐가 안다.
+    "pc_helper_result_store.py": 2,
     # #9565 판정: 등급 해석 단일 비행(single-flight) 태스크 1개. 완료 콜백으로 항목을 정리한다.
     "session_identity_cache.py": 1,
     "worker_cache_generation.py": 1,
@@ -70,6 +82,9 @@ STATEFUL_GLOBALS = {
     ("control_plane_identity_worker.py", "_generation_store"),
     ("control_plane_identity_worker.py", "_product_user_cache"),
     ("document_convert_routes.py", "_BACKGROUND_RUNS"),
+    # #10328 판정: 문서를 읽는 자식 프로세스 중 쉬는 것. 워커마다 따로 두고 회원 내용은 담지
+    # 않는다. 서버가 끝나면 자식도 표준 입력이 닫혀 끝난다.
+    ("document_read_process.py", "_idle"),
     ("identity_cache_metrics.py", "_counts"),
     ("identity_cache_metrics.py", "_rpc_counts"),
     # #9053: the 60 s connector-grade memory, deliberately per worker (a stale

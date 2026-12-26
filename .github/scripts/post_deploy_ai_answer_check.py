@@ -1,4 +1,4 @@
-"""Strict post-deploy QA: authenticated orchestration must return an answer.
+"""Strict post-deploy QA: a signed-in turn on the composer route must return an answer.
 
 A transport-class blip (URLError/timeout/OSError reaching the public origin) is
 retried a bounded number of times: the same request succeeds seconds later on
@@ -24,7 +24,7 @@ from urllib.request import HTTPCookieProcessor, build_opener
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from post_deploy_real_chat_smoke import (
-    CanaryError, CONVERSATION, bounded_call, conversation_id, engine_lane, error_code,
+    CanaryError, CONVERSATION, bounded_call, conversation_id, error_code, stream_lane,
 )
 import post_deploy_real_chat_smoke as _smoke
 
@@ -89,7 +89,7 @@ def _check_once(base_url: str) -> tuple[str, str]:
         # Existing diagnostic output is intentionally suppressed: only the
         # bounded verdict/code may leave this check.
         with contextlib.redirect_stdout(io.StringIO()):
-            status, data = engine_lane(opener, base_url=target)
+            status, data = stream_lane(opener, base_url=target)
         saved_id = conversation_id(data)
         if status != 200 or not isinstance(data, dict) or "error" in data:
             return "FAIL", error_code(data) if isinstance(data, dict) else "unexpected_http_json_shape"

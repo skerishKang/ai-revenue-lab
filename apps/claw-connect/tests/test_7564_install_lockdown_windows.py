@@ -45,6 +45,10 @@ import pytest
 
 from claw_connect import user_helper_provisioning as provisioning
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import BLOCK_CHECK, sandboxed_block, sandboxed_program, sandboxed_updater  # noqa: E402
+
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32", reason="Windows descriptors and Windows PowerShell",
 )
@@ -255,6 +259,7 @@ $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $env:ProgramData = $ProgramData
 . $Block
+""" + BLOCK_CHECK + r"""
 # Never the machine's real helper task.
 $PadiemUserHelperTaskName = "PadiemTest7564NoSuchTask"
 if ($StandIn) {
@@ -289,13 +294,13 @@ Say "RESULT_TYPE" $result.GetType().Name
 
 @pytest.fixture(scope="module")
 def block(tmp_path_factory) -> Path:
-    """The helper block exactly as the wrapper ships it, as a file to dot-source."""
+    """The helper block as the wrapper ships it, as a file to dot-source; its task has a stand-in name."""
     wrapper = WRAPPER.read_text(encoding="utf-8-sig")
     text = wrapper[wrapper.index(BLOCK_START):wrapper.index(BLOCK_END)]
     path = tmp_path_factory.mktemp("block") / "helper-block.ps1"
     # With a byte-order mark, the way both lanes ship: Windows PowerShell reads
     # a file without one in the machine's code page.
-    path.write_text(text, encoding="utf-8-sig")
+    path.write_text(sandboxed_block(text), encoding="utf-8-sig")
     return path
 
 
@@ -515,7 +520,7 @@ function Invoke-WebRequest {
     import runpy
     updater = runpy.run_path(str(REPO / "apps/padiem-chat/app/pc_helper_update.py"))
     source_script = tmp_path / "updater.ps1"
-    source_script.write_text(updater["helper_update_script"](), encoding="utf-8")
+    source_script.write_text(sandboxed_updater(updater["helper_update_script"]()), encoding="utf-8")
     driver = tmp_path / "next-version.ps1"
     driver.write_text(r"""
 param($Source,$Folder,$TestRoot)
@@ -674,7 +679,7 @@ def harness(tmp_path_factory) -> Path:
     if not COMPILER.is_file():
         pytest.skip("the .NET Framework compiler the build uses is not on this machine")
     work = tmp_path_factory.mktemp("harness")
-    shutil.copyfile(PROGRAM_SOURCE, work / "PadiemPcConnect.cs")
+    (work / "PadiemPcConnect.cs").write_text(sandboxed_program(PROGRAM_SOURCE.read_text(encoding="utf-8-sig")), encoding="utf-8")
     (work / "LockdownHarness.cs").write_text(_HARNESS, encoding="utf-8")
     done = _run([
         COMPILER, "/nologo", "/noconfig", "/target:exe", "/platform:anycpu",

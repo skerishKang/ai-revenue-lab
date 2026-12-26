@@ -66,6 +66,11 @@ class Packaging(unittest.TestCase):
         self.assertIn("hostname: chat-com2.padiem.net", tunnel)
         self.assertIn("http://127.0.0.1:8798", tunnel)
 
+    def test_a_document_reader_out_of_memory_does_not_stop_the_service(self):
+        for name in ("padiem-chat-com2.service", "padiem-chat-staging.service"):
+            unit = (HERE / name).read_text(encoding="utf-8")
+            self.assertIn("\nOOMPolicy=continue\n", unit.partition("[Service]")[2], name)
+
     def test_requirements_are_exact_pins_with_hashes(self):
         text = (HERE / "requirements.txt").read_text(encoding="utf-8")
         pins = [line for line in text.splitlines() if line and not line.startswith(("#", " "))]

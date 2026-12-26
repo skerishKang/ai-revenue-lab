@@ -8,7 +8,6 @@ from pathlib import Path
 
 from app.orchestration_timing import STAGES, OrchestrationTiming, ensure_host_visible
 
-ROUTES = Path(__file__).resolve().parents[1] / "app" / "orchestration_routes.py"
 HOST = Path(__file__).resolve().parents[1] / "app" / "local_cpython.py"
 
 FIELD_ORDER = (
@@ -21,7 +20,7 @@ FIELD_ORDER = (
 
 def _marked():
     timing = OrchestrationTiming()
-    for name in ("validated", "policy", "conversation", "usage", "pc_context", "grounding", "engine", "saved"):
+    for name in ("validated", "policy", "conversation", "usage", "pc_context", "grounding", "engine", "save"):
         timing.mark(name)
     return timing
 
@@ -69,24 +68,6 @@ def test_emit_writes_one_info_record_and_no_request_material():
     assert message.startswith("orchestration_timing_com2 ")
     for forbidden in ("@", "sub_", "cookie", "안녕", "messages", "prompt"):
         assert forbidden not in message, (forbidden, message)
-
-
-def test_the_route_marks_only_stage_names_and_always_emits():
-    source = ROUTES.read_text(encoding="utf-8")
-    # 실패·예외 경로 포함: finally에서 한 번 남긴다.
-    assert "timing = OrchestrationTiming()" in source
-    assert "response = await _answer_orchestration(request, timing)" in source
-    assert "return response" in source
-    assert "finally:" in source
-    assert "timing.emit()" in source
-    marks = re.findall(r"timing\.mark\(([^)]*)\)", source)
-    allowed = {
-        '"validated"', '"policy"', '"conversation"', '"usage"',
-        '"pc_context"', '"grounding"', '"engine"', '"save"', '"first_token"',
-    }
-    assert set(marks) <= allowed, marks
-    for required in allowed - {'"first_token"'}:
-        assert required in marks, (required, marks)
 
 
 def _cleared_logging():

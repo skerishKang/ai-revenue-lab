@@ -37,8 +37,10 @@ def test_chat_transport_is_network_only_and_dom_free() -> None:
 
     assert 'fetch("/api/chat"' in TRANSPORT
     assert 'fetch("/api/chat/stream"' in TRANSPORT
-    assert 'fetch("/api/orchestration/status"' in TRANSPORT
-    assert 'postOrchestration("/api/orchestration"' in TRANSPORT
+    # 보내기는 닫힌 시작 주소를 거치지 않고 바로 스트림으로 간다. 승인 이어받기와
+    # 취소만 기존 작업 길 주소를 쓴다.
+    assert 'fetch("/api/orchestration/status"' not in TRANSPORT
+    assert 'postOrchestration("/api/orchestration"' not in TRANSPORT
     assert 'postOrchestration("/api/orchestration/resume"' in TRANSPORT
     assert 'postOrchestration("/api/orchestration/cancel"' in TRANSPORT
     assert "setOrchestrationPauseHandler" in TRANSPORT

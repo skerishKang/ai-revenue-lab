@@ -208,8 +208,9 @@ def tool_names(context):
 
 def definitions(context):
     descriptions = {
-        "query_drives": "Inspect the user's PC drives when the user requests drive inventory.",
-        "files_list": "List PC file names only. A pasted absolute Windows path inside an approved folder or drive is supported after server validation; never read file contents.",
+        "query_drives": ("Tell which drives the user's PC has. Never shows what is inside a drive; "
+                         "use files_list for the contents of a drive or folder."),
+        "files_list": "List the names inside one PC drive or folder only. A pasted absolute Windows path inside an approved folder or drive is supported after server validation; never read file contents.",
         "files": "Read the requested PC file contents only when the user's turn asks for contents.",
         "files_write": ("Create, replace, edit part of, move or delete one PC file. Every change keeps the "
                         "original in a backup on the same drive and reports where it went."),
@@ -251,12 +252,20 @@ def _native_remote_scope(context, tool_id, arguments):
 
 class CatalogToolCapabilities:
     """Read the existing B14 catalog; no provider/model policy is copied here."""
-    def __init__(self, binding, request_factory):
+    def __init__(self, binding, request_factory, *, proof_secret=None):
         self.binding, self.request_factory = binding, request_factory
+        self.proof_secret = proof_secret
 
     async def _model_row(self, model_id):
         try:
-            request = self.request_factory("https://b14.internal/api/pilot/models", method="GET")
+            from app.b14_service_proof import MIN_PROOF_SECRET_LENGTH, service_proof_headers
+            secret = self.proof_secret
+            proven = isinstance(secret, str) and len(secret) >= MIN_PROOF_SECRET_LENGTH
+            path = "/api/pilot/admin/models" if proven else "/api/pilot/models"
+            options = {"method": "GET"}
+            if proven:
+                options["headers"] = service_proof_headers(secret, b"")
+            request = self.request_factory("https://b14.internal" + path, **options)
             response = await self.binding.fetch(request.js_object)
             if int(response.status) != 200:
                 return None
@@ -287,17 +296,39 @@ class CatalogToolCapabilities:
                 _LOG, event="pc_tools_turn", stage="model_row", exc=exc)
             return None
 
-    async def __call__(self, model_id):
-        row = await self._model_row(model_id)
+    @staticmethod
+    def _offers_tools(row):
         # The selected enabled B14 row owns capability; no product route table.
         return bool(row and row.get("pilot_available") is True
                     and isinstance(row.get("tags"), list) and "tools" in row["tags"])
 
-    async def context_budget(self, model_id):
-        """Use only the selected model's declared context window, never a guess."""
-        row = await self._model_row(model_id)
+    @staticmethod
+    def _window(row):
         budget = row.get("context_window") if row is not None else None
         return budget if type(budget) is int and budget > 0 else None
+
+    async def __call__(self, model_id):
+        return self._offers_tools(await self._model_row(model_id))
+
+    async def context_budget(self, model_id):
+        """Use only the selected model's declared context window, never a guess."""
+        return self._window(await self._model_row(model_id))
+
+    async def tools_and_window(self, model_id):
+        """Both answers from one read of the same row, for a turn that needs both."""
+        row = await self._model_row(model_id)
+        return self._offers_tools(row), self._window(row)
+
+
+async def _model_facts(capability, model_id):
+    """(offers native tools, declared context window) of the selected model."""
+    both = getattr(capability, "tools_and_window", None)
+    if callable(both):
+        return await both(model_id)
+    if not await capability(model_id):
+        return False, None
+    reader = getattr(capability, "context_budget", None)
+    return True, await reader(model_id) if callable(reader) else None
 
 
 class PcToolsTurnRuntime:
@@ -323,8 +354,10 @@ class PcToolsTurnRuntime:
         if (
             self.context is None or service._pc_streaming_runtime_factory is None
             or service._pc_tools_capability is None
-            or not await service._pc_tools_capability(model_id)
         ):
+            return await self._fallback_run(request)
+        offers_tools, window = await _model_facts(service._pc_tools_capability, model_id)
+        if not offers_tools:
             return await self._fallback_run(request)
         native = replace(request, tools=definitions(self.context), tool_choice="auto")
         # Compact before the FIRST native model call, with that same selected
@@ -341,8 +374,6 @@ class PcToolsTurnRuntime:
             "system_instruction": _compose_system_instruction(native),
             "tools": [tool.to_provider_schema() for tool in native.tools],
         }
-        budget_reader = getattr(service._pc_tools_capability, "context_budget", None)
-        window = await budget_reader(model_id) if callable(budget_reader) else None
         from app.pc_context_budget import compaction_budget
         budget = compaction_budget(window)
         native_over_budget = (type(budget) is int and budget > 0 and needs_compaction(
@@ -469,7 +500,8 @@ class PcToolsTurnRuntime:
                                  and not any(ord(c) < 32 for c in args["path"]))
             )
         if not valid_args:
-            from app.claw_pc_query_step_driver import _pc_refusal, _PC_QUERY_OWNER
+            from app.pc_file_refusal import _pc_refusal
+            from app.pc_file_transport import _PC_QUERY_OWNER
             print("pc_files_chat_call mode=arguments stage=pc_file_arguments_invalid", flush=True)
             token = _PC_QUERY_OWNER.set((self.payload["subject_id"], self.payload["session_id"],
                                          self.payload["app_id"], self.context["device_id"]))
@@ -543,11 +575,14 @@ class PcToolsTurnRuntime:
         adopt_context = getattr(orch.agent_step_driver, "adopt_compaction_context", None)
         if context_driver is not None and callable(adopt_context):
             adopt_context(context_driver)
+        adopt_budget = getattr(orch.agent_step_driver, "adopt_compaction_budget", None)
+        if budget is not None and callable(adopt_budget):
+            adopt_budget(budget)
         if any(getattr(orch, field) is None for field in (
             "agent_definition", "compiled_agent_profile", "tool_authorization", "tool_runtime",
         )):
             raise OrchestrationError("pc_tool_admission_failed", "PC tool authority is unavailable.")
-        from app.claw_pc_query_step_driver import _PC_QUERY_OWNER
+        from app.pc_file_transport import _PC_QUERY_OWNER
         from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
         # The model never supplies owner/device; they come from admitted context.
         from app.orchestration_service import _pc_query_stream_owner

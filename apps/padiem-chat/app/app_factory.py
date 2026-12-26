@@ -182,7 +182,6 @@ from .voice_stt_rpc import VOICE_RPC_PATH, voice_stt_rpc
 from .voice_relay import RELAY_WS_PATH as VOICE_RELAY_WS_PATH, voice_relay_ws
 from .chat_routes import api_chat, api_chat_stream
 from .chat_continue_routes import api_chat_continue
-from .claw_general_routes import claw_general_execute, claw_general_capabilities
 from .chat_pc_session import API_PATH as PC_SESSION_PATH, session_card_request
 from .claw_office_preview_routes import (
     OFFICE_PDF_PREVIEW_PATH, claw_office_pdf_preview,
@@ -1122,6 +1121,9 @@ def install_auth_client_state(
     # slots) take the same lane as the slot board. Absent means every write
     # route answers "unconfigured" instead of pretending the write landed.
     app.state.b14_model_ops_source = None
+    # The grade order Chat follows is read from the model server over the same
+    # lane (#10261). Absent means Chat answers the registry order.
+    app.state.b14_tier_order_source = None
     # Public, non-secret browser render origin. Unset means B66 account runtime
     # stays fully hidden/off; Production activation is a separate env/deploy gate.
     # Explicit trusted product policy only. No public API, environment bool,
@@ -1272,12 +1274,6 @@ def install_workspace_claw_state(
     # #4469: no implicit activation from an AI decision, browser or adapter;
     # the trusted production Worker composes the member/quota-bound flag.
     app.state.claw_web_search_enabled = False
-    # #3933 S1: first-turn trusted coding-context gate. Fail-closed default:
-    # the route helper is a no-op and no grant store is composed here, so
-    # production keeps the exact historical first-turn path until CENTRAL
-    # composes a store and enables the flag in a reviewed change.
-    app.state.claw_first_turn_grant_enabled = False
-    app.state.claw_first_turn_grant_store = None
     # #2961 owner approval decision lane: the same composed Engine client, used
     # only to submit a server-derived decision to the canonical resume route.
     # None keeps the decision route fail-closed before any Engine transport.

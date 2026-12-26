@@ -53,8 +53,8 @@ class _Response:
         self.status_code = status
 
     async def aiter_bytes(self):
-        if False:
-            yield b''
+        # The authority answers every refusal with its own JSON error.
+        yield b'{"error":"invalid_request"}'
 
 
 class _Stream:

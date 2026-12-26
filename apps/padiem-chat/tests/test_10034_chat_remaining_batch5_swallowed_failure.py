@@ -91,7 +91,7 @@ async def test_compare_exchange_rejection_body_failure_logs_and_raises(caplog):
     response = _RejectingResponse(_broken_chunks)
     client = _ExchangeClient(response)
     with caplog.at_level(logging.WARNING, logger=shared_auth_compare_flow._LOG.name):
-        with pytest.raises(ValueError, match="exchange_rejected"):
+        with pytest.raises(ValueError, match="exchange_unavailable"):
             await shared_auth_compare_flow.exchange_with_httpx(
                 shared_auth_compare_flow.TOKEN_URL, {}, client=client)
     entry = _only_entry(

@@ -75,6 +75,7 @@ from app.orchestration_service import (
     _parse_continuation_ref,
     _parse_orchestration_options,
     _parse_recovery_policy,
+    _pc_outcome_fields,
     _pc_query_selected_device,
     _validated_pc_tool_arguments,
 )
@@ -344,6 +345,7 @@ class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestration
         request: OrchestrationRequest,
     ) -> dict[str, Any]:
         body = result.to_public_dict()
+        body.update(_pc_outcome_fields(getattr(request, "agent_step_driver", None)))
         pause = result.approval_pause
         if pause is None:
             _ACTIVE_TERMINAL_RESULT.set(result)
@@ -473,8 +475,8 @@ class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestration
             # Subject is trusted Control Plane admission, run id belongs to its
             # admission-bound logical request. Neither comes from model arguments.
             from app.claw_desktop_step_driver import CLAW_APP_ID, _ENGINE_DESKTOP_OWNER
-            from app.claw_pc_query_step_driver import CHAT_APP_ID, _PC_QUERY_OWNER
-            from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
+            from app.pc_file_transport import _PC_QUERY_OWNER
+            from kagent.pc_query_adapter import CHAT_APP_ID, PC_QUERY_RUN_SCOPE
             desktop_owner = None
             pc_query_owner = None
             if binding.app_id in (CLAW_APP_ID, CHAT_APP_ID) and binding.subject_id is not None:

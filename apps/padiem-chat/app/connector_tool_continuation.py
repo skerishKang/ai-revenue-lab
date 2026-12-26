@@ -254,7 +254,10 @@ async def emit_paused_connector_tool_sse(
     )
     print(f"connector_tools paused tool={tool_name}", flush=True)
     timing.set_outcome("ok")
-    return public_sse("orchestration_pause", {"orchestration": public_pause})
+    return public_sse("orchestration_pause", {
+        "orchestration": public_pause,
+        **({"conversation_id": conversation_id} if conversation_id is not None else {}),
+    })
 
 
 async def load_active_connector_tool_pause(

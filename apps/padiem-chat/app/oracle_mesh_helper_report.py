@@ -27,14 +27,23 @@ One report is one POST:
           {"kind": "final", "status": "ok" | "error" | "cancelled", "exit_code": ...,
            "stdout_bytes": n, "stdout_sha256": "...", "stderr_bytes": n, "stderr_sha256": "..."}
 
+Several reports of one job in one request, for a helper that was told so with its job (one trip, #9124):
+
+    X-Padiem-Report-Seq: the sequence of the first of them; the others follow without a gap
+    body: {"kind": "bundle", "reports": ["<the body of one report, exactly as it would be sent alone>", ...]}
+
+They are taken all together or not at all, by the rules of the single reports: each keeps its own sequence and
+the digest of its own body, so any of them may be sent again alone. An end is the last of them. The answer
+to a bundle that is not the end also says ``"cancelled": true | false`` when the queue is sure of it.
+
 The proof covers the headers and the body's digest. The report is parsed and stored
 after authentication. The answer names the next sequence the
 inbox expects, which is where a helper that lost an answer resumes. Sending a sequence
 again with the same body is how it asks "is the result stored?": the answer says
 `released` once Chat has recorded the result, and only then may the helper drop its copy.
 
-This module only verifies and forwards. The inbox, the order and the bytes live in the
-PC queue (`accept_helper_report`), next to the dispatch rows they belong to.
+This module only verifies and forwards (``pc_helper_result_store`` may store what a final
+completed). The inbox, the order and the bytes live in the PC queue (`accept_helper_report`), next to the dispatch rows they belong to.
 """
 from __future__ import annotations
 
@@ -43,6 +52,7 @@ import binascii
 import hashlib
 import json
 import re
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -54,6 +64,7 @@ from .oracle_mesh_http import _channel_source, _error, _response
 from .pc_device_key_wire import (
     REPORT_NONCE_HEADER, REPORT_PUBLIC_HEADER, REPORT_TIME_HEADER, source_digest, valid_report_proof,
 )
+from .pc_helper_result_store import look_again, stored_answer
 
 HELPER_REPORT_PATH = ORACLE_MESH_HELPER_REPORT_PATH
 DISPATCH_HEADER = "X-Padiem-Report-Dispatch"
@@ -86,7 +97,7 @@ _REFUSALS = {
 __all__ = [
     "BODY_BYTES", "DISPATCH_HEADER", "FINAL_STATUSES", "HELPER_REPORT_PATH", "OUTPUT_KINDS",
     "PIECE_BYTES", "POLL_OPT_IN_HEADER", "PROOF_HEADER", "REPORT_KINDS", "SEQ_HEADER",
-    "helper_report_fields", "oracle_mesh_helper_report", "public_report_url", "read_report",
+    "helper_report_fields", "oracle_mesh_helper_report", "public_report_url", "read_report", "read_reports",
 ]
 
 
@@ -183,6 +194,24 @@ def read_report(raw: bytes) -> dict[str, Any] | None:
             "final": {key: body[key] for key in sorted(FINAL_KEYS - {"kind"})}, **named}
 
 
+def read_reports(raw: bytes) -> list[tuple[str, dict[str, Any]]] | None:
+    """The reports of one bundle in order, each with the digest of its own body; None when it is not one."""
+    try:
+        body = json.loads(raw.decode("utf-8"))
+        texts = body["reports"] if type(body) is dict and set(body) == {"kind", "reports"} else None
+        if body["kind"] != "bundle" or type(texts) is not list or not texts:
+            return None
+        singles = [text.encode("utf-8") for text in texts]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    reports = [read_report(single) for single in singles]
+    if (any(report is None for report in reports)
+            or any(report["kind"] == "final" for report in reports[:-1])  # tier-limit-keep: 1 security: refuse a bundle whose end is not its last report
+            or len({report.get("attempt") for report in reports}) != 1):
+        return None
+    return [(hashlib.sha256(single).hexdigest(), report) for single, report in zip(singles, reports)]
+
+
 async def _bounded_body(request: Request) -> bytes | None:
     declared = request.headers.get("content-length")
     if declared is not None and (not declared.isdecimal() or int(declared) > BODY_BYTES):
@@ -213,7 +242,9 @@ def _answer(outcome: Any) -> JSONResponse:
         # The inbox does not know this job, or the report lane is switched off there.
         return _error(404, "not_found")
     if word in ("accepted", "duplicate"):
-        return _response({"ok": True, "received": word, "next_seq": next_seq, "released": False})
+        stopped = outcome.get("cancelled")
+        return _response({"ok": True, "received": word, "next_seq": next_seq, "released": False,
+                          **({"cancelled": stopped} if type(stopped) is bool else {})})
     status, code = _REFUSALS.get(word, (503, "helper_report_unavailable"))
     return _response({"ok": False, "error": {"code": code}, "next_seq": next_seq}, status)
 
@@ -233,6 +264,7 @@ def _device_proof(request: Request) -> dict[str, str] | None:
 
 async def oracle_mesh_helper_report(request: Request) -> JSONResponse:
     """Verify one signed report and hand it to the inbox; see the module text."""
+    started = time.monotonic()
     device_keys_on = getattr(request.app.state, "pc_device_keys_enabled", False) is True
     mesh_source = None if device_keys_on else _channel_source(request)
     call = getattr(getattr(request.app.state, "queue_client", None), "call", None)
@@ -262,8 +294,10 @@ async def oracle_mesh_helper_report(request: Request) -> JSONResponse:
                                  encoded_body=base64.b64encode(raw).decode("ascii"),
                                  device_proof=device_proof)
         except Exception:
+            look_again(request.app)      # the queue may have taken a final whose answer was lost
             return _error(503, "helper_report_unavailable")
-        return _answer(outcome)
+        # With its switch on, this host stores a finished result itself before it answers.
+        return _answer(await stored_answer(request.app, dispatch_id, outcome, started))
     body_sha256 = hashlib.sha256(raw).hexdigest()
     if not mesh_source.helper_report_proof_matches(dispatch_id, seq, body_sha256, proof):
         return _error(404, "not_found")

@@ -147,7 +147,9 @@ def locale_facts() -> dict:
         "uses_document_formats": _has(source, "capabilityCopy.documentFormats"),
         "zero_width_join": _has(source, 'formats.split("·").join(" · \\u200b")'),
         "input_accept_assignment": _has(source, "attachmentInput.accept = attachmentCapabilities.accept"),
-        "tooltip_label": _has(source, "window.PadiemSharedTooltip?.label?.(attachmentButton, capabilityCopy.fileButtonTitle)"),
+        # #10292: the hover hint repeats the accessible name of the attach button.
+        "tooltip_label": _has(source, "window.PadiemSharedTooltip?.label?.(attachmentButton, attachLabel)"),
+        "aria_label_matches_tooltip": _has(source, "attachmentButton.setAttribute(\"aria-label\", attachLabel)"),
         "title_assignment": _has(source, "attachmentButton.title = capabilityCopy.fileButtonTitle"),
         "forbidden_tokens": [
             token for token in (
@@ -220,9 +222,28 @@ def readme_facts() -> dict:
     }
 
 
+def _locale_storage_is_reviewed(source: str) -> bool:
+    if 'const LOCALE_STORAGE_KEY = "padiem.chat.locale";' not in source:
+        return False
+    allowed = (
+        "window.localStorage.getItem(LOCALE_STORAGE_KEY)",
+        'window.localStorage.setItem(LOCALE_STORAGE_KEY, "en")',
+        'window.localStorage.setItem(LOCALE_STORAGE_KEY, "ko")',
+    )
+    lines = [line for line in source.splitlines() if "localStorage" in line]
+    return all(any(token in line for token in allowed) for line in lines)
+
+
 def combined_forbidden_tokens() -> list[str]:
     source = combined_source()
-    return [
-        token for token in ("localStorage", "indexedDB", "cookieStore", "window.fetch =", "MutationObserver")
+    tokens = [
+        token for token in ("indexedDB", "cookieStore", "window.fetch =", "MutationObserver")
         if _has(source, token)
     ]
+    non_locale = "\n".join((capabilities_js(), app_js(), binary_js()))
+    locale = locale_js()
+    if "localStorage" in non_locale or (
+        "localStorage" in locale and not _locale_storage_is_reviewed(locale)
+    ):
+        tokens.append("localStorage")
+    return tokens

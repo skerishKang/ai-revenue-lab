@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from starlette.routing import Mount, Route, WebSocketRoute
 
-from .claw_general_routes import claw_general_execute, claw_general_capabilities
-
 from .chat_pc_session import API_PATH as PC_SESSION_PATH, session_card_request
 
 from .claw_office_preview_routes import (
@@ -109,11 +107,6 @@ def register_claw_routes(routes: list) -> None:
         Route(UTIL_QUOTE_PREVIEW_PATH, util_quote_preview, methods=["POST"]),
         Route(UTIL_EXCEL_REVIEW_PATH, util_excel_review, methods=["POST"]),
         Route("/api/claw/manual-intake/execute", claw_manual_intake_execute, methods=["POST"]),
-        # #3539: the generic Claw composer runs through the canonical #3382 P01
-        # Engine lane. It is a distinct B54 product boundary from manual-intake
-        # and has no direct-B14 (/api/chat/stream) fallback.
-        Route("/api/claw/general/capabilities", claw_general_capabilities, methods=["GET"]),
-        Route("/api/claw/general", claw_general_execute, methods=["POST"]),
         Route(PC_SESSION_PATH, session_card_request, methods=["POST"]),
         Route(
             "/api/claw/manual-intake/quote-compare",

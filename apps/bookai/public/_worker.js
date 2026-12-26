@@ -480,8 +480,10 @@ export default {
         bookaiAuth ||= (await import('./bookai-auth.mjs')).createBookAIAuth();
         caller = await bookaiAuth.resolveCaller(request, env);
       } catch {
-        caller = null;
+        caller = { kind: "unavailable" };
       }
+      // 키 확인을 못 한 순간(네트워크·5xx·429·읽을 수 없는 답)은 손님으로 낮추지 않고 503 으로 닫는다.
+      if (caller?.kind === "unavailable") return timedJson({ ok: false, error: "auth_unavailable", retryable: true }, 503);
       if (!caller || caller.kind === "invalid_persona") return timedJson({ ok: false, error: "persona_key_invalid", retryable: false }, 401);
       const askSubject = caller.kind === "guest" ? BOOKAI_ASK_GUEST_SUBJECT : caller.subject;
       if (!askSubject) return timedJson({ ok: false, error: "not_authenticated", retryable: false }, 401);

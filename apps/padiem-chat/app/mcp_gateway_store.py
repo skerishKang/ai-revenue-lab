@@ -261,6 +261,19 @@ class D1McpGatewayStore:
             "AND (expires_at>? OR (kind!='oauth' AND expires_at IS NULL AND created_at>?))",
             token_id, stamp, cutoff)
 
+    async def live_tokens(self, *, user_id: str, now=None) -> list[dict]:
+        """Every connection this owner still has: not disconnected, not run out.
+
+        An OAuth grant counts while it can still be refreshed; its hour-long
+        access half may lapse in the middle of a running PC job.
+        """
+        moment = now or datetime.now(timezone.utc)
+        return await self._all(
+            "SELECT id,device_id FROM padiem_mcp_tokens WHERE user_id=? AND revoked_at IS NULL "
+            "AND (COALESCE(refresh_expires_at,expires_at)>? "
+            "OR (kind!='oauth' AND expires_at IS NULL AND created_at>?))",
+            _owner(user_id), _stamp(moment), self._pat_cutoff(moment))
+
     async def revoke_token(self, *, user_id: str, token_id: str, now=None) -> bool:
         owner = _owner(user_id)
         if not isinstance(token_id, str) or not _TOKEN.fullmatch(token_id):
@@ -487,6 +500,18 @@ class D1McpGatewayStore:
         row = await self._first("SELECT a.*,t.name AS token_name FROM padiem_mcp_approvals a JOIN padiem_mcp_tokens t ON t.id=a.token_id WHERE a.id=? AND a.user_id=?",
                                 approval_id, _owner(user_id))
         return _public_approval(row) if row else None
+
+    async def get_approval_state(self, *, user_id: str, approval_id: str, now=None) -> dict | None:
+        """Owner-scoped read with the state the screen needs to explain."""
+        approval = await self.get_approval(user_id=user_id, approval_id=approval_id)
+        if approval is None:
+            return None
+        if str(approval.get("expires_at") or "") <= _stamp(now):
+            return {**approval, "state": "expired"}
+        status = approval.get("status")
+        if status in ("denied", "consumed"):
+            return {**approval, "state": "finished"}
+        return {**approval, "state": status if status in ("pending", "approved") else "finished"}
 
     async def list_approvals(self, *, user_id: str, now=None) -> list[dict]:
         rows = await self._all("SELECT a.*,t.name AS token_name FROM padiem_mcp_approvals a JOIN padiem_mcp_tokens t ON t.id=a.token_id "

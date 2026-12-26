@@ -26,6 +26,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell updater")
 
@@ -122,7 +125,7 @@ class Box:
         self.root = tmp_path
         self.source = tmp_path / "update.ps1"
         self.driver = tmp_path / "driver.ps1"
-        self.source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+        self.source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
         self.driver.write_text(_DRIVER, encoding="utf-8")
 
     def prepare(self, *, exe=DEV, recorded=OFF2, version="0.3.0-rc2", parser=None, bundle=None, recorded_parser=None,
@@ -210,6 +213,24 @@ def test_a_pc_with_automatic_updates_off_is_only_set_back_to_its_recorded_versio
     status = box.status()
     assert status["version"] == "0.3.0-rc2" and status["sha256"] == sha(OFF2)
     assert status["update_result"] == "drift_repaired" and status["drift_old_sha256"] == sha(DEV)
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("auto", [False, True])
+def test_a_repair_never_installs_a_release_older_than_the_recorded_one(box, auto, force):
+    box.prepare(recorded=OFF3, version="0.3.0-rc3", parser=PAR3, bundle=MAN3)
+    out = box.run(auto=auto, force=force, paired=True, manifest_version="0.3.0-rc2", parser_version="0.3.0-rc3")
+    assert out["RESULT"] == "ok", out["_raw"]
+    assert not any("0.3.0-rc2" in url for url in out["URLS"].split(","))
+    assert _bundle_on_disk(box) == (OFF3, PAR3, MAN3)
+    assert (box.status()["version"], box.status()["update_result"]) == ("0.3.0-rc3", "drift_repaired")
+
+
+def test_an_older_offer_is_refused_when_the_recorded_release_cannot_be_proven(box):
+    box.prepare(recorded=OFF3, version="0.3.0-rc3")                    # no release manifest hash on record
+    out = box.run(paired=True, manifest_version="0.3.0-rc2")
+    assert out["RESULT"] == "error:drift_repair_unavailable" and out["URLS"] == ""
+    assert box.exe() == DEV and not (box.root / "journal.json").exists()
 
 
 def test_automatic_updates_off_and_the_offered_version_is_the_recorded_one_uses_the_offer(box):
@@ -431,7 +452,7 @@ def test_registration_is_not_refused_by_a_recorded_hash_that_is_not_the_installe
     # (installed_digest_mismatch) kept the repair from ever reaching that PC.
     source = tmp_path / "source.ps1"
     driver = tmp_path / "register.ps1"
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(_REGISTER_DRIVER, encoding="utf-8")
     (tmp_path / "helper.exe").write_text(DEV, encoding="utf-8")
     (tmp_path / "status.json").write_text(json.dumps({
@@ -510,7 +531,7 @@ foreach ($pair in @(@('ROOT',$dir),@('FILE',$file))) {
 def _ps(tmp_path, driver_text, *args):
     source = tmp_path / "source.ps1"
     driver = tmp_path / "acl.ps1"
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(driver_text, encoding="utf-8")
     return subprocess.run(
         [shutil.which("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",

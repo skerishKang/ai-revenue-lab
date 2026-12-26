@@ -13,7 +13,7 @@ email login and, when the server answers 409 ``email_login_moved``, follows
 the same common login form the browser_shared_login flow drives. No new login
 method is invented here.
 
-The lane is the one the composer itself uses (#4469): ``POST /api/orchestration`` with
+The composer and scheduled check use ``POST /api/chat/stream`` with
 a client-minted ``chat_pcq_<32hex>`` run id, so the durable run row is addressable
 from the first instant. The wait is the #5983 read-back —
 ``GET /api/claw/runs/<run_id>/pending-result``. Two different waits are kept apart
@@ -48,6 +48,10 @@ What is measured:
                 A state word this script does not recognise is a FAIL
                 (``pairing_state_unrecognized``), never a SKIP.
 
+``--chat-route stream`` asks the same turn on ``POST /api/chat/stream``, the lane that
+stays when the two become one. The schedule passes it; the verdict on either lane is
+the same durable read.
+
 Only the pre-existing QA identity is used (`QA_MANUAL_USERNAME` /
 `QA_MANUAL_PASSWORD` — the same names the post-deploy chat smoke signs in with),
 the transport and its byte and line guards are the existing long-context canary's, and
@@ -79,6 +83,7 @@ from b62_live_long_context_canary import (  # noqa: E402  (sibling script import
     ORIGIN,
     RESPONSE_BYTES_CAP,
     STATUS,
+    STREAM,
     STREAM_LINE_CAP,
     CanaryError,
     bounded_call,
@@ -133,7 +138,7 @@ LABEL_MAX_CHARS = 80
 # both space read-only polls by 2 seconds. It spaces GETs and never ends the wait, so
 # it is not a deadline.
 POLL_INTERVAL_SECONDS = 2.0
-UNANSWERED_STATUSES = frozenset({"pending", "running"})
+UNANSWERED_STATUSES = frozenset({"pending", "running", "waiting_approval"})
 TERMINAL_FAILURE_STATUSES = frozenset({"failed", "cancelled"})
 #: #82: how long this MONITOR is willing to wait for an answer. Standard 1 keeps the
 #: PC's own work free of any ceiling — the dispatch this canary started stays alive,
@@ -524,7 +529,7 @@ def closed_lane_code(code: str) -> str:
     return PC_LANE_NOT_OFFERED if code in RUN_ABSENT_CODES else code
 
 
-def read_pc_turn_stream(opener, payload: dict) -> dict:
+def read_pc_turn_stream(opener, payload: dict, *, route: str = ORCHESTRATION) -> dict:
     """Post one composer turn and read its stream to the first terminal frame.
 
     The composer's PC lane answers as a stream; the durable result is read after it.
@@ -534,13 +539,12 @@ def read_pc_turn_stream(opener, payload: dict) -> dict:
 
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     request = Request(
-        ORIGIN + ORCHESTRATION,
+        ORIGIN + route,
         method="POST",
         data=data,
         headers={
-            # The screen's own Accept: the model-first lane answers NDJSON lines,
-            # and the legacy PC lane still answers SSE whatever this says.
-            "Accept": NDJSON_ACCEPT,
+            # The composer uses SSE. Keep the explicit legacy probe separate.
+            "Accept": "text/event-stream" if route == STREAM else NDJSON_ACCEPT,
             "Content-Type": "application/json",
             "User-Agent": "PADIEM-B62-pc-connector-canary/1.0",
             "Cache-Control": "no-store",
@@ -588,6 +592,13 @@ def read_pc_turn_stream(opener, payload: dict) -> dict:
             frame = _json_or_none(text[5:].strip().encode("utf-8"))
             if not isinstance(frame, dict):
                 continue
+            if event_name == "progress" and frame.get("kind") in TOOL_FRAME_KINDS:
+                outcome["tool_frames"] += 1
+                continue
+            if event_name == "orchestration_pause":
+                outcome["error_code"] = "orchestration_pause"
+                take(frame)
+                break
             if event_name == "done" or frame.get("done") is True:
                 outcome["done"] = True
                 outcome["pc_pending"] = frame.get("pc_pending") is True
@@ -681,7 +692,7 @@ def _fail(opener, conversation_id: str | None, code: str, *, entries: int = 0,
     return 1
 
 
-def run() -> int:
+def run(chat_route: str = "orchestration") -> int:
     jar = http.cookiejar.CookieJar()
     opener = build_opener(HTTPCookieProcessor(jar))
     conversation_id: str | None = None
@@ -739,7 +750,9 @@ def run() -> int:
     started = time.monotonic()
     try:
         prompt = turn_prompt(pairing.get("label"))
-        stream = read_pc_turn_stream(opener, turn_payload(run_id, device_id, prompt))
+        stream = read_pc_turn_stream(
+            opener, turn_payload(run_id, device_id, prompt),
+            **({"route": STREAM} if chat_route == "stream" else {}))
     except CanaryError as exc:
         return _fail(opener, conversation_id, exc.public_code, pc_state=pc_state)
     conversation_id = stream["conversation_id"] or conversation_id
@@ -1009,7 +1022,12 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--self-test" in argv:
         return self_test()
-    return run()
+    if argv in ([], ["--chat-route", "orchestration"]):
+        return run()
+    if argv == ["--chat-route", "stream"]:
+        return run("stream")
+    print("PC_CANARY_UNKNOWN_ARGUMENT=1", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

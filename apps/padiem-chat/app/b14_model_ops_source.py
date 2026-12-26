@@ -28,10 +28,18 @@ PROVIDER_APPLY_PATH = B14_MODEL_ADMIN_PREFIX + "/provider-apply"
 CREDENTIAL_WRITE_PATH = B14_MODEL_ADMIN_PREFIX + "/credential-write"
 PROVIDER_REGISTER_PATH = B14_MODEL_ADMIN_PREFIX + "/provider-register"
 AUDIT_PATH = B14_MODEL_ADMIN_PREFIX + "/audit"
+# #10261: the grade order admin surface is its own model-server route
+# (/v1/admin/model-order, mounted under /api/pilot), not a child of the
+# model-ops prefix. The compact read Chat follows when answering stays at
+# /api/pilot/v1/admin/model-order/effective (b14_tier_order_source).
+B14_MODEL_ORDER_PREFIX = "/api/pilot/v1/admin/model-order"
+MODEL_ORDER_PATH = B14_MODEL_ORDER_PREFIX
+MODEL_ORDER_REVERT_PATH = B14_MODEL_ORDER_PREFIX + "/revert"
 
 ALLOWED_PATHS = frozenset({
     REGISTRY_PATH, PROBE_PATH, MODEL_APPLY_PATH, MODEL_RETIRE_PATH,
     PROVIDER_APPLY_PATH, CREDENTIAL_WRITE_PATH, AUDIT_PATH, PROVIDER_REGISTER_PATH,
+    MODEL_ORDER_PATH, MODEL_ORDER_REVERT_PATH,
 })
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 512 * 1024

@@ -82,6 +82,7 @@ const applyPcPairing=snapshot=>{
   pcDisplayTruth("checking");
   return true;
  }
+ if(snapshot.read==="login"){set("pc","unknown");pcDisplayTruth(state);return true;}
  if(!SERVER_STATES.includes(state))return false;
  const d=pcDisplay(state);
  if(state==="ready"||state==="preparing"){
@@ -141,12 +142,20 @@ const guestHint=()=>{
 const feedback=(ko,en)=>{const el=document.getElementById("clawConnectionFeedback");if(!el)return;el.textContent=message(ko,en);el.hidden=false;};
 async function read(url,method="GET"){
  const controller=new AbortController();
- const timer=setTimeout(()=>controller.abort(),STATUS_READ_TIMEOUT_MS);
+ let ownDeadline=false;
+ const timer=setTimeout(()=>{ownDeadline=true;controller.abort();},STATUS_READ_TIMEOUT_MS);
  try{
   const r=await fetch(url,{method,credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});
   if(!r.ok){const error=Error("no authority");error.sessionDenied=r.status===401||r.status===403;throw error;}
   const s=await r.text();if(controller.signal.aborted)throw Error("read expired");
   if(s.length>32768)throw Error("oversized");return JSON.parse(s);
+ }catch(error){
+  // A deadline that passes without an answer is told apart from a request
+  // the page stopped: the first faces the failure rule, the second keeps
+  // 확인 중… and is never shown as failed.
+  if(ownDeadline){const expired=Error("read timeout");expired.timedOut=true;throw expired;}
+  if(controller.signal.aborted||error?.name==="AbortError"){const aborted=Error("read aborted");aborted.selfAborted=true;throw aborted;}
+  throw error;
  }finally{clearTimeout(timer);}
 }
 function checking(id){
@@ -270,21 +279,45 @@ async function refresh({force=false}={}){
  const readOne=url=>url===DEVICES_URL
   ?(pairingNow?Promise.resolve(pairingNow):readDevices(force))
   :read(url);
- const pending=Promise.allSettled(reads.map((url,index)=>readOne(url).then(value=>paint(index,value)).catch(error=>{
+  const staleText=id=>{
+  const copy=window.__padiemLocale?.text?.("connection-previous-stale");
+  if(cardStatus[id])cardStatus[id].textContent=copy&&copy!=="connection-previous-stale"?copy:message("이전 상태 · 새로고침 필요","Previous status · refresh needed");
+ };
+ const checkingText=id=>{
+  if(id==="pc"){set("pc","unknown");pcTruth("checking","확인 중…","Checking…");}
+  else set(id,"unknown");
+ };
+ const failedText=id=>{
+  const copy=failedCopy();
+  if(id==="pc"){set("pc","unknown");pcTruth("failed",copy.ko,copy.en);return;}
+  set(id,"unknown");
+  if(cardStatus[id])cardStatus[id].textContent=message(copy.ko,copy.en);
+ };
+ const retried=new Set();
+ const handleError=(url,index,error)=>{
   if(current!==generation||sequence!==refreshSequence)return;
   const id=ids[index];
   if(error.sessionDenied)set(id,"unknown");
   else if(id==="pc"&&pairingPresent())return;
-  else if(id==="pc"&&!confirmed.has(id)){
-   set("pc","unknown");
-   const copy=failedCopy();
-   pcTruth("failed",copy.ko,copy.en);
+  else if(error.timedOut){
+   // A deadline with a confirmed value keeps it; without one, one automatic
+   // re-read runs while the surface stays on 확인 중…, and then it fails.
+   if(confirmed.has(id)){staleText(id);return;}
+   if(!retried.has(id)){
+    retried.add(id);
+    checkingText(id);
+    return read(url).then(value=>paint(index,value))
+     .catch(next=>{handleError(url,index,next);});
+   }
+   failedText(id);
   }
-  else if(confirmed.has(id)){
-   const copy=window.__padiemLocale?.text?.("connection-previous-stale");
-   if(cardStatus[id])cardStatus[id].textContent=copy&&copy!=="connection-previous-stale"?copy:message("이전 상태 · 새로고침 필요","Previous status · refresh needed");
+  else if(error.selfAborted){
+   if(confirmed.has(id))staleText(id);else checkingText(id);
   }
- })));
+  else if(id==="pc"&&!confirmed.has(id))failedText(id);
+  else if(confirmed.has(id))staleText(id);
+ };
+ const pending=Promise.allSettled(reads.map((url,index)=>readOne(url).then(value=>paint(index,value)).catch(error=>handleError(url,index,error))));
  refreshInFlight=pending;
  try{await pending;}finally{if(refreshInFlight===pending)refreshInFlight=null;}
 }
@@ -462,7 +495,16 @@ const invalidate=event=>{
  if(event?.detail?.authenticated===false){guestHint();return;}
  if(home()&&signedIn())void refresh();else guestHint();
 };
-const observer=new MutationObserver(invalidate);
+// Unrelated repaints write the same shell/account attributes again; only a
+// real change of state invalidates an in-flight read (a silent reset would
+// otherwise restart the deadline forever and keep 확인 중… on screen).
+let observedShellState=shell.dataset.state, observedAccountState=owner.dataset.accountState;
+const observer=new MutationObserver(()=>{
+ const nextShell=shell.dataset.state, nextAccount=owner.dataset.accountState;
+ if(nextShell===observedShellState&&nextAccount===observedAccountState)return;
+ observedShellState=nextShell;observedAccountState=nextAccount;
+ invalidate();
+});
 observer.observe(shell,{attributes:true,attributeFilter:["data-state"]});
 observer.observe(owner,{attributes:true,attributeFilter:["data-account-state"]});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&home())void refresh();});

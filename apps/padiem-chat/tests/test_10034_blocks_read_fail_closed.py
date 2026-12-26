@@ -14,13 +14,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from starlette.requests import Request
 from starlette.testclient import TestClient
 
 from app import central_model_route_runtime as route_runtime
 from app import chat_continue_routes as continue_routes
 from app import conversation_model_options as options_module
-from app import orchestration_routes
 from app.auth import SESSION_COOKIE, create_session_token
 from app.config import Settings
 from app.history import D1HistoryStore
@@ -28,9 +26,6 @@ from app.main import create_app
 from app.model_policy import current_request_route_model
 from padiem_control_plane.model_assignment_policy import ModelChange, ModelPolicySnapshot
 from padiem_control_plane.model_tier_routes import TierRoute, TierRouteSnapshot
-from padiem_control_plane.product_tier_routes import (
-    ProductCredentialMode, ProductRouteStatus, ProductTierRoute,
-)
 
 from _support.b66_conversation_isolation import D1Sqlite, OTHER_OWNER, OWNER, setup_database
 
@@ -301,41 +296,3 @@ async def test_the_continue_route_answers_the_same_refusal(monkeypatch):
     response = await continue_routes.api_chat_continue(SimpleNamespace())
     assert response.status_code == REFUSAL.status_code
     assert json.loads(response.body) == REFUSAL_BODY
-
-
-async def test_the_orchestration_route_answers_the_same_refusal(monkeypatch, caplog):
-    async def grade_is_max(request, uid, access=None):
-        return "max"
-
-    async def no_denial(request, uid, tier):
-        return None
-
-    monkeypatch.setattr(options_module, "verified_member_grade", grade_is_max)
-    monkeypatch.setattr(orchestration_routes, "_bridge", lambda request: SimpleNamespace(ready=True))
-    monkeypatch.setattr(orchestration_routes, "auth_ready", lambda request: True)
-    monkeypatch.setattr(orchestration_routes, "current_user_id", lambda request: "usr_" + "c" * 32)
-    monkeypatch.setattr(orchestration_routes, "selected_grade_denial", no_denial)
-    monkeypatch.setattr(route_runtime, "effective_active_route_for", lambda label: ProductTierRoute(
-        route_id="max.test.v1", status=ProductRouteStatus.EXECUTABLE, model_family="google",
-        provider_id="google", model_id=PRIMARY, upstream_model="fixture",
-        credential_mode=ProductCredentialMode.PLATFORM_SECRET_BINDING,
-        credential_binding="FIXTURE_KEY", evidence="test",
-    ))
-    monkeypatch.setattr(route_runtime, "tier_fallback_rosters", lambda: {"max": (PRIMARY, SECOND)})
-    provider = SimpleNamespace(calls=[])
-    request = Request({"type": "http", "method": "POST", "path": "/api/orchestration",
-                       "headers": [(b"content-type", b"application/json")]})
-    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(
-        orchestration_bridge=SimpleNamespace(ready=True), orchestration_stream_enabled=False,
-        model_first_enabled=True, history_store=None, usage_gate_enforced=False, usage_gate=None,
-        b14_client=provider, auto_grounding=None, central_model_policy_store=_unreadable(),
-        b14_catalog_source="catalog-source", settings=SimpleNamespace(runtime_mode="b14"),
-    ))
-    request._body = json.dumps(
-        {"messages": [{"role": "user", "content": "hello"}], "tier": "max"}).encode("utf-8")
-    with caplog.at_level(logging.WARNING, logger=route_runtime.__name__):
-        response = await orchestration_routes.api_orchestration(request)
-    assert response.status_code == REFUSAL.status_code
-    assert json.loads(response.body) == REFUSAL_BODY
-    assert provider.calls == []
-    assert _only_entry(caplog, exception="RuntimeError")["at"].endswith(":snapshot")

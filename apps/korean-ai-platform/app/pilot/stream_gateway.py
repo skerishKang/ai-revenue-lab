@@ -36,6 +36,7 @@ from app.pilot.call_ledger import (
     utc_now_iso,
 )
 from app.pilot.call_ledger_store import record_call
+from app.pilot.provider_http import connection_status
 
 
 @contextlib.asynccontextmanager
@@ -78,6 +79,7 @@ from app.pilot.b14_runtime_config import runtime_config
 from app.pilot.b14_timeout_policy import (
     final_stream_attempt,
     get_timeout_policy,
+    stream_attempt_wall_seconds,
 )
 from app.pilot.stream_types import (
     StreamEvent,
@@ -434,11 +436,13 @@ async def _close_iterator(iterator: AsyncIterator[StreamEvent]) -> None:
 
 
 def _enqueue_ledger(record) -> None:
+    connection = connection_status()
+
     async def write() -> None:
         status = await record_call(record)
         logger.info(
-            "b14_ledger request_id=%s log_id=%s outcome=%s attempts=%d status=%s",
-            record.request_id, record.log_id, record.outcome, record.attempt_count, status,
+            "b14_ledger request_id=%s log_id=%s outcome=%s attempts=%d status=%s connection=%s",
+            record.request_id, record.log_id, record.outcome, record.attempt_count, status, connection,
         )
 
     enqueue(write, request_id=record.request_id)
@@ -1057,8 +1061,22 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     attempt_timeout = timeout_policy.stream_first_token_seconds
                     chain_limits_attempt = False
                 else:
-                    attempt_timeout = min(timeout_policy.attempt_seconds, remaining_chain)
-                    chain_limits_attempt = remaining_chain <= timeout_policy.attempt_seconds
+                    # While another candidate remains, this attempt keeps one
+                    # first-byte window for every successor instead of holding
+                    # the rest of the chain to its own wall: a thought-only
+                    # candidate used to spend the whole budget and the next
+                    # candidate was never called. The wall never falls below
+                    # the configured first-byte bound, so a healthy first
+                    # candidate's answer start is not cut short by a long
+                    # roster. The same limit covers a candidate that streams
+                    # only its thinking — the wall wraps the pre-answer
+                    # buffering, whatever bytes arrived.
+                    successors_left = len(attempt_candidates) - 1 - attempt_index
+                    attempt_wall = stream_attempt_wall_seconds(
+                        timeout_policy, remaining_chain, successors_left,
+                    )
+                    attempt_timeout = min(timeout_policy.attempt_seconds, attempt_wall)
+                    chain_limits_attempt = attempt_wall <= attempt_timeout
 
                 if tools_declared:
                     # #4727: a fallback candidate is a different provider wire, so

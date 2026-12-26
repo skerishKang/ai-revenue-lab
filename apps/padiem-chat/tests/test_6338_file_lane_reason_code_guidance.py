@@ -268,7 +268,6 @@ def test_chat_allowlist_matches_the_lane_allowlist_source():
     assert "ooxml_encrypted" in REASON_CODES and "parse_failed" not in REASON_CODES
 
 
-
 @pytest.mark.parametrize("encrypted", [True, False], ids=["encrypted-docx", "ordinary-parser-failure"])
 def test_lane_refusal_survives_browser_transport(chat_client, encrypted):
     """Pass a real lane/Chat refusal through the actual browser transport."""
@@ -305,9 +304,8 @@ def test_lane_refusal_survives_browser_transport(chat_client, encrypted):
     assert "ooxml_encrypted" not in result.stdout
 
 
-
 @pytest.mark.parametrize("extension", ["pdf", "docx", "pptx", "xlsx"])
-def test_encrypted_file_lane_refusal_reaches_browser_with_unlock_guidance(chat_client, extension, monkeypatch):
+def test_encrypted_file_lane_refusal_reaches_browser_with_unlock_guidance(chat_client, extension):
     import subprocess
     from pypdf import PdfWriter
     if extension == "pdf":
@@ -323,16 +321,12 @@ def test_encrypted_file_lane_refusal_reaches_browser_with_unlock_guidance(chat_c
     response = _chat_with_attachment(chat_client, file_id)
     assert response.status_code == 422
     assert response.json()["error"]["message"] == ENCRYPTED_DOCX_WORDING
-    # The normal orchestration route validates the same lane reference first.
-    from app import orchestration_routes
-    orchestration_routes.install_orchestration_routes(chat_client.app, None)
-    monkeypatch.setattr(orchestration_routes, "_bridge", lambda request: object())
-    orch = chat_client.post("/api/orchestration", json={
+    stream = chat_client.post("/api/chat/stream", json={
         "messages": [{"role": "user", "content": "Summarize."}],
         "attachments": [{"type": "file", "file_id": file_id}],
     })
-    assert orch.status_code == 422
-    assert orch.json()["error"]["message"] == ENCRYPTED_DOCX_WORDING
+    assert stream.status_code == 422
+    assert stream.json()["error"]["message"] == ENCRYPTED_DOCX_WORDING
     script = r"""
       const fs = require("fs");
       global.window = {};

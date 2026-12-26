@@ -55,6 +55,25 @@ test("the login write is not cut by the generic write window", async () => {
   assert.ok((response.headers.get("set-cookie") || "").includes("padiem_session"));
 });
 
+test("the login renewal keeps the same allowance, and its cookie also passes on a 503", async () => {
+  const handle = createFront({
+    sign,
+    fetchImpl: async (input) => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      if (input.signal && input.signal.aborted) throw new DOMException("aborted", "AbortError");
+      return new Response('{"error":"authentication_unavailable"}', {
+        status: 503,
+        headers: { "content-type": "application/json", "set-cookie": "padiem_shared_refresh=synthetic; Path=/auth/shared" },
+      });
+    },
+  });
+  const renewal = (path) => new Request("https://chat.padiem.net" + path, { method: "POST" });
+  const response = await handle(renewal("/auth/shared/refresh"), env());
+  assert.equal(response.status, 503);
+  assert.ok((response.headers.get("set-cookie") || "").includes("padiem_shared_refresh=synthetic"));
+  assert.equal((await handle(renewal("/auth/shared/logout"), env())).status, 504);
+});
+
 test("its allowance is configurable and reports an honest timeout when used up", async () => {
   const response = await front(60)(login(), env({ AUTH_WRITE_TIMEOUT_MS: "10" }));
   assert.equal(response.status, 504);

@@ -457,6 +457,10 @@ def test_runtime_configuration_cannot_supply_the_peer_verifier(monkeypatch):
     assert service.main(["--device-id", "unit-peer", "--max-requests", "1"]) == 0
     assert len(calls) == 1
     callback = calls[0].pop("announce_ready")
+    # The store of the interactive sessions, which both ways in share; it says nothing about the peer.
+    assert type(calls[0].pop("sessions")) is service.SessionManager
+    # Whether the direct path is running a job, which an update waits for; it says nothing about the peer.
+    assert calls[0].pop("still_working")() is False
     assert calls == [{"device_id": "unit-peer", "secret": SECRET, "max_requests": 1,
                       "update_requested": update_signal.update_requested}]
     callback()
@@ -480,7 +484,7 @@ def test_source_has_no_environment_cli_or_config_switch_for_peer_admission():
         assert inspect.signature(function).parameters["peer_verifier"].default is None
     service_tree = ast.parse(inspect.getsource(service))
     main = next(node for node in service_tree.body
-                if isinstance(node, ast.FunctionDef) and node.name == "main")
+                if isinstance(node, ast.FunctionDef) and node.name == "_run")
     flags = [arg.value for node in ast.walk(main)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
              and node.func.attr == "add_argument"
@@ -495,14 +499,17 @@ def test_source_has_no_environment_cli_or_config_switch_for_peer_admission():
     for forbidden in ("peer_verifier", "verify_system_peer", "user_helper_peer",
                       "handle_connection", "serve_pipe", "environ", "getenv", "argv"):
         assert forbidden not in handoff_source
-    main_source = inspect.getsource(service.main)
+    main_source = inspect.getsource(service._run)
+    # main itself only adds the last word about how it ended.
+    assert inspect.signature(service.main).parameters.keys() == {"argv", "note"}
     assert main_source.index("return run_cli(args)") < main_source.index("serve_pipe(")
     production_calls = [node for node in ast.walk(main)
                         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                         and node.func.id == "serve_pipe"]
     assert len(production_calls) == 1
     assert {kw.arg for kw in production_calls[0].keywords} == {
-        "device_id", "secret", "max_requests", "update_requested", "announce_ready",
+        "device_id", "secret", "max_requests", "update_requested", "announce_ready", "sessions",
+        "still_working",
     }
     callbacks = {kw.arg: kw.value.id for kw in production_calls[0].keywords
                  if kw.arg in {"update_requested", "announce_ready"} and isinstance(kw.value, ast.Name)}
@@ -526,7 +533,7 @@ def test_source_has_no_environment_cli_or_config_switch_for_peer_admission():
     calls = [node for node in ast.walk(entry_tree)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
              and node.func.id == "helper_main"]
-    assert len(calls) == 1 and not calls[0].args and not calls[0].keywords
+    assert len(calls) == 1 and not calls[0].args and [kw.arg for kw in calls[0].keywords] == ["note"]
 
 
 @pytest.mark.parametrize(("thread_limit", "thread_name"), [

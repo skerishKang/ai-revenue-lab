@@ -417,6 +417,25 @@
    ]
   ],
   [
+   "/api/admin/model-admin/model-order",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/admin/model-admin/model-order",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/admin/model-admin/model-order/revert",
+   [
+    "POST"
+   ]
+  ],
+  [
    "/api/admin/model-admin/provider-register",
    [
     "POST"
@@ -1410,7 +1429,21 @@
   [
    "/api/account/mcp/approvals/{approval_id}",
    [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/account/mcp/approvals/{approval_id}",
+   [
     "POST"
+   ]
+  ],
+  [
+   "/approval/{approval_id}",
+   [
+    "GET",
+    "HEAD"
    ]
   ],
   [
@@ -2003,19 +2036,6 @@
   ],
   [
    "/api/claw/manual-intake/execute",
-   [
-    "POST"
-   ]
-  ],
-  [
-   "/api/claw/general/capabilities",
-   [
-    "GET",
-    "HEAD"
-   ]
-  ],
-  [
-   "/api/claw/general",
    [
     "POST"
    ]
@@ -2650,6 +2670,57 @@
    []
   ]
  ],
+ "bindings": {
+  "base": {
+   "github_oauth_store": "None",
+   "github_oauth_provider": "None",
+   "b66_pdf_renderer_client": "None",
+   "control_plane_identity_authority": "None",
+   "google_oauth_workspace_truth": "None",
+   "identity_shadow_store": "D1IdentityShadowStore"
+  },
+  "identity_on": {
+   "github_oauth_store": "None",
+   "github_oauth_provider": "None",
+   "b66_pdf_renderer_client": "None",
+   "control_plane_identity_authority": "CachedIdentityAuthority",
+   "google_oauth_workspace_truth": "None",
+   "identity_shadow_store": "D1IdentityShadowStore"
+  },
+  "pdf_on": {
+   "github_oauth_store": "None",
+   "github_oauth_provider": "None",
+   "b66_pdf_renderer_client": "LocalB66PdfRendererClient",
+   "control_plane_identity_authority": "None",
+   "google_oauth_workspace_truth": "None",
+   "identity_shadow_store": "D1IdentityShadowStore"
+  },
+  "google_oauth_on": {
+   "github_oauth_store": "None",
+   "github_oauth_provider": "None",
+   "b66_pdf_renderer_client": "None",
+   "control_plane_identity_authority": "None",
+   "google_oauth_workspace_truth": "CloudflareGoogleOAuthWorkspaceTruth",
+   "identity_shadow_store": "D1IdentityShadowStore"
+  },
+  "voice_on": {
+   "github_oauth_store": "None",
+   "github_oauth_provider": "None",
+   "b66_pdf_renderer_client": "None",
+   "control_plane_identity_authority": "None",
+   "google_oauth_workspace_truth": "None",
+   "voice_stt_transport": "HostVoiceSttRpcTransport",
+   "identity_shadow_store": "D1IdentityShadowStore"
+  },
+  "github_on": {
+   "github_oauth_store": "D1GitHubOAuthStore",
+   "github_oauth_provider": "GitHubAppOAuthProvider",
+   "b66_pdf_renderer_client": "None",
+   "control_plane_identity_authority": "None",
+   "google_oauth_workspace_truth": "None",
+   "identity_shadow_store": "D1IdentityShadowStore"
+  }
+ },
  "states": {
   "base": [
    "_workspace_metadata_store",
@@ -2666,6 +2737,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -2706,8 +2778,6 @@
    "claw_drive_artifact_reader",
    "claw_durable_drive_output_pipeline",
    "claw_engine_desktop_secret",
-   "claw_first_turn_grant_enabled",
-   "claw_first_turn_grant_store",
    "claw_live_sse_enabled",
    "claw_local_access_source",
    "claw_local_connect",
@@ -2820,6 +2890,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -2860,8 +2931,6 @@
    "claw_drive_artifact_reader",
    "claw_durable_drive_output_pipeline",
    "claw_engine_desktop_secret",
-   "claw_first_turn_grant_enabled",
-   "claw_first_turn_grant_store",
    "claw_live_sse_enabled",
    "claw_local_access_source",
    "claw_local_connect",
@@ -2974,6 +3043,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -3014,8 +3084,6 @@
    "claw_drive_artifact_reader",
    "claw_durable_drive_output_pipeline",
    "claw_engine_desktop_secret",
-   "claw_first_turn_grant_enabled",
-   "claw_first_turn_grant_store",
    "claw_live_sse_enabled",
    "claw_local_access_source",
    "claw_local_connect",
@@ -3128,6 +3196,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -3168,8 +3237,6 @@
    "claw_drive_artifact_reader",
    "claw_durable_drive_output_pipeline",
    "claw_engine_desktop_secret",
-   "claw_first_turn_grant_enabled",
-   "claw_first_turn_grant_store",
    "claw_live_sse_enabled",
    "claw_local_access_source",
    "claw_local_connect",
@@ -3282,6 +3349,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -3322,8 +3390,6 @@
    "claw_drive_artifact_reader",
    "claw_durable_drive_output_pipeline",
    "claw_engine_desktop_secret",
-   "claw_first_turn_grant_enabled",
-   "claw_first_turn_grant_store",
    "claw_live_sse_enabled",
    "claw_local_access_source",
    "claw_local_connect",
@@ -3437,6 +3503,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -3477,8 +3544,6 @@
    "claw_drive_artifact_reader",
    "claw_durable_drive_output_pipeline",
    "claw_engine_desktop_secret",
-   "claw_first_turn_grant_enabled",
-   "claw_first_turn_grant_store",
    "claw_live_sse_enabled",
    "claw_local_access_source",
    "claw_local_connect",
@@ -3576,56 +3641,5 @@
    "worker_cache_generation",
    "workspace_document_store"
   ]
- },
- "bindings": {
-  "base": {
-   "github_oauth_store": "None",
-   "github_oauth_provider": "None",
-   "b66_pdf_renderer_client": "None",
-   "control_plane_identity_authority": "None",
-   "google_oauth_workspace_truth": "None",
-   "identity_shadow_store": "D1IdentityShadowStore"
-  },
-  "identity_on": {
-   "github_oauth_store": "None",
-   "github_oauth_provider": "None",
-   "b66_pdf_renderer_client": "None",
-   "control_plane_identity_authority": "CachedIdentityAuthority",
-   "google_oauth_workspace_truth": "None",
-   "identity_shadow_store": "D1IdentityShadowStore"
-  },
-  "pdf_on": {
-   "github_oauth_store": "None",
-   "github_oauth_provider": "None",
-   "b66_pdf_renderer_client": "LocalB66PdfRendererClient",
-   "control_plane_identity_authority": "None",
-   "google_oauth_workspace_truth": "None",
-   "identity_shadow_store": "D1IdentityShadowStore"
-  },
-  "google_oauth_on": {
-   "github_oauth_store": "None",
-   "github_oauth_provider": "None",
-   "b66_pdf_renderer_client": "None",
-   "control_plane_identity_authority": "None",
-   "google_oauth_workspace_truth": "CloudflareGoogleOAuthWorkspaceTruth",
-   "identity_shadow_store": "D1IdentityShadowStore"
-  },
-  "voice_on": {
-   "github_oauth_store": "None",
-   "github_oauth_provider": "None",
-   "b66_pdf_renderer_client": "None",
-   "control_plane_identity_authority": "None",
-   "google_oauth_workspace_truth": "None",
-   "voice_stt_transport": "HostVoiceSttRpcTransport",
-   "identity_shadow_store": "D1IdentityShadowStore"
-  },
-  "github_on": {
-   "github_oauth_store": "D1GitHubOAuthStore",
-   "github_oauth_provider": "GitHubAppOAuthProvider",
-   "b66_pdf_renderer_client": "None",
-   "control_plane_identity_authority": "None",
-   "google_oauth_workspace_truth": "None",
-   "identity_shadow_store": "D1IdentityShadowStore"
-  }
  }
 }

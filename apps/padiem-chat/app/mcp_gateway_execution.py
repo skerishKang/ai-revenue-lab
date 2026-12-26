@@ -26,7 +26,9 @@ from .mcp_gateway_shell import (
 )
 from .claw_pc_read_command import PC_READ_CHUNK_MAX_BYTES as _PC_READ_CHUNK_MAX_BYTES
 from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
+from .connector_token_account import resolve_connector_owner
 from .pc_delegation_routes import load_pc_delegation
+from .pc_helper_away import offline_words
 from .pc_work_context import resolve_pc_work_context
 from .swallowed_failure_log import log_swallowed_failure
 from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
@@ -419,8 +421,9 @@ async def _mcp_pc_tool_intake(
         # The caller chose nothing here; device selection happens per call.
         from .mcp_device_selection import list_owner_devices
         devices = await list_owner_devices(request, owner_id=uid, principal=principal)
+        guidance = next((item["guidance"] + " " for item in devices if "guidance" in item), "")
         return {"status": "completed", "devices": devices,
-                "answer": "연결된 PC 목록입니다. 다른 pc_* 도구의 device 인자에 표시 이름이나 id6를 넣어 PC를 고를 수 있습니다."}, {}
+                "answer": guidance + "연결된 PC 목록입니다. 다른 pc_* 도구의 device 인자에 표시 이름이나 id6를 넣어 PC를 고를 수 있습니다."}, {}
     shell = tool_name in PC_SHELL_TOOL_NAMES
     raw_arguments = dict(arguments) if shell else None
     original_arguments = dict(arguments)
@@ -777,6 +780,16 @@ async def _pc_write_attachment_lane(
     )
 
 
+async def _pc_not_ready(request, device_id, reason):
+    """The refusal of a PC that is not ready; the words say more when its helper is silent."""
+    from .chat_pc_errors import ChatPCDriveError
+
+    words = "이 토큰의 PC에 접근할 수 없습니다."
+    if reason == "device_offline":
+        words = await offline_words(request.app.state, device_id, words)
+    return ChatPCDriveError("chat_pc_target_unavailable", words, 403, cause=reason)
+
+
 async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, approval=None):
     """Called only after PAT verification; an approval is an atomic-store result.
 
@@ -834,7 +847,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         return {"status": "tool_not_enabled", "answer": "이 모드는 현재 환경에서 사용할 수 없습니다.",
                 "deny_reason": "pc_shell_user_mode_disabled"}
 
-    session, subject_id, workspace_id = await _resolve_chat_owner(request, uid)
+    session, subject_id, workspace_id = await resolve_connector_owner(request, uid, _resolve_chat_owner)
     if session is None or not subject_id:
         raise ChatPCDriveError("chat_pc_identity_unavailable", "사용자 정보를 확인하지 못했습니다.")
     bridge = getattr(request.app.state, "orchestration_bridge", None)
@@ -869,14 +882,13 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         if context.selection_offline or context.selected_device_id != device_id:
             return {"status": "unavailable",
                     "code": "device_offline" if device_chosen else "pc_offline",
-                    "answer": "선택한 PC가 꺼져 있음"}
+                    "answer": await offline_words(request.app.state, device_id, "선택한 PC가 꺼져 있음")}
         ready, reason = await pc_execution_readiness(
             request, session, owner_ref=uid, device_id=device_id,
             context=context, grant_check=_check_mesh_grant,
         )
         if not ready:
-            raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
-                                   cause=reason)
+            raise await _pc_not_ready(request, device_id, reason)
         run_id, conversation_id = await _stage_mcp_shell_run(
             store, uid=uid, workspace_id=workspace_id, token_id=token_id,
             tool_name=tool_name, retry_key=arguments.get("retry_key"), new_run_id=_new_lane_run_id,
@@ -909,14 +921,13 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         execution_device_id=device_id)
     if device_chosen and context.selection_offline:
         return {"status": "unavailable", "code": "device_offline",
-                "answer": "선택한 PC가 꺼져 있음"}
+                "answer": await offline_words(request.app.state, device_id, "선택한 PC가 꺼져 있음")}
     ready, reason = await pc_execution_readiness(
         request, session, owner_ref=uid, device_id=device_id,
         context=context, grant_check=_check_mesh_grant,
     )
     if not ready:
-        raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
-                               cause=reason)
+        raise await _pc_not_ready(request, device_id, reason)
     if tool_name == "pc_write_attachment": return await _pc_write_attachment_lane(request, uid, device_id, token_id, session, subject_id, workspace_id, arguments, approval_id, _new_lane_run_id, _append_lane_notice)
     if not isinstance(bridge, B62EngineOrchestrationBridge) or not bridge.ready:
         raise ChatPCDriveError("chat_pc_files_unavailable", "PC 파일 도구를 현재 사용할 수 없습니다.")

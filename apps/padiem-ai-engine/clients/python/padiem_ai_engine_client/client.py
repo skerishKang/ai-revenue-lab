@@ -14,7 +14,7 @@ import ipaddress
 import json
 import re
 from types import MappingProxyType
-from typing import Any, AsyncIterator, Mapping, Protocol
+from typing import Any, AsyncIterator, Callable, Mapping, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from .orchestration_stream import EngineNdjsonContractError, EngineStreamError, decode_orchestration_ndjson
@@ -102,6 +102,7 @@ _ORCHESTRATION_ALLOWED = _EXECUTION_ALLOWED | frozenset(
         "pc_action_context",
         "pc_delegation",
         "pc_gateway",
+        "pc_first_decision",
         "agent_plan",
         "tool_arguments",
         "recovery_policy",
@@ -239,6 +240,7 @@ ORCHESTRATION_FIELD_PARITY = MappingProxyType(
         "pc_action_context": "PC_ROLE_EVIDENCE_ONLY",
         "pc_delegation": "PC_OWNER_SETTINGS_ONLY",
         "pc_gateway": "PC_SERVER_EXTERNAL_SOURCE_ONLY",
+        "pc_first_decision": "PC_READ_STEP_PROPOSAL_ONLY",
         "recovery_policy": "SUPPORTED_AND_MAPPED",
         "max_retries": "SUPPORTED_AND_MAPPED",
         "require_evidence": "SUPPORTED_AND_MAPPED",
@@ -434,6 +436,31 @@ def _pc_tools_context(data, app_id):
     return {"device_id": value["device_id"], "allowed_scopes": list(scopes)}
 
 
+#: Parity copy of padiem_ai_core.pc_first_decision: this client carries no shared package.
+_PC_FIRST_DECISION_ARGUMENTS = {
+    "claw.pc.query_drives": frozenset(),
+    "claw.pc.list_files": frozenset({"path"}),
+    "claw.pc.search_files": frozenset({"path", "query"}),
+    "claw.pc.read_file": frozenset({"path"}),
+}
+
+
+def _pc_first_decision(data: Mapping[str, Any], app_id: str) -> dict[str, Any]:
+    """One read step the Chat server proposes for its own canonical PC plan."""
+    value, plan = data["pc_first_decision"], data.get("agent_plan")
+    arguments = value.get("arguments") if isinstance(value, Mapping) else None
+    if (app_id != "padiem-chat" or "pc_gateway" in data or "pc_tools" in data or "declared_plan" in data
+            or not isinstance(plan, Mapping) or plan.get("agent_id") != "agent:padiem:chat-pc-query@1"
+            or not isinstance(value, Mapping) or set(value) != {"tool_id", "arguments"}
+            or not isinstance(value["tool_id"], str) or value["tool_id"] not in _PC_FIRST_DECISION_ARGUMENTS
+            or not isinstance(arguments, Mapping)
+            or set(arguments) != _PC_FIRST_DECISION_ARGUMENTS[value["tool_id"]]
+            or any(not isinstance(item, str) or not item.strip() or not item.isprintable()
+                   for item in arguments.values())):
+        raise PadiemAiEngineClientError("invalid_engine_request", "PC first decision is invalid")
+    return {"tool_id": value["tool_id"], "arguments": dict(arguments)}
+
+
 def _pc_action_context(value: Any) -> list[dict[str, Any]]:
     """Preserve product-supplied roles without importing the Engine runtime."""
     invalid = PadiemAiEngineClientError("invalid_engine_request", "PC action context is invalid")
@@ -561,12 +588,25 @@ def _pc_delegation(value: Any) -> dict[str, Any]:
         ) from None
 
 
-# Dependency-free mirrors of Core public-URL policy and PC gateway provenance.
-def _normalize_gateway_browser_url(value: str) -> str:
-    """Normalize a literal public URL and reject obvious local/private targets.
+# Dependency-free mirrors of Core's PC browser address rule and PC gateway provenance.
+def _own_pc_browser_host(host: str | None) -> str | None:
+    if host == "localhost":
+        return host
+    try:
+        address = ipaddress.ip_address(host or "")
+    except ValueError:
+        return None
+    if address.version == 4:
+        return str(address) if address.is_loopback else None
+    return "[::1]" if address == ipaddress.IPv6Address("::1") else None
 
-    This mirrors Core's literal-host policy without adding a runtime dependency.
-    It performs no DNS lookup and does not claim DNS-rebinding protection.
+
+def _normalize_gateway_browser_url(value: str) -> str:
+    """Mirror ``padiem_ai_core.pc_browser_url.normalize_pc_browser_url``.
+
+    Core decides and the Engine checks again with it; a parity test holds this
+    copy equal, so the client needs no runtime dependency. It performs no DNS
+    lookup and does not claim DNS-rebinding protection.
     """
 
     if not isinstance(value, str):
@@ -581,14 +621,21 @@ def _normalize_gateway_browser_url(value: str) -> str:
     except ValueError as exc:
         raise ValueError("URL is malformed") from exc
 
+    if "\\" in parsed.netloc:
+        raise ValueError("URL host is invalid")
     if parsed.scheme.lower() not in {"http", "https"}:
-        raise ValueError("only public http/https URLs are allowed")
+        raise ValueError("only http/https URLs are allowed")
     if not parsed.hostname:
         raise ValueError("URL host is required")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("URL userinfo is not allowed")
     if port is not None and not 1 <= port <= 65535:
         raise ValueError("URL port is invalid")
+
+    own_pc = _own_pc_browser_host(parsed.hostname)
+    if own_pc is not None:
+        netloc = own_pc if port is None else f"{own_pc}:{port}"
+        return urlunsplit((parsed.scheme.lower(), netloc, parsed.path or "/", parsed.query, ""))
 
     host = parsed.hostname.rstrip(".").lower()
     try:
@@ -930,6 +977,8 @@ def _run_payload(app_id: str, request: Any, *, allowed: frozenset[str]) -> dict[
             payload["pc_gateway"] = gateway
         except (TypeError, ValueError):
             raise PadiemAiEngineClientError("invalid_engine_request", "PC gateway request is invalid") from None
+    if "pc_first_decision" in data:
+        payload["pc_first_decision"] = _pc_first_decision(data, app_id)
     if "execution_context" in data:
         payload["execution_context"] = _execution_context(data["execution_context"])
     if "decision" in data:
@@ -1421,11 +1470,49 @@ class PadiemAiEngineClient:
             "reason": reason,
         }
 
-    async def orchestrate(self, request: Mapping[str, Any]) -> dict[str, Any]:
-        body = await self._post(
-            ENGINE_ORCHESTRATE_PATH,
-            _run_payload(self.app_id, request, allowed=_ORCHESTRATION_ALLOWED),
+    async def orchestrate(
+        self, request: Mapping[str, Any], *, on_text: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """One orchestration result; ``on_text`` is given its answer while it is written, if it is."""
+        payload = _run_payload(self.app_id, request, allowed=_ORCHESTRATION_ALLOWED)
+        open_request = getattr(self._transport, "open_request", None)
+        if on_text is not None and callable(open_request):
+            return await self._orchestrate_shown(open_request, payload, on_text)
+        return self._orchestration(await self._post(ENGINE_ORCHESTRATE_PATH, payload))
+
+    async def _orchestrate_shown(
+        self, open_request: Any, payload: Mapping[str, Any], on_text: Callable[[str], None],
+    ) -> dict[str, Any]:
+        """The same request, accepting text before the result.
+
+        The Engine decides: an answer with nothing to show ahead, a refusal, and an Engine that does
+        not know the offer all come back as the ordinary JSON response of this same request.
+        """
+        response = await open_request(
+            method="POST", url=f"{ENGINE_INTERNAL_ORIGIN}{ENGINE_ORCHESTRATE_PATH}",
+            headers={**self._headers(), "Accept": "application/x-ndjson"},
+            body=json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"),
         )
+        if isinstance(response, EngineTransportResponse):
+            return self._orchestration(_json_body(response))
+        result: dict[str, Any] = {}
+        try:
+            async for record in decode_orchestration_ndjson(response.chunks):
+                if "text_delta" in record:
+                    on_text(record["text_delta"]["delta"])
+                elif "orchestration" in record:
+                    result = record["orchestration"]
+        except EngineStreamError as exc:
+            raise PadiemAiEngineClientError(exc.code, str(exc)) from exc
+        except EngineNdjsonContractError as exc:
+            raise PadiemAiEngineClientError(
+                "invalid_engine_stream", "Engine streaming contract failed",
+                metadata={"reason": exc.code, "record_kind": exc.record_kind},
+            ) from exc
+        return dict(result)
+
+    @staticmethod
+    def _orchestration(body: Mapping[str, Any]) -> dict[str, Any]:
         orchestration = body.get("orchestration")
         if body.get("ok") is not True or not isinstance(orchestration, Mapping):
             raise PadiemAiEngineClientError(

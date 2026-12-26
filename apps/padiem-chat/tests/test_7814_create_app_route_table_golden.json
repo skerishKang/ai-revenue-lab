@@ -524,6 +524,31 @@
  },
  {
   "type": "Route",
+  "path": "/api/admin/model-admin/model-order",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "model_admin_order"
+ },
+ {
+  "type": "Route",
+  "path": "/api/admin/model-admin/model-order",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "model_admin_order_save"
+ },
+ {
+  "type": "Route",
+  "path": "/api/admin/model-admin/model-order/revert",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "model_admin_order_revert"
+ },
+ {
+  "type": "Route",
   "path": "/api/admin/model-admin/provider-register",
   "methods": [
    "POST"
@@ -1809,9 +1834,27 @@
   "type": "Route",
   "path": "/api/account/mcp/approvals/{approval_id}",
   "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "mcp_approval_get"
+ },
+ {
+  "type": "Route",
+  "path": "/api/account/mcp/approvals/{approval_id}",
+  "methods": [
    "POST"
   ],
   "endpoint": "mcp_approval_post"
+ },
+ {
+  "type": "Route",
+  "path": "/approval/{approval_id}",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "mcp_approval_entry"
  },
  {
   "type": "Route",
@@ -2580,23 +2623,6 @@
    "POST"
   ],
   "endpoint": "claw_manual_intake_execute"
- },
- {
-  "type": "Route",
-  "path": "/api/claw/general/capabilities",
-  "methods": [
-   "GET",
-   "HEAD"
-  ],
-  "endpoint": "claw_general_capabilities"
- },
- {
-  "type": "Route",
-  "path": "/api/claw/general",
-  "methods": [
-   "POST"
-  ],
-  "endpoint": "claw_general_execute"
  },
  {
   "type": "Route",

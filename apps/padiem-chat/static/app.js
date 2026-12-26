@@ -514,7 +514,7 @@
   // Short-lived overlay, not a new composer row.
   window.addEventListener("padiem:composer-hint", (event) => {
     if (event && event.detail && typeof event.detail.key === "string") {
-      conversationModule().showComposerInlineHint(event.detail.key);
+      conversationModule().showComposerInlineHint(event.detail.key, event.detail.progress === true);
     }
   });
   sendButton.addEventListener("click", () => {
@@ -949,8 +949,8 @@
     }
     if (event.key === "Escape" && shell.classList.contains("sidebar-open")) sidebar.closeSidebar();
   });
-  window.addEventListener("padiem:localechange", () => {
-    authModule().applyAuthState(authState);
+  window.addEventListener("padiem:localechange", (event) => {
+    if (!(event && event.detail && event.detail.replay)) authModule().applyAuthState(authState);
     androidHandoffModule().renderAndroidHandoff();
     navModuleInstance.setNavActive();
     if (projectsReady) projectModule.renderProjects();

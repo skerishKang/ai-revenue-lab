@@ -212,8 +212,10 @@ def test_no_dead_control_came_over_from_the_prototype() -> None:
 def test_the_app_still_owns_no_account_state_of_its_own() -> None:
     for fake in ("김민주", "pa-avatar", "pa-bell", "제22대", "council-session-chip"):
         assert fake not in HTML + JS, f"{fake} is invented account chrome"
-    assert 'autocomplete="current-password"' in HTML
-    assert "POST /api/auth/password/login" in HTML or 'fetch("/api/auth/password/login"' in JS
+    # #10280: the in-app credential form is gone; the shared login entry is linked.
+    assert "councilLoginForm" not in HTML and "current-password" not in HTML
+    assert "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F" in HTML
+    assert "/api/auth/password/login" not in JS
 
 
 def test_the_photography_credit_is_text_and_the_files_are_the_designs() -> None:
@@ -275,8 +277,10 @@ def test_the_design_still_works_signed_out_and_the_gate_stays_closed() -> None:
     seen = run("cinematic")
     off = seen["signedOut"]
     assert (off["country"], off["style"]) == ("fr", "dark"), "the axes belong to the page"
-    assert off["panelVisible"] is True and off["badge"] == "로그인 필요"
-    assert off["forms"] == 1, "only the login form may exist while signed out"
+    # #10280: a signed-out tool pick leaves for the shared login — no in-page panel,
+    # no form at all — and the gate stays shut.
+    assert off["panelVisible"] is False and off["badge"] == "로그인 필요"
+    assert off["forms"] == 0, "no form may exist while signed out"
     assert off["openBodies"] == [] and off["workspaceOn"] is False
 
 

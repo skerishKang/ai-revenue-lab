@@ -1,6 +1,5 @@
 """#10034 chat batch 31: swallowed failures keep their answer and log kind/place."""
 from __future__ import annotations
-import asyncio
 import importlib.util
 import inspect
 import json
@@ -11,13 +10,12 @@ import textwrap
 import types
 from pathlib import Path
 from types import SimpleNamespace
-import pytest
 from app import (
     byok_audit as ba,
     claw_local_task_result_composition as cltrc, history_reference as hr,
     local_cron as lc, local_engine_transport as let,
     loop_stall_watchdog as lsw, mcp_gateway_dispatch as mgd, mcp_oauth as mo,
-    orchestration_stream as os_, pairing_context_minute as pcm,
+    pairing_context_minute as pcm,
     request_telemetry as rt, site_feedback_store as sfs,
     tier_identity_client as tic, tus_chat_attachment as tca,
     tus_project_upload as tpu,
@@ -275,57 +273,6 @@ async def test_tus_chat_attachment_cleanup_delete_failure_logs(monkeypatch, capl
     assert result["status"] == 503
     assert len(deleted) == 2
     assert len(queued) == 1 and len(queued[0]) == 1
-class _ClosingFailsStream:
-    def __aiter__(self):
-        async def gen():
-            yield {"result": SimpleNamespace(answer="ok")}
-        return gen()
-    async def aclose(self):
-        raise RuntimeError(BODY)
-class _TimeoutStream:
-    def __aiter__(self):
-        async def gen():
-            if False:
-                yield None
-            raise asyncio.TimeoutError()
-        return gen()
-    async def aclose(self):
-        return None
-async def test_orchestration_stream_incomplete_hook_failure_logs(caplog):
-    bridge = SimpleNamespace(
-        start_stream=lambda **kwargs: _TimeoutStream(),
-        start=broken,
-    )
-    timing = SimpleNamespace(mark=lambda *args: None, emit=lambda: None)
-    async def on_incomplete(*args):
-        raise RuntimeError(BODY)
-    async def scenario():
-        return [
-            frame async for frame in os_.ndjson_answer(
-                bridge=bridge, stream_kwargs={}, buffered_kwargs={},
-                timing=timing, on_completed=returns({}),
-                timeout_seconds=5, idle_seconds=5,
-                on_incomplete=on_incomplete)
-        ]
-    frames = await _logged( caplog, os_, "incomplete_hook", scenario)
-    decoded = [json.loads(frame) for frame in frames]
-    assert decoded[-1]["code"] == "upstream_timeout"
-async def test_orchestration_stream_close_failure_logs(caplog):
-    bridge = SimpleNamespace(
-        start_stream=lambda **kwargs: _ClosingFailsStream(),
-        start=broken,
-    )
-    timing = SimpleNamespace(mark=lambda *args: None, emit=lambda: None)
-    async def scenario():
-        return [
-            frame async for frame in os_.ndjson_answer(
-                bridge=bridge, stream_kwargs={}, buffered_kwargs={},
-                timing=timing, on_completed=returns({}),
-                timeout_seconds=5, idle_seconds=5)
-        ]
-    frames = await _logged( caplog, os_, "stream_close", scenario)
-    decoded = [json.loads(frame) for frame in frames]
-    assert decoded[-1]["done"] is True
 async def test_history_reference_build_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(hr, "auth_ready", lambda request: True)
     monkeypatch.setattr(hr, "current_user_id", lambda request: USER)

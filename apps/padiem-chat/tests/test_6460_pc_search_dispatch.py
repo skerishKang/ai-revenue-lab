@@ -263,19 +263,6 @@ def test_a_claim_can_never_offer_more_than_its_scope():
     assert error is not None and error.status_code == 422
 
 
-def test_owner_search_sentences_reach_the_pc_file_tools():
-    from app.claw_general_routes import _requested_natural_pc_files
-
-    assert _requested_natural_pc_files("내 PC에서 '견적' 들어간 엑셀 찾아줘")
-    assert _requested_natural_pc_files("내 PC에서 본문에 '장성군' 있는 문서 찾아줘")
-    assert _requested_natural_pc_files("내 컴퓨터에서 xlsx 파일 검색해줘")
-    # Not this lane: a drive inventory question, a backtick command, or a
-    # sentence that never names the PC.
-    assert not _requested_natural_pc_files("내 PC에 어떤 드라이브가 있어?")
-    assert not _requested_natural_pc_files("내 PC에서 `hostname` 실행해줘")
-    assert not _requested_natural_pc_files("본문에 '장성군' 있는 문서 찾아줘")
-
-
 def test_recursive_search_absolute_inside_a_registered_drive_resolves_to_a_root():
     """#8048: the search route must accept the absolute folder Engine folds
     for a recursive search, and still refuse unregistered drives."""
@@ -339,3 +326,12 @@ def test_search_script_ends_with_a_newline_for_the_console_lane():
     assert not script.endswith("\n\n")
     # The final statement is the JSON projection the parser needs.
     assert script.splitlines()[-1].strip().endswith("| ConvertTo-Json -Compress -Depth 5")
+
+
+def test_the_guides_search_sentence_opens_the_pc_tools():
+    """The help page offers this sentence; the work lane gives such a turn the PC tools."""
+    from app.chat_pc_drive import pc_explicit_request
+
+    asked = {"named_device": False, "requested_device": False}
+    assert pc_explicit_request("내 컴퓨터에서 xlsx 파일 검색해줘", **asked)
+    assert not pc_explicit_request("오늘 저녁 메뉴 추천해줘", **asked)

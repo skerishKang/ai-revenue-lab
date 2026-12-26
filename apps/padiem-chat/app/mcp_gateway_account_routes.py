@@ -9,7 +9,10 @@ from starlette.responses import JSONResponse
 
 from .auth_routes import current_user_id
 from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
-from .mcp_connector_address import request_connector
+from .connector_token_account import (
+    connector_token_account_enabled, forget_connector_token, remember_verified_connector_token,
+)
+from .mcp_connector_address import configured_connector, request_connector
 from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, request_resource, served_path
 from .same_origin_guard import expected_browser_origin
 from .swallowed_failure_log import log_swallowed_failure
@@ -76,8 +79,39 @@ async def _paired_device(request, owner_id, device_id):
         return await pairing.link_for(user_id=owner_id, mesh_node_id=device_id)
 
 
+async def _approval_for_screen(request, owner_id, approval):
+    """Add the attachment's display name and size for the owner's approval card."""
+    if not isinstance(approval, dict) or approval.get("tool_name") != "pc_write_attachment":
+        return approval
+    arguments = approval.get("arguments")
+    attachment_id = arguments.get("chat_attachment_id") if isinstance(arguments, dict) else None
+    if not isinstance(attachment_id, str) or not attachment_id:
+        return approval
+    try:
+        from .tus_chat_attachment import chat_attachment_store
+
+        store = chat_attachment_store(request)
+        meta = await store.read_owner_attachment_meta(owner_id, attachment_id) if store else None
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes",
+            stage="approval_attachment_meta", exc=exc)
+        return approval
+    if not isinstance(meta, dict):
+        return approval
+    extra = {}
+    name = meta.get("name")
+    size = meta.get("size_bytes")
+    if isinstance(name, str) and name:
+        extra["attachment_name"] = name
+    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+        extra["attachment_size"] = size
+    return {**approval, **extra} if extra else approval
+
+
 async def authenticate_mcp_request(request) -> dict | None:
     """Bearer credentials never inherit an ambient browser cookie's owner."""
+    forget_connector_token()
     header = request.headers.get("authorization", "")
     parts = header.split()
     if len(parts) != 2 or parts[0].lower() != "bearer":
@@ -98,6 +132,7 @@ async def authenticate_mcp_request(request) -> dict | None:
                 return None
     except Exception as exc:
         raise McpGatewayUnavailable("MCP authentication unavailable") from exc
+    remember_verified_connector_token(owner_id=identity["user_id"], token_id=identity["token_id"])
     return {"owner_id": identity["user_id"], "device_id": identity["device_id"],
             "token_id": identity["token_id"], "name": identity["name"],
             # 2026-11-04: the consent's device scope rides with the principal
@@ -119,12 +154,26 @@ async def _json(request):
     return value
 
 
+async def _works_after_logout(request, owner):
+    """Whether a web logout leaves this member an AI connection that still works."""
+    for token in await _store(request).live_tokens(user_id=owner):
+        if await _paired_device(request, owner, token["device_id"]):
+            return True
+    return False
+
+
 async def mcp_tokens_get(request):
     owner = current_user_id(request)
     if not owner:
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
-        return _response({"ok": True, "tokens": await _store(request).list_tokens(user_id=owner)})
+        body = {"ok": True, "tokens": await _store(request).list_tokens(user_id=owner)}
+        connector = configured_connector(request)
+        if connector is not None:
+            body["recommended_endpoint"] = connector.resource
+        if connector_token_account_enabled(request.app.state):
+            body["works_after_logout"] = await _works_after_logout(request, owner)
+        return _response(body)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="mcp_gateway_account_routes",
@@ -230,11 +279,45 @@ async def mcp_approvals_get(request):
     if not owner:
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
-        return _response({"ok": True, "approvals": await _store(request).list_approvals(user_id=owner)})
+        approvals = await _store(request).list_approvals(user_id=owner)
+        approvals = [await _approval_for_screen(request, owner, approval) for approval in approvals]
+        return _response({"ok": True, "approvals": approvals})
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="mcp_gateway_account_routes", stage="mcp_approvals_get", exc=exc)
         return _unavailable()
+
+
+async def mcp_approval_get(request):
+    """Read one owner-scoped approval for the screen; never decides it."""
+    owner = current_user_id(request)
+    if not owner:
+        return _error(401, "unauthorized", "로그인이 필요합니다.")
+    try:
+        viewed = await _store(request).get_approval_state(
+            user_id=owner, approval_id=request.path_params["approval_id"])
+    except McpGatewayUnavailable:
+        return _unavailable()
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_approval_get", exc=exc)
+        return _unavailable()
+    if viewed is None:
+        return _error(
+            404, "mcp_approval_not_found",
+            "이 승인은 현재 로그인한 계정의 작업이 아니거나 찾을 수 없습니다.")
+    state = viewed.get("state")
+    if state == "expired":
+        return _error(
+            410, "mcp_approval_expired",
+            "승인 시간이 지났습니다. 외부 AI에서 같은 작업을 다시 요청해 주세요.")
+    if state == "finished":
+        return _error(
+            409, "mcp_approval_finished",
+            "이미 끝난 승인입니다. 외부 AI에 같은 작업을 다시 요청해 주세요.")
+    approval = {key: value for key, value in viewed.items() if key != "state"}
+    approval = await _approval_for_screen(request, owner, approval)
+    return _response({"ok": True, "approval": approval, "state": state})
 
 
 async def mcp_approval_post(request):

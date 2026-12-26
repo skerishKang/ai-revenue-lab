@@ -10,19 +10,17 @@ import os
 import time
 from pathlib import Path
 
-from starlette.responses import RedirectResponse
-
 from .auth_routes import current_user_id
 from .shared_auth_adapter import SharedChatAuth
 from .shared_auth_compare_flow import _un64, exchange_with_httpx
 from . import httpx_compat as httpx
-from .shared_login_flow import (
-    SharedLoginFlow, attach_chat_default_session, clear_login_return_cookie,
-    issue_shared_cookies, login_return_target, parse_extra_origins,
-    revoke_with_httpx,
-)
+from .login_session_cookies import issue_login_session
+from .shared_login_flow import SharedLoginFlow, parse_extra_origins, revoke_with_httpx
 from .shared_login_timing import record_login_timing
-from .session_revocation_guard import LOCAL_VERIFY_LEEWAY_SECONDS
+from .session_revocation_guard import (
+    LOCAL_VERIFY_LEEWAY_SECONDS,
+    prewarm_local_token_verifier,
+)
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -151,8 +149,38 @@ class NativeTokenVerifier:
             kwargs['leeway_seconds'] = leeway_seconds
         self._verifier = Verifier(audience, **kwargs)
 
+    @staticmethod
+    def _key_fetch_failed(exc):
+        # Network/JWKS transport failures surface as OSError (TimeoutError,
+        # URLError, ...); a fetched payload that is not a JWKS document is
+        # ValueError('invalid_jwks'). Token/signature/claim refusals are other
+        # ValueError codes and must never trigger another fetch.
+        if isinstance(exc, OSError):
+            return True
+        return isinstance(exc, ValueError) and bool(exc.args) and exc.args[0] == 'invalid_jwks'
+
+    async def _verify_on_loop(self, token):
+        # Waiting for the key endpoint must not hold one of the shared worker
+        # threads per login; the verifier waits without one.
+        try:
+            return await self._verifier.verify_async(token)
+        except Exception as exc:
+            if not self._key_fetch_failed(exc):
+                raise
+            return await self._verifier.verify_async(token)
+
+    def _verify_with_retry(self, token):
+        try:
+            return self._verifier.verify(token)
+        except Exception as exc:
+            if not self._key_fetch_failed(exc):
+                raise
+            return self._verifier.verify(token)
+
     async def verify(self, token):
-        return await asyncio.to_thread(self._verifier.verify, token)
+        if callable(getattr(self._verifier, 'verify_async', None)):
+            return await self._verify_on_loop(token)
+        return await asyncio.to_thread(self._verify_with_retry, token)
 
 
 def _read_secret(env, name):
@@ -211,12 +239,7 @@ def create_host_shared_login_flow(env, authority, public_base_url,
             await provision_shared_profile(request, user, access, tokens, verifier=verifier,
                 store=store, legacy_user=current_user_id, notify=deliver_after_signup)
         async def issue(request, user, access, refresh):
-            response = RedirectResponse(login_return_target(request), status_code=302)
-            await attach_chat_default_session(
-                response, request, user_id=user, access=access, verifier=verifier,
-            )
-            issue_shared_cookies(response, access, refresh)
-            return clear_login_return_cookie(response)
+            return await issue_login_session(request, user, access, refresh, verifier=verifier)
         flow = SharedLoginFlow(state_key=_un64(state), client_id=client_id,
             public_base_url=public_base_url, client_jwk=client_jwk, kid=str(kid),
             extra_origins=parse_extra_origins(env.get('PADIEM_CHAT_PUBLIC_BASE_URLS')),
@@ -225,6 +248,16 @@ def create_host_shared_login_flow(env, authority, public_base_url,
             crypto=crypto, resolve_account=auth.user_id, issue_session=issue,
             revoke_session=revoke_with_httpx, provision_profile=provision)
         flow.auth = auth
+        verifier_for_prewarm = getattr(auth, 'verifier', None)
+        if verifier_for_prewarm is not None:
+            try:
+                # Reuse the existing off-path JWKS prewarm for the verifier the
+                # real login uses (separate from shadow/request-time caches).
+                prewarm_local_token_verifier(verifier_for_prewarm)
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="cpython_shared_login", stage="prewarm_login_verifier", exc=exc)
+                print('shared_login_prewarm outcome=fail code=%s' % type(exc).__name__, flush=True)
         return flow
     except Exception as exc:
         log_swallowed_failure(

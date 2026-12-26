@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse
 from . import mcp_gateway_session as transport
 from . import mcp_gateway_shell as shell
 from .mcp_pc_session_receipt import has_session_input
+from .identity_call_map import link_run
 from .swallowed_failure_log import log_swallowed_failure
 from .pc_command_confirmation import (
     direct_command_eligible, is_affirmative_reply, select_pending_command_row,
@@ -26,6 +27,8 @@ _PREFIX = re.compile(r"^\s*PC\s*세션", re.I)
 _START = re.compile(r"PC\s+세션\s+시작(?:\s+(powershell|cmd|bash))?\s+`([^`]*)`\s*", re.I)
 _INPUT = re.compile(r"PC\s+세션\s+(dsp_[0-9a-f]{32})\s+입력\s+`([^`]*)`\s*", re.I)
 _CONTROL = re.compile(r"PC\s+세션\s+(dsp_[0-9a-f]{32})\s+(읽기|상태|중지)\s*", re.I)
+#: 확인 카드의 첫머리. 이미 답한 카드인지 가릴 때도 이 값과 견준다.
+CONFIRM_PREFIX = "PC 세션 확인: "
 _CARD_MARKER = "\n<!--pc-session-confirm:"
 _METHODS = {"start": "pc_shell_start", "input": "pc_shell_input",
             "read": "pc_shell_read", "status": "pc_shell_read", "stop": "pc_shell_stop"}
@@ -50,13 +53,25 @@ def _error(code, status=422):
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
 
-def legacy_turn_error(request, raw):
-    """Completed/custom model routes cannot receive reserved session inputs."""
+def _reserved_text(request, raw):
     if not enabled(request) or not isinstance(raw, dict) or not isinstance(raw.get("messages"), list):
         return None
     text = next((m.get("content") for m in reversed(raw["messages"])
                  if isinstance(m, dict) and m.get("role") == "user"), None)
-    return _error("pc_session_chat_route_required") if reserves_turn(request, text) else None
+    return text if reserves_turn(request, text) else None
+
+
+def legacy_turn_error(request, raw):
+    """Completed/custom model routes cannot receive reserved session inputs."""
+    return _error("pc_session_chat_route_required") if _reserved_text(request, raw) is not None else None
+
+
+def malformed_turn_error(request, raw):
+    """Refuse unusable session text before any validation reads it: it may hold a secret."""
+    text = _reserved_text(request, raw)
+    if text is None or _valid_operation(parse_owner_turn(text)):
+        return None
+    return _error("pc_session_bad_request")
 
 
 def parse_owner_turn(text):
@@ -95,6 +110,8 @@ def claw_response(response):
         return response
     value = json.loads(response.body)
     terminal = {key: value[key] for key in ("conversation_id", "pc_session", "decision_status")}
+    if "turn_status" in value:
+        terminal["turn_status"] = value["turn_status"]
     terminal["done"] = True
     frames = "event: delta\ndata: " + json.dumps({"delta": value["answer"]}, ensure_ascii=False)
     frames += "\n\nevent: done\ndata: " + json.dumps(terminal, ensure_ascii=False) + "\n\n"
@@ -250,9 +267,13 @@ def _response(result, *, conversation_id, job_id=None):
     answer = (("PC 세션 " + job + " 상태를 확인했습니다.") if shell._valid_job_id(job)
               else "PC 세션 요청을 확인했습니다.")
     if snapshot.get("status") not in {"completed", "waiting_approval"}:
-        answer = "PC 세션 요청을 완료하지 못했습니다. 출력을 읽어 상태를 확인해 주세요."
+        answer = "PC 세션 요청을 끝내지 못했어요. 출력을 읽어 상태를 확인해 주세요."
+    status = snapshot.get("status")
+    turn_status = ("complete" if status == "completed" else
+                   "needs_confirmation" if status == "waiting_approval" else "failed")
     return JSONResponse({"answer": answer, "conversation_id": conversation_id,
         "decision_status": "pc_session", "pc_session": snapshot,
+        "turn_status": turn_status,
         "orchestration": {"events": [], "approval_pause": None, "continuation_ref": None}})
 
 
@@ -263,7 +284,7 @@ def _needs_confirmation(operation, user_text):
     return bool(value) and not direct_command_eligible(user_text, value)
 
 
-async def _call(request, *, owner, operation, conversation_id, device, user_text, record_user_turn=True):
+async def _call(request, *, owner, operation, conversation_id, device, user_text, record_user_turn=True, run_id=None):
     uid, session, workspace = owner
     args = {k: v for k, v in operation.items() if k != "op"}
     if operation["op"] == "status":
@@ -271,7 +292,7 @@ async def _call(request, *, owner, operation, conversation_id, device, user_text
     return await transport.execute_authorized_session(request, tool_name=_METHODS[operation["op"]],
         arguments=args, identity={"user_id": uid, "device_id": device}, session=session,
         workspace_id=workspace, conversation_id=conversation_id, history_text=user_text,
-        record_user_turn=record_user_turn)
+        record_user_turn=record_user_turn, **({"run_id": run_id} if run_id is not None else {}))
 
 
 async def _secret_capability(request, *, owner, operation, conversation_id, device):
@@ -312,6 +333,7 @@ async def _stage(request, *, owner, operation, conversation_id, device, user_tex
     else:
         display = operation.get("command", operation.get("text", "")).replace("\n", "\\n")
     run_id = _new_lane_run_id()
+    link_run(run_id)
     # Existing message + run card bind the exact server-staged request, its
     # original PC and options. Secret metadata contains only a ref and lengths.
     encoded = base64.b64encode(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).decode()
@@ -323,7 +345,7 @@ async def _stage(request, *, owner, operation, conversation_id, device, user_tex
         status="waiting_approval", conversation_id=cid, workspace_id=workspace,
         result_summary="pc_session_confirm:" + hashlib.sha256(staged.strip().encode()).hexdigest())
     notice = " 비밀 입력은 5분 뒤 지워지므로 그 전에 확인해 주세요." if operation.get("secret") else ""
-    return JSONResponse({"answer": "PC 세션 확인: `" + display + "`을 전달하려면 '네'라고 답해 주세요." + notice,
+    return JSONResponse({"answer": CONFIRM_PREFIX + "`" + display + "`을 전달하려면 '네'라고 답해 주세요." + notice,
         "conversation_id": cid, "decision_status": "pc_session_confirm",
         "pc_session": {"job_id": operation.get("job_id"), "status": "waiting_approval",
                        "confirmation_required": True},
@@ -368,13 +390,14 @@ async def _pending(request, *, owner, conversation_id):
         return None
 
 
-async def _execute(request, *, owner, operation, conversation_id, device, user_text):
+async def _execute(request, *, owner, operation, conversation_id, device, user_text, run_id=None):
     if operation.get("secret") is True:
         text = operation.get("text", "")
         user_text = "PC 세션 비밀 입력: " + str(len(text)) + "자, " + str(len(text.encode())) + "바이트"
     result = await _call(request, owner=owner, operation=operation, conversation_id=conversation_id,
-                         device=device, user_text=user_text)
+                         device=device, user_text=user_text, run_id=run_id)
     cid = result.get("conversation_id", conversation_id)
+    link_run(result.get("run_id") or run_id)
     if operation["op"] == "start" and result.get("ok") is True and shell._valid_job_id(result.get("job_id")):
         job, run_id = result["job_id"], result.get("run_id")
         try:
@@ -388,6 +411,16 @@ async def _execute(request, *, owner, operation, conversation_id, device, user_t
     return _response(result, conversation_id=cid, job_id=operation.get("job_id"))
 
 
+def _resend_guard(client_run_id):
+    from .chat_pc_drive import _client_lane_run_id
+    return _client_lane_run_id(client_run_id)
+
+
+def _already_sent():
+    return JSONResponse({"error": {"code": "chat_pc_run_id_conflict",
+                                   "message": "이미 사용한 PC 작업 실행 ID입니다."}}, status_code=409)
+
+
 def _transport_enabled(request):
     settings = getattr(request.app.state, "settings", None)
     return (enabled(request) and transport.pc_session_enabled(request)
@@ -396,8 +429,13 @@ def _transport_enabled(request):
 
 
 async def handle_owner_turn(request, *, user_text, conversation_id=None, selected_device=None,
-                            owner_turn=True, has_attachments=False):
-    """Before model dispatch; None leaves unrelated owner text unchanged."""
+                            owner_turn=True, has_attachments=False, client_run_id=None):
+    """Before model dispatch; None leaves unrelated owner text unchanged.
+
+    ``client_run_id`` is the browser's handle for this one request. A start, input or
+    stop that runs straight away is recorded under it, so a resent request finds the
+    first run and executes nothing.
+    """
     if not enabled(request):
         return None
     operation = parse_owner_turn(user_text)
@@ -454,8 +492,11 @@ async def handle_owner_turn(request, *, user_text, conversation_id=None, selecte
         if _needs_confirmation(operation, user_text):
             return await _stage(request, owner=owner, operation=operation, conversation_id=cid,
                                 device=device, user_text=user_text)
+        run_id = _resend_guard(client_run_id) if operation["op"] in {"start", "input", "stop"} else None
+        if run_id is not None and await history.get_claw_run(owner[0], run_id) is not None:
+            return _already_sent()
         return await _execute(request, owner=owner, operation=operation, conversation_id=cid,
-                              device=device, user_text=user_text)
+                              device=device, user_text=user_text, run_id=run_id)
     except Exception:
         code = "pc_session_input_uncertain" if isinstance(operation, dict) and operation.get("op") == "input" else "pc_session_unavailable"
         return _error(code, 503)

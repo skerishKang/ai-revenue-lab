@@ -67,6 +67,13 @@ Invariants pinned here:
   / PRODUCTION_SCHEDULER_ACTIVATION=0 / PRODUCTION_MUTATION=0 — no path in this
   module can raise any of them. Actual cloud cron registration and Production
   scheduler activation are NOT part of this slice.
+* TWO ENDINGS WITHOUT A DISPATCH. A row whose owner's membership is not approved
+  is ended as FAILED with a plain-language reason (never retried, so a re-approval
+  does not run old occurrences), and a PENDING row older than a later occurrence
+  of the same rule is ended as FAILED for being missed. Both go through the
+  terminal bridge's one write call site, stay unclaimed, reach the run history
+  every time, and send no device notification. A transient grade read failure
+  still leaves the row PENDING for the next minute.
 * A projection-authority failure propagates unchanged. This composition never
   swallows an authority error and never reports an unexecuted dispatch as done.
 """
@@ -110,7 +117,10 @@ from .claw_automation_push_notification import (
     notify_terminal_run,
 )
 from .claw_automation_terminal_outcome_bridge import (
+    MEMBERSHIP_REFUSED_RESULT_MESSAGE,
+    STALE_SKIPPED_RESULT_MESSAGE,
     execute_and_project_scheduled_occurrence,
+    finalize_unexecuted_scheduled_run,
 )
 from .history import HistoryStore
 
@@ -119,6 +129,7 @@ __all__ = [
     "BackgroundExecutionReceipt",
     "BackgroundExecutionStore",
     "compose_background_execution",
+    "project_ended_scheduled_run",
 ]
 
 # Fail closed on status evolution: only statuses explicitly classified as
@@ -147,6 +158,10 @@ _ID_TUPLE_FIELDS = (
     "running_unresolved_run_ids",
     "failed_before_dispatch_run_ids",
     "dispatch_failed_run_ids",
+    "deferred_run_ids",
+    "grade_refused_run_ids",
+    "membership_refused_run_ids",
+    "stale_skipped_run_ids",
 )
 
 
@@ -202,6 +217,17 @@ class BackgroundExecutionStore(Protocol):
     ) -> ClawScheduledRun: ...
 
 
+def _execution_instant(completed_at: datetime | None, clock: Callable[[], datetime] | None) -> datetime:
+    value = completed_at if completed_at is not None else (clock or _utc_now)()
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise BackgroundExecutionCompositionError("completed_at must be timezone-aware")
+    return value.astimezone(timezone.utc)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -232,6 +258,20 @@ class BackgroundExecutionReceipt:
     # reported as a successful terminal row; this field is the truthful bucket for
     # it. It stays bounded to ids and counts like every other field.
     dispatch_failed_run_ids: tuple[str, ...]
+    # Rows this trigger left PENDING on purpose because the process budget that
+    # remained was too small to finish one rule. They stay claimable by the next
+    # tick's PENDING recovery scan; nothing was executed, failed or skipped.
+    deferred_run_ids: tuple[str, ...] = ()
+    # Rows refused before the claim because the owner's current execution grade
+    # could not be granted (not approved, unreadable, or no route for the grade).
+    # They are a subset of failed_before_dispatch_run_ids and stay PENDING.
+    grade_refused_run_ids: tuple[str, ...] = ()
+    # Rows ended as FAILED without a dispatch: the owner's membership is not
+    # approved (it is not retried), or a later run of the same rule already
+    # exists (a missed occurrence is skipped, never replayed). Both are subsets
+    # of terminal_run_ids; neither is ever claimed or dispatched.
+    membership_refused_run_ids: tuple[str, ...] = ()
+    stale_skipped_run_ids: tuple[str, ...] = ()
     # #2995: True when the trigger receipt was precomputed by the SAME trusted
     # boundary (``ahandle``) and the boundary was therefore NOT re-run here.
     # Pure provenance evidence; it grants nothing and changes no accounting.
@@ -264,6 +304,15 @@ class BackgroundExecutionReceipt:
             raise BackgroundExecutionCompositionError(
                 "a projection-only retry requires a terminal scheduled row"
             )
+        if not set(self.grade_refused_run_ids) <= set(self.failed_before_dispatch_run_ids):
+            raise BackgroundExecutionCompositionError(
+                "a grade refusal requires a row refused before dispatch"
+            )
+        for field_name in ("membership_refused_run_ids", "stale_skipped_run_ids"):
+            if not set(getattr(self, field_name)) <= set(self.terminal_run_ids):
+                raise BackgroundExecutionCompositionError(
+                    "an undispached end requires a terminal scheduled row"
+                )
 
     def safe_dict(self) -> dict[str, Any]:
         return {
@@ -279,6 +328,10 @@ class BackgroundExecutionReceipt:
             "running_unresolved_run_ids": list(self.running_unresolved_run_ids),
             "failed_before_dispatch_run_ids": list(self.failed_before_dispatch_run_ids),
             "dispatch_failed_run_ids": list(self.dispatch_failed_run_ids),
+            "deferred_run_ids": list(self.deferred_run_ids),
+            "grade_refused_run_ids": list(self.grade_refused_run_ids),
+            "membership_refused_run_ids": list(self.membership_refused_run_ids),
+            "stale_skipped_run_ids": list(self.stale_skipped_run_ids),
             "trigger_receipt_precomputed": self.trigger_receipt_precomputed,
             # Side-effect locks for this slice. They are constants, not claims: the
             # composition has no path that could raise them.
@@ -613,6 +666,89 @@ async def _project_terminal_run(
         )
 
 
+async def project_ended_scheduled_run(
+    *,
+    rule: ClawAutomationRule,
+    scheduled_run: ClawScheduledRun,
+    owner: ResolvedAutomationOwner,
+    history_store: HistoryStore,
+    push_store: Any | None = None,
+    push_sender: Any | None = None,
+    push_scope: str = "",
+) -> None:
+    """Public seam over the existing terminal projections for an ended row.
+
+    Used by the interrupted-run cleanup, which ends a RUNNING row elsewhere and
+    then needs the same run history, result message and notification a failed
+    run gets. It is the same projection the normal failed path calls.
+    """
+
+    await _project_terminal_run(
+        rule=rule,
+        scheduled_run=scheduled_run,
+        owner=owner,
+        history_store=history_store,
+        push_store=push_store,
+        push_sender=push_sender,
+        push_scope=push_scope,
+    )
+
+
+async def _latest_run_by_rule(
+    store: BackgroundExecutionStore, workspace_id: str,
+) -> dict[str, datetime]:
+    """The newest scheduled occurrence each rule already has.
+
+    A PENDING row older than that is a missed occurrence: it is ended as skipped
+    instead of being replayed, so a long stop never runs a backlog in a row. The
+    bound is the rule's own newest occurrence, never a new count.
+    """
+
+    latest: dict[str, datetime] = {}
+    for stored_run in await _call(store.list_runs(workspace_id)):
+        rule_id = getattr(stored_run, "rule_id", None)
+        moment = getattr(stored_run, "scheduled_time", None)
+        if not isinstance(rule_id, str) or not isinstance(moment, datetime):
+            continue
+        if rule_id not in latest or moment > latest[rule_id]:
+            latest[rule_id] = moment
+    return latest
+
+
+async def _end_without_dispatch(
+    *,
+    store: BackgroundExecutionStore,
+    rule: ClawAutomationRule,
+    run: ClawScheduledRun,
+    owner: ResolvedAutomationOwner,
+    history_store: HistoryStore,
+    push_scope: str,
+    message: str,
+    completed_at: datetime,
+) -> bool:
+    """End one PENDING row as FAILED with its reason and project it to history.
+
+    Nothing is claimed or dispatched. The run history keeps the reason every
+    time; no device notification is sent for an occurrence that never ran (the
+    existing push device dedups one terminal event per run, not a streak of
+    refused runs, so it would notify on every single one). Returns False when
+    the row was no longer PENDING — another caller owns it now.
+    """
+
+    ended = await finalize_unexecuted_scheduled_run(
+        store=store, rule=rule, scheduled_run=run,
+        message=message, completed_at=completed_at,
+    )
+    if ended.scheduled_run.status is not ClawScheduledRunStatus.FAILED:
+        return False
+    await _project_terminal_run(
+        rule=rule, scheduled_run=ended.scheduled_run, owner=owner,
+        history_store=history_store, push_store=None, push_sender=None,
+        push_scope=push_scope,
+    )
+    return True
+
+
 async def compose_background_execution(
     *,
     trigger: ClawAutomationTrigger,
@@ -631,6 +767,8 @@ async def compose_background_execution(
     completed_at: datetime | None = None,
     clock: Callable[[], datetime] | None = None,
     trigger_receipt: ClawAutomationTriggerReceipt | None = None,
+    budget: Callable[[], bool] | None = None,
+    run_grade: Callable[..., Any] | None = None,
 ) -> BackgroundExecutionReceipt:
     """Execute one trusted trigger through the existing chain, safely.
 
@@ -660,6 +798,14 @@ async def compose_background_execution(
     receipt's tick claimed them, so an async discovery pass can compose
     execution without claiming occurrences twice. With ``None`` (the default)
     the behaviour is byte-identical to before.
+
+    ``run_grade`` is the optional per-run execution-grade authority. It is
+    awaited once per candidate with the resolved owner and answers either the
+    binding for THAT row (``product_tier``, ``central_route_model_id``) or a
+    refusal whose bounded ``reason`` leaves the row unclaimed. It replaces the
+    trigger-wide ``product_tier`` / ``central_route_model_id`` scalars for that
+    run only, so two rules of one workspace never share one grade; without it
+    the scalars travel exactly as before.
     """
 
     checked_trigger = _require_trigger(trigger)
@@ -706,14 +852,26 @@ async def compose_background_execution(
         bound=bound,
     )
 
+    latest_by_rule = await _latest_run_by_rule(store, workspace_id)
+
     execution_claimed: list[str] = []
     terminal: list[str] = []
     projection_only: list[str] = []
     running_unresolved: list[str] = []
     failed_before_dispatch: list[str] = []
     dispatch_failed: list[str] = []
+    grade_refused: list[str] = []
+    membership_refused: list[str] = []
+    stale_skipped: list[str] = []
 
+    deferred: list[str] = []
     for run in (*candidates, *recovered):
+        if budget is not None and not budget():
+            # The process has too little time left to finish one rule: start
+            # nothing new. The row stays PENDING and the next tick's recovery
+            # scan claims it; this tick only records how many it left.
+            deferred.append(run.run_id)
+            continue
         rule = await _current_enabled_rule(
             store=store, run=run, workspace_id=workspace_id
         )
@@ -740,6 +898,49 @@ async def compose_background_execution(
         if owner is None:
             failed_before_dispatch.append(run.run_id)
             continue
+
+        latest = latest_by_rule.get(run.rule_id)
+        if latest is not None and run.scheduled_time < latest:
+            # A later run of this same rule already exists: this missed minute is
+            # ended as skipped, never executed.
+            if not await _end_without_dispatch(
+                store=store, rule=rule, run=run, owner=owner, history_store=history_store,
+                push_scope=push_scope, message=STALE_SKIPPED_RESULT_MESSAGE,
+                completed_at=_execution_instant(completed_at, clock),
+            ):
+                running_unresolved.append(run.run_id)
+                continue
+            stale_skipped.append(run.run_id)
+            terminal.append(run.run_id)
+            continue
+
+        run_product_tier = product_tier
+        run_route_model = central_route_model_id
+        if run_grade is not None:
+            decision = await run_grade(run=run, owner=owner)
+            reason = getattr(decision, "reason", None)
+            if reason is not None and getattr(decision, "terminal", False) is True:
+                # The owner's membership is not approved: nothing is dispatched and
+                # the row is ended, so it neither accumulates nor runs later after
+                # a re-approval.
+                if not await _end_without_dispatch(
+                    store=store, rule=rule, run=run, owner=owner, history_store=history_store,
+                    push_scope=push_scope, message=MEMBERSHIP_REFUSED_RESULT_MESSAGE,
+                    completed_at=_execution_instant(completed_at, clock),
+                ):
+                    running_unresolved.append(run.run_id)
+                    continue
+                membership_refused.append(run.run_id)
+                terminal.append(run.run_id)
+                continue
+            if reason is not None:
+                # A transient read failure: this row is not claimed and stays
+                # PENDING for the next minute, and only this row is marked.
+                grade_refused.append(run.run_id)
+                failed_before_dispatch.append(run.run_id)
+                continue
+            run_product_tier = getattr(decision, "product_tier", None)
+            run_route_model = getattr(decision, "central_route_model_id", None)
 
         try:
             claimed = await _call(
@@ -784,11 +985,11 @@ async def compose_background_execution(
         try:
             execution_kwargs: dict[str, Any] = {
                 "rule": rule, "scheduled_run": claimed, "adapter": adapter,
-                "store": store, "lease": lease, "product_tier": product_tier,
+                "store": store, "lease": lease, "product_tier": run_product_tier,
                 "completed_at": completed_at, "clock": clock,
             }
-            if central_route_model_id is not None:
-                execution_kwargs["central_route_model_id"] = central_route_model_id
+            if run_route_model is not None:
+                execution_kwargs["central_route_model_id"] = run_route_model
             projection = await execute_and_project_scheduled_occurrence(
                 **execution_kwargs
             )
@@ -838,5 +1039,9 @@ async def compose_background_execution(
         running_unresolved_run_ids=tuple(running_unresolved),
         failed_before_dispatch_run_ids=tuple(failed_before_dispatch),
         dispatch_failed_run_ids=tuple(dispatch_failed),
+        deferred_run_ids=tuple(deferred),
+        grade_refused_run_ids=tuple(grade_refused),
+        membership_refused_run_ids=tuple(membership_refused),
+        stale_skipped_run_ids=tuple(stale_skipped),
         trigger_receipt_precomputed=trigger_receipt is not None,
     )

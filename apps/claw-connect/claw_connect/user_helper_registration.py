@@ -33,6 +33,8 @@ TASK_FOLDER = "\\Padiem\\"
 #: there; ``Highest`` would be a silent elevation and is never used.
 RUN_LEVEL_LIMITED = "Limited"
 TRIGGER_ONLOGON = "ONLOGON"
+#: How often the task asks Windows to start the helper again, as Windows writes a length of time: one minute.
+ASK_AGAIN = "PT1M"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +90,10 @@ def task_definition(*, launch: HelperLaunch, user: str) -> dict[str, Any]:
         "TaskName": TASK_NAME,
         "TaskPath": TASK_FOLDER,
         "Description": "PADIEM user-session helper (#7065). Runs one request per process.",
-        "Trigger": {"Type": TRIGGER_ONLOGON, "User": user},
+        # Windows does not start a program again because it ended with an error; its restart setting is only
+        # for one that could not be started. So the task also asks every minute: IgnoreNew leaves a helper that
+        # runs alone, and one that is gone comes back.
+        "Trigger": {"Type": TRIGGER_ONLOGON, "User": user, "AskAgain": ASK_AGAIN},
         "Principal": {
             "UserId": user,
             "LogonType": "Interactive",
@@ -139,12 +144,15 @@ def register_script(definition: dict[str, Any]) -> str:
             " -WorkingDirectory " + literal(action["WorkingDirectory"])
             if action.get("WorkingDirectory") else ""
         ),
-        "$trigger = New-ScheduledTaskTrigger -AtLogOn -User " + literal(trigger["User"]),
+        "$trigger = @((New-ScheduledTaskTrigger -AtLogOn -User " + literal(trigger["User"]) + "),"
+        + " (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval ([Xml.XmlConvert]::ToTimeSpan("
+        + literal(trigger["AskAgain"]) + "))))",
         "$principal = New-ScheduledTaskPrincipal -UserId " + literal(principal["UserId"])
         + " -LogonType " + literal(principal["LogonType"])
         + " -RunLevel " + literal(principal["RunLevel"]),
         "$settings = New-ScheduledTaskSettingsSet -MultipleInstances "
-        + literal(settings["MultipleInstances"]),
+        + literal(settings["MultipleInstances"])
+        + " -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)",
         "Register-ScheduledTask -TaskName " + literal(definition["TaskName"])
         + " -TaskPath " + literal(definition["TaskPath"])
         + " -Action $action -Trigger $trigger -Principal $principal -Settings $settings"
@@ -160,22 +168,33 @@ def stop_script() -> str:
     A helper that is still running keeps the secret it read at start in memory,
     so an install that writes a new secret ends it first and waits until the
     task is no longer running. A task that is not registered is not a failure;
-    one that is still running after the wait is (exit code 3).
+    one that is still running after the wait is (exit code 3). The task is switched off first, or it would
+    bring the helper back within a minute; registering it again switches it on.
     """
     select = "-TaskPath '" + TASK_FOLDER + "' -TaskName '" + TASK_NAME + "'"
     return "\n".join([
         "$ErrorActionPreference = 'Stop'",
         "$task = Get-ScheduledTask " + select + " -ErrorAction SilentlyContinue",
         "if ($task) {",
+        "    Disable-ScheduledTask " + select + " -ErrorAction SilentlyContinue | Out-Null",
         "    Stop-ScheduledTask " + select + " -ErrorAction SilentlyContinue",
         "    for ($attempt = 0; $attempt -lt 40; $attempt++) {",
         "        $task = Get-ScheduledTask " + select + " -ErrorAction SilentlyContinue",
         "        if (-not $task -or $task.State -ne 'Running') { break }",
         "        Start-Sleep -Milliseconds 250",
         "    }",
-        "    if ($task -and $task.State -eq 'Running') { exit 3 }",
+        "    if ($task -and $task.State -eq 'Running') {",
+        "        Enable-ScheduledTask " + select + " -ErrorAction SilentlyContinue | Out-Null",
+        "        exit 3",
+        "    }",
         "}",
     ])
+
+
+def enable_script() -> str:
+    """The PowerShell that switches this product's own task on again after a stop that led to no new task."""
+    return ("Enable-ScheduledTask -TaskPath '" + TASK_FOLDER + "' -TaskName '" + TASK_NAME
+            + "' -ErrorAction SilentlyContinue | Out-Null")
 
 
 def unregister_script() -> str:

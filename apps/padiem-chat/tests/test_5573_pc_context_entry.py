@@ -425,8 +425,8 @@ def test_model_selected_tool_stages_the_browser_run_handle(monkeypatch):
     ]
 
 
-def test_a_drive_turn_is_staged_as_a_drive_run(monkeypatch):
-    """The staged row says what the model actually asked for."""
+def test_a_drive_turn_is_staged_as_a_run_that_may_go_on_to_list_one(monkeypatch):
+    """The title says what the model asked for; the row may hold the listing that follows."""
     request, b14, bridge, store = _wire(monkeypatch)
     result = _run(
         request, "PC에 어떤 드라이브가 있는지 보여줘",
@@ -434,7 +434,7 @@ def test_a_drive_turn_is_staged_as_a_drive_run(monkeypatch):
     )
 
     assert result == ("ok", CONVERSATION)
-    assert store.staged[0]["action"] == "pc_drive_query"
+    assert store.staged[0]["action"] == "pc_files_query"
     assert store.staged[0]["title_prefix"] == "PC 드라이브 조회: "
 
 

@@ -61,6 +61,7 @@ from .auth_routes import auth_ready, current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import HistoryError, validate_conversation_id
 from .pc_device_pairing_store import is_pc_device_id
+from padiem_ai_core.pc_action_verification import PC_READ_CHANGED_ANSWER, PC_READ_DENIED_ANSWER, REFUSAL_ANSWERS
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -81,10 +82,12 @@ _LAZY_LANE_MODULE = {
     )},
     **{name: ".oracle_mesh_read_return_routes" for name in (
         "_engine_pc_files_target", "_error", "_pc_backup_dir", "_pc_files_command",
-        "_pc_files_pick_root", "_pc_files_powershell_literal", "_pc_write_command",
+        "_pc_files_pick_root", "_pc_write_command",
         "_read_body", "_response", "_text_value",
         "dispatch_oracle_mesh_command_intent", "dispatch_oracle_mesh_file_read_intent",
     )},
+    **{name: ".pc_file_find_command" for name in ("_seed_search_command", "_sweep_command")},
+    **{name: ".pc_file_write_direct" for name in ("led_write_command", "refused_change_path")},
 }
 
 
@@ -115,9 +118,12 @@ _error = _lane_call("_error")
 _pc_backup_dir = _lane_call("_pc_backup_dir")
 _pc_files_command = _lane_call("_pc_files_command")
 _pc_files_pick_root = _lane_call("_pc_files_pick_root")
-_pc_files_powershell_literal = _lane_call("_pc_files_powershell_literal")
+_seed_search_command = _lane_call("_seed_search_command")
+_sweep_command = _lane_call("_sweep_command")
 _pc_write_command = _lane_call("_pc_write_command")
 _read_body = _lane_call("_read_body")
+led_write_command = _lane_call("led_write_command")
+refused_change_path = _lane_call("refused_change_path")
 _response = _lane_call("_response")
 _text_value = _lane_call("_text_value")
 dispatch_oracle_mesh_command_intent = _lane_call("dispatch_oracle_mesh_command_intent")
@@ -136,11 +142,11 @@ def _share_roots_of(roots):
     return share_roots_of(roots)
 
 
-def _list_header(**fields):
+def _list_header(term, **fields):
     # #9124: empty unless the file lane's direct switch is on; read where it is used.
-    from .pc_file_direct import list_header
+    from .pc_file_direct import list_header, list_named_header
 
-    return list_header(**fields)
+    return list_header(**fields) if term is None else list_named_header(term=term, **fields)
 
 #: The read-only status cadence the PC lane already uses: the Engine step driver and
 #: the browser recovery both space their polls by 2 seconds. It spaces GETs and ends
@@ -661,64 +667,6 @@ def _sweep_step(
     return swept, waiting, None
 
 
-def _ps_name_pattern(name: str) -> str:
-    """#7560: the statement that sets ``$padiemFindPattern`` for one find command.
-
-    The typed name travels as one quoted literal (all five PowerShell quote
-    characters doubled), or past ASCII as its UTF-8 Base64, and is wildcard-escaped
-    on the PC only after PowerShell has read it (``[WildcardPattern]::Escape``), so a
-    name typed with `*`, `?` or `[` is that literal name and no quote character in it
-    closes the string.
-    """
-
-    return ("$padiemFindPattern = '*' + [System.Management.Automation.WildcardPattern]::Escape("
-            + _pc_files_powershell_literal(name) + ") + '*'; ")
-
-
-_FOUND_TAIL = (" | Select-Object FullName, Name, Length, LastWriteTimeUtc, PSIsContainer"
-               " | ConvertTo-Json -Compress")
-
-
-def _seed_search_command(roots: list[dict[str, Any]], name: str) -> str:
-    """The granted folders one level deep: what matches here, and what is left to look in.
-
-    The cmdlet-only shape the existing listing command uses — no native program, so the
-    reply keeps reporting no exit code — and deliberately no `-First`: an owner asking
-    where a file is must not get an answer that silently stops at a number. The folder
-    rows are the plan for the rest of the sweep, which is why they come back with the
-    matches rather than being filtered away.
-    """
-
-    paths = ", ".join(_pc_files_powershell_literal(str(root["path"])) for root in roots)
-    return (
-        _ps_name_pattern(name)
-        + "Get-ChildItem -LiteralPath @(" + paths + ")"
-        + " -Force -ErrorAction SilentlyContinue"
-        + " | Where-Object { $_.PSIsContainer -or $_.Name -like $padiemFindPattern }"
-        + _FOUND_TAIL
-    )
-
-
-def _sweep_command(folder: str, name: str) -> str:
-    """One whole subtree, by name — the next call asks for the next folder.
-
-    Splitting the search this way is what keeps a PC usable: a single whole-drive
-    command answers only at its end and nothing else runs on that PC until then, while
-    every folder here is still swept, so no match is left out and no count is capped.
-    """
-
-    # The folder is a variable first: past ASCII its value is an expression, which a
-    # bare command argument would read as text.
-    return (
-        _ps_name_pattern(name)
-        + "$padiemFindFolder = " + _pc_files_powershell_literal(folder) + "; "
-        + "Get-ChildItem -LiteralPath $padiemFindFolder"
-        + " -Recurse -Force -ErrorAction SilentlyContinue"
-        + " | Where-Object { $_.Name -like $padiemFindPattern }"
-        + _FOUND_TAIL
-    )
-
-
 async def _dispatch_row(request: Request, uid: str, dispatch_id: str) -> dict[str, Any] | JSONResponse:
     store = getattr(request.app.state, "history_store", None)
     reader = getattr(store, "get_oracle_mesh_dispatch_for_owner", None)
@@ -853,9 +801,9 @@ async def pc_file_exchange_browse(request: Request) -> JSONResponse:
         return run
     answer = await dispatch_oracle_mesh_command_intent(
         request,
-        command=_share_command_prefix([root]) + (_list_header(
-            root=root, relative=relative, offset=offset, page_size=_page_size(),
-        ) if term is None else "") + _pc_files_command(
+        command=_share_command_prefix([root]) + _list_header(
+            term, root=root, relative=relative, offset=offset, page_size=_page_size(),
+        ) + _pc_files_command(
             op="list", root=root, relative=relative,
             offset=offset, page_size=_page_size(), filter_term=term,
             registered_share_roots=_share_roots_of([root]),
@@ -924,6 +872,9 @@ async def pc_file_exchange_find(request: Request) -> JSONResponse:
         return run
     command = (_seed_search_command(link["roots"], name) if folder is None
                else _sweep_command(folder, name))
+    from .pc_file_direct import find_header
+    # #9124: the search may also say what it asks for, so a helper can do it itself (empty unless switched on).
+    command = find_header(roots=link["roots"], folder=folder, term=name) + command
     sweep_roots = ([{"path": folder}] if folder is not None else link["roots"])
     answer = await dispatch_oracle_mesh_command_intent(
         request,
@@ -1117,6 +1068,8 @@ async def pc_file_exchange_save(request: Request) -> JSONResponse:
     if not relative:
         # Saving onto the granted folder itself would replace a folder with a file.
         return _error(422, "oracle_mesh_file_path_invalid")
+    if refused_change_path(relative):
+        return _error(422, "oracle_mesh_file_path_invalid")
     if content is not None:
         if not isinstance(content, str):
             return _error(422, "oracle_mesh_file_content_invalid")
@@ -1156,7 +1109,8 @@ async def pc_file_exchange_save(request: Request) -> JSONResponse:
         return run
     answer = await dispatch_oracle_mesh_command_intent(
         request,
-        command=_pc_write_command(
+        command=led_write_command(
+            _pc_write_command,
             op="write",
             root=root,
             target=root.rstrip("/") + "/" + relative,
@@ -1206,13 +1160,13 @@ async def pc_file_exchange_move(request: Request) -> JSONResponse:
     if picked is None:
         return _error(422, "oracle_mesh_file_path_invalid")
     root, relative = picked
-    if not relative:
+    if not relative or refused_change_path(relative):
         return _error(422, "oracle_mesh_file_path_invalid")
     picked_destination = _resolve_path(link["roots"], body.get("destination"))
     if picked_destination is None:
         return _error(422, "oracle_mesh_file_path_invalid")
     destination_root, destination_relative = picked_destination
-    if destination_root != root or not destination_relative:
+    if destination_root != root or not destination_relative or refused_change_path(destination_relative):
         return _error(422, "oracle_mesh_file_path_invalid")
     name = destination_relative.rsplit("/", 1)[-1]
     run = await _stage_run(request, uid=uid, workspace_id=workspace_id,
@@ -1221,7 +1175,8 @@ async def pc_file_exchange_move(request: Request) -> JSONResponse:
         return run
     answer = await dispatch_oracle_mesh_command_intent(
         request,
-        command=_pc_write_command(
+        command=led_write_command(
+            _pc_write_command,
             op="move",
             root=root,
             target=root.rstrip("/") + "/" + relative,
@@ -1267,6 +1222,8 @@ async def pc_file_exchange_delete(request: Request) -> JSONResponse:
         # Deleting the granted folder itself is not one file, and a backup of it
         # would be a second copy of everything inside.
         return _error(422, "oracle_mesh_file_path_invalid")
+    if refused_change_path(relative):
+        return _error(422, "oracle_mesh_file_path_invalid")
     name = relative.rsplit("/", 1)[-1]
     run = await _stage_run(request, uid=uid, workspace_id=workspace_id,
                            note="내 PC에서 파일을 지웠습니다: " + name)
@@ -1274,7 +1231,8 @@ async def pc_file_exchange_delete(request: Request) -> JSONResponse:
         return run
     answer = await dispatch_oracle_mesh_command_intent(
         request,
-        command=_pc_write_command(
+        command=led_write_command(
+            _pc_write_command,
             op="delete",
             root=root,
             target=root.rstrip("/") + "/" + relative,
@@ -1287,6 +1245,21 @@ async def pc_file_exchange_delete(request: Request) -> JSONResponse:
         files_target=target,
     )
     return await _staged(answer, run=run, extra={"name": name})
+
+
+#: #9124 files: what the PC helper could not read with the member's own rights, in plain words.
+_READ_REFUSALS = {
+    b"PADIEM_PC_FILE_ERROR:access_denied": ("pc_file_access_denied", PC_READ_DENIED_ANSWER),
+    b"PADIEM_PC_FILE_ERROR:changed_during_read": ("pc_file_changed_during_read", PC_READ_CHANGED_ANSWER),
+}
+
+
+async def _failed_result(request: Request, uid: str, dispatch: dict[str, Any]) -> JSONResponse:
+    if dispatch.get("kind") == "read":
+        content, _refusal = await _stored_output(request, uid, dispatch)
+        if content in _READ_REFUSALS:
+            return _error(502, *_READ_REFUSALS[content])
+    return _error(502, "pc_dispatch_failed")
 
 
 async def pc_file_exchange_result(request: Request) -> JSONResponse:
@@ -1319,7 +1292,7 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
             # The owner stopped this. It is a state of the operation, not a PC that
             # failed, and the screen says so in those words.
             return _response({"ok": True, "state": "cancelled", "dispatch_id": dispatch_id})
-        return _error(502, "pc_dispatch_failed")
+        return await _failed_result(request, uid, dispatch)
     content, refusal = await _stored_output(request, uid, dispatch)
     if refusal is not None:
         return refusal
@@ -1334,6 +1307,8 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
             if account.get("reason") == "parent_missing":
                 # #9124-13: one clear sentence for a member write with no parent.
                 saved["answer"] = "부모 폴더가 없습니다."
+            elif account.get("reason") in ("access_denied", "recycle_unavailable"):
+                saved["answer"] = REFUSAL_ANSWERS[account["reason"]]
             return _response(saved)
         command_text = str(dispatch.get("command_text") or "")
         if _FOUND_MARK in command_text:
@@ -1595,8 +1570,11 @@ async def pc_file_exchange_reference(request: Request) -> JSONResponse:
         # .hwp whose bytes are a real HWPX (ZIP) package falls through and is
         # read as HWPX below, exactly like a .hwpx upload.
         return _error(422, "legacy_hwp_unsupported")
+    # The document parsers join on demand, never at the Worker's cold init (#6034).
+    from .document_read_threads import read_document_off_loop
+
     try:
-        text = _reference_text(name, content)
+        text = await read_document_off_loop(_reference_text, name, content)
     except _ReferenceExtractionUnavailable:
         return _error(
             503,

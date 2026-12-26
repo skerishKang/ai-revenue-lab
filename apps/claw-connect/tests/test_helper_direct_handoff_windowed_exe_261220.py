@@ -42,6 +42,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from install_sandbox import sandboxed_block  # noqa: E402  (the tests' conftest puts _support on the path)
+from real_pc_guard import GATE  # noqa: E402
+
 from claw_connect import helper_direct_handoff as handoff  # noqa: E402
 from claw_connect import helper_direct_settings as direct_settings  # noqa: E402
 from claw_connect import helper_install_startup as startup  # noqa: E402
@@ -53,7 +56,8 @@ from claw_connect.user_helper_provisioning import (  # noqa: E402
 QUEUE_COMMANDS = ROOT.parent / "padiem-mesh-queue" / "pc_direct_handoff_command.py"
 DEVICE = "pd-00000001"
 EXE_NAME = "padiem-user-helper.exe"
-TASK_PREFIX = "PadiemHandoffWindowlessExe"
+#: A temporary name of a test's own: the task tool is started for no other (_support/real_pc_guard.py).
+TASK_PREFIX = "PadiemTestHandoffWindowlessExe"
 
 
 def _queue_commands():
@@ -216,6 +220,7 @@ _BLOCK_START = "# ---- the user-session helper the one-click install also provis
 _BLOCK_END = "\nfunction Format-PadiemCode {"
 _MAKE_FOLDER = (
     "param([string] $Block, [string] $ProgramData, [string] $UserSid)\n"
+    + GATE +
     "$ErrorActionPreference = 'Stop'\n"
     "$env:ProgramData = $ProgramData\n"
     ". $Block\n"
@@ -233,7 +238,7 @@ def _make_installer_folder(folder: Path, user_sid: str, workdir: Path) -> None:
     """
     wrapper = INSTALLER.read_text(encoding="utf-8-sig")
     block = workdir / "helper-block.ps1"
-    block.write_text(wrapper[wrapper.index(_BLOCK_START):wrapper.index(_BLOCK_END)], encoding="utf-8-sig")
+    block.write_text(sandboxed_block(wrapper[wrapper.index(_BLOCK_START):wrapper.index(_BLOCK_END)]), encoding="utf-8-sig")
     script = workdir / "make-helper-folder.ps1"
     script.write_text(_MAKE_FOLDER, encoding="utf-8-sig")
     environment = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
@@ -293,7 +298,8 @@ def staged_folder(folder: Path, exe: Path, workdir: Path):
 
 
 @pytest.fixture
-def staged(tmp_path):
+def staged(tmp_path, throwaway_runner_folders):
+    # The helper's own folder: lent on a throw-away CI runner only (see the tests' conftest).
     with staged_folder(SECRET_DIR, _real_exe_lane(), tmp_path) as stage:
         yield stage
 

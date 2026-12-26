@@ -76,6 +76,7 @@ from .connector_status_projection import (
     WORKSPACE_STATE_CONNECTED,
     _reviewed_calendar_read_grant_state,
     _reviewed_workspace_truth,
+    _unchecked_reviewed_services,
 )
 from .request_telemetry import emit_stage_event
 from . import worker_cache_generation as generation
@@ -298,12 +299,19 @@ _GRANT_CACHE: dict[str, tuple[float, "ConnectorToolGrant", int | None]] = {}
 
 @dataclass(frozen=True, slots=True)
 class ConnectorToolGrant:
-    """The bounded per-turn connector declaration decision."""
+    """The bounded per-turn connector declaration decision.
+
+    ``unchecked`` names the services whose own check did not answer in this
+    request. Their flags are False because nothing was confirmed, not because
+    the service is known to be absent: such a decision is never stored, never
+    produces connect guidance for those services, and the next turn asks again.
+    """
 
     reason: str
     drive: bool
     calendar: bool
     gmail: bool = False
+    unchecked: tuple[str, ...] = ()
 
 
 _UNDECLARED = ConnectorToolGrant(
@@ -312,8 +320,15 @@ _UNDECLARED = ConnectorToolGrant(
 
 
 def _cache_ttl_for(decision: ConnectorToolGrant) -> float:
-    """The per-reason cache lifetime; a non-positive value means never cache."""
+    """The per-reason cache lifetime; a non-positive value means never cache.
 
+    A decision with any unchecked service is never stored: what it could not
+    check may be connected, so keeping it would hide a connection the next
+    turn has to see.
+    """
+
+    if decision.unchecked:
+        return 0.0
     if decision.reason == GRANT_REASON_GRANTED:
         return CONNECTOR_TOOL_GRANT_GRANTED_TTL_SECONDS
     if decision.reason == GRANT_REASON_NOT_CONNECTED:
@@ -350,11 +365,16 @@ async def _grant_decision_for_uid(request: Request, *, uid: str) -> ConnectorToo
 
     # #7261: the tool offer resolves the session through the same function the
     # status, activation, disconnect and READ paths use.
-    overrides, _fallback_reason, authority, session_id = await _reviewed_workspace_truth(
+    overrides, fallback_reasons, authority, session_id = await _reviewed_workspace_truth(
         request, path=CALENDAR_PATH_TOOL_GRANT
     )
     if not authority:
         return _UNDECLARED
+    # A service whose own check did not answer is unknown, not absent: its
+    # tool is not offered this turn, it is never called not_connected, and the
+    # decision is not stored (see ``_cache_ttl_for``). The services that did
+    # answer keep their tools.
+    unchecked = _unchecked_reviewed_services(overrides, fallback_reasons)
     drive_state = (overrides.get("drive") or (None,))[0]
     calendar_state = (overrides.get("calendar") or (None,))[0]
     gmail_state = (overrides.get("gmail") or (None,))[0]
@@ -369,10 +389,13 @@ async def _grant_decision_for_uid(request: Request, *, uid: str) -> ConnectorToo
             calendar_ok = False
     if not drive_ok and not calendar_ok and not gmail_ok:
         return ConnectorToolGrant(
-            reason=GRANT_REASON_NOT_CONNECTED, drive=False, calendar=False, gmail=False
+            reason=(GRANT_REASON_UNVERIFIED if unchecked else GRANT_REASON_NOT_CONNECTED),
+            drive=False, calendar=False, gmail=False, unchecked=unchecked,
         )
     return ConnectorToolGrant(
-        reason=GRANT_REASON_GRANTED, drive=drive_ok, calendar=calendar_ok, gmail=gmail_ok
+        reason=GRANT_REASON_GRANTED,
+        drive=drive_ok, calendar=calendar_ok, gmail=gmail_ok,
+        unchecked=unchecked,
     )
 
 
@@ -504,7 +527,8 @@ def seed_connector_grant_cache(uid: str | None, decision: ConnectorToolGrant) ->
     The ``/api/connectors/status`` projection already pays the identity and
     Google RPCs for its own document; when its trusted answer is cacheable,
     the next connector-intent turn reads this cache at 0ms instead of
-    re-asking. Uncacheable decisions (timeout, unverified) are ignored.
+    re-asking. Uncacheable decisions (timeout, unverified, and any decision
+    with an unchecked service) are ignored.
     """
 
     if not isinstance(uid, str) or not uid:
@@ -804,8 +828,12 @@ async def connector_connect_guidance(
     )
     if decision.reason not in (GRANT_REASON_GRANTED, GRANT_REASON_NOT_CONNECTED):
         return None
+    # Only a service this check confirmed as not connected may be named: an
+    # unchecked one is unknown, and being told to connect what is connected is
+    # exactly the wrong guidance.
     missing = tuple(
-        service for service in services if not getattr(decision, service, False)
+        service for service in services
+        if service not in decision.unchecked and not getattr(decision, service, False)
     )
     if not missing:
         return None
@@ -834,7 +862,11 @@ def google_connector_broad_intent(user_text: Any) -> str | None:
     text = user_text.strip()
     if not text or _GOOGLE_CONNECTOR_INTENT.search(text) or _GENERAL_HOWTO.search(text):
         return None
-    if _drive_broad_read_intent(text):
+    from .drive_general_grounding import names_a_pc_drive
+
+    # A drive of the member's own PC ("D드라이브", "내 PC의 드라이브") is PC work: Google has no
+    # answer for it, so the turn does not wait for the Google connection to be checked.
+    if _drive_broad_read_intent(text) and not names_a_pc_drive(text):
         return "drive"
     if _calendar_broad_read_intent(text):
         return "calendar"

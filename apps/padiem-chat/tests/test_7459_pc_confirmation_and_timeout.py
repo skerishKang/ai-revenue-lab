@@ -10,16 +10,12 @@ from types import SimpleNamespace
 import pytest
 import uvicorn
 from padiem_ai_engine_client import ENGINE_INTERNAL_ORIGIN, ENGINE_ORCHESTRATE_PATH
-from starlette.requests import Request
 
-from app import orchestration_routes as routes
-from app.b14_client import ChatStreamEvent, ChatToolCall
 from app.chat_pc_drive import CHAT_PC_QUERY_AGENT_ID, _execute_chat_pc_files_lane, build_chat_pc_agent_plan
 from app.chat_pc_errors import ChatPCApprovalPause
 from app.local_engine_transport import LocalEngineHttpTransport, LocalEngineTransportError
 from app.orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationError
-from app.orchestration_stream import ndjson_answer
-from app.orchestration_timing import OrchestrationTiming
+from _support.pc_http_boundary import _wire, _post, sse_frames
 from app.request_timing import reset_timing, start_timing
 
 
@@ -87,74 +83,6 @@ class _RunningEngine:
     def __exit__(self, *exc_info) -> None:
         self.server.should_exit = True
         self.thread.join(timeout=10)
-
-
-class _Stream:
-    def __init__(self, events):
-        self._events = list(events)
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        if not self._events:
-            raise StopAsyncIteration
-        return self._events.pop(0)
-
-    async def aclose(self):
-        return None
-
-
-class _B14:
-    def __init__(self, events):
-        self._events = list(events)
-
-    def stream_text_auto(self, messages, *, skill=None, additional_system_context=None, tools=(), tool_choice=None):
-        return _Stream(self._events)
-
-
-class _Store:
-    async def append_exchange(self, user_id, conversation_id, user_text, answer, **kwargs):
-        return "chat_saved"
-
-
-class _BridgeStub:
-    ready = True
-
-
-def _request(payload, *, stream: bool, b14):
-    headers = [(b"content-type", b"application/json")]
-    if stream:
-        headers.append((b"accept", b"application/x-ndjson"))
-    req = Request({"type": "http", "method": "POST", "path": "/api/orchestration", "headers": headers})
-    req.scope["app"] = SimpleNamespace(
-        state=SimpleNamespace(
-            orchestration_bridge=_BridgeStub(),
-            orchestration_stream_enabled=stream,
-            model_first_enabled=True,
-            history_store=_Store(),
-            usage_gate_enforced=False,
-            usage_gate=None,
-            b14_client=b14,
-            auto_grounding=None,
-            settings=SimpleNamespace(runtime_mode="mock"),
-        )
-    )
-    req._body = json.dumps(payload).encode("utf-8")
-    return req
-
-
-def _call(request):
-    async def _run():
-        res = await routes.api_orchestration(request)
-        if hasattr(res, "body_iterator"):
-            body = b""
-            async for chunk in res.body_iterator:
-                body += chunk.encode() if isinstance(chunk, str) else chunk
-            return SimpleNamespace(status_code=res.status_code, body=body, media_type=res.media_type)
-        return res
-
-    return asyncio.run(_run())
 
 
 async def test_7459_pc_plan_with_no_deadline_outlives_completed_default_timeout_and_records_p01_once():
@@ -301,91 +229,25 @@ async def test_7459_pc_files_lane_raises_approval_pause_without_marking_run_fail
     assert notices == []
 
 
-def test_7459_model_first_ndjson_and_json_emit_orchestration_pause_instead_of_error(monkeypatch):
-    import app.chat_pc_drive as drive
-    import app.pc_work_context as pc_context_module
+async def test_7459_chat_emits_orchestration_pause_instead_of_error(monkeypatch):
+    app, bridge, store = _wire(monkeypatch)
 
-    async def _pausing_lane(request, **kwargs):
-        raise ChatPCApprovalPause(
-            PAUSE_ORCHESTRATION,
-            conversation_id="chat_paused_conv",
-            run_id="chat_pcq_" + "a" * 32,
-        )
+    async def pause(**fields):
+        return SimpleNamespace(orchestration=PAUSE_ORCHESTRATION, answer=None,
+                               user_text=fields["user_text"], conversation_id=fields["conversation_id"])
 
-    async def _pc_context(request, *, uid, requested_device_id=None, user_text=None):
-        return {
-            "pc_tools": {"device_id": DEVICE_ID, "allowed_scopes": ["files_list", "files"]},
-            "subject_id": "subject_1",
-            "workspace_id": "workspace_1",
-        }
+    async def stage(**fields):
+        store.staged.append(fields)
+        return "chat_paused_conv"
 
-    async def _supported(request, model_id):
-        return True
-
-    async def _no_pc_text(request, *, owner_id):
-        return None
-
-    monkeypatch.setattr(routes, "_bridge", lambda request: _BridgeStub())
-    monkeypatch.setattr(routes, "auth_ready", lambda request: True)
-    monkeypatch.setattr(routes, "current_user_id", lambda request: "owner")
-    monkeypatch.setattr(drive, "resolve_chat_pc_stream_context", _pc_context)
-    monkeypatch.setattr(drive, "chat_pc_route_declares_tools", _supported)
-    monkeypatch.setattr(drive, "execute_chat_pc_drive_lane", _pausing_lane)
-    monkeypatch.setattr(pc_context_module, "build_pc_work_context_text", _no_pc_text)
-
-    stream_req = _request(
-        {"messages": [{"role": "user", "content": PC_TEXT}], "tier": "plus", "device_id": DEVICE_ID, "stream": 1},
-        stream=True,
-        b14=_B14([ChatStreamEvent(tool_call=ChatToolCall(id="tc_pause", name="files", arguments={}))]),
-    )
-    stream_res = _call(stream_req)
-    frames = [json.loads(raw) for raw in stream_res.body.splitlines() if raw.strip()]
-    assert [f["type"] for f in frames] == ["meta", "progress", "orchestration_pause"]
-    assert frames[1]["kind"] == "tool_started"
-    assert frames[2]["orchestration"]["approval_pause"]["continuation_id"] == "pause_7459"
-    assert frames[2]["conversation_id"] == "chat_paused_conv"
-    assert all(f["type"] != "error" for f in frames)
-    assert all(f.get("kind") != "tool_failed" for f in frames)
-
-    json_req = _request(
-        {"messages": [{"role": "user", "content": PC_TEXT}], "tier": "plus", "device_id": DEVICE_ID},
-        stream=False,
-        b14=_B14([ChatStreamEvent(tool_call=ChatToolCall(id="tc_pause2", name="files", arguments={}))]),
-    )
-    json_res = _call(json_req)
-    assert json_res.status_code == 200
-    body = json.loads(json_res.body)
-    assert body["answer"] is None
-    assert body["orchestration"]["approval_pause"]["continuation_id"] == "pause_7459"
-    assert body["conversation_id"] == "chat_paused_conv"
-
-
-def test_7459_ndjson_answer_emits_orchestration_pause_instead_of_engine_execution_failed():
-    class _PauseStreamBridge:
-        async def start_stream(self, **kwargs):
-            yield {
-                "result": SimpleNamespace(
-                    answer=None,
-                    orchestration=PAUSE_ORCHESTRATION,
-                    conversation_id="chat_ndjson_pause",
-                )
-            }
-
-        async def start(self, **kwargs):
-            raise AssertionError("buffered fallback must not run on approval_pause")
-
-    async def _run():
-        return [
-            json.loads(chunk.decode("utf-8"))
-            async for chunk in ndjson_answer(
-                bridge=_PauseStreamBridge(),
-                stream_kwargs={},
-                buffered_kwargs={},
-                timing=OrchestrationTiming(),
-                on_completed=lambda r: {},
-            )
-        ]
-
-    frames = asyncio.run(_run())
-    assert [f["type"] for f in frames] == ["meta", "orchestration_pause"]
-    assert frames[1]["orchestration"]["continuation_ref"] == "cont_7459_pause_ref"
+    monkeypatch.setattr(bridge, "start", pause)
+    store.record_chat_pc_drive_run = stage
+    response = await _post(app, PC_TEXT)
+    assert response.status_code == 200, response.text
+    frames = sse_frames(response.text)
+    assert [name for name, _ in frames] == ["meta", "progress", "orchestration_pause"]
+    assert frames[1][1]["kind"] == "tool_started"
+    assert frames[2][1]["orchestration"]["approval_pause"]["continuation_id"] == "pause_7459"
+    assert frames[2][1]["conversation_id"] == "chat_paused_conv"
+    assert all(name != "error" and frame.get("kind") != "tool_failed" for name, frame in frames)
+    assert len(store.staged) == 1

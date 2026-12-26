@@ -17,6 +17,9 @@ from claw_connect.user_helper_service import serve_pipe
 
 ROOT = Path(__file__).resolve().parents[3]
 UPDATER = runpy.run_path(str(ROOT / "apps/padiem-chat/app/pc_helper_update.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
+
+from install_sandbox import sandboxed_updater  # noqa: E402
 
 
 def test_mesh_commands_contain_only_the_fixed_payload():
@@ -42,9 +45,9 @@ def test_helper_drain_defers_until_live_session_ends():
         def __init__(self):
             self.calls = 0
 
-        def has_live_sessions(self):
+        def close_when_idle(self):
             self.calls += 1
-            return self.calls == 1
+            return self.calls > 1
 
     class Listener:
         def __init__(self):
@@ -80,8 +83,8 @@ def test_helper_drain_does_not_end_an_inflight_command(monkeypatch):
         return "served"
 
     class Sessions:
-        def has_live_sessions(self):
-            return False
+        def close_when_idle(self):
+            return True
 
     class Listener:
         accepts = 0
@@ -159,7 +162,7 @@ if ($Case -eq 'register') {
     }
     function Register-ScheduledTask {
         param($TaskPath,$TaskName,$Action,$Trigger,$Principal,$Settings,[switch]$Force)
-        Assert ($TaskPath -eq '\Padiem\' -and $TaskName -eq 'PadiemUserHelperUpdater') 'wrong task'
+        Assert ($TaskPath -eq '\Padiem\' -and $TaskName -eq 'PadiemUserHelperUpdaterTestStandIn') 'wrong task'
         Assert ($Principal.UserId -eq 'SYSTEM' -and $Principal.LogonType -eq 'ServiceAccount' -and $Principal.RunLevel -eq 'Highest') 'wrong principal'
         Assert ($Action.Execute -eq (Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe')) 'wrong executable'
         Assert ($Action.Argument -eq ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script:ScriptFile + '"')) 'wrong script'
@@ -337,7 +340,7 @@ switch ($Case) {
 def test_updater_windows_contract(tmp_path, case):
     source = tmp_path / "update.ps1"
     driver = tmp_path / "driver.ps1"
-    source.write_text(UPDATER["helper_update_script"](), encoding="utf-8")
+    source.write_text(sandboxed_updater(UPDATER["helper_update_script"]()), encoding="utf-8")
     driver.write_text(_PS_TEST, encoding="utf-8")
     shell = shutil.which("powershell.exe")
     assert shell

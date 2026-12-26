@@ -5,16 +5,16 @@ pinned Playwright MCP server as a *private child process*; the general MCP
 catalogue is never forwarded to a model, and no second agent loop or model
 router exists here (B14 stays the only model selector).
 
-    claw.pc.browser_open        open one public URL in the work profile
+    claw.pc.browser_open        open one public URL, or a page this PC serves, in the work profile
     claw.pc.browser_read        title / body text / links of the current page
     claw.pc.browser_screenshot  exactly one screenshot, saved on the PC
     claw.pc.browser_act         click or type by visible text or role+name
 
 Authority boundary:
 
-* the URL policy is the canonical public-URL contract
-  (``padiem_ai_core.web_runtime.normalize_public_url``) — this module does not
-  re-implement or weaken it;
+* the URL policy is ``padiem_ai_core.pc_browser_url``: public pages, and pages
+  this PC itself serves. A public page never leads into the latter. This module
+  does not re-implement or weaken it;
 * the browser profile is a dedicated work profile. The representative's own
   Chrome profile is never attached, and cookies, passwords, ``localStorage``
   and form values are refused by construction (no field exists for them);
@@ -48,7 +48,9 @@ from urllib.parse import urljoin
 import uuid
 
 from padiem_ai_core.contracts import ApprovalPolicy, ToolSideEffect, ToolSpec
-from padiem_ai_core.web_runtime import normalize_public_url
+from padiem_ai_core.pc_browser_url import (
+    is_own_pc_url, normalize_pc_browser_landing, normalize_pc_browser_url,
+)
 
 PREFIX = "claw.pc."
 BROWSER_OPEN_TOOL_ID = PREFIX + "browser_open"
@@ -107,7 +109,7 @@ class PcBrowserError(RuntimeError):
         "browser_unavailable", "browser_not_running", "browser_url_rejected",
         "browser_target_not_found", "browser_target_ambiguous",
         "browser_confirmation_required", "browser_action_unsupported",
-        "browser_internal_error",
+        "browser_internal_error", "browser_landing_rejected",
     })
 
     def __init__(self, code: str, message: str) -> None:
@@ -590,9 +592,9 @@ class PcBrowserSession:
 
     def open(self, url: str) -> dict[str, Any]:
         try:
-            normalized = normalize_public_url(url)
+            normalized = normalize_pc_browser_url(url)
         except ValueError as exc:
-            raise PcBrowserError("browser_url_rejected", "That address is not a public web page") from exc
+            raise PcBrowserError("browser_url_rejected", "That address is not a page this browser opens") from exc
         result = self.client.call_tool("browser_navigate", {"url": normalized})
         if result.get("isError"):
             raise PcBrowserError("browser_internal_error", "The page could not be opened")
@@ -601,6 +603,16 @@ class PcBrowserSession:
         nodes = parse_snapshot(snapshot)
         return {"state": "opened", "url": self._url,
                 "title": page_title(snapshot) or _title(nodes), "elements": str(len(nodes))}
+
+    def _landing(self, url: str) -> str:
+        """Where a link or a redirect leads, judged from the page it starts on."""
+        try:
+            return normalize_pc_browser_landing(url, came_from=self._url)
+        except ValueError as exc:
+            # The server reads ``browser_url_rejected`` on an own-PC start as a
+            # connector too old to open it, so this refusal has its own code.
+            code = "browser_landing_rejected" if is_own_pc_url(self._url) else "browser_url_rejected"
+            raise PcBrowserError(code, "That page leads to an address this browser does not open") from exc
 
     def _snapshot(self) -> str:
         if self._url is None:
@@ -612,10 +624,7 @@ class PcBrowserSession:
         current = _PAGE_URL.search(text)
         if current is None:
             raise PcBrowserError("browser_internal_error", "The page could not be observed")
-        try:
-            self._url = normalize_public_url(current.group("url"))
-        except ValueError as exc:
-            raise PcBrowserError("browser_url_rejected", "That address is not a public web page") from exc
+        self._url = self._landing(current.group("url"))
         # Keep the full page until store_text() creates a handle. Truncating
         # the raw snapshot here would make the stored source incomplete too.
         return text
@@ -661,10 +670,7 @@ class PcBrowserSession:
         if action == "type" and is_secret_target(target["name"]):
             raise PcBrowserError("browser_action_unsupported", "Credential fields are not available to this tool")
         if target.get("url"):
-            try:
-                normalize_public_url(urljoin(self._url or "", target["url"]))
-            except ValueError as exc:
-                raise PcBrowserError("browser_url_rejected", "That address is not a public web page") from exc
+            self._landing(urljoin(self._url or "", target["url"]))
         # A neutral label such as "Continue" does not make a checkout or
         # login action safe. The fresh PC observation may only make this
         # decision stricter; it never grants confirmation authority.
@@ -720,11 +726,11 @@ def validate_arguments(tool_id: str, arguments: Any) -> dict[str, Any]:
             raise PcBrowserError("browser_action_unsupported", "PC browser arguments are invalid")
     if tool_id == BROWSER_OPEN_TOOL_ID:
         if set(data) != {"url"}:
-            raise PcBrowserError("browser_url_rejected", "A public page address is required")
+            raise PcBrowserError("browser_url_rejected", "A page address is required")
         try:
-            normalize_public_url(data["url"])
+            normalize_pc_browser_url(data["url"])
         except ValueError as exc:
-            raise PcBrowserError("browser_url_rejected", "A public page address is required") from exc
+            raise PcBrowserError("browser_url_rejected", "That address is not a page this browser opens") from exc
     if tool_id == BROWSER_ACT_TOOL_ID:
         if data.get("action") not in {"click", "type"}:
             raise PcBrowserError("browser_action_unsupported", "Only click and type are supported")
@@ -738,7 +744,8 @@ def validate_arguments(tool_id: str, arguments: Any) -> dict[str, Any]:
 def tool_specs() -> tuple[ToolSpec, ...]:
     text = {"type": "string", "minLength": 1, "maxLength": 2048}
     specs = (
-        (BROWSER_OPEN_TOOL_ID, "Browser open", "Open one public web page in the work browser profile.",
+        (BROWSER_OPEN_TOOL_ID, "Browser open", "Open one public web page, or a page this PC itself serves "
+         "(localhost, 127.0.0.0/8 or ::1, any port), in the work browser profile.",
          {"url": {"type": "string", "minLength": 1, "maxLength": 2048}}, ["url"]),
         (BROWSER_READ_TOOL_ID, "Browser read",
          "Read the open page's title, body text and link list. Long text returns a handle.",

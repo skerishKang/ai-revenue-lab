@@ -150,6 +150,8 @@ def test_the_home_search_lands_in_the_existing_searches(browser, base_url):
         page.fill(".home-search-input", "주차")
         page.click(".home-search-go")
         page.wait_for_url(lambda url: "activity.html" in url and "q=" in url)
+        # Navigation can finish before the activity data and row links are ready.
+        page.wait_for_selector('#activityList[data-activity-ready="true"]', timeout=6000)
         # The page's own search control carries the forwarded query and the
         # existing renderer ran it.
         assert page.evaluate("() => document.getElementById('activitySearch').value") == "주차"

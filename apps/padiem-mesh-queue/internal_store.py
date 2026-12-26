@@ -24,6 +24,8 @@ from typing import Any, Callable
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from app.held_request import CallerGone, answer_while_connected
+
 INTERNAL_STORE_PATH = "/internal/store"
 QUEUE_SERVICE_SECRET_HEADER = "X-Padiem-Queue-Secret"
 # 2026-11-02 한도 감사 "바로 바꿔도 되는 것" 2번: 21MB PC 출력 = 21파트 → 3파트.
@@ -60,6 +62,7 @@ DISPATCH_METHODS = frozenset({
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
     "get_oracle_mesh_dispatch_for_owner",
+    "wait_oracle_mesh_dispatch_for_owner",
     "mark_oracle_mesh_store_failed",
     "oldest_pending_oracle_mesh_dispatch",
     "oracle_mesh_dispatch_cancellation",
@@ -174,6 +177,7 @@ READ_PATH_METHODS = frozenset({
     "link_for",
     "get_pc_output_dispatch_for_owner",
     "get_oracle_mesh_dispatch_for_owner",
+    "wait_oracle_mesh_dispatch_for_owner",
     "get_oracle_mesh_dispatch_pin",
     "get_oracle_mesh_run_command",
     "consume_oracle_mesh_dispatch",
@@ -396,8 +400,14 @@ def make_internal_handler(*, state: Any, service_secret: str,
         _release_transaction(state, facts)
         try:
             result = method(**arguments)
-            if hasattr(result, "__await__"):
+            if ((name == "take_pc_helper_job" and arguments.get("wait"))
+                    or (name == "wait_oracle_mesh_dispatch_for_owner" and arguments.get("wait"))):
+                # #9124/#261226: these calls may wait; nothing is done for a caller who left.
+                result = await answer_while_connected(request, result, watch_stop=False)
+            elif hasattr(result, "__await__"):
                 result = await result
+        except CallerGone:
+            return _error(499, "queue_caller_gone")
         except Exception as exc:
             # The arguments are never echoed: they can name a customer's path, and neither
             # is the exception's own text. The class name, from a fixed list, is enough to

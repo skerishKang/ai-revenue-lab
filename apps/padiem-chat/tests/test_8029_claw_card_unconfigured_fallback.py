@@ -26,7 +26,7 @@ links; the link-mapping branch below is the defensive half of the contract.
 from __future__ import annotations
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.claw_screen_source import app_js, claw_automation_store_py, claw_manager_js, claw_routes_py, read
+from _support.claw_screen_source import app_js, claw_automation_store_py, claw_manager_js, read
 
 import http.server
 import json

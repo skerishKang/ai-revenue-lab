@@ -1,6 +1,7 @@
 // Browser-only TTS primitive (#4649). No provider endpoint or credentials.
 // An explicit UI Start action is required before speaking; default is OFF.
-// Vendored unchanged from the reviewed #4649 primitive for answer listen/stop.
+// Vendored from the reviewed #4649 primitive for answer listen/stop; #261223
+// added only the "a sound is playing" announcement.
 (function (root) {
   "use strict";
   const MAX_CHUNK = 180;
@@ -52,6 +53,16 @@
     const onError = typeof opts.onError === "function" ? opts.onError : function () {};
     let preferredVoiceName = String(opts.voiceName || "");
     let userStartSeen = false, busy = false, generation = 0, queue = [];
+    // #261223: whoever holds the microphone must know while a sound is playing,
+    // so the answer's own voice is never taken for the member's words.
+    let announced = false;
+    function announce(speaking) {
+      if (speaking === announced) return;
+      announced = speaking;
+      if (root && typeof root.dispatchEvent === "function" && typeof root.CustomEvent === "function") {
+        root.dispatchEvent(new root.CustomEvent("padiem:answer-speech", {detail: {speaking: speaking}}));
+      }
+    }
     function report(status) {
       try { onStatus({status: status, supported: supported(), busy: busy,
         queue: queue.length, userStartSatisfied: userStartSeen,
@@ -83,6 +94,7 @@
       busy = false;
       const next = queue.shift();
       if (next) { run(next); return; }
+      announce(false);
       report("ended");
       try { onEnd(); } catch (_) {}
     }
@@ -92,6 +104,7 @@
       if (!voice) { error("no-matching-voice"); return false; }
       if (busy) { queue.push(text); return true; }
       busy = true;
+      announce(true);
       const thisGeneration = ++generation;
       const utterance = new root.SpeechSynthesisUtterance(text);
       utterance.lang = lang;
@@ -112,6 +125,7 @@
         if (thisGeneration !== generation) return;
         // Error is NOT successful playback completion; do not chain or reopen mic.
         ++generation; queue = []; busy = false;
+        announce(false);
         error(event && event.error ? event.error : "speech-error");
       };
       try {
@@ -120,6 +134,7 @@
       } catch (_) {
         if (thisGeneration === generation) {
           ++generation; queue = []; busy = false;
+          announce(false);
           error("speech-throw");
         }
         return false;
@@ -141,6 +156,7 @@
     function cancel() {
       ++generation; queue = []; busy = false;
       if (supported()) { try { root.speechSynthesis.cancel(); } catch (_) {} }
+      announce(false);
       report("cancelled");
     }
     function stopOutput() { userStartSeen = false; cancel(); }

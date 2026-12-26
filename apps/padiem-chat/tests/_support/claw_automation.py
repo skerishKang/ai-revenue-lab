@@ -47,3 +47,25 @@ __all__ = [
 # The d1 hub's migration helper under its own name (alias kept for callers).
 apply_d1_migrations = _apply_migrations
 _apply_migrations = _apply_migrations
+
+
+def approved_member(connection, *, user_id: str = OWNER_USER, tier: str = "PLUS",
+                    status: str = "approved") -> None:
+    """예약 주인의 지금 회원 정보: 승인 상태와 등급(등급 판정의 유일한 입력).
+
+    웹 질문과 같은 등급 판정 함수는 실행 직전에 이 행을 읽는다. 시험용 계정은
+    구글 관리자 이메일과 맞지 않으므로 관리자 권한은 생기지 않는다.
+    """
+    stamp = "2026-09-23T09:00:00.000Z"
+    connection.execute(
+        "INSERT INTO users (id, auth_provider, provider_subject, email, display_name,"
+        " picture_url, created_at, updated_at) VALUES (?, 'google', ?, '', '', '', ?, ?)"
+        " ON CONFLICT(id) DO NOTHING",
+        (user_id, "synthetic:" + user_id, stamp, stamp),
+    )
+    connection.execute(
+        "INSERT INTO b66_memberships (user_id, status, tier, revision, granted_by,"
+        " created_at, updated_at) VALUES (?, ?, ?, 0, NULL, ?, ?)"
+        " ON CONFLICT(user_id) DO UPDATE SET status=excluded.status, tier=excluded.tier",
+        (user_id, status, tier, stamp, stamp),
+    )

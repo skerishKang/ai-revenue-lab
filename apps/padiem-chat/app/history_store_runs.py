@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from .connector_conversation_id import connector_conversation_id
 from .pc_command_confirmation import STATUS_AWAITING_CONFIRMATION, STATUS_EXPIRED
 from .workspace_storage import _safe_identifier
 from .history_claw_threads import claw_thread_runs
@@ -38,7 +39,7 @@ from .history_ids import (
     validate_conversation_id,
 )
 from .history_rows import _changed_rows, _run_history_public
-from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS
+from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, RUN_TEXT_CLEARED, is_listed_run
 from .history_text import (
     _bounded_text,
     _confirmation_card_cutoff,
@@ -452,8 +453,8 @@ class RunStore(StoreCore):
             else:
                 persisted_workspace = workspace_id
             await self._run(
-                "UPDATE claw_run_history SET channel=?, action=?, title=?, status=?, updated_at=?, "
-                "result_summary=?, artifact_document_id=?, artifact_filename=?, artifact_media_type=?, "
+                f"UPDATE claw_run_history SET channel=?, action=?, title=CASE WHEN {RUN_TEXT_CLEARED} THEN title ELSE ? END, status=?, updated_at=?, "
+                f"result_summary=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END, artifact_document_id=?, artifact_filename=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END, artifact_media_type=?, "
                 "conversation_id=?, workspace_id=? "
                 "WHERE run_id=? AND user_id=?",
                 channel, action, title, status, now,
@@ -506,7 +507,7 @@ class RunStore(StoreCore):
             columns + "WHERE " + " AND ".join(conditions) + " ORDER BY created_at DESC LIMIT ?",
             *values, bounded,
         )
-        return [_run_history_public(row) for row in rows]
+        return [_run_history_public(row) for row in rows if is_listed_run(row)]
 
     async def list_claw_thread_runs(
         self, user_id: str, conversation_ids: list[str],
@@ -549,9 +550,9 @@ class RunStore(StoreCore):
         summary = result_summary[:MAX_RUN_RESULT_SUMMARY_CHARS] if result_summary else None
         result = await self._run(
             "UPDATE claw_run_history SET status=?, updated_at=?, "
-            "result_summary=CASE WHEN ? IS NULL THEN result_summary ELSE ? END, "
+            f"result_summary=CASE WHEN ? IS NULL OR {RUN_TEXT_CLEARED} THEN result_summary ELSE ? END, "
             "artifact_document_id=CASE WHEN ? IS NULL THEN artifact_document_id ELSE ? END, "
-            "artifact_filename=CASE WHEN ? IS NULL THEN artifact_filename ELSE ? END, "
+            f"artifact_filename=CASE WHEN ? IS NULL OR {RUN_TEXT_CLEARED} THEN artifact_filename ELSE ? END, "
             "artifact_media_type=CASE WHEN ? IS NULL THEN artifact_media_type ELSE ? END "
             "WHERE run_id=? AND user_id=? AND status<>'completed' "
             "AND status<>? "
@@ -924,10 +925,7 @@ async def _ensure_chat_pc_drive_conversation(
     if not isinstance(scope_key, str) or not scope_key:
         raise HistoryError("scope_key is required")
     day_ref = day if isinstance(day, str) and len(day) == 10 else ""
-    digest = hashlib.sha256(
-        ("chat-pc-drive-conversation:" + user_id + ":" + scope_key + ":" + day_ref).encode("utf-8")
-    ).hexdigest()
-    conversation_id = validate_conversation_id("chat_" + digest[:32])
+    conversation_id = connector_conversation_id(user_id, scope_key, day_ref)
     # Every connector tool call passes here; the day's conversation holds every
     # PC result so far, so only its existence is read.
     if await store.conversation_exists(

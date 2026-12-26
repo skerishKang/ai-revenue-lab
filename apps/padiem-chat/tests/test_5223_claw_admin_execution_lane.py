@@ -293,17 +293,13 @@ def test_both_claw_lanes_resolve_the_administrator_grade_identically() -> None:
     assert resolve_claw_execution_grade(7) is None
 
 
-def test_both_claw_lanes_call_the_shared_grade_authority() -> None:
-    """Neither lane may parse the browser grade on its own again."""
+def test_the_claw_lane_calls_the_shared_grade_authority() -> None:
+    """The lane may not parse the browser grade on its own again."""
     from pathlib import Path
 
-    from _support.claw_general_modules import sources as claw_general_sources
-
     app_dir = Path(__file__).resolve().parents[1] / "app"
-    # The general lane is every claw_general module, wherever its code lives.
     lanes = (
         ("claw_routes.py", (app_dir / "claw_routes.py").read_text(encoding="utf-8")),
-        ("claw_general_*.py", claw_general_sources()),
     )
     for name, source in lanes:
         assert "resolve_claw_execution_grade(" in source, name

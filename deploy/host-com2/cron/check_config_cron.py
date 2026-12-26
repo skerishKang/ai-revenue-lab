@@ -26,6 +26,15 @@ PROFILES = {
         "public_prefix": "https://chat.",
     },
 }
+# The existing scheduled execution needs these service bindings. The gate names
+# each missing variable exactly in its reason, never its value.
+REQUIRED_SCHEDULER_ENV = (
+    "PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN",
+    "PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET",
+    "PADIEM_CHAT_LOCAL_P01_ENGINE_ORIGIN",
+    "PADIEM_CHAT_LOCAL_P01_CALLER_ID",
+    "PADIEM_CHAT_LOCAL_P01_ENGINE_CREDENTIAL",
+)
 
 
 def _flag(name, default="false"):
@@ -34,6 +43,25 @@ def _flag(name, default="false"):
 
 def _text(name):
     return str(os.environ.get(name, "")).strip()
+
+
+def _same_directory(left, right):
+    """Whether two written paths name the same directory.
+
+    The COM2 host reaches its data root by two names: the host env names
+    ``/opt/padiem/chat-com2/data`` while this profile names the stable
+    ``/mnt/d/padiem/chat-com2``, which is a symlink to it. Comparing the
+    strings refused that pair (``data_root_mismatch`` on the real host), so the
+    comparison resolves both sides first. A staging path and a production path
+    stay distinct directories after resolution, so one profile can never adopt
+    the other's data root.
+    """
+    if not left or not right:
+        return False
+    try:
+        return Path(os.path.realpath(left)) == Path(os.path.realpath(right))
+    except OSError:
+        return False
 
 
 def ready():
@@ -47,13 +75,18 @@ def ready():
         return False, "host_flag_off"
     if _flag("PADIEM_LOCAL_DEV"):
         return False, "local_dev_on"
-    if _text("PADIEM_CHAT_LOCAL_DATA_DIR") != expected["data_root"]:
+    data_dir = _text("PADIEM_CHAT_LOCAL_DATA_DIR")
+    if not _same_directory(data_dir, expected["data_root"]):
         return False, "data_root_mismatch"
-    if _text("CRON_EXPECTED_DATA_ROOT") and _text("CRON_EXPECTED_DATA_ROOT") != expected["data_root"]:
+    unit_root = _text("CRON_EXPECTED_DATA_ROOT")
+    if unit_root and not _same_directory(unit_root, expected["data_root"]):
         return False, "unit_data_root_mismatch"
     root = Path(expected["data_root"])
     if not root.is_dir() or not os.access(root, os.W_OK):
         return False, "data_root_unusable"
+    missing = [name for name in REQUIRED_SCHEDULER_ENV if not _text(name)]
+    if missing:
+        return False, "missing:" + ",".join(missing)
     if not _flag("PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED"):
         return False, "automation_scheduler_disabled"
     public = _text("PADIEM_CHAT_PUBLIC_BASE_URL")

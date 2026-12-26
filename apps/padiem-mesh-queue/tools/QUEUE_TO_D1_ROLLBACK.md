@@ -1,5 +1,13 @@
 # Queue dispatch rollback export (#5881)
 
+> **쓰지 마세요. 지금 운영에서는 쓸 수 없는 절차입니다.**
+>
+> - 운영의 PC 연결 기록은 큐 DB 하나가 원본입니다. Chat DB 의 같은 이름 표는 읽기와 쓰기가 모두 막혀 있습니다(#10255).
+> - 5단계처럼 `PC_QUEUE_BACKEND=d1` 로 바꾸면 되돌아가지 않습니다. 대화와 로그인은 켜져 있지만 PC 기능이 모두 "확인 실패"가 됩니다(#10269).
+> - 이 도구가 옮기는 것은 대기 중인 작업뿐입니다. PC 연결, 기기 키, 버전 기록은 옮기지 않습니다.
+>
+> 아래 내용은 지난 기록으로만 남겨 둡니다. 이를 대신하는 되돌리기 절차는 아직 없습니다.
+
 This offline utility prepares data; it does not apply SQL or switch the backend.
 Use a consistent, access-controlled copy of the queue database (including WAL
 state) and a **local SQLite copy of the intended D1 dispatch schema**. Apply the

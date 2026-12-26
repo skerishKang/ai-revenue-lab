@@ -1,6 +1,6 @@
 # #7814 [리팩터링 v2 · T4] 서버 큰 함수 지도 (R7-0)
 
-- 측정 기준: `origin/main` `3726bd3f7` (2026-11-16). 표의 줄 수는 `tools/chat_structure_audit.py`의 `py_functions_over_300` 정의(`ast`, `>=300`줄, 중첩 함수 포함)와 동일하다. 이슈 표(`199ea37` 기준) 대비 `create_app` 1511→1516, `oracle_mesh_read_result` 679→693, `_answer_orchestration` 468→472로 소폭 증가, 개수는 15개로 동일하다.
+- 측정 기준: `origin/main` `3726bd3f7` (2026-11-16). 표의 줄 수는 `tools/chat_structure_audit.py`의 `py_functions_over_300` 정의(`ast`, `>=300`줄, 중첩 함수 포함)와 동일하다. 이슈 표(`199ea37` 기준) 대비 `create_app` 1511→1516, `oracle_mesh_read_result` 679→693, 이전 시작 함수(삭제됨) 468→472로 소폭 증가, 개수는 15개로 동일하다.
 - 범위: `apps/padiem-chat/app/*.py`의 300줄 이상 함수 전부. `history.py`/history 영역 파일은 다른 레인(T3)이 나누고 있으므로 이 지도와 이후 PR은 건드리지 않는다.
 - 구간 표기: `입력 검증 / 권한·한도 / 분기 / 외부 호출 / 기록 / 응답 조립` 6구간으로 나누어 제안한다. 줄 범위는 함수 시작~끝 중 대략 위치이며, 각 단계 PR에서 확정한다(제목의 "대략" 표기). 구간 사이 변수와 early return 수는 `ast` 실측이다.
 - PC 표시: 오늘 다친 PC 경로 `#7845`(orchestration PC 의도), `#7851`(범위 밖 안내), `#7854`(답변 저장 거절 503 방지), `#7857`(결과 적재 거절 이유 로그)가 걸치는 함수는 ★로 표시한다. `#7851/#7854`는 `chat_pc_drive.py`를 고쳤으므로, 그 함수를 호출하는 큰 함수는 간접 영향으로 ★다.
@@ -17,7 +17,7 @@
 | 767 | `local_cpython.py` | `build_app` | return 1·raise 9 | 14 | 3 |  |
 | 693 | `oracle_mesh_read_return_routes.py` | `oracle_mesh_read_result` | return 30·raise 0 | 4 | 3 | ★ |
 | 667 | `oracle_mesh_read_return_routes.py` | `_engine_pc_files_call` | return 79·raise 0 | 0(파일은 4) | 3 | ★ |
-| 472 | `orchestration_routes.py` | `_answer_orchestration` | return 32·raise 0 | 9 | 2 | ★ |
+| 472 | `orchestration_routes.py` | 이전 시작 함수(삭제됨) | return 32·raise 0 | 9 | 2 | ★ |
 | 460 | `b66_ai_chat_routes.py` | `b66_ai_chat` | return 57·raise 0 | 0 | 2 |  |
 | 436 | `mcp_gateway_execution.py` | `execute_mcp_pc_tool` | return 18·raise 20 | 0 | 2 | ★ |
 | 436 | `config.py` | `from_values` | return 1·raise 28 | 8 | 2 |  |
@@ -28,7 +28,7 @@
 | 306 | `b66_ai_conversation_routes.py` | `conversation_turn` | return 43·raise 1 | 0 | 1 |  |
 
 - `py_functions_over_300` 15개. 파일별: `oracle_mesh_read_return_routes.py` 3개, `chat_routes.py` 2개, 나머지 1개씩.
-- 열린 PR(측정일 기준 #7863·#7862·#7848·deps·B14 등) 중 같은 파일을 만지는 곳은 `#7282` 하나다(`chat_routes.py`, `orchestration_routes.py` – `_api_chat_stream_body`·`api_chat`·`_answer_orchestration`과 겹침). 그 외 열린 PR은 겹침 없음.
+- 열린 PR(측정일 기준 #7863·#7862·#7848·deps·B14 등) 중 같은 파일을 만지는 곳은 `#7282` 하나다(`chat_routes.py`, `orchestration_routes.py` – `_api_chat_stream_body`·`api_chat`·이전 시작 함수(삭제됨)과 겹침). 그 외 열린 PR은 겹침 없음.
 - T3(history) 레인은 `history.py`·`history_*`만 건드리므로 직접 겹침은 없고, `history_store`를 호출하는 큰 함수는 합병 순서만 조율하면 된다.
 
 ## 함수별
@@ -257,28 +257,9 @@
 
 - 완료(T4 2/2): 남은 연속 구간 5563-5801(디스패치 분기, 239줄)을 `_engine_pc_files_call_dispatch`(252줄)로 옮겼다. 넘기는 값 10개(`request, payload, requested_mode, mode, scope_claim, roots, selected, session, uid, target`), 다시 받아 쓰는 값 0개. 반환 28곳만 `(응답 | None, 묶음)`으로 변환하고 비분기 경로는 도우미 끝의 `return None, {}`로 처리한다. 나머지 본문은 글자 그대로, 도우미는 함수 뒤에 배치했다. 본문 491→258줄로 300 미만, `py_functions_over_300` 5→4(실측; 사이 다른 PR이 6→5로 내림), `structure_baseline.json` 동일 하향. 골든 45케이스·46건(1/3 25케이스 그대로 + 디스패치 분기 반환/정상 20케이스 추가), origin/main blob 출처 검증 46/46, 원복 바이트 동일. 소스 텍스트 시험 변경 0건(해당 시험 없음), 뮤테이션 2건(호출 순서 2 실패, 디스패치 인자 1 실패) 후 원복 바이트 동일. 관련 파일 1399 pass / 15 fail(기존 실패와 동일, 새 실패 0). 3/3은 없다.
 
-### 7. `_answer_orchestration` — `apps/padiem-chat/app/orchestration_routes.py:356-827` (472줄) ★
+### 7. 이전 답변 시작 함수 — 삭제됨
 
-- 구간(대략): 입력 검증 356-440, 권한·한도 440-490, 분기 490-650(오케스트레이션 의사결정), 외부 호출 650-780(모델·브리지·PC 의도), 기록 780-810, 응답 조립 810-827.
-- 구간 사이 변수: 65개. 대표: `conversation_id`, `decision`, `bridge`, `confirmed`, `explicit_intent`, `byok_model`, `grounded_evidence`.
-- early return: 32·raise 0.
-- 글자 검사: `orchestration_routes.py`를 읽는 9개 중 `test_orchestration_timing_261103`, `test_7841_pc_task_intent`, `test_7841_pc_tools_timing` 등.
-- 겹침: 열린 `#7282`와 파일 겹침. 오늘 `#7845`가 이 함수(PC 의도 부스팅)를 직접 다침 — 같은 파일을 만지는 PR은 합병 순서를 조율한다.
-- 나누기: 검증·권한 1, 분기·외부·기록·응답 1. 예상 2 PR.
-- 구간 표(T4 1/2, 최신 main `7e2d5462` 기준 — 줄은 리팩터 전 함수 361-832):
-
-  | 구간 | 줄 | return | 받는 / 넘기는 / 다시 쓰는 변수 | await 순서 | contextvar·timing |
-  |---|---|---:|---|---|---|
-  | 입력·턴 시작 | 362-399 | 364(503)·367(401)·399(세션 거절) | 받음 `request, timing` / 넘음 `uid, raw, trace_run_id, model_first_on` / 다시 씀 `messages, skill, tool_request, attachments, conversation_id, project_id, custom` | `_json_body`(369) → `_validate_payload_async`(389) | `timing.mark("validated")` 393 |
-  | 정책(BYOK·커넥터·등급) | 400-477 | 408·410·413·441·457·461·473·475·477 | 받음 위 묶음 / 넘음 `user_credential_ref, byok_model, policy, product_identity` / 다시 씀 없음 | `resolve_reference`(406) → `connector_tools_granted_for_fallback`(438) → `selected_admin_denial`(455)/`selected_grade_denial`(459) → `resolve_request_model_policy`(463) | `chat_request_tier_context`(462) 진입·퇴장 모두 이 구간. `timing.mark("policy")` 479 |
-  | 대화·사용량·PC 문맥 (이번 PR 이동) | 479-559 | 485·487·498·511·539·544·552·556 | 받음 위 묶음 / 넘음 `store, existing, pc_context, user_text` / 다시 씀 없음 | `get_conversation`(483) → `usage_gate.authorize`(492) → `handle_owner_turn`(507) → `resolve_chat_pc_stream_context`(515) → PC 명령 분기(542-559) | `mark("conversation")` 488·`mark("usage")` 504·`set_pc_lane_closed` 522·`mark("pc_context")` 523 |
-  | 근거(grounding) 조립 | 560-631 | 없음 | `grounding_context, grounded_evidence, grounding_notice, answer_context, pc_connected` | `prepare_grounding`(577/584) → `chat_pc_connection_available`(623) | `mark("grounding")` 598 |
-  | 경로 결정·모델 호출(model_first) | 632-654 | 654 | `model_first_response` | `_answer_model_first`(633) | `reset_wait_reason` 1051·`last_wait_reason` 1234·`timing.set_reason` 1236은 `_answer_model_first` 안에 있어 이번 PR에서 옮기지 않음 |
-  | PC 도구 호출과 대기(#7881) SSE | 655-744 | 664·673·675·683·685·689·740 | `pc_run_id, saved_id, action_context, pc_delegation` | `_restore_owner_chat_model_messages`(669) → `begin`(678) → `load_pc_delegation`(698) | `reason=pc_dispatch_no_result_in_window`가 이 경로의 timing 필드 |
-  | 모델 호출·기록·응답(SSE/JSON) | 746-832 | 786·804·806·832 | `answer_budget_seconds, result, saved_id, payload` | `bridge.start`(789) → `_save_terminal_history`(809) | `mark("engine")` 808·`mark("save")` 817 |
-
-- 완료(T4 1/2): 앞 연속 구간 362-523(입력·턴 시작, 정책, 대화·사용량·PC 문맥) 162줄을 `_answer_orchestration_intake`(189줄)로 옮겼다. 본문은 글자 그대로이고 반환 16곳만 `(응답 | None, 묶음)`으로 바꿨다. 넘기는 값 2개(`request`, `timing`), 다시 쓰는 값 16개. `reset_wait_reason`·`last_wait_reason`·`timing.set_reason`은 `_answer_model_first`에 있어 옮기지 않았다. `_answer_orchestration` 472→329줄로 300줄을 넘으므로 `py_functions_over_300`은 9 그대로다(2/2에서 300 미만으로 내린다). timing mark 순서와 elapsed 기준점, await 순서 불변. 증거: `test_7814_answer_orchestration_table.py`(반환 경로 8개, 정상 2개, #7881 1개).
-- 완료(T4 2/2): 마지막 연속 구간 836-880(모델 직접 호출·기록·응답 조립) 45줄을 `_answer_orchestration_direct`(65줄)로 옮겼다. 본문 45줄 글자 그대로, 호출은 5줄. `_answer_orchestration` 329→289줄, `py_functions_over_300` 9→8(기준선 하향). 다시 받아 쓰는 값은 응답 1개뿐이고, `timing.mark("engine")`·`mark("save")` 순서와 elapsed 기준점, await 순서, 반환 3경로(504·403·200) 불변. 골든에 직접 성공·upstream timeout·B62 오류 3경로를 추가(origin/main blob 출처 검증 포함). 증거: `test_7814_answer_orchestration_table.py` 12건, 기존 117건 통과.
+2026-12-26 갱신: 당시 분리한 시작 함수와 전용 입력·응답 처리는 삭제했다. 현재 답변 진입점은 `chat_routes.py`의 `api_chat_stream`이다. 아래는 별도 계정 삭제 작업의 기록이다.
 
 - 구간 표(B4-1 선행, 2026-11-17 기준):
   | 구간 | 줄 범위 | 반환 | 받는 변수 | 넘기는 변수 | 다시 쓰는 변수 |
@@ -405,7 +386,7 @@
 7. `_account_delete_impl` (2) — 권한·외부 호출 단계가 뚜렷하다.
 8. `execute_mcp_pc_tool` (2) — raise가 많으므로 raise 자리는 이동하지 않는다.
 9. `api_chat` (2) — `#7282` 합병 후 착수.
-10. `_answer_orchestration` (2) — `#7282`·`#7845` 합병 후 착수.
+10. 이전 시작 처리 — 삭제되어 후속 작업 없음.
 11. `_api_chat_stream_body` (3) — `api_chat`과 한 파일, PC 호출 포함.
 12. `claw_general_execute` (4) — 크기 1,053·return 92. 검증, 분기, 외부·기록·응답으로 나눈 뒤에도 300줄을 피하려면 4개가 필요하다.
 13. `_engine_pc_files_call` (3) — return 79.

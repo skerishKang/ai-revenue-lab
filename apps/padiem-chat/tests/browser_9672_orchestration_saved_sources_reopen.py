@@ -1,10 +1,4 @@
-"""#9672 후속: 실제 화면 경로(/api/orchestration)로 받은 출처가 다시 열어도 남는지.
-
-브라우저 시험이지만 전송은 가짜로 때우지 않는다: /api/orchestration 가로채기는
-실제 api_orchestration 핸들러(가짜 브리지·가짜 근거 서비스·실제 sqlite 저장소)를
-돌려 받은 JSON을 그대로 돌려주고, 대화 상세도 실제 저장소에서 읽어 돌려준다.
-그래서 저장 경로가 출처를 빠뜨리면 다시 연 답에서 출처가 사라져 실패한다.
-
+"""#9672 실제 채팅 SSE 응답의 출처가 대화를 다시 열어도 남는다.
 1. 전송 → 실시간 답 아래 출처 목록(접힌 요약)이 보인다.
 2. 새로고침해 저장된 대화를 다시 열면 같은 개수의 출처가 다시 보인다.
 3. 출처 요약을 펼칠 수 있다.
@@ -18,10 +12,9 @@ import threading
 import unittest
 
 from playwright.sync_api import sync_playwright
-from starlette.requests import Request
-
+from _support.pc_http_boundary import RecordingModel, chat_request, sse_frames, stream_body
 from app import chat_pc_drive as lane
-from app import orchestration_routes as routes
+from app import chat_routes as routes
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
 from _support.b66_conversation_isolation import (
     D1Sqlite,
@@ -43,24 +36,6 @@ SIGNED_IN = {"ok": True, "ready": True, "authenticated": True,
              "user": {"name": "홍대표", "email": "rep@example.com"},
              "history_ready": True, "project_files_ready": True,
              "shared_login_enabled": True, "shared_session_present": True}
-
-
-class _Bridge:
-    def _result(self, fields):
-        return SimpleNamespace(
-            orchestration={"status": "completed"},
-            answer=ANSWER_TEXT,
-            decision_status="completed",
-            user_text=fields["user_text"],
-            conversation_id=None,
-        )
-
-    async def start(self, **fields):
-        return self._result(fields)
-
-    async def start_stream(self, **fields):
-        yield {"text_delta": {"delta": ANSWER_TEXT}}
-        yield {"result": self._result(fields)}
 
 
 class _FakeAutoGrounding:
@@ -111,8 +86,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 class OrchestrationSavedSourcesReopen(unittest.TestCase):
-    def test_sources_survive_reopen_over_orchestration_lane(self):
-        routes._bridge = lambda request: _Bridge()  # noqa: SLF001 - 시험 대역
+    def test_sources_survive_reopen_over_chat_stream(self):
         routes.auth_ready = lambda request: True  # noqa: SLF001
         routes.current_user_id = lambda request: OWNER  # noqa: SLF001
         lane.auth_ready = lambda request: True  # noqa: SLF001
@@ -122,33 +96,13 @@ class OrchestrationSavedSourcesReopen(unittest.TestCase):
         db = setup_database()
         db.executescript((MIGRATIONS / "168_messages_sources.sql").read_text(encoding="utf8"))
         store = D1HistoryStore(D1Sqlite(db))
-        bridge = _Bridge()
         grounding = _FakeAutoGrounding()
         captured: dict[str, str] = {}
 
-        def orchestration_body(post_data: bytes) -> tuple[int, bytes]:
-            request = Request({
-                "type": "http",
-                "method": "POST",
-                "path": "/api/orchestration",
-                "headers": [(b"content-type", b"application/json")],
-            })
-            request.scope["app"] = SimpleNamespace(
-                state=SimpleNamespace(
-                    orchestration_bridge=bridge,
-                    history_store=store,
-                    usage_gate_enforced=False,
-                    usage_gate=None,
-                    b66_member_admin_store=SimpleNamespace(
-                        is_admin=False, runtime_access=None,
-                    ),
-                    settings=SimpleNamespace(runtime_mode="mock"),
-                    auto_grounding=grounding,
-                )
-            )
-            request._body = post_data
-            response = _run_sync(lambda: routes.api_orchestration(request))
-            return response.status_code, response.body
+        async def chat_body(post_data):
+            request = chat_request(json.loads(post_data), store, RecordingModel(ANSWER_TEXT))
+            request.app.state.auto_grounding = grounding
+            return await stream_body(request)
 
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         port = httpd.server_address[1]
@@ -157,23 +111,18 @@ class OrchestrationSavedSourcesReopen(unittest.TestCase):
         def route_handler(route):
             url = route.request.url
             path = url.split("?")[0]
-            if path.endswith("/api/orchestration/status"):
-                route.fulfill(status=200, content_type="application/json",
-                              body=json.dumps({"orchestration_ready": True,
-                                               "authenticated": True}))
-            elif path.endswith("/api/auth/status"):
+            if path.endswith("/api/auth/status"):
                 route.fulfill(status=200, content_type="application/json",
                               body=json.dumps(SIGNED_IN))
-            elif path.endswith("/api/orchestration"):
-                status, body = orchestration_body(
-                    (route.request.post_data or "").encode("utf-8"),
-                )
-                if status == 200:
-                    captured["conversation_id"] = json.loads(body)["conversation_id"]
-                route.fulfill(status=status, content_type="application/json", body=body)
             elif path.endswith("/api/chat/stream"):
-                route.fulfill(status=500, content_type="application/json",
-                              body=json.dumps({"error": "stream must not be used"}))
+                status, body = _run_sync(lambda: chat_body(route.request.post_data))
+                if status != 200:
+                    route.fulfill(status=status, content_type="application/json", body=body)
+                else:
+                    event, data = sse_frames(body)[-1]
+                    assert event == "done", body
+                    captured["conversation_id"] = data["conversation_id"]
+                    route.fulfill(status=200, content_type="text/event-stream", body=body)
             elif "/api/conversations/" in path:
                 detail = _run_sync(lambda: store.get_conversation(
                     OWNER, captured["conversation_id"],
@@ -214,7 +163,7 @@ class OrchestrationSavedSourcesReopen(unittest.TestCase):
                 page.wait_for_selector("#messageInput")
                 page.wait_for_timeout(1200)
 
-                # 1) 전송 → orchestration 응답의 출처가 접힌 목록으로 보인다
+                # 1) 전송 → 채팅 스트림 답의 출처가 접힌 목록으로 보인다
                 page.locator("#messageInput").fill(USER_TEXT)
                 page.locator("#sendButton").click()
                 page.wait_for_selector(

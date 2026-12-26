@@ -20,6 +20,27 @@ for _p in (
     if _p not in _sys.path:
         _sys.path.insert(0, _p)
 
+# No test may change a real scheduled task, service or install folder of the PC it runs on: what a test starts and
+# what it writes is looked at first. The guard is kept with the connector's tests and is loaded here by its path
+# (apps/claw-connect/tests/_support): this folder's tests do not import that app. A tree that does not hold those
+# files has nothing installed to guard, and nothing to load.
+def _load_real_pc_guard(folder) -> None:
+    import importlib.util
+
+    for name in ("real_pc_gate", "real_pc_guard", "install_sandbox"):
+        path = folder / (name + ".py")
+        if name in _sys.modules or not path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        _sys.modules[name] = module
+        spec.loader.exec_module(module)
+    if "real_pc_guard" in _sys.modules:
+        _sys.modules["real_pc_guard"].install()
+
+
+_load_real_pc_guard(_repo_root / "apps" / "claw-connect" / "tests" / "_support")
+
 import importlib
 import json
 import os
@@ -138,7 +159,6 @@ _HOLD_POLICY_MODULES = {
     "test_saved_outputs.py",
     "test_tier_route_consumer_coverage.py",
     "test_unassigned_profile_gate.py",
-    "test_b54_claw_general_hold_quota_and_evidence.py",
     # Derivation/identity tests that pin the real shared declaration, plus the
     # admin-gate tests that need the real executable set, must not run against
     # the synthetic Plus route.
@@ -159,6 +179,9 @@ _HOLD_POLICY_MODULES = {
     # (including the administrator exact model), so the synthetic Plus route
     # would erase the contract under test.
     "test_5015_orchestration_tier_model.py",
+    # 예약 실행이 주인의 등급별 실제 등록부 라우트(plus 포함)를 모델 서버 요청에
+    # 싣는지 보는 시험: 합성 Plus 라우트가 그 등급만 바꿔치기하면 안 된다.
+    "test_cron_owner_grade_261222.py",
 }
 
 
@@ -223,7 +246,6 @@ def _synthetic_plus_route_for_non_policy_contracts(
         "app.model_policy",
         "app.central_model_route_runtime",
         "app.claw_routes",
-        "app.claw_general_routes",
         "kagent.p01_adapter",
         "kagent.p01_orchestration_client",
     ):
@@ -334,6 +356,10 @@ def pytest_configure(config):
         "markers",
         "allow_network: 외부 네트워크 접속을 허용하는 시험",
     )
+    # #261223: 시험 모듈을 모으기 전에 한 번, 시험용 정적 서버가 연결을 이어 쓰게 한다.
+    from _support import static_http_keep_alive
+
+    static_http_keep_alive.install()
 
 
 @pytest.fixture(autouse=True)

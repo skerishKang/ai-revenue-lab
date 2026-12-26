@@ -21,7 +21,7 @@ from deploy_harness import BASH_BIN, BASH_BIN_SKIP_REASON
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "helper_env_apply.sh"
-URL = "https://downloads.padiem.net/pc-helper/0.3.0-rc15/padiem-user-helper.exe"
+URL = "https://downloads.padiem.net/pc-helper/0.3.0-rc17/padiem-user-helper.exe"
 NEW_VALUES = {
     "PC_USER_HELPER_INSTALL_URL": URL,
     "PC_USER_HELPER_SHA256": "a" * 64,

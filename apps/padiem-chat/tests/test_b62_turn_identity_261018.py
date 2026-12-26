@@ -1,8 +1,7 @@
 """Owner item 5: Chat and Claw must render one turn, and must keep two lanes.
 
 A Claw turn is written to the same `conversations`/`messages` rows with the same
-`product_scope='b62-chat'` as a Chat turn (apps/padiem-chat/app/claw_general_routes.py
-vs app/chat_routes.py). Before this change the thread was styled by which mode the
+`product_scope='b62-chat'` as a Chat turn (app/chat_routes.py, app/orchestration_routes.py). Before this change the thread was styled by which mode the
 shell happened to be in, so the same stored row changed appearance when the user
 switched modes.
 

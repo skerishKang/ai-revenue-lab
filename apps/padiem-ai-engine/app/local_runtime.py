@@ -31,6 +31,7 @@ import hmac
 import json
 from contextvars import ContextVar
 import logging
+import math
 import os
 import stat
 import time
@@ -42,6 +43,7 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 import httpx
+from padiem_ai_core.b14_streaming import B14_STREAM_PREVIEW_PATH
 
 from app.local_admission_binding import admission_binding_for
 from app.local_google_oauth_binding import google_oauth_binding_for
@@ -289,6 +291,51 @@ class LocalChatServiceBinding:
         return _chat_edge_secret_from_file(self._edge_file)
 
     @staticmethod
+    def _request_wait_seconds(body: bytes) -> float:
+        """The wait this request asks Chat to hold, when it carries one."""
+        try:
+            payload = json.loads(body)
+        except (TypeError, ValueError):
+            return 0.0
+        wait = payload.get("wait") if isinstance(payload, dict) else None
+        if isinstance(wait, bool) or not isinstance(wait, (int, float)):
+            return 0.0
+        value = float(wait)
+        return value if math.isfinite(value) and value > 0 else 0.0
+
+    @staticmethod
+    def _response_headers(response: Any) -> dict[str, str]:
+        """Keep content-type and the two named PC-wait headers, nothing else."""
+        raw = getattr(response, "headers", None)
+        getter = getattr(raw, "get", None)
+        items = getattr(raw, "items", None)
+
+        def read(name: str) -> str:
+            if callable(getter):
+                try:
+                    value = getter(name)
+                except (AttributeError, TypeError, ValueError):
+                    value = None
+                if isinstance(value, str):
+                    return value
+            if callable(items):
+                try:
+                    pairs = items()
+                except (AttributeError, TypeError, ValueError):
+                    return ""
+                for key, value in pairs:
+                    if str(key).lower() == name and isinstance(value, str):
+                        return value
+            return ""
+
+        headers = {"content-type": read("content-type") or "application/json"}
+        for name in ("x-padiem-pc-wait-protocol", "x-padiem-pc-status-wait"):
+            value = read(name)
+            if value:
+                headers[name] = value
+        return headers
+
+    @staticmethod
     def _edge_headers(method: str, path: str, secret: str) -> dict[str, str]:
         """The four headers Chat's edge verifier expects, one fresh id per call.
 
@@ -328,16 +375,23 @@ class LocalChatServiceBinding:
         body = getattr(request, "body", b"")
         if not isinstance(body, (bytes, bytearray)):
             body = bytes(body)
+        body = bytes(body)
+        timeout = self._timeout
+        wait = self._request_wait_seconds(body)
+        if wait > 0:
+            # Chat holds the status answer while the queue waits for the PC.
+            # The read allowance must outlive that wait, not cut it early.
+            timeout = httpx.Timeout(self._timeout, read=self._timeout + wait)
         client = (
             self._client
-            or httpx.AsyncClient(follow_redirects=False, timeout=self._timeout)
+            or httpx.AsyncClient(follow_redirects=False, timeout=timeout)
         )
         try:
             response = await client.request(
                 method,
                 self._origin + forward_path,
                 headers=headers,
-                content=bytes(body),
+                content=body,
             )
         except httpx.HTTPError:
             raise LocalRuntimeError("p01_local_chat_unreachable") from None
@@ -347,7 +401,7 @@ class LocalChatServiceBinding:
         return LocalServiceResponse(
             response.content,
             status=response.status_code,
-            headers={"content-type": response.headers.get("content-type", "application/json")},
+            headers=self._response_headers(response),
         )
 
 
@@ -401,6 +455,42 @@ class LocalByteStream:
 
     def getReader(self) -> _BytesReader:
         return _BytesReader(self._payload)
+
+
+class _LiveReader:
+    """The reader of one HTTP body that is still arriving."""
+
+    def __init__(self, response: Any) -> None:
+        self._response = response
+        self._chunks = response.aiter_bytes()
+
+    async def read(self) -> Any:
+        try:
+            chunk = await anext(self._chunks)
+        except StopAsyncIteration:
+            await self._response.aclose()
+            return _ReaderResult(done=True, value=None)
+        except httpx.HTTPError:
+            # The same failure whether the connection breaks before the answer or in it.
+            await self._response.aclose()
+            raise LocalRuntimeError("p01_local_b14_unreachable") from None
+        return _ReaderResult(done=False, value=chunk)
+
+    async def cancel(self) -> None:
+        await self._response.aclose()
+
+    def releaseLock(self) -> None:
+        return None
+
+
+class LocalLiveByteStream:
+    """An event stream handed on as it arrives; ``LocalByteStream`` is one body already read."""
+
+    def __init__(self, response: Any) -> None:
+        self._response = response
+
+    def getReader(self) -> _LiveReader:
+        return _LiveReader(self._response)
 
 
 class _StreamController:
@@ -637,19 +727,24 @@ class LocalB14Binding:
         headers[B14_PROOF_TIME_HEADER] = timestamp
         headers[B14_PROOF_HEADER] = proof
         client = self._loop_client()
+        call = {"method": getattr(request, "method", "POST"), "url": self._origin + path,
+                "headers": headers, "content": payload}
+        live = False
         try:
-            response = await client.request(
-                getattr(request, "method", "POST"),
-                self._origin + path,
-                headers=headers,
-                content=payload,
-            )
+            if path == B14_STREAM_PREVIEW_PATH:
+                # Handed on while it arrives: collected first, its first word would wait for its last.
+                response = await client.send(client.build_request(**call), stream=True)
+                live = response.status_code == 200
+                if not live:
+                    await response.aread()
+            else:
+                response = await client.request(**call)
         except httpx.HTTPError:
             raise LocalRuntimeError("p01_local_b14_unreachable") from None
         return LocalResponse(
             # The binding transport reads ``body.getReader()``; hand it a stream
             # rather than raw bytes so a real B14 answer is readable.
-            LocalByteStream(response.content),
+            LocalLiveByteStream(response) if live else LocalByteStream(response.content),
             status=response.status_code,
             headers={"content-type": response.headers.get("content-type", "application/json")},
         )

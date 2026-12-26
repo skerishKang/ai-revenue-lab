@@ -55,12 +55,17 @@ from b62_live_logout_reuse_check import (  # noqa: E402
     error_code,
     login_bounded,
 )
+from b62_live_long_context_canary import (  # noqa: E402
+    STREAM,
+    CanaryError as StreamError,
+    bounded_stream_call,
+)
 from post_deploy_real_chat_smoke import (  # noqa: E402
-    ORCHESTRATION,
     QA_PASSWORD_ENV,
     QA_USERNAME_ENV,
     conversation_id,
     decide,
+    streamed_turn,
     turn_payload,
 )
 from pc_read_measure import (  # noqa: E402
@@ -161,20 +166,24 @@ def _login(opener) -> str:
 
 # ------------------------------------------------------------------ flow 1
 def flow_chat_turn(flow: Flow, opener) -> str | None:
-    """로그인 → 채팅 1턴. 답 글자를 실제로 받는다(앞 10글자 기록)."""
+    """로그인 → 채팅 1턴. 흐르는 답을 끝까지 모아 읽는다(앞 10글자 기록)."""
     cookie = _login(opener)
-    status, payload, _ = bounded_call(
-        opener, ORCHESTRATION, method="POST", payload=turn_payload(),
-        timeout=120, cookie=cookie,
-    )
+    parts: list[str] = []
+    try:
+        status, payload = streamed_turn(bounded_stream_call(
+            opener, STREAM, payload=turn_payload(),
+            timeout=120, cookie=cookie, on_delta=parts.append,
+        ))
+    except StreamError as exc:
+        # 로그인 쪽과 다른 예외 종류다. 여기서 바꾸지 않으면 뒤 흐름까지 모두 멈춘다.
+        raise CanaryError(exc.public_code) from exc
     verdict, code = decide(status, payload)
     if verdict == "FAIL":
         # 판정은 그대로 두고, 받은 HTTP 상태와 (정제된) 오류 코드만 함께 남긴다.
         flow.fail(f"http_{status}_{code}")
         return None
-    answer = payload.get("answer") if isinstance(payload, dict) else None
     # 429/503 상한은 기존 계약대로 통과로 기록하되 코드를 남긴다.
-    flow.pass_(_head(answer, HEAD_CHAT), code=code)
+    flow.pass_(_head("".join(parts), HEAD_CHAT), code=code)
     return conversation_id(payload)
 
 

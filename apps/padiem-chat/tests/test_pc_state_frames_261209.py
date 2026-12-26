@@ -12,13 +12,10 @@
 from __future__ import annotations
 
 import asyncio
-import json
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 
-from app import orchestration_routes as routes
 from app import pc_dispatch_wait_window as window
 from app.chat_pc_drive import CHAT_PC_QUERY_AGENT_ID, _execute_chat_pc_files_lane
 from app.orchestration_bridge import B62EngineOrchestrationBridge
@@ -33,64 +30,15 @@ PLAN = {
 CODE = window.PC_DISPATCH_NO_RESULT_CODE
 
 
-class _ToolStream:
-    def __init__(self):
-        self.emitted = False
+async def _frames(monkeypatch, execute):
+    from _support import pc_http_boundary as h
+    from app import chat_pc_drive
 
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        if self.emitted:
-            raise StopAsyncIteration
-        self.emitted = True
-        return SimpleNamespace(
-            tool_call=SimpleNamespace(name="files_list"),
-            delta_thought=None,
-            delta_content=None,
-            done=False,
-        )
-
-    async def aclose(self):
-        pass
-
-
-@asynccontextmanager
-async def _tier(*args, **kwargs):
-    yield
-
-
-async def _frames(monkeypatch, execute) -> list[dict]:
-    async def open_stream(*args, **kwargs):
-        return _ToolStream()
-
-    monkeypatch.setattr(routes, "_model_first_open_stream", open_stream)
-    monkeypatch.setattr(routes, "execute_model_first_tool", execute)
-    monkeypatch.setattr(routes, "chat_request_tier_context", _tier)
-    window.reset_wait_reason()
-    try:
-        frames = []
-        async for chunk in routes._model_first_ndjson(
-            SimpleNamespace(headers={}),
-            timing=routes.OrchestrationTiming(),
-            raw={"pc_run_id": RUN, "tier": "free"},
-            messages=[],
-            skill=None,
-            policy=SimpleNamespace(model_id="synthetic"),
-            context=None,
-            tools=(SimpleNamespace(name="files_list"),),
-            uid="owner",
-            user_text="드라이브 목록",
-            conversation_id=None,
-            store=None,
-            grounding_notice={},
-            grounded_evidence=[],
-            grounding_context=None,
-        ):
-            frames.append(json.loads(chunk))
-        return frames
-    finally:
-        window.reset_wait_reason()
+    app, _, _ = h._wire(monkeypatch)
+    monkeypatch.setattr(chat_pc_drive, "execute_chat_pc_drive_lane", execute)
+    response = await h._post(app, h.LIST_ONLY, pc_run_id=RUN)
+    assert response.status_code == 200, response.text
+    return [{"type": kind, **data} for kind, data in h.sse_frames(response.text)]
 
 
 def _progress_kinds(frames) -> list[str]:
@@ -108,7 +56,7 @@ def _done(frames) -> dict:
 
 def _delta_text(frames) -> str:
     return "".join(
-        frame.get("text", "") for frame in frames if frame.get("type") == "delta"
+        frame["delta"] for frame in frames if frame.get("type") == "delta"
     )
 
 
@@ -198,27 +146,6 @@ async def test_successful_tool_completes_with_complete_status(monkeypatch):
     assert done["turn_status"] == "complete"
     assert "error_code" not in done
     assert "pc_pending" not in done
-
-
-def test_model_first_payload_carries_turn_status_fields():
-    failed = routes._model_first_payload(
-        "실패 문구", CONVERSATION, {}, [],
-        turn_status="failed", error_code=CODE,
-    )
-    assert failed["turn_status"] == "failed"
-    assert failed["error_code"] == CODE
-
-    pending = routes._model_first_payload(
-        window.PC_RESULT_WAITING_TEXT, CONVERSATION, {}, [],
-        turn_status="in_progress", pc_pending=True, run_id=RUN,
-    )
-    assert pending["turn_status"] == "in_progress"
-    assert pending["pc_pending"] is True
-    assert pending["run_id"] == RUN
-
-    done = routes._model_first_payload("ok", CONVERSATION, {}, [])
-    assert done["turn_status"] == "complete"
-    assert "error_code" not in done and "pc_pending" not in done
 
 
 class _Store:

@@ -99,7 +99,6 @@ const ANSWER_GENERATION_PATHS = new Set([
   "/api/orchestration/resume",
   "/api/chat",
   "/api/chat/stream",
-  "/api/claw/general",
   "/api/claw/manual-intake/execute",
   "/api/claw/manual-intake/preview",
   "/api/b66/ai/chat",
@@ -120,11 +119,17 @@ const ENROLLMENT_WORKER_PATHS = new Set([
   "/api/claw/connector/enrollments/redeem",
   "/api/claw/connector/android-enrollment/disconnect",
 ]);
-// Resumable chunked uploads (tus, /api/projects/*/files/tus) hold the request
-// open while a ≤90MB chunk drains to COM2 — a healthy upload must not die on
-// the plain write deadline. PATCH/POST on those paths get their own allowance
-// (TUS_UPLOAD_TIMEOUT_MS); the HEAD offset check keeps the API read deadline.
+// File uploads hold the request open while the file (or one ≤90MB tus chunk) drains
+// to COM2 — a healthy upload must not die on the plain write deadline. PATCH/POST on
+// every upload lane below gets its own allowance (TUS_UPLOAD_TIMEOUT_MS); the HEAD
+// offset check keeps the API read deadline. A new upload lane is added to this list.
 const DEFAULT_TUS_TIMEOUT_MS = 180000;
+const FILE_UPLOAD_PATHS = [
+  /^\/api\/projects\/[^/]+\/files\/tus(?:\/|$)/,
+  /^\/api\/chat\/attachments\/tus(?:\/|$)/,
+  /^\/api\/claw\/office\/web-sources\/tus(?:\/|$)/,
+  /^\/api\/document-conversions\/[^/]+\/files$/,
+];
 // The common-login callback is a redirect, but COM2 only answers it after an OAuth
 // exchange, a JWKS verification and an identity RPC. Under the plain read deadline
 // the browser saw upstream_timeout while the host was still finishing the login, so
@@ -472,12 +477,14 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
       "/api/account/delete", "/api/account/shared-delete", "/api/bookai/account/shared-delete",
     ]).has(url.pathname);
     const authCallback = READ_METHODS.has(request.method) && url.pathname === "/auth/shared/callback";
-    const authWrite = !READ_METHODS.has(request.method) && url.pathname.startsWith("/api/auth/");
+    // The login renewal does the same host work, and its answer carries a one-time cookie.
+    const authWrite = !READ_METHODS.has(request.method) && (
+      url.pathname.startsWith("/api/auth/") || url.pathname === "/auth/shared/refresh");
     const voiceSttWrite = !READ_METHODS.has(request.method) &&
       (url.pathname === "/api/voice/live-token" || url.pathname === "/api/voice/transcribe");
-    const tusWrite = (request.method === "PATCH" || request.method === "POST") &&
-      /^\/api\/projects\/[^/]+\/files\/tus(?:\/|$)/.test(url.pathname);
-    const uploadWrite = tusWrite ||
+    const fileUpload = (request.method === "PATCH" || request.method === "POST") &&
+      FILE_UPLOAD_PATHS.some((path) => path.test(url.pathname));
+    const uploadWrite = fileUpload ||
       /multipart\/form-data/i.test(request.headers.get("content-type") || "");
     const upstreamTimeout = numeric(env.UPSTREAM_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
     const healthProbe = url.pathname === "/health" && (request.method === "GET" || request.method === "HEAD");
@@ -506,7 +513,7 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
       : accountDelete ? 60000
       : apiRead ? numeric(env.API_READ_TIMEOUT_MS, DEFAULT_API_READ_TIMEOUT_MS)
       : authCallback ? numeric(env.AUTH_CALLBACK_TIMEOUT_MS, DEFAULT_AUTH_CALLBACK_TIMEOUT_MS)
-      : tusWrite ? numeric(env.TUS_UPLOAD_TIMEOUT_MS, DEFAULT_TUS_TIMEOUT_MS)
+      : fileUpload ? numeric(env.TUS_UPLOAD_TIMEOUT_MS, DEFAULT_TUS_TIMEOUT_MS)
       : authWrite ? numeric(env.AUTH_WRITE_TIMEOUT_MS, DEFAULT_AUTH_WRITE_TIMEOUT_MS)
       : voiceSttWrite ? numeric(env.VOICE_STT_WRITE_TIMEOUT_MS, DEFAULT_VOICE_STT_WRITE_TIMEOUT_MS)
         : upstreamTimeout;

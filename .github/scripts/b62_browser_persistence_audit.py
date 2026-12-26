@@ -70,6 +70,17 @@ SIDEBAR_MEMORY_USAGE = re.compile(
     r'|setItem\(\s*HISTORY_EXPANDED_KEY\s*,\s*"[01]"\s*\))'
 )
 
+# #10265 / #10271 owner decision: the language button remembers one picked
+# language value. That is a UI setting, not data: ONE key, ONE file, TWO
+# literal values ("ko" and "en"), exact call shapes. No variable, third value,
+# remove or clear is accepted. Every other localStorage use stays a violation.
+LOCALE_FILE = "apps/padiem-chat/static/locale.js"
+LOCALE_DECLARATION = 'const LOCALE_STORAGE_KEY = "padiem.chat.locale";'
+LOCALE_USAGE = re.compile(
+    r'window\.localStorage\.(?:getItem\(\s*LOCALE_STORAGE_KEY\s*\)'
+    r'|setItem\(\s*LOCALE_STORAGE_KEY\s*,\s*"(?:ko|en)"\s*\))'
+)
+
 # #9646 owner decision: the Glass background-motion choice is a user setting
 # that must survive opening a fresh tab or bookmark, which the bgmotion URL
 # parameter alone cannot do. It is a UI-state flag, not data: ONE key, TWO
@@ -125,6 +136,17 @@ def _is_reviewed_sidebar_memory(relative: str, text: str, start: int, declaratio
     return bool(SIDEBAR_MEMORY_USAGE.search(line))
 
 
+def _is_reviewed_locale(relative: str, text: str, start: int, declaration_count: int) -> bool:
+    """#10265 / #10271: the one reviewed language value, one key, literal ko/en shapes."""
+
+    if relative != LOCALE_FILE or declaration_count != 1:
+        return False
+    if LOCALE_DECLARATION not in text:
+        return False
+    _line_number, line = _line_slice(text, start)
+    return bool(LOCALE_USAGE.search(line))
+
+
 def _is_reviewed_bg_motion(relative: str, text: str, start: int, declaration_count: int) -> bool:
     """#9646: the one reviewed background-motion flag, one key, closed shapes."""
 
@@ -174,6 +196,7 @@ def main() -> None:
     push_client_allowances = 0
     auth_hint_allowances = 0
     sidebar_memory_allowances = 0
+    locale_allowances = 0
     bg_motion_allowances = 0
 
     for path in files:
@@ -183,6 +206,7 @@ def main() -> None:
         push_declarations = text.count(PUSH_CLIENT_DECLARATION)
         hint_declarations = text.count(AUTH_HINT_DECLARATION)
         memory_declarations = text.count(SIDEBAR_MEMORY_DECLARATION)
+        locale_declarations = text.count(LOCALE_DECLARATION)
         bg_motion_declarations = text.count(BG_MOTION_DECLARATION)
 
         for name, pattern in FORBIDDEN.items():
@@ -201,6 +225,11 @@ def main() -> None:
                     relative, text, match.start(), memory_declarations
                 ):
                     sidebar_memory_allowances += 1
+                    continue
+                if name == "localStorage" and _is_reviewed_locale(
+                    relative, text, match.start(), locale_declarations
+                ):
+                    locale_allowances += 1
                     continue
                 if name == "localStorage" and _is_reviewed_bg_motion(
                     relative, text, match.start(), bg_motion_declarations
@@ -231,6 +260,8 @@ def main() -> None:
     print(f"auth_hint_scope={AUTH_HINT_FILE}:padiem.chat.auth.lastSignedIn=\"1\"")
     print(f"sidebar_memory_storage_lines={sidebar_memory_allowances}")
     print(f"sidebar_memory_scope={SIDEBAR_MEMORY_FILE}:padiem.chat.sidebar.historyExpanded=0|1")
+    print(f"locale_storage_lines={locale_allowances}")
+    print(f"locale_scope={LOCALE_FILE}:padiem.chat.locale=\"ko\"|\"en\"")
     print(f"bg_motion_storage_lines={bg_motion_allowances}")
     print("bg_motion_scope=apps/padiem-chat/static/theme-init.js,apps/padiem-chat/static/theme.js:padiem.glass.bgMotion=on|off")
     print(f"web_push_service_worker_lines={push_client_allowances}")

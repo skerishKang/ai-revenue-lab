@@ -21,6 +21,7 @@ import httpx
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 from .provider_timeout_diagnostics import timeout_phase_of
+from .provider_http import ProviderBorrow, mark_connection, post_sent
 
 FIRST_BYTE_TIMEOUT_ENV = "BUSINESS14_FIRST_BYTE_TIMEOUT_SECONDS"
 ATTEMPT_TIMEOUT_ENV = "BUSINESS14_ATTEMPT_TIMEOUT_SECONDS"
@@ -176,6 +177,33 @@ def first_byte_bound_is_attempt_total() -> bool:
     return _FINAL_COMPLETED_ATTEMPT.get()
 
 
+def stream_attempt_wall_seconds(
+    policy: B14TimeoutPolicy, remaining_seconds: float, successors: int,
+) -> float:
+    """Pre-answer wall of one streamed attempt that has ``successors`` behind it.
+
+    12-22 production calls: the first candidate's first byte timed out at 15 s,
+    the second candidate then held the rest of the 55 s chain to its own wall
+    and the third was recorded ``dispatched=false`` — never called (5 of 24
+    calls that day). While a candidate remains behind this attempt, the wall
+    keeps one configured first-byte window (``first_byte_seconds``, 15 s) for
+    every successor: ``max(first byte, remaining - 15 s x successors)``, capped
+    by what is left. The configured first-byte bound is the floor (a healthy
+    first candidate's answer start is not cut below the bound it always had),
+    and there is no equal-share split: with a long roster the early candidates
+    each get their first-byte window and whatever is left reaches the next one.
+
+    With no successor left (or nothing left in the chain) the remaining chain
+    seconds are returned unchanged: the last candidate keeps its own generous
+    rule, which the callers apply on top of this value.
+    """
+    if successors <= 0:
+        return remaining_seconds
+    per_successor = policy.first_byte_seconds
+    kept_for_successors = max(per_successor, remaining_seconds - per_successor * successors)
+    return min(remaining_seconds, kept_for_successors)
+
+
 def effective_first_byte_seconds(policy: B14TimeoutPolicy | None = None) -> float:
     """The first-byte limit for the current call (see the final-attempt scopes)."""
     stream_budget = final_stream_first_token_seconds()
@@ -190,7 +218,10 @@ def effective_first_byte_seconds(policy: B14TimeoutPolicy | None = None) -> floa
 class ProviderAttemptTimeout(TimeoutError):
     """A bounded upstream wait, classified without preserving vendor text."""
 
-    def __init__(self, reason: str, *, phase: str | None = None) -> None:
+    def __init__(
+        self, reason: str, *, phase: str | None = None,
+        source: httpx.Request | httpx.Response | None = None,
+    ) -> None:
         # #9632: "stream_idle" names a post-first-byte stall of the idle bound
         # itself, so the journal can tell it from the attempt-total wall. The
         # ledger vocabulary stays {"first_byte", "attempt_total",
@@ -203,11 +234,14 @@ class ProviderAttemptTimeout(TimeoutError):
         # A connect/pool/write expiry never reached the provider; a read expiry
         # did, so only the former may be retried on the same route.
         self.timeout_phase = phase
+        # A wall deadline has no transport phase. Preserve only the write
+        # evidence across exception conversion, not the request or its headers.
+        self.lost_post_reply = phase in (None, "read") and post_sent(source)
         super().__init__(reason)
 
 
 async def send_provider_request(
-    client: httpx.AsyncClient,
+    client: httpx.AsyncClient | ProviderBorrow,
     method: str,
     url: str,
     **kwargs,
@@ -220,7 +254,11 @@ async def send_provider_request(
     """
     policy = get_timeout_policy()
     started_at = time.monotonic()
+    kwargs.setdefault("timeout", client.timeout)
+    if isinstance(client, ProviderBorrow):
+        client = client.client
     request = client.build_request(method, url, **kwargs)
+    mark_connection(request)
     first_byte_seconds = effective_first_byte_seconds(policy)
     if final_stream_first_token_seconds() is not None:
         # #10202: the last streaming candidate waits the generous streaming
@@ -241,7 +279,7 @@ async def send_provider_request(
     except (TimeoutError, httpx.TimeoutException) as exc:
         reason = "first_byte" if first_byte_is_limiting else "attempt_total"
         raise ProviderAttemptTimeout(
-            reason, phase=timeout_phase_of(exc),
+            reason, phase=timeout_phase_of(exc), source=request,
         ) from exc
     return response, started_at
 
@@ -271,13 +309,13 @@ async def iter_provider_response_bytes(
             # the 40 s attempt wall does not cut it.
             first_remaining = first_byte_seconds - elapsed
             if first_remaining <= 0:
-                raise ProviderAttemptTimeout("first_byte")
+                raise ProviderAttemptTimeout("first_byte", source=response)
             timeout_seconds = first_remaining
             timeout_reason = "first_byte"
         else:
             attempt_remaining = policy.attempt_seconds - elapsed
             if attempt_remaining <= 0:
-                raise ProviderAttemptTimeout("attempt_total")
+                raise ProviderAttemptTimeout("attempt_total", source=response)
             if final_completed:
                 # The whole answer is the first byte; only the attempt budget bounds it.
                 timeout_seconds = attempt_remaining
@@ -285,7 +323,7 @@ async def iter_provider_response_bytes(
             else:
                 first_remaining = first_byte_seconds - elapsed
                 if first_remaining <= 0:
-                    raise ProviderAttemptTimeout("first_byte")
+                    raise ProviderAttemptTimeout("first_byte", source=response)
                 timeout_seconds = min(first_remaining, attempt_remaining)
                 timeout_reason = (
                     "first_byte" if first_remaining <= attempt_remaining else "attempt_total"
@@ -297,7 +335,7 @@ async def iter_provider_response_bytes(
             return
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise ProviderAttemptTimeout(
-                timeout_reason, phase=timeout_phase_of(exc),
+                timeout_reason, phase=timeout_phase_of(exc), source=response,
             ) from exc
         if not chunk:
             continue

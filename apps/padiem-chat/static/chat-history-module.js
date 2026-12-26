@@ -294,8 +294,28 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "recent-item history-item";
+    const pendingApprovalId = typeof conversation.pending_approval_id === "string"
+      ? conversation.pending_approval_id : "";
     button.textContent = deps.clawConversationIds.has(conversation.id)
       ? `Claw · ${conversation.title}` : conversation.title;
+    let pendingBadge = null;
+    if (pendingApprovalId) {
+      pendingBadge = document.createElement("button");
+      pendingBadge.type = "button";
+      pendingBadge.className = "history-approval-badge";
+      pendingBadge.textContent = deps.uiT("history-approval-pending");
+      pendingBadge.setAttribute("aria-label", deps.uiT("history-approval-pending"));
+      pendingBadge.addEventListener("click", (event) => {
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        if (window.PadiemMcpApprovalEntry?.open) {
+          window.PadiemMcpApprovalEntry.open(pendingApprovalId);
+        } else {
+          window.dispatchEvent(new CustomEvent("padiem:mcp-approval-focus", {
+            detail: { approval_id: pendingApprovalId },
+          }));
+        }
+      });
+    }
     historyButtons.set(conversation.id, { button, title: conversation.title });
     button.addEventListener("click", () => deps.openSavedConversation(conversation.id));
     const actions = document.createElement("details");
@@ -374,6 +394,7 @@
     menu.append(rename, pin, remove);
     actions.append(more, menu);
     row.append(button, actions);
+    if (pendingBadge) button.after(pendingBadge);
     return row;
   }
   function stopWatchingMore() {
@@ -599,6 +620,9 @@
       listState.loaded = false;
       renderHistoryLoadFailed();
       return;
+    }
+    if (typeof window.PadiemMcpApprovalEntry?.setPending === "function") {
+      window.PadiemMcpApprovalEntry.setPending(data.pending_approvals, data.pending_approval_id);
     }
     try {
       clearHistoryActionStatus();

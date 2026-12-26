@@ -791,9 +791,16 @@ def test_owner_tier_fallback_is_tried_before_first_visible_token(monkeypatch, ti
     )
 
     if timeout_case == "chain_budget":
-        assert response.status_code == 504, response.text
-        assert response.json()["error"]["code"] == "upstream_timeout"
-        assert attempts == [MODEL]
+        # The chain-limited wall now keeps one first-byte window for the
+        # candidate behind this one, so the successor is dispatched before the
+        # chain budget runs out and its answer reaches the caller. The cut
+        # attempt keeps its own chain_budget evidence — before this rule the
+        # first attempt held the whole chain and the successor was never
+        # called, which is the starvation the reservation removes.
+        assert response.status_code == 200, response.text
+        frames = _json_data_frames(response.text)
+        assert frames[0]["choices"][0]["delta"]["content"] == "backup token"
+        assert attempts == [MODEL, fallback["model_id"]]
         assert records and any(
             item.timeout_reason == "chain_budget" for item in records[-1].attempts
         )

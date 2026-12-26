@@ -245,6 +245,7 @@
       let currentTurnCommitted = false;
       let utteranceSeq = 0;
       let rotationStartedAt = 0;
+      let held = false;
       let sessionSeq = 0;
       const handoff =
         authority && typeof authority.createAudioHandoffBuffer === "function"
@@ -409,6 +410,7 @@
               return;
             }
             stream = activeStream;
+            hold(held);
             const Ctor = win.AudioContext || win.webkitAudioContext;
             if (typeof Ctor !== "function") {
               emitError("capture-unavailable");
@@ -482,6 +484,7 @@
         } catch (e) {
           fallback = null;
         }
+        if (fallback && held && typeof fallback.hold === "function") fallback.hold(true);
         if (!fallback || typeof fallback.stop !== "function") {
           stopped = true;
           emitError(reason || "live-unavailable");
@@ -676,10 +679,18 @@
         resetTurn();
       }
 
+      /** A held microphone keeps its session and sends silence. */
+      function hold(on) {
+        held = on === true;
+        const tracks = stream ? stream.getTracks() : [];
+        for (let i = 0; i < tracks.length; i += 1) tracks[i].enabled = !held;
+        if (fallback && typeof fallback.hold === "function") fallback.hold(held);
+      }
+
       micDesired = true;
       connect();
 
-      return { stop: stop };
+      return { stop: stop, hold: hold };
     };
   }
 

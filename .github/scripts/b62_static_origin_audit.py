@@ -57,6 +57,10 @@ LICENSE_NOTICE_URLS = frozenset({
     "https://github.com/microsoft/playwright-mcp",
     "https://github.com/microsoft/playwright",
     "https://www.apache.org/licenses/LICENSE-2.0",
+    # The PC connection installs MeshAgent, which talks to a MeshCentral server; both
+    # are Apache-2.0 and share the license text above. Navigation only, as before.
+    "https://github.com/Ylianst/MeshCentral",
+    "https://github.com/Ylianst/MeshAgent",
 })
 
 
@@ -74,6 +78,7 @@ TUTORIAL_HELP_NAVIGATION_URLS = {
         "https://bookai.padiem.net/",
     }),
     "apps/padiem-chat/static/help.html": frozenset({
+        "https://mcp.padiem.net/api/mcp",
         "https://chat.padiem.net/api/mcp",
     }),
 }

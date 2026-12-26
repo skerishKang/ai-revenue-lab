@@ -150,6 +150,8 @@ def test_license_navigation_is_exact_url_and_file_scoped():
         "https://github.com/microsoft/playwright-mcp",
         "https://github.com/microsoft/playwright",
         "https://www.apache.org/licenses/LICENSE-2.0",
+        "https://github.com/Ylianst/MeshCentral",
+        "https://github.com/Ylianst/MeshAgent",
     }
     assert audit.LICENSE_NOTICE_URLS == allowed
     for url in allowed:

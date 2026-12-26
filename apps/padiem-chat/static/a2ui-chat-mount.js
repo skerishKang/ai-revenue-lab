@@ -60,6 +60,21 @@
     return true;
   }
 
+  // The drawing module is fetched from this site only when an answer holds a chart.
+  let chartModule = null;
+  function loadChart() {
+    if (!chartModule) {
+      chartModule = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "./a2ui-chart.js";
+        script.addEventListener("load", resolve, { once: true });
+        script.addEventListener("error", () => { chartModule = null; reject(new Error("A2UI_CHART_LOAD")); }, { once: true });
+        document.head.appendChild(script);
+      });
+    }
+    return chartModule;
+  }
+
   function lifecycleApi() {
     return window.PadiemChatLifecycle || { states: { COMPLETED: "completed", FAILED: "failed", CANCELLED: "cancelled", TIMED_OUT: "timed_out" } };
   }
@@ -477,7 +492,7 @@
         void sendAnswer(answer, conversationId);
       };
       const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction,
-        downloadCsv: downloadTableCsv, labels: { progress: PROGRESS_COPY[locale()] },
+        downloadCsv: downloadTableCsv, loadChart, labels: { progress: PROGRESS_COPY[locale()] },
         progressOutcome: outcome || "completed" });
       if (!result.ok) return;
       const hasInputs = Boolean(inputFields(host).length);

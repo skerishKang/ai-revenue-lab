@@ -264,7 +264,7 @@
   }
 
   function messageFor(result, t) {
-    if (result.status === 401) return t.login;
+    if (result.status === 401) return window.PadiemPcLogin?.refusal(t.login) || t.login;
     if (result.code === "pc_pairing_not_ready") return t.notReady;
     if (result.code === "pc_pairing_install_url_missing") return t.notReady;
     if (result.code === "pc_pairing_unavailable") return t.unavailable;
@@ -290,7 +290,7 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROGRAM_TIMEOUT_MS);
     try {
-      const response = await fetch(INSTALL_EXE, {
+      const response = await (window.PadiemPcLogin?.send || fetch)(INSTALL_EXE, {
         method: "POST",
         credentials: "same-origin",
         signal: controller.signal,
@@ -439,7 +439,7 @@
     editor.hidden = true;
     const nameField = element("input", "pc-pairing-name-input");
     nameField.type = "text";
-    nameField.value = link.label || "";
+    nameField.value = window.PadiemPcConnectionDisplay.aliasOf(link.label);
     nameField.maxLength = 128;
     nameField.placeholder = t.namePlaceholder;
     nameField.setAttribute("aria-label", t.name);
@@ -463,7 +463,7 @@
       nameField.focus();
     });
     nameCancel.addEventListener("click", () => {
-      nameField.value = link.label || "";
+      nameField.value = window.PadiemPcConnectionDisplay.aliasOf(link.label);
       editor.hidden = true;
     });
     nameSave.addEventListener("click", async () => {
@@ -657,7 +657,7 @@
       if (window.PadiemAuthGate?.authenticated() === false) {
         activeInstall?.unanswered();
         lastLinks = []; lastCodes = [];
-        view.list.replaceChildren(); say(false, t.login); return;
+        view.list.replaceChildren(); say(false, messageFor({ status: 401 }, t)); return;
       }
       if (!silent) say(true, t.loading);
       // A person's look may read the PC; the install poll only watches.
@@ -669,7 +669,7 @@
       const result = flow && typeof flow.refresh === "function"
         ? await flow.refresh()
         : await request(PAIRINGS, { method: "GET", headers });
-      if (version !== readVersion || (watching && watching !== poll)) return;
+      if (version !== readVersion || (watching && watching !== poll) || result.code === "pc_pairing_aborted") return;
       if (!result.ok || result.body?.ok === false) {
         view.list.replaceChildren();
         say(false, messageFor(result, t), result.code || undefined);
@@ -824,7 +824,7 @@
         return pairing && typeof pairing.code === "string" ? pairing : null;
       },
       async renameLink(link, name) {
-        if (typeof name !== "string" || !name.trim()) {
+        if (typeof name !== "string") {
           say(false, t.refused);
           return false;
         }

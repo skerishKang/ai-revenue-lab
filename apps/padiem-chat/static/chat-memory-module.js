@@ -17,6 +17,11 @@
       const clawApprovedError = document.getElementById("clawApprovedError");
       const clawApprovedList = document.getElementById("clawApprovedList");
       const clawApprovedEmpty = document.getElementById("clawApprovedEmpty");
+      const settingsDialog = document.getElementById("settingsDialog");
+      // #261223: the saved-memory list lives inside the Settings dialog.
+      // A page that has no Settings dialog is the standalone module harness,
+      // where the panel itself is the screen; there the owner gate still loads it.
+      const memoryScreenOpen = () => !settingsDialog || settingsDialog.open === true;
 
       let approvedMemoryInFlight = false;
 
@@ -351,7 +356,11 @@
         const wrapper = clawApprovedMemory.closest?.(".settings-section");
         if (wrapper) wrapper.hidden = !show;
         if (clawApprovedDisclosure) clawApprovedDisclosure.hidden = !show;
-        if (show) loadApprovedMemoryList();
+        if (show && memoryScreenOpen()) loadApprovedMemoryList();
+      }
+
+      function loadOpenedMemoryScreen() {
+        if (deps.authState.authenticated === true) loadApprovedMemoryList();
       }
 
       // R5 A2 (rule (b)): registered from app.js at the original listener block.
@@ -359,6 +368,10 @@
         if (clawApprovedRefresh) {
           clawApprovedRefresh.addEventListener("click", () => loadApprovedMemoryList());
         }
+        // #261223: read the saved-memory list every time Settings opens, never
+        // on the first screen. The opener announces it, because older browsers
+        // fire no toggle event on a dialog.
+        if (settingsDialog) window.addEventListener("padiem:settings-open", loadOpenedMemoryScreen);
       }
 
       // R5 A2 (rule (b)): exposes the window contract at the original app.js line.

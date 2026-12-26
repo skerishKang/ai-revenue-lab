@@ -60,7 +60,8 @@
 .a2ui-text,
 .a2ui-table-cell,
 .a2ui-table-wrap,
-.a2ui-table {
+.a2ui-table,
+.rich-table-block .a2ui-table {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;

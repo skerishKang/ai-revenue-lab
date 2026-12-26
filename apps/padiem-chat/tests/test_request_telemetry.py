@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 
 from app.app_factory import create_app
 from app.config import Settings
-from app.request_timing import record_duration, reset_timing, start_timing
+from app.request_timing import record_duration
 from app import orchestration_routes
 from app.request_telemetry import (
     OUTCOME_CLIENT_ERROR,
@@ -28,12 +28,12 @@ from app.request_telemetry import (
     RequestTelemetryMiddleware,
     build_request_event,
     classify_outcome,
-    default_emitter,
     is_safe_request_id,
     new_request_id,
     refusal_code_from_body,
     resolve_route_template,
 )
+
 
 ARTIFACT_ROUTE_TEMPLATE = "/api/claw/manual-intake/artifact/{document_id}"
 EXPECTED_EVENT_KEYS = {
@@ -165,13 +165,19 @@ def test_real_successful_chat_response_keeps_user_input_out_of_event(
     assert private_input not in json.dumps(events[-1])
 
 
-def test_late_installed_orchestration_route_is_covered_by_telemetry(
-    events: list[dict], monkeypatch: pytest.MonkeyPatch
-):
+def test_late_installed_orchestration_route_is_covered_by_telemetry(events: list[dict]):
     app = create_app(settings=_settings(), telemetry_emitter=events.append)
-    orchestration_routes.install_orchestration_routes(app, bridge=None)
-    monkeypatch.setattr(orchestration_routes, "_bridge", lambda request: object())
-    monkeypatch.setattr(orchestration_routes, "_user_id", lambda request: "synthetic-owner")
+    orchestration_routes.install_orchestration_routes(app, None)
+    with TestClient(app) as route_client:
+        response = route_client.post("/api/orchestration/resume", json={"pauseId": "PRIVATE_PAUSE"})
+    assert response.status_code == 503
+    assert events[-1]["route"] == "/api/orchestration/resume"
+    assert events[-1]["error_code"] == "orchestration_unavailable"
+    assert "PRIVATE_PAUSE" not in json.dumps(events[-1])
+
+
+def test_stream_gate_refusal_keeps_private_detail_out_of_telemetry(events: list[dict]):
+    app = create_app(settings=_settings(), telemetry_emitter=events.append)
 
     class _UnavailableGate:
         async def authorize(self, **kwargs):
@@ -193,13 +199,13 @@ def test_late_installed_orchestration_route_is_covered_by_telemetry(
 
     with TestClient(app) as route_client:
         response = route_client.post(
-            "/api/orchestration",
+            "/api/chat/stream",
             json={"messages": [{"role": "user", "content": private_input}]},
         )
 
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "live_abuse_gate_unavailable"
-    assert events[-1]["route"] == "/api/orchestration"
+    assert events[-1]["route"] == "/api/chat/stream"
     assert events[-1]["error_code"] == "live_abuse_gate_unavailable"
     assert "private gate detail" not in json.dumps(events[-1])
     assert private_input not in json.dumps(events[-1])
@@ -271,7 +277,7 @@ async def test_http_200_retryable_engine_error_keeps_server_error_telemetry():
 
     middleware = RequestTelemetryMiddleware(_app, emitter=events.append)
     await middleware(
-        {"type": "http", "method": "POST", "path": "/api/claw/general", "headers": [], "query_string": b""},
+        {"type": "http", "method": "POST", "path": "/api/chat/stream", "headers": [], "query_string": b""},
         _receive,
         _send,
     )

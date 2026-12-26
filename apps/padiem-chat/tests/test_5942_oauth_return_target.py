@@ -40,7 +40,9 @@ class _Settings:
 def test_the_allowlist_is_the_council_and_admin_entries_and_nothing_else() -> None:
     # #8312: "/admin" joins the council entry — the admin hub gate asks for its
     # own screen as the signed-state continuation, same exact-match rule.
-    assert OAUTH_RETURN_TARGETS == frozenset({"/apps/council/", "/admin"})
+    # 2026-12-25: "/?pc_return=1" — the PC connection screen comes back to itself
+    # after a sign-in that ended. Same exact-match rule, one more exact value.
+    assert OAUTH_RETURN_TARGETS == frozenset({"/apps/council/", "/admin", "/?pc_return=1"})
 
 
 @pytest.mark.parametrize(
@@ -64,6 +66,13 @@ def test_the_allowlist_is_the_council_and_admin_entries_and_nothing_else() -> No
         "/admin#ops",
         "/api/chat",
         " /apps/council/",
+        "/?pc_return=2",
+        "/?pc_return=1&next=https://evil.example/",
+        "/?pc_return=1#x",
+        "?pc_return=1",
+        "//evil.example/?pc_return=1",
+        "https://evil.example/?pc_return=1",
+        "/admin?pc_return=1",
     ],
 )
 def test_only_the_exact_declared_entry_is_a_continuation(value: object) -> None:

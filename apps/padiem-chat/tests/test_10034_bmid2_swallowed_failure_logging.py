@@ -1,4 +1,4 @@
-"""#10034 묶음 B 뒤 8곳: swallowed failures keep answers and log one line."""
+"""#10034 묶음 B 뒤 7곳: swallowed failures keep answers and log one line."""
 from __future__ import annotations
 
 import asyncio
@@ -10,12 +10,10 @@ from types import SimpleNamespace
 
 from app import (
     chat_failed_turn,
-    claw_general_conversation,
     claw_web_quote_artifact_publisher,
     ops_alert_delivery,
     pc_presence_instant,
 )
-from _support.claw_general_modules import patch_bound
 
 SECRET = "sk-secret-message-body-never-logged"
 UID = "usr_" + "a" * 32
@@ -237,45 +235,6 @@ def test_partial_exchange_normal_save_returns_id_without_log(caplog):
             store, UID, None, "question", "partial answer"))
     assert saved == "chat_" + "a" * 32
     assert not _records(caplog, chat_failed_turn)
-
-
-# --- claw_general_conversation._save_claw_exchange (line 160) ----------------
-
-
-class _ClawHistory:
-    def __init__(self, *, error=None):
-        self.error = error
-
-    async def append_exchange(
-            self, uid, conversation_id, user_text, answer, project_id,
-            *, product_scope, **extra):
-        if self.error is not None:
-            raise self.error
-        return "chat_" + "a" * 32
-
-
-def _save_claw(monkeypatch, history):
-    patch_bound(monkeypatch, "auth_ready", lambda request: True)
-    patch_bound(monkeypatch, "current_user_id", lambda request: UID)
-    request = SimpleNamespace(app=SimpleNamespace(
-        state=SimpleNamespace(history_store=history)))
-    return asyncio.run(claw_general_conversation._save_claw_exchange(
-        request, conversation_id=None, user_text="question", answer="answer"))
-
-
-def test_claw_exchange_save_error_returns_none_and_logs(monkeypatch, caplog):
-    with caplog.at_level(logging.WARNING, logger=claw_general_conversation.__name__):
-        assert _save_claw(monkeypatch, _ClawHistory(error=RuntimeError(SECRET))) is None
-    _only_entry(
-        caplog, claw_general_conversation, stage="save_claw_exchange",
-        exception="RuntimeError")
-
-
-def test_claw_exchange_normal_save_returns_id_without_log(monkeypatch, caplog):
-    with caplog.at_level(logging.WARNING, logger=claw_general_conversation.__name__):
-        saved = _save_claw(monkeypatch, _ClawHistory())
-    assert saved == "chat_" + "a" * 32
-    assert not _records(caplog, claw_general_conversation)
 
 
 # --- ops_alert_delivery.enqueue_and_deliver (line 367) -----------------------

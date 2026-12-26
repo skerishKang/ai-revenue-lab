@@ -211,7 +211,13 @@
     });
   }
 
-  function completedHeading(waitedMs) {
+  // A turn that ended with a question to the member did not complete any work.
+  function asksMember(article) {
+    return article?.querySelector?.("[data-turn-status-chip]")?.dataset?.turnStatus === "needs_confirmation";
+  }
+
+  function completedHeading(waitedMs, article = null) {
+    if (asksMember(article)) return Object.freeze({ ko: "답을 기다리고 있어요", en: "Waiting for your answer" });
     const seconds = Math.floor(Math.max(0, waitedMs) / 1000);
     const pad = (value) => String(value).padStart(2, "0");
     const clock = `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
@@ -229,5 +235,6 @@
     clearTaskEvent,
     taskStages,
     completedHeading,
+    asksMember,
   });
 })();

@@ -30,13 +30,14 @@
   }
 
   function completedHeadingText(article) {
+    if (article?.dataset?.answerIncomplete === "true") return text("답이 끝까지 오지 않음", "Answer not finished");
     const started = turnStartedAt.get(article);
     let waited = started ? Math.max(0, Date.now() - started) : 0;
     if (!started && article?.dataset) {
       const stored = Number(article.dataset.turnElapsedMs);
       if (Number.isSafeInteger(stored) && stored > 0) waited = stored;
     }
-    const pair = window.PadiemStageTimeline?.completedHeading?.(waited);
+    const pair = window.PadiemStageTimeline?.completedHeading?.(waited, article);
     return pair ? text(pair.ko, pair.en) : text("작업 완료", "Completed");
   }
 
@@ -357,7 +358,7 @@
 
   // #9615 2차: turn-end state chip. Footer text never renders; only the parsed
   // state from the done frame shows. Unknown (no report) is honest.
-  const TURN_STATE_CATALOG = Object.freeze({ complete: Object.freeze({ ko: "완료", en: "Complete" }), in_progress: Object.freeze({ ko: "진행 중", en: "In progress" }), failed: Object.freeze({ ko: "실패", en: "Failed" }), needs_confirmation: Object.freeze({ ko: "확인 필요", en: "Needs confirmation" }), unknown: Object.freeze({ ko: "결과 보고 없음", en: "No final report" }) });
+  const TURN_STATE_CATALOG = Object.freeze({ complete: Object.freeze({ ko: "완료", en: "Complete" }), in_progress: Object.freeze({ ko: "진행 중", en: "In progress" }), failed: Object.freeze({ ko: "실패", en: "Failed" }), needs_confirmation: Object.freeze({ ko: "확인 필요", en: "Needs confirmation" }), incomplete: Object.freeze({ ko: "끝까지 안 옴", en: "Not finished" }), unknown: Object.freeze({ ko: "결과 보고 없음", en: "No final report" }) });
   function turnStateLabel(status) { const item = TURN_STATE_CATALOG[status] || TURN_STATE_CATALOG.unknown; return text(item.ko, item.en); }
   function renderTurnStateChip(article, fields) {
     if (!article || typeof article.querySelector !== "function") return false;
@@ -704,7 +705,7 @@
     if (!node) return;
     // PR1.1 (다): a failed or timed-out turn already says so once in the
     // answer copy and the turn chip; the card's red summary line repeated it.
-    const item = key && key !== "failed" && key !== "timed_out" ? terminalCatalog[key] : null;
+    const item = key && key !== "failed" && key !== "timed_out" && !window.PadiemStageTimeline?.asksMember?.(article) && article.dataset.answerIncomplete !== "true" ? terminalCatalog[key] : null;
     if (!item) {
       node.hidden = true;
       node.removeAttribute("data-state");
@@ -1096,10 +1097,10 @@
       window.PadiemSearchSources.render(article, data.evidence);
     }
     const label = article.querySelector("[data-runtime-label]");
-    // The brand (Padiem Chat / Padiem Claw) stays in [data-assistant-product].
     // A finished answer releases the preparing chip; a real status stays.
     if (label && label.textContent === "AI 답") applyRuntimeLabel(article, "", RUNTIME_LABEL_STATE.STATUS);
     else releasePreparingRuntimeLabel(article);
+    if (window.PadiemChatPcRunModule?.followApproved?.(article, requestPayload, data)) return;
     const conversationState = window.PadiemChatConversationState;
     if (conversationState) {
       conversationState.commitAssistant(requestPayload.messages, data.answer, CHAT_PRODUCT);

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -144,19 +143,13 @@ def test_server_accepts_only_a_canonical_client_recovery_handle():
     assert "lane_run_id = run_id or _new_lane_run_id()" in source
     assert "chat_pc_run_id_conflict" in source
 
-    routes = sheets.server_source("orchestration_routes.py")
-    # The Engine stream now receives the canonical recovery handle only after
-    # the same server PC verification; the surface still owns no PC executor.
-    assert "resolve_chat_pc_stream_context" in routes
-    assert '_client_lane_run_id(raw.get("pc_run_id"))' in routes
-    assert "session_id=pc_run_id" in routes
-    assert "execute_chat_pc_drive_lane" not in routes
-
     chat_routes = sheets.server_source("chat_routes.py")
     # The direct Chat stream entry remains compatible. Its handle travels into the
     # lane so the staged run keeps the browser's id, and into the pinned-scope
     # notice lookup for the same completion frame.
-    assert chat_routes.count("run_id=raw.get(\"pc_run_id\")") == 2
+    # 화면의 실행 번호 하나로 남기고, 상태와 범위도 그 번호로 읽는다.
+    assert 'lane_run_id = raw.get("pc_run_id") or _new_lane_run_id()' in chat_routes
+    assert chat_routes.count("run_id=lane_run_id") == 3
 
     contract = sheets.server_source("request_contract.py")
     assert "\"pc_run_id\", \"web_search\"}" in contract

@@ -268,6 +268,10 @@
     "type": "NoneType"
   },
   {
+    "name": "b14_tier_order_source",
+    "type": "NoneType"
+  },
+  {
     "name": "b66_pc_access_policy",
     "type": "ProductPcAccessPolicy"
   },
@@ -382,14 +386,6 @@
   {
     "name": "claw_web_search_enabled",
     "type": "bool"
-  },
-  {
-    "name": "claw_first_turn_grant_enabled",
-    "type": "bool"
-  },
-  {
-    "name": "claw_first_turn_grant_store",
-    "type": "NoneType"
   },
   {
     "name": "claw_p01_continuation_client",

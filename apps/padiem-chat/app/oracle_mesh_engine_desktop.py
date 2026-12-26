@@ -13,6 +13,7 @@ from .desktop_typed_text import (
     deposit_typed_text, text_is_deliverable, type_marker_op,
 )
 from .history import validate_conversation_id
+from .identity_call_map import link_run
 from .oracle_mesh_contract import _MAX_DESKTOP_ENGINE_BODY_BYTES
 from .oracle_mesh_dispatch import (
     _dispatch_workspace_id, dispatch_oracle_mesh_command_intent,
@@ -84,6 +85,7 @@ async def oracle_mesh_engine_desktop_call(request: Request) -> JSONResponse:
                 not isinstance(payload["desktop_text"], str)
                 or not 0 < len(payload["desktop_text"]) <= _MAX_TYPED_TEXT_CHARS))))):
         return _error(400, "claw_engine_desktop_invalid_body")
+    link_run(payload["run_id"])
     identity = getattr(request.app.state, "control_plane_identity_authority", None)
     if not callable(getattr(identity, "resolve_product_user_for_subject", None)):
         return _error(503, "claw_engine_identity_unavailable")
@@ -356,7 +358,7 @@ async def oracle_chat_engine_pc_drive_call(request: Request) -> JSONResponse:
     # B62 caller, then resolve the shared B54 connector session independently.
     # A B62 session identifies the Chat turn; it is not connector authority.
     uid, session, owner_error = await _engine_pc_files_owner(
-        request, product="chat", subject_id=payload["subject_id"],
+        request, product="chat", subject_id=payload["subject_id"], run_id=payload["run_id"],
     )
     if owner_error is not None:
         return owner_error

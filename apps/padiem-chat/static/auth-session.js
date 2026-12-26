@@ -86,6 +86,8 @@
     bootClosed = false;
   }
   async function readAuthStatus(options) {
+    // #10306: last는 이미 받은 마지막 답만 돌려준다(없으면 null). 요청은 만들지 않는다.
+    if (options && options.last) return statusCache ? statusCache.answer : null;
     const fresh = !!(options && options.fresh);
     if (!fresh && statusInflight) return statusInflight;
     if (!fresh && statusCache && Date.now() - statusCache.at < STATUS_READ_TTL_MS) return statusCache.answer;
@@ -176,7 +178,11 @@
     else window.addEventListener("load", start, { once: true, passive: true });
   }
 
-  window.PadiemAuthStatusRead = Object.freeze({ read: readAuthStatus, readBoot, invalidate: invalidateAuthStatus });
+  window.PadiemAuthStatusRead = Object.freeze({
+    read: readAuthStatus, readBoot, invalidate: invalidateAuthStatus,
+    // 이미 받은 마지막 답을 그 자리에서 돌려준다(없으면 null). 요청은 만들지 않는다.
+    last: () => (statusCache ? statusCache.answer : null),
+  });
   window.PadiemBootIdle = Object.freeze({
     run: runAfterBootPaint,
     // 시험 하니스·bfcache 복귀처럼 기다리지 않고 미뤄둔 읽기를 지금 드레인해야

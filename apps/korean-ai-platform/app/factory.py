@@ -130,6 +130,8 @@ def create_app() -> Starlette:
 
     app = Starlette(routes=routes)
     app.state.jinja_env = jinja_env
+    from app.pilot.tier_fallback import TierOrderSnapshotMiddleware
+    app.add_middleware(TierOrderSnapshotMiddleware)
     from app.pilot.deferred_writes import DeferredWritesMiddleware
     app.add_middleware(DeferredWritesMiddleware)
 
@@ -178,6 +180,8 @@ def create_app() -> Starlette:
     from app.pilot.model_admin_ops import router as model_admin_ops_router
     # One-step Provider registration on the same proof (#9346).
     from app.pilot.provider_register import router as provider_register_router
+    # Owner-editable grade model order on the same proof (#10261).
+    from app.pilot.tier_order_admin import router as tier_order_admin_router
     # One image page per request under its own bounded policy (#5568). The
     # route itself is off unless the deployment opens B14_SCAN_READ_ENABLED.
     from app.pilot.scan_read_routes import router as scan_read_router
@@ -194,6 +198,7 @@ def create_app() -> Starlette:
         *call_ledger_admin_router.routes,
         *credential_slots_router.routes,
         *model_admin_ops_router.routes,
+        *tier_order_admin_router.routes,
         *provider_register_router.routes,
         *scan_read_router.routes,
         *generic_task_router.routes,

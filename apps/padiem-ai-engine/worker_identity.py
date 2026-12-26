@@ -1206,9 +1206,10 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
         from app.pc_context_budget import catalog_compaction_budget
         from app.compaction_d1 import D1ContextArchive
         from app.claw_pc_query_step_driver import (
-            CHAT_APP_ID, build_chat_pc_query_tool_binding,
+            build_chat_pc_query_tool_binding,
             build_claw_pc_query_tool_binding, build_live_pc_query_driver,
         )
+        from kagent.pc_query_adapter import CHAT_APP_ID
         pc_binding = build_claw_pc_query_tool_binding(
             service=chat_service, request_factory=Request, secret=desktop_secret,
             runtime=desktop_binding.tool_runtime,
@@ -1304,7 +1305,7 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
             )
         except (ValueError, TypeError):
             web_xlsx_owner_grant = None
-    pc_catalog = CatalogToolCapabilities(binding, Request)
+    pc_catalog = CatalogToolCapabilities(binding, Request, proof_secret=proof_secret)
     # #6460 5-1: archived context originals live on the Engine's existing
     # ENGINE_CONTINUATION D1 surface. No new binding or store location.
     compaction_db = legacy_worker._binding_value(env, ENGINE_CONTINUATION_BINDING_NAME)
@@ -1346,7 +1347,7 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
             pc_query_step_driver_factory=(
                 (lambda model_id, model_policy, task_type, optimize_for, tool_arguments=None, initial_decision=None:
                     build_live_pc_query_driver(
-                        b14_client=b14_client, model_id=model_id,
+                        b14_client=b14_client, b14_stream_client=b14_stream_client, model_id=model_id,
                         model_policy=model_policy, task_type=task_type,
                         optimize_for=optimize_for,
                         service=chat_service, request_factory=Request,

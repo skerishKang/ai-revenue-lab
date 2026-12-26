@@ -1,7 +1,7 @@
 {
   "mock_local": {
     "outcome": "ok",
-    "state_count": 152,
+    "state_count": 151,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -17,6 +17,7 @@
       "b14_client",
       "b14_model_ops_source",
       "b14_slot_status_source",
+      "b14_tier_order_source",
       "b66_ai_conversation_store",
       "b66_certified_preview_store",
       "b66_certified_quote_bundle_store",
@@ -57,8 +58,6 @@
       "claw_drive_artifact_reader",
       "claw_durable_drive_output_pipeline",
       "claw_engine_desktop_secret",
-      "claw_first_turn_grant_enabled",
-      "claw_first_turn_grant_store",
       "claw_live_sse_enabled",
       "claw_local_access_source",
       "claw_local_connect",
@@ -248,6 +247,7 @@
       "b14_catalog_source",
       "b14_slot_status_source",
       "b14_model_ops_source",
+      "b14_tier_order_source",
       "b66_pc_access_policy",
       "b66_quote_base_url",
       "b66_quote_interpreter",
@@ -277,8 +277,6 @@
       "claw_drive_artifact_reader",
       "claw_live_sse_enabled",
       "claw_web_search_enabled",
-      "claw_first_turn_grant_enabled",
-      "claw_first_turn_grant_store",
       "claw_p01_continuation_client",
       "claw_device_directory_source",
       "claw_pc_device_selection_store",
@@ -343,7 +341,7 @@
   },
   "b14_local": {
     "outcome": "ok",
-    "state_count": 155,
+    "state_count": 154,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -360,6 +358,7 @@
       "b14_model_choice_resolver",
       "b14_model_ops_source",
       "b14_slot_status_source",
+      "b14_tier_order_source",
       "b66_ai_conversation_store",
       "b66_certified_preview_store",
       "b66_certified_quote_bundle_store",
@@ -402,8 +401,6 @@
       "claw_drive_artifact_reader",
       "claw_durable_drive_output_pipeline",
       "claw_engine_desktop_secret",
-      "claw_first_turn_grant_enabled",
-      "claw_first_turn_grant_store",
       "claw_live_sse_enabled",
       "claw_local_access_source",
       "claw_local_connect",
@@ -596,6 +593,7 @@
       "b14_catalog_source",
       "b14_slot_status_source",
       "b14_model_ops_source",
+      "b14_tier_order_source",
       "b66_pc_access_policy",
       "b66_quote_base_url",
       "b66_quote_interpreter",
@@ -625,8 +623,6 @@
       "claw_drive_artifact_reader",
       "claw_live_sse_enabled",
       "claw_web_search_enabled",
-      "claw_first_turn_grant_enabled",
-      "claw_first_turn_grant_store",
       "claw_p01_continuation_client",
       "claw_device_directory_source",
       "claw_pc_device_selection_store",
@@ -695,7 +691,8 @@
       "b66_reasoning_transport_supported",
       "b66_quote_interpreter",
       "b14_slot_status_source",
-      "b14_model_ops_source"
+      "b14_model_ops_source",
+      "b14_tier_order_source"
     ]
   },
   "edge_no_host": {
@@ -708,7 +705,7 @@
   },
   "host_gates_off": {
     "outcome": "ok",
-    "state_count": 156,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -725,6 +722,7 @@
       "b14_client",
       "b14_model_ops_source",
       "b14_slot_status_source",
+      "b14_tier_order_source",
       "b66_ai_conversation_store",
       "b66_certified_preview_store",
       "b66_certified_quote_bundle_store",
@@ -768,8 +766,6 @@
       "claw_drive_artifact_reader",
       "claw_durable_drive_output_pipeline",
       "claw_engine_desktop_secret",
-      "claw_first_turn_grant_enabled",
-      "claw_first_turn_grant_store",
       "claw_live_sse_enabled",
       "claw_local_access_source",
       "claw_local_connect",
@@ -902,7 +898,7 @@
   },
   "edge_on": {
     "outcome": "ok",
-    "state_count": 156,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -919,6 +915,7 @@
       "b14_client",
       "b14_model_ops_source",
       "b14_slot_status_source",
+      "b14_tier_order_source",
       "b66_ai_conversation_store",
       "b66_certified_preview_store",
       "b66_certified_quote_bundle_store",
@@ -962,8 +959,6 @@
       "claw_drive_artifact_reader",
       "claw_durable_drive_output_pipeline",
       "claw_engine_desktop_secret",
-      "claw_first_turn_grant_enabled",
-      "claw_first_turn_grant_store",
       "claw_live_sse_enabled",
       "claw_local_access_source",
       "claw_local_connect",
@@ -1093,7 +1088,7 @@
   },
   "connector_on": {
     "outcome": "ok",
-    "state_count": 156,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -1110,6 +1105,7 @@
       "b14_client",
       "b14_model_ops_source",
       "b14_slot_status_source",
+      "b14_tier_order_source",
       "b66_ai_conversation_store",
       "b66_certified_preview_store",
       "b66_certified_quote_bundle_store",
@@ -1153,8 +1149,6 @@
       "claw_drive_artifact_reader",
       "claw_durable_drive_output_pipeline",
       "claw_engine_desktop_secret",
-      "claw_first_turn_grant_enabled",
-      "claw_first_turn_grant_store",
       "claw_live_sse_enabled",
       "claw_local_access_source",
       "claw_local_connect",

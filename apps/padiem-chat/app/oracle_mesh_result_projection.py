@@ -4,11 +4,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from .claw_general_pc_intent import (
+    _DATABASE_SEARCH_QUERY, _DRIVE_LIST_QUERY, _HOSTNAME_QUERY,
+    _requested_natural_pc_query,
+)
 from .oracle_mesh_contract import (
     _COMMAND_ECHO_MARK, _COMMAND_ECHO_PREFIX, _COMMAND_SHELL_LABEL,
     _DESKTOP_ORIGINAL_MARKER_PREFIX, _DESKTOP_SCREENSHOT_MAGIC,
@@ -18,11 +23,15 @@ from .oracle_mesh_contract import (
     _RESULT_BLOB_KEYS, _RESULT_STREAM_KEYS, _SAFE_REF_CHARS,
 )
 from .oracle_mesh_desktop_ops import _parse_desktop_op_text
+from .oracle_mesh_desktop_words import (
+    DESKTOP_ENDS, DESKTOP_FAILED_KO, DESKTOP_UNKNOWN_KO, desktop_note_ko,
+)
 from .oracle_mesh_http import (
     _channel_proof, _channel_source, _error, _invalid_body, _read_result_body, _ref,
 )
 from .oracle_mesh_log import _RESULT_LOG
 from .oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF
+from .pc_display_name import command_header_title
 from .pc_share_timeout import PC_SHARE_UNAVAILABLE_CODE, PC_SHARE_UNAVAILABLE_MESSAGE_KO
 from .pc_tool_missing_diagnosis import diagnose as _diagnose_missing_tool
 from .pc_tool_missing_diagnosis import guidance as _missing_tool_guidance
@@ -161,25 +170,11 @@ def _desktop_op_description(op: str, arg: str | None) -> str:
 def _desktop_head(dispatch: dict[str, Any], wire: dict[str, Any], op: str, arg: str | None) -> list[str]:
     """The fixed head of one desktop message: what ran, how, what is known."""
     lines = [
-        "COM1 데스크톱 " + _DESKTOP_OP_LABELS.get(op, op),
+        _DESKTOP_SHELL_LABEL + ": " + _DESKTOP_OP_LABELS.get(op, op),
         "동작: " + _desktop_op_description(op, arg),
-        "실행 방식: " + _DESKTOP_SHELL_LABEL,
     ]
-    termination = wire["termination"]
-    if termination == "captured":
-        lines.append("종료 상태: 화면 관측 완료")
-    elif termination == "acted":
-        lines.append("종료 상태: 입력 전달 완료 (릴레이 연결·화면 확인 후 전송)")
-    elif termination == "desktop_unavailable":
-        lines.append("종료 상태: 데스크톱 응답 없음 (세션이 연결되지 않았거나 화면이 완성되지 않음)")
-    elif termination == "timed_out":
-        lines.append("종료 상태: 대기 시간 초과 (PC 입력의 도달을 확인하지 못함)")
-    elif termination == "not_executed":
-        lines.append("종료 상태: 실행되지 않음 (실행 경계에서 거부됨)")
-    elif termination == "output_too_large":
-        lines.append("종료 상태: 화면이 전송 한도를 초과")
-    else:
-        lines.append("종료 상태: " + str(termination))
+    termination = str(wire["termination"])
+    lines.append("종료 상태: " + DESKTOP_ENDS.get(termination, termination))
     return lines
 
 
@@ -209,7 +204,7 @@ def _desktop_act_content(
 ) -> str:
     """One conversation message for one delivered desktop input."""
     lines = _desktop_head(dispatch, wire, op, arg)
-    lines.append("관측: " + note)
+    lines.append("관측: " + desktop_note_ko(note))
     return "\n".join(lines)
 
 
@@ -220,7 +215,7 @@ def _desktop_failed_content(
     """A desktop turn that observed no success stays an explicit notice."""
     lines = _desktop_head(dispatch, wire, op, arg)
     if note:
-        lines.append("관측: " + note)
+        lines.append("관측: " + desktop_note_ko(note))
     if wire["termination"] == "output_too_large":
         lines.append(
             "화면 본문은 전송 한도를 초과하여 전달되지 않았습니다. "
@@ -228,10 +223,7 @@ def _desktop_failed_content(
             "한 번에 관측하는 화면 범위를 좁혀 다시 실행하십시오."
         )
     else:
-        lines.append(
-            "PC 화면·입력에 도달하지 못했습니다. "
-            "같은 입력을 반복하기 전에 화면 캡처로 현재 상태를 확인하십시오."
-        )
+        lines.append(DESKTOP_UNKNOWN_KO if wire["termination"] == "timed_out" else DESKTOP_FAILED_KO)
     return "\n".join(lines)
 
 
@@ -295,11 +287,14 @@ def _pc_share_unavailable_output(output: str) -> bool:
 def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]:
     """The fixed head of one command message: what ran, how, and what is known.
 
+    The first line names the PC the dispatch ran on, by the pairing link of that
+    dispatch's own device id. With no name found it says only "명령 실행 결과":
+    a guessed name or a device id would name a machine the reader cannot check.
     A wait timeout is never reported as a terminated process, and an unobserved
     exit code stays "확인되지 않음" instead of 0.
     """
     lines = [
-        "COM1 명령 실행 결과",
+        command_header_title(dispatch.get("_pc_display_name")),
         "명령: " + str(dispatch.get("command_text") or ""),
         "실행 방식: " + _COMMAND_SHELL_LABEL,
         "출력: stdout+stderr 병합",
@@ -374,6 +369,193 @@ def _command_header(dispatch: dict[str, Any], wire: dict[str, Any]) -> list[str]
     return lines
 
 
+_PC_NATURAL_COMMANDS = frozenset({
+    _DRIVE_LIST_QUERY, _HOSTNAME_QUERY, _DATABASE_SEARCH_QUERY,
+})
+_MIB = 1024 ** 2
+_GIB = 1024 ** 3
+_TIB = 1024 ** 4
+
+
+def _pc_display_name_of(dispatch: dict[str, Any]) -> str | None:
+    """The #10481 display name of the PC that ran the dispatch, when present."""
+    value = dispatch.get("_pc_display_name")
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split())
+    return cleaned or None
+
+
+def _fixed_pc_command_of(dispatch: dict[str, Any]) -> str | None:
+    """One of the three fixed natural-query commands, or None for every other turn."""
+    if (dispatch.get("tool_call_ref") or dispatch.get("background") is True
+            or dispatch.get("job_operation") is not None):
+        return None
+    raw = dispatch.get("command_text")
+    if not isinstance(raw, str):
+        return None
+    if raw in _PC_NATURAL_COMMANDS:
+        return raw
+    if raw.startswith("{"):
+        try:
+            material = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        if isinstance(material, dict):
+            command = material.get("command")
+            if isinstance(command, str) and command in _PC_NATURAL_COMMANDS:
+                return command
+    return None
+
+
+def _pc_natural_success(wire: dict[str, Any]) -> bool:
+    """Only a whole, successful console answer becomes a friendly sentence."""
+    termination = wire.get("termination")
+    exit_code = wire.get("exit_code")
+    if termination == "no_exit_code":
+        return exit_code is None
+    return termination == "exited" and type(exit_code) is int and exit_code == 0
+
+
+def _format_drive_size(value: int | float) -> str:
+    if value >= _TIB:
+        return f"{value / _TIB:.1f}TB"
+    if value >= _GIB:
+        return f"{value / _GIB:.0f}GB"
+    if value > 0:
+        return f"{value / _MIB:.0f}MB"
+    return "0GB"
+
+
+def _drive_size_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+        and math.isfinite(value) and value >= 0
+    )
+
+
+def _drive_answer_lines(output: str) -> list[str] | None:
+    text = output.lstrip("\ufeff").strip()
+    if not text:
+        return None
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    drives = [parsed] if isinstance(parsed, dict) else parsed
+    if not isinstance(drives, list) or not drives:
+        return None
+    lines: list[str] = []
+    for drive in drives:
+        if not isinstance(drive, dict):
+            return None
+        name = drive.get("Name")
+        if not isinstance(name, str):
+            return None
+        name = name.strip()
+        if not name or any(ord(ch) < 32 or ch == "\x7f" for ch in name):
+            return None
+        label = name if name.endswith(":") else name + ":"
+        used = drive.get("Used")
+        free = drive.get("Free")
+        if not (_drive_size_number(used) and _drive_size_number(free)) or (used == 0 and free == 0):
+            lines.append(f"- {label} 크기를 알 수 없음")
+        else:
+            total = _format_drive_size(used + free)
+            remaining = _format_drive_size(free)
+            lines.append(f"- {label} 전체 {total} 중 {remaining} 남음")
+    return lines
+
+
+def _hostname_answer(output: str) -> str | None:
+    raw = output.lstrip("\ufeff")
+    if not raw.strip() or len(raw.splitlines()) != 1:
+        return None
+    name = raw.strip()
+    if not name or any(ord(ch) < 32 or ch == "\x7f" for ch in name):
+        return None
+    return f"이 PC의 이름은 {name}입니다."
+
+
+def _database_search_limit() -> int:
+    """The line count the fixed database-search command itself stops at."""
+    after_flag = _DATABASE_SEARCH_QUERY.split(" -First ", 1)[1]
+    return int(after_flag.split(" ", 1)[0])
+
+
+def _database_answer(output: str) -> str | None:
+    files = [line.strip() for line in output.lstrip("\ufeff").splitlines() if line.strip()]
+    if not files:
+        return "C드라이브에서 데이터베이스 파일을 찾지 못했습니다."
+    limit = _database_search_limit()
+    if len(files) > limit:
+        return None
+    for path in files:
+        drive, colon, tail = path.partition(":")
+        if (colon != ":" or len(drive) != 1 or not drive.isascii()
+                or not drive.isalpha() or not tail.startswith(("\\", "/"))):
+            return None
+        if any(ord(ch) < 32 or ch == "\x7f" for ch in path):
+            return None
+    answer = "\n".join(["C드라이브에서 찾은 데이터베이스 파일", *files])
+    if len(files) == limit:
+        answer += "\n더 있을 수 있습니다"
+    return answer
+
+
+def _pc_natural_query_dispatch(
+    dispatch: dict[str, Any], run_row: Any, question: Any = None,
+) -> dict[str, Any]:
+    """Allow plain words only when a stored Chat question chose this command.
+
+    A bare command_text is not enough: a connector pc_shell can send the same
+    command with an empty tool_call_ref. The Chat pc_command run, its stored
+    question, and the natural query resolver must all agree on the fixed
+    command. A backtick command, another action, or a missing question keeps
+    the raw answer.
+    """
+    allowed = False
+    fixed = _fixed_pc_command_of(dispatch)
+    if (fixed is not None and isinstance(run_row, dict)
+            and run_row.get("action") == "pc_command"
+            and isinstance(question, str)):
+        natural, chosen = _requested_natural_pc_query(question)
+        if natural and chosen == fixed:
+            from .chat_pc_command import chat_pc_command_for_turn
+            allowed = chat_pc_command_for_turn(question) == fixed
+    return {**dispatch, "_pc_natural_answer_allowed": allowed}
+
+
+def _command_natural_content(
+    dispatch: dict[str, Any], wire: dict[str, Any], output: str,
+) -> str | None:
+    """Plain words for the three fixed natural queries, or None to keep raw."""
+    if dispatch.get("_pc_natural_answer_allowed") is not True:
+        return None
+    command = _fixed_pc_command_of(dispatch)
+    if command is None or not isinstance(output, str) or not _pc_natural_success(wire):
+        return None
+    if command == _DRIVE_LIST_QUERY:
+        lines = _drive_answer_lines(output)
+        if lines is None:
+            return None
+        name = _pc_display_name_of(dispatch)
+        heading = f"{name}의 드라이브" if name is not None else "드라이브"
+        return "\n".join([heading, *lines])
+    if command == _HOSTNAME_QUERY:
+        return _hostname_answer(output)
+    if command == _DATABASE_SEARCH_QUERY:
+        return _database_answer(output)
+    return None
+
+
+def _command_natural_messages(content: str) -> list[str]:
+    """One plain answer, split only when a very long list needs more rows."""
+    if len(content) <= _MAX_COMMAND_MESSAGE_CHARS:
+        return [content]
+    return _command_output_parts(content, _MAX_COMMAND_MESSAGE_CHARS)
+
+
 def _command_result_content(
     dispatch: dict[str, Any], wire: dict[str, Any], output: str,
 ) -> str:
@@ -381,8 +563,12 @@ def _command_result_content(
 
     The output is delimited by explicit markers so its own leading/trailing
     whitespace and newlines survive the shared history projection unchanged:
-    the markers, not the output, are the message edges.
+    the markers, not the output, are the message edges. The three fixed
+    natural-language queries instead keep a plain answer for a whole success.
     """
+    natural = _command_natural_content(dispatch, wire, output)
+    if natural is not None:
+        return natural
     lines = _command_header(dispatch, wire)
     diagnosis = _diagnose_missing_tool(output)
     if diagnosis is not None:
@@ -617,6 +803,19 @@ async def _oracle_mesh_read_result_verify(
     if parsed_result is None:
         return _invalid_body("result"), {}
     wire, result_blob_raw = parsed_result
+    resp, wire = _shaped_result(wire)
+    if resp is not None:
+        return resp, {}
+    mesh_source = _channel_source(request)
+    if mesh_source is None:
+        return _error(503, "oracle_mesh_unconfigured"), {}
+    if not _channel_proof(request, mesh_source):
+        return _error(403, "oracle_mesh_channel_rejected"), {}
+    return await _claimed_result(getattr(request.app.state, "history_store", None), wire, result_blob_raw)
+
+
+def _shaped_result(wire: dict) -> tuple[JSONResponse | None, dict]:
+    """The result's own fields, checked and in one form, whoever brought it."""
     if "content_is_image" in wire and type(wire["content_is_image"]) is not bool:
         return _invalid_body("result", "content_is_image"), {}
     if _ref(wire.get("dispatch_id"), 128) is None:
@@ -670,13 +869,14 @@ async def _oracle_mesh_read_result_verify(
         # Legacy empty-read shape: canonicalize before verification and
         # pinning so a 0-byte outcome is delivered instead of stranding.
         wire = {**wire, "content_sha256": _EMPTY_RESULT_SHA256}
+    return None, wire
 
-    mesh_source = _channel_source(request)
-    if mesh_source is None:
-        return _error(503, "oracle_mesh_unconfigured"), {}
-    if not _channel_proof(request, mesh_source):
-        return _error(403, "oracle_mesh_channel_rejected"), {}
-    history_store = getattr(request.app.state, "history_store", None)
+
+async def _claimed_result(
+    history_store: object, wire: dict, result_blob_raw: bytes | None,
+) -> tuple[JSONResponse | None, dict[str, object]]:
+    """The dispatch this checked result belongs to, by the nonce it carries."""
+    submitted_node = wire.get("node_ref")
     for method in ("consume_oracle_mesh_dispatch", "finish_oracle_mesh_dispatch",
                    "mark_oracle_mesh_store_failed",
                    "record_oracle_mesh_first_result",
@@ -708,6 +908,9 @@ async def _oracle_mesh_read_result_verify(
     result_dispatch_id = _result_dispatch_id(wire.get("dispatch_id")) or "none"
     result_log = _RESULT_LOG
     result_log.info("pc_result stage=received run_hash=%s dispatch_id=%s", result_run_hash, result_dispatch_id)
+    # #9124: a document the PC helper fetched becomes the answer its command would have printed.
+    from .pc_document_result import read_document_source
+    wire, result_blob_raw = await read_document_source(dispatch, wire, result_blob_raw)
     claim = dispatch.get("claim")
     if claim not in ("first", "retry", "preview"):
         return _error(503, "oracle_mesh_dispatch_unavailable"), {}

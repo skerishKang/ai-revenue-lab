@@ -24,7 +24,7 @@ import base64
 from typing import Any
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal
-from .pc_file_direct import read_chunk_header
+from .pc_file_direct import read_chunk_header, read_document_header, read_lines_header
 
 #: One answer carries at most this many bytes/characters. The Engine sends an
 #: explicit length from its own setting; this is the transport ceiling.
@@ -194,6 +194,14 @@ def pc_read_chunk_command(
         "$size=[int64]$items.Length",
     ]
     header = ""
+    # #9124: a document read may also say what it asks for, so a helper can fetch the file and the
+    # server's own parser reads the part from it (empty unless switched on).
+    if xlsx_list or document_mode or office:
+        select = {"mode": "sheets"} if xlsx_list else {"mode": "extract", "offset": offset, "length": length}
+        if document_mode:
+            select = {"mode": "select", **({"page": page, "page_count": page_count} if sheet is None else {
+                "sheet": sheet, "range": cell_range}), **({"unbounded": True} if selection_unbounded else {})}
+        header = read_document_header(root=root, relative=relative, max_bytes=source_max_bytes, select=select)
     if xlsx_list:
         from .claw_pc_xlsx_sheet_list import xlsx_sheet_list_lines
         lines.extend(xlsx_sheet_list_lines(source_max_bytes))
@@ -201,6 +209,7 @@ def pc_read_chunk_command(
         lines.extend(selector_lines)
     elif line_mode:
         lines.extend(pc_read_line_lines())
+        header = read_lines_header(root=root, relative=relative, start_line=start_line, line_count=line_count)
     elif office:
         lines.extend(pc_office_text_lines(
             name=file_name, media_type=office_media_type(file_name) or "",

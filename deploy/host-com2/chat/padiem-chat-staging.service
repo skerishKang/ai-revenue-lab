@@ -17,6 +17,9 @@ ExecCondition=/opt/padiem/chat-staging/venv/bin/python /opt/padiem/chat-staging/
 ExecStart=/opt/padiem/chat-staging/venv/bin/python -m app.local_server --host 127.0.0.1 --port 8801 --no-server-header
 Restart=always
 RestartSec=5
+# Documents are read in child processes. When memory runs out and one of them is killed,
+# only that document fails: the default (stop) would take the whole service down with it.
+OOMPolicy=continue
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

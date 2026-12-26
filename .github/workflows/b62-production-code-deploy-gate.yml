@@ -1608,7 +1608,7 @@ jobs:
             --percent "${STAGED_TRAFFIC_PERCENT}" \
             --settle-seconds "${STAGED_SETTLE_SECONDS}" \
             --smoke "python3 ../../.github/scripts/post_deploy_real_chat_smoke.py --lane chat" \
-            --smoke "python3 ../../.github/scripts/post_deploy_signed_in_smoke.py"
+            --smoke "python3 ../../.github/scripts/post_deploy_signed_in_smoke.py --chat-route stream"
           echo "B62_PRODUCTION_CODE_DEPLOY=SUCCESS"
           echo "PRODUCTION_MUTATION=1"
 
@@ -1717,21 +1717,24 @@ jobs:
           test "${health_status}" = "200"
           echo "HEALTH_STATUS=${health_status}"
 
-          # #3566: one GET-only Claw model pre-dispatch gate, in the existing
-          # production smoke step. Guest receives bounded first-fail truth;
-          # no provider/Engine dispatch, user data, or secret-bearing fields.
-          claw_diag="${RUNNER_TEMP}/b62-claw-model-predispatch-guest.json"
-          claw_diag_status="$(curl -sS --connect-timeout 8 --max-time 20 \
-            -o "${claw_diag}" -w '%{http_code}' \
-            "${B62_PUBLIC_BASE_URL}/api/claw/general/capabilities?diagnostic=pre_dispatch_v1")"
-          test "${claw_diag_status}" = "200"
-          jq -e '.pre_dispatch_status == "authentication_required" and
-            .pre_dispatch_scope == "auth_adapter_session_only" and
-            (.live_events_available | type == "boolean") and
-            ((keys | sort) == ["live_events_available","pre_dispatch_scope","pre_dispatch_status"])' \
-            "${claw_diag}" >/dev/null
-          echo "CLAW_MODEL_PREDISPATCH_GUEST_GET=PASS"
-          echo "CLAW_MODEL_PROVIDER_POSTS=0"
+          # One guest pre-dispatch gate on the answer route itself, in the existing
+          # production smoke step. The body is a valid turn, so the answer comes from
+          # the route's own sign-in check and not from input validation. It names the
+          # administrator tier, so even with that check gone the turn is refused by the
+          # tier check: no provider/Engine dispatch either way.
+          chat_diag="${RUNNER_TEMP}/b62-chat-stream-predispatch-guest.json"
+          chat_diag_status="$(curl -sS --connect-timeout 8 --max-time 20 \
+            -o "${chat_diag}" -w '%{http_code}' \
+            -X POST -H "Origin: ${B62_PUBLIC_BASE_URL}" -H "Content-Type: application/json" \
+            -d '{"messages":[{"role":"user","content":"predispatch"}],"tier":"admin"}' \
+            "${B62_PUBLIC_BASE_URL}/api/chat/stream")"
+          test "${chat_diag_status}" = "401"
+          jq -e '.error.code == "login_required" and
+            ((keys | sort) == ["error"]) and
+            ((.error | keys | sort) == ["code","message"])' \
+            "${chat_diag}" >/dev/null
+          echo "CHAT_STREAM_PREDISPATCH_GUEST_POST=PASS"
+          echo "CHAT_STREAM_PROVIDER_POSTS=0"
 
           logout_status="$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Origin: ${B62_PUBLIC_BASE_URL}" "${B62_PUBLIC_BASE_URL}/api/auth/logout")"
           test "${logout_status}" = "200"
@@ -1850,7 +1853,7 @@ jobs:
           QA_SMOKE_PASSWORD: ${{ secrets.QA_SMOKE_PASSWORD }}
         run: |
           set -euo pipefail
-          python3 .github/scripts/post_deploy_signed_in_smoke.py
+          python3 .github/scripts/post_deploy_signed_in_smoke.py --chat-route stream
 
   rollback-production-code:
     needs: [source-contract, cloudflare-readonly]

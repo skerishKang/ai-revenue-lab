@@ -1,39 +1,18 @@
-"""#5573 (3-C-2) boundary: the orchestration surface and the model-tool PC entry.
-
-These drive the real ``POST /api/orchestration`` route with a fake Engine
-bridge and fake PC-context sources, so no provider, no Engine and no PC is
-contacted. What they pin:
-
-* a server-verified PC offers context to one Engine stream, where the model
-  selects a tool; ordinary text creates no PC run;
-* no wording decides that deferral, in either direction;
-* an unverified PC, or a route without the ``tools`` capability, keeps the
-  ordinary Engine turn and never reaches a PC plan;
-* a browser-supplied target or recovery handle is never a plan, a target or a
-  grant on this surface;
-* the surface keeps no second PC executor, no second target store and no
-  natural-language table that could drift back into a keyword gate.
-"""
-
+"""#5573: 실제 채팅 스트림의 대상 선택·도구 실행·실패와 승인 이어가기."""
 from __future__ import annotations
 
-import httpx
 import pytest
 
 from types import SimpleNamespace
 
 import app.chat_pc_drive as lane
 import app.pc_work_context as pc_work_context
-from app.auth import SESSION_COOKIE, create_session_token
-from app.config import Settings
-from app.main import create_app
-from app.orchestration_bridge import B62EngineOrchestrationBridge
-from app.orchestration_routes import install_orchestration_routes
 from app.pc_device_pairing_store import _NAME_SEPARATOR
 # #8061: 공용 준비(상수·_wire·_client·_post)는 _support/pc_http_boundary가 소유한다.
 from _support.pc_http_boundary import (
-    DEVICE, LIST_ONLY, ORIGIN, OTHER_DEVICE, OWNER, PC_RUN, PC_TEXT, PLAIN_TEXT,
-    SECOND, SESSION_SECRET, _Bridge, _Store, _client, _post, _settings, _wire)
+    DEVICE, LIST_ONLY, ORIGIN, OWNER, PC_RUN, PC_TEXT, PLAIN_TEXT,
+    SECOND, _client, _post, _wire, sse_frames)
+
 
 def _two_linked_pcs(monkeypatch):
     """The account's pairing directory: two linked PCs, each answering to two names.
@@ -90,10 +69,10 @@ async def test_the_pc_named_in_the_turn_runs_on_the_stream_lane(monkeypatch, tex
 
     assert response.status_code == 200, response.text
     assert len(bridge.requests) == 1
-    assert bridge.requests[0]["pc_tools"]["device_id"] == SECOND
-    assert bridge.requests[0]["pc_tools"]["allowed_scopes"] == [
-        "query_drives", "browser", "files_list", "files",
-    ]
+    assert bridge.requests[0]["tool_arguments"] == {"files_list": {"device_id": SECOND}}
+    assert bridge.requests[0]["session_id"] == PC_RUN
+    assert [row["run_id"] for row in store.staged] == [PC_RUN]
+    assert {t.name for t in app.state.b14_client.calls[0]["tools"]} >= {"query_drives", "browser", "files_list", "files"}
 
 
 async def test_a_turn_naming_no_pc_keeps_the_saved_target_on_the_stream_lane(monkeypatch):
@@ -103,22 +82,8 @@ async def test_a_turn_naming_no_pc_keeps_the_saved_target_on_the_stream_lane(mon
     response = await _post(app, LIST_ONLY, device_id=DEVICE, pc_run_id=PC_RUN)
 
     assert response.status_code == 200, response.text
-    assert bridge.requests[0]["pc_tools"]["device_id"] == DEVICE
+    assert bridge.requests[0]["tool_arguments"] == {"files_list": {"device_id": DEVICE}}
 
-
-def test_the_surface_keeps_no_pc_execution_path_of_its_own():
-    from pathlib import Path
-
-    source = (
-        Path(__file__).resolve().parents[1] / "app" / "orchestration_routes.py"
-    ).read_text(encoding="utf-8")
-    # The surface reads the one existing availability decision and nothing else:
-    # no lane call, no plan, no target hint, no natural-language table.
-    assert "from .chat_pc_drive import resolve_chat_pc_stream_context" in source
-    assert "execute_chat_pc_drive_lane" not in source
-    assert "agent_plan" not in source
-    assert "tool_arguments" not in source
-    assert "_CHAT_PC_MARKERS" not in source
 
 def test_pc_error_cause_keeps_only_an_internal_code_below_503():
     """#5742's bounded-cause contract, on the envelope this lane now uses."""
@@ -286,39 +251,49 @@ async def test_resumed_stream_appends_only_the_answer_to_the_original_user_turn(
     assert calls == [{"user_id": OWNER, "run_id": PC_RUN, "answer": "resumed"}]
 
 
+def test_the_surface_keeps_no_pc_execution_path_of_its_own():
+    from pathlib import Path
+
+    app = Path(__file__).resolve().parents[1] / "app"
+    for module in ("orchestration_routes.py", "work_lane_handover.py"):
+        source = (app / module).read_text(encoding="utf-8")
+        assert "resolve_chat_pc_stream_context" not in source
+        assert "execute_chat_pc_drive_lane" not in source
+        assert "agent_plan" not in source
+        assert "tool_arguments" not in source
+        assert "_CHAT_PC_MARKERS" not in source
+
+
 async def test_stream_user_turn_store_failure_preserves_only_the_existing_redacted_cause(monkeypatch):
     app, bridge, store = _wire(monkeypatch)
     async def fail(**fields):
         raise RuntimeError("database locked token=synthetic-private-token")
-    store.begin_chat_stream_turn = fail
-    # The staged-turn machinery is PC-branch behavior; an explicit PC turn
-    # reaches it (a general question never enters this branch since #6686).
+    store.record_chat_pc_drive_run = fail
     response = await _post(app, PC_TEXT, pc_run_id=PC_RUN)
-    assert response.status_code == 503, response.text
-    error = response.json()["error"]
+    assert response.status_code == 200, response.text
+    name, event = sse_frames(response.text)[-1]
+    assert name == "error"
+    error = event["error"]
     assert error["code"] == "chat_pc_store_unavailable"
     assert error["cause"].startswith("RuntimeError: database locked")
     assert "synthetic-private-token" not in response.text
     assert bridge.requests == [] and store.staged == []
 
 
-async def test_orchestration_terminal_error_marks_its_owner_pc_run_failed(monkeypatch):
+async def test_chat_terminal_error_marks_its_owner_pc_run_failed(monkeypatch):
     from app.orchestration_bridge import B62OrchestrationError
     app, bridge, store = _wire(monkeypatch)
     settled = []
-    async def update(user_id, run_id, status):
-        settled.append((user_id, run_id, status))
+    async def seal(**fields):
+        settled.append((fields["user_id"], fields["run_id"], fields["status"]))
         return True
-    async def failed_stream(**fields):
+
+    async def failed(**fields):
         raise B62OrchestrationError("upstream_auth_error", "safe error", status_code=403)
-        yield
-    store.update_claw_run_status = update
-    bridge.start_stream = failed_stream
-    async with _client(app) as client:
-        response = await client.post("/api/orchestration", json={
-            "messages": [{"role": "user", "content": PC_TEXT}],
-            "tier": "free", "pc_run_id": PC_RUN,
-        })
+
+    store.seal_run_terminal = seal
+    bridge.start = failed
+    response = await _post(app, PC_TEXT, pc_run_id=PC_RUN)
     assert response.status_code == 200
     assert "event: error" in response.text
     assert settled == [(OWNER, PC_RUN, "failed")]

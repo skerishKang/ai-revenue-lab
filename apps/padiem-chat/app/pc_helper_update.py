@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 $script:UpdateTask = 'PadiemUserHelperUpdater'
 $script:HelperTask = 'PadiemUserSessionHelper'
 $script:TaskFolder = '\Padiem\'
+$script:AgentService = 'Mesh Agent'
 $script:Manifest = 'https://chat.padiem.net/api/pc/helper-version'
 $script:ProgramData = [Environment]::GetFolderPath('CommonApplicationData')
 $script:Root = Join-Path $script:ProgramData 'PadiemHelperUpdater'
@@ -129,11 +130,9 @@ function Move-Atomic($source,$target,$expectedHash) {
     # 교체 뒤에 실행한다.
     $acl = Get-UpdateAcl $target
     $staged = "$target.stage"
-    if (Test-Path -LiteralPath $staged) {
-        # -Force by SYSTEM/Administrators clears a leftover only inside a folder that passes Assert-Locked.
-        if (-not (Test-ForceLeftover $staged)) { throw 'unexpected_staging_file' }
-        Remove-Item -LiteralPath $staged -Force
-    }
+    # A run that was cut off here leaves its copy behind. It is cleared by the same rule as any other staging file: only
+    # one that nobody but SYSTEM and Administrators can have written. Refusing it would stop every later run.
+    Clear-StagingLeftover $staged
     try {
         Copy-Item -LiteralPath $source -Destination $staged -Force
         Set-UpdateAcl $staged $acl
@@ -359,6 +358,7 @@ function Invoke-UpdateRun {
         try { Update-SelfScript } catch { Write-UpdateLog 'self' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name) }
         try {
             Invoke-HelperUpdate
+            Start-StoppedHelper
             Write-UpdateLog 'run' 'finished' 'none'
         } catch {
             Write-UpdateLog 'run' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name)
@@ -480,6 +480,27 @@ function Get-HelperTask {
         [string]$task.Principal.RunLevel -ne 'Limited' -or [string]$task.Principal.LogonType -ne 'Interactive') { throw 'unexpected_helper_task' }
     return $task
 }
+function Add-HelperComeBack {
+    # A helper task made by an earlier installer starts the helper only at logon, and some stop it after three days.
+    # Give it the trigger that asks every minute and the two settings that make that safe: a second helper is never
+    # started beside a running one, and a running one is never stopped for its age. Nothing else of the task changes.
+    # An earlier removal program leaves the helper's task behind. On a PC the product was removed from, the task
+    # is not given the trigger: it would bring the helper back every minute for someone who removed the product.
+    if (-not (Get-Service -Name $script:AgentService -ErrorAction SilentlyContinue)) { return $false }
+    $task = Get-HelperTask
+    $again = @($task.Triggers | Where-Object { $_.Repetition -and $_.Repetition.Interval -eq 'PT1M' })
+    if ($again.Count -ne 0 -and [string]$task.Settings.MultipleInstances -eq 'IgnoreNew' -and
+        [string]$task.Settings.ExecutionTimeLimit -eq 'PT0S') { return $false }
+    $settings = $task.Settings
+    $settings.MultipleInstances = 'IgnoreNew'
+    $settings.ExecutionTimeLimit = 'PT0S'
+    $triggers = @($task.Triggers)
+    if ($again.Count -eq 0) {
+        $triggers += New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval ([TimeSpan]::FromMinutes(1))
+    }
+    Set-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder -Trigger $triggers -Settings $settings | Out-Null
+    return $true
+}
 function Get-HelperProcesses {
     $all = @(Get-CimInstance Win32_Process -Filter "Name='padiem-user-helper.exe'")
     foreach ($p in $all) {
@@ -599,8 +620,18 @@ function Start-OriginalHelper {
     $script:HelperStarted = $true
     Write-UpdateLog 'restart' 'started' 'none'
 }
-function Disable-OriginalHelper { Disable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null }
-function Enable-OriginalHelper { Enable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null }
+function Get-OffMark { Join-Path $script:Root 'helper-off' }
+function Disable-OriginalHelper {
+    # The task is off from here until the run switches it on again, and before a replacement that takes as long as the
+    # helper needs to finish its work. A run that is cut off meanwhile (the power, the updater task's time limit) cannot
+    # do that, and would leave no trace before its journal is written. So it leaves this name first; the next run finds it.
+    try { [IO.File]::WriteAllText((Get-OffMark), '') } catch { Write-UpdateLog 'task' 'off_mark_failed' $_.Exception.GetType().Name }
+    Disable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null
+}
+function Enable-OriginalHelper {
+    Enable-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder | Out-Null
+    if (Test-Path -LiteralPath (Get-OffMark)) { Remove-Item -LiteralPath (Get-OffMark) -Force }
+}
 function Restore-Previous($journal) {
     if($journal.paired){ Restore-PairedPrevious $journal; return }
     if (-not (Test-Path -LiteralPath $script:Backup)) { throw 'rollback_backup_missing' }
@@ -781,18 +812,53 @@ function Initialize-Repair($status,$m,$sid,$drifted) {
 function Get-RepairTarget($status,$m,$choice) {
     # The version this device is offered (managed PC: target, others: stable), unless automatic updates are off:
     # then only the version written in the install record is fetched again, never a newer one.
-    if ($choice.auto -eq $true -or (Update-Permitted $choice $m.version)) { return $m }
-    if (-not (Get-VersionParts $status.version)) { throw 'drift_version_unknown' }
+    # Neither is a release older than the recorded one ever installed: a repair then brings the recorded version back.
+    $known = [bool](Get-VersionParts $status.version)
+    $older = $known -and (Compare-Version $m.version $status.version) -lt 0
+    if (-not $older -and (Update-Permitted $choice $m.version)) { return $m }
+    if (-not $known) { throw 'drift_version_unknown' }
     if ($status.version -ceq $m.version) { return $m }
     if ($m.parser_sha256 -or $status.parser_sha256) { return Get-PairedRepairTarget $status $m }
     $url = 'https://downloads.padiem.net/pc-helper/' + $status.version + '/padiem-user-helper.exe'
     return [PSCustomObject]@{version=[string]$status.version;sha256=(Get-OfficialSha $url);download_url=$url;min_supported_version=$m.min_supported_version}
 }
+function Set-UpToDate($status,$m) {
+    # Nothing to install. A run that ends here says so, and drops an offer that is no longer one.
+    $status.PSObject.Properties.Remove('update_available_version')
+    # Retain a failed candidate receipt while that release is held or paused.
+    $result = if ($status.update_target_sha256 -ne $m.sha256 -and
+        $status.update_result -in @('hash_mismatch','signature_mismatch','download_failed','rollback')) { $status.update_result } else { 'current' }
+    Set-Result $status $result
+}
+function Test-HelperUserLoggedOn($sid) {
+    # Windows makes this key in the user's own hive when a desktop session starts, and it is gone after the logoff.
+    # It is about the helper's own account: somebody else at the console is not a reason to start this helper.
+    return (Test-Path -LiteralPath ('Registry::HKEY_USERS\' + $sid.Value + '\Volatile Environment'))
+}
+function Start-StoppedHelper {
+    # A task the updater could not change (Add-HelperComeBack) starts the helper only at logon, so a helper that ended
+    # would stay away until the next one. A run that ended well starts it once. Not started: a task somebody disabled, a
+    # helper that is running, an open transaction, and a program that is not the recorded one.
+    try {
+        $task = Get-HelperTask
+        if ([string]$task.State -in @('Running','Disabled') -or -not (Test-HelperUserLoggedOn (Get-TaskSid $task))) { return }
+        if ((Test-Path -LiteralPath $script:Journal) -or @(Get-HelperProcesses).Count -ne 0) { return }
+        [void](Read-UpdateStatus)
+        Start-OriginalHelper
+    } catch { Write-UpdateLog 'restart' (Get-UpdateFailureCode $_) ([string]$_.Exception.GetType().Name) }
+}
 function Invoke-HelperUpdate {
     $task = Get-HelperTask
+    try { [void](Add-HelperComeBack) } catch { Write-UpdateLog 'task' 'come_back_failed' $_.Exception.GetType().Name }
     $journaled = Test-Path -LiteralPath $script:Journal
     $script:Step = 'status'
-    $status = Read-UpdateStatus -Recover
+    # A run cut off between the two renames of Swap-InByRename left no helper at all. The old one goes back to its name
+    # first; what the journal says about it is checked and settled below, as after any other cut.
+    if ($journaled -and -not (Test-Path -LiteralPath $script:Exe) -and (Test-Path -LiteralPath $script:Backup)) {
+        Move-Item -LiteralPath $script:Backup -Destination $script:Exe
+    }
+    # A record that is broken while the installed files are whole is written again from them; anything else still stops here.
+    try { $status = Read-UpdateStatus -Recover } catch { $status = Restore-InstallRecord $task $_ }
     # A recorded hash that is not the installed file is repaired from the official release, not refused. -Force repairs without it.
     $drifted = (-not $journaled) -and ((Get-UpdateDigest $script:Exe) -ne $status.sha256)
     $repair = (-not $journaled) -and ($drifted -or $Force)
@@ -801,6 +867,9 @@ function Invoke-HelperUpdate {
     $ready = $null
     try {
         $ready = New-UpdateEvent $script:ReadyName $sid -SignalByUser
+        # An earlier run switched the helper's task off and was cut off before it changed a file. No other run is under
+        # way: the two names above are this run's. A run cut off after its journal was written is settled just below.
+        if (-not $journaled -and (Test-Path -LiteralPath (Get-OffMark))) { Enable-OriginalHelper }
         if (Test-Path -LiteralPath $script:Journal) {
             $j = Read-UpdateRecord $script:Journal 'update_journal'
             if($j.paired){
@@ -811,7 +880,12 @@ function Invoke-HelperUpdate {
                         if((Get-HelperTask).State -ne 'Running'){Start-OriginalHelper}
                         Complete-PendingUpdate $j $drain $ready
                     }
-                } else {Restore-Previous $j}
+                } else {
+                    # The run that was cut off had switched the helper's task off. The files are the old ones again, so it is
+                    # switched on again; without this the helper stayed away until the next release.
+                    Restore-Previous $j
+                    Enable-OriginalHelper
+                }
                 return
             }
             $actual = Get-UpdateDigest $script:Exe
@@ -834,6 +908,10 @@ function Invoke-HelperUpdate {
             }
             return
         }
+        # The owner's choice is read before anything can end this run, for a paired release too: it is kept in the SYSTEM
+        # folder, so a run before logon knows an opt-out, and the record says what this PC goes by.
+        $choice = Read-UpdatePreference $sid
+        $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
         $script:Step = 'manifest'
         try { $m = Get-Manifest $status.device_id } catch { Set-Result $status 'manifest_rejected'; return }
         $offered = $m
@@ -846,8 +924,6 @@ function Invoke-HelperUpdate {
             Invoke-PairedUpdate $m $status $sid $drain $ready
             return
         }
-        $choice = Read-UpdatePreference $sid
-        $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
         $oldRecord = $status
         if ($repair) {
             $m = Initialize-Repair $status $m $sid $drifted
@@ -855,23 +931,13 @@ function Invoke-HelperUpdate {
         }
         if (-not $repair -and $status.sha256 -eq $m.sha256) {
             if ($status.version -ne $m.version) { $status | Add-Member -NotePropertyName version -NotePropertyValue $m.version -Force }
-            $status.PSObject.Properties.Remove('update_available_version')
-            # Retain a failed candidate receipt while that release is held or paused.
-            $result = if ($status.update_target_sha256 -ne $m.sha256 -and
-                $status.update_result -in @('hash_mismatch','signature_mismatch','download_failed','rollback')) { $status.update_result } else { 'current' }
-            Set-Result $status $result
+            Set-UpToDate $status $m
             return
         }
         # Existing installs acquire a release label when their exact digest
         # matches the manifest. Never infer an upgrade from an unknown digest.
         if (-not $repair -and -not $status.version) { Set-Result $status 'deferred'; return }
-        if (-not $repair -and (Compare-Version $m.version $status.version) -le 0) {
-            if ($status.PSObject.Properties['update_available_version']) {
-                $status.PSObject.Properties.Remove('update_available_version')
-                Set-Result $status 'current'
-            }
-            return
-        }
+        if (-not $repair -and (Compare-Version $m.version $status.version) -le 0) { Set-UpToDate $status $m; return }
         if ((Compare-Version $m.version $m.min_supported_version) -lt 0) { Set-Result $status 'manifest_rejected'; return }
         if (-not $repair -and -not (Update-Permitted $choice $m.version)) {
             $status | Add-Member -NotePropertyName update_available_version -NotePropertyValue $m.version -Force
@@ -879,7 +945,7 @@ function Invoke-HelperUpdate {
             return
         }
         $status.PSObject.Properties.Remove('update_available_version')
-        if (-not $repair -and $status.update_target_sha256 -eq $m.sha256 -and $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')) { return }
+        if (-not $repair -and $status.update_target_sha256 -eq $m.sha256 -and $status.update_result -in @('hash_mismatch','signature_mismatch','rollback')) { Set-Result $status $status.update_result; return }
         $script:TargetSha = $m.sha256
         $status | Add-Member -NotePropertyName update_target_sha256 -NotePropertyValue $m.sha256 -Force
         if ($repair -and $Force) {
@@ -917,28 +983,33 @@ function Invoke-HelperUpdate {
                  $oldSignature.SignerCertificate.Thumbprint -ne $newSignature.SignerCertificate.Thumbprint)) {
                 Set-Result $status 'signature_mismatch'; return
             }
-            # Old binaries do not understand the event. Wait for logoff/boot
-            # rather than forcing termination. An idle PC may stage an update
-            # offline; the logon trigger verifies the pending transaction.
-            $waitMinutes = if ($status.version -and (Compare-Version $status.version $m.min_supported_version) -lt 0) { 345 } else { 10 }
-            if (-not (Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes($waitMinutes)))) {
-                # #8961: a helper that is still running holds the image, so the run ended as "deferred" and the release
-                # never arrived. End every process of this exact path and wait; only a helper that will not end defers.
-                $idle = $false
-                try { $idle = Stop-HelperForReplace } catch { $idle = $false }
-                if (-not $idle -and $Force) { $idle = Stop-HelperTree }
-                if (-not $idle) { Set-Result $status 'deferred'; return }
-            }
-            # A pause or changed cohort while waiting for idle must prevent
-            # a previously downloaded candidate from being installed.
-            try { $fresh = Get-Manifest $status.device_id } catch { Set-Result $status 'deferred'; return }
-            if ($fresh.sha256 -ne $offered.sha256 -or $fresh.version -ne $offered.version) {
-                $status.PSObject.Properties.Remove('update_available_version')
-                Set-Result $status 'deferred'
-                return
-            }
+            # Off before the helper is asked to leave: its task would bring it back within a minute, in the middle of this.
+            # Switching the task off leaves a running helper alone. A run that ends before the replacement only switches it
+            # on again; whether a helper is to be started is then seen at the end of the run (Start-StoppedHelper).
+            $replacing = $false
             Disable-OriginalHelper
             try {
+                # Old binaries do not understand the event. Wait for logoff/boot
+                # rather than forcing termination. An idle PC may stage an update
+                # offline; the logon trigger verifies the pending transaction.
+                $waitMinutes = if ($status.version -and (Compare-Version $status.version $m.min_supported_version) -lt 0) { 345 } else { 10 }
+                if (-not (Wait-HelperIdle $drain ((Get-UpdateNow).AddMinutes($waitMinutes)))) {
+                    # #8961: a helper that is still running holds the image, so the run ended as "deferred" and the release
+                    # never arrived. End every process of this exact path and wait; only a helper that will not end defers.
+                    $idle = $false
+                    try { $idle = Stop-HelperForReplace } catch { $idle = $false }
+                    if (-not $idle -and $Force) { $idle = Stop-HelperTree }
+                    if (-not $idle) { Set-Result $status 'deferred'; return }
+                }
+                # A pause or changed cohort while waiting for idle must prevent
+                # a previously downloaded candidate from being installed.
+                try { $fresh = Get-Manifest $status.device_id } catch { Set-Result $status 'deferred'; return }
+                if ($fresh.sha256 -ne $offered.sha256 -or $fresh.version -ne $offered.version) {
+                    $status.PSObject.Properties.Remove('update_available_version')
+                    Set-Result $status 'deferred'
+                    return
+                }
+                $replacing = $true
                 if (@(Get-HelperProcesses).Count -ne 0) { Set-Result $status 'deferred'; return }
                 $choice = Read-UpdatePreference $sid
                 $status | Add-Member -NotePropertyName auto_update -NotePropertyValue $choice.auto -Force
@@ -983,7 +1054,7 @@ function Invoke-HelperUpdate {
             } finally {
                 [void]$drain.Reset()
                 Enable-OriginalHelper
-                if ((Get-HelperTask).State -ne 'Running' -and (Get-CimInstance Win32_ComputerSystem).UserName) { Start-OriginalHelper }
+                if ($replacing -and (Get-HelperTask).State -ne 'Running' -and (Get-CimInstance Win32_ComputerSystem).UserName) { Start-OriginalHelper }
             }
         } finally {
             if (Test-Path -LiteralPath $script:Candidate) { Remove-Item -LiteralPath $script:Candidate -Force }
@@ -1084,7 +1155,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "e62124f57b4c33b86178638caa13e9866155333685648fca1e480d8dd278f9a1"
+UPDATER_SHA256 = "207807e1a808311dc670ac8669e7542d2eb1636fb2cc705500bee33767e4866d"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection

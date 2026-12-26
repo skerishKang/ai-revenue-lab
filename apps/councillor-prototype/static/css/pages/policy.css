@@ -2,6 +2,10 @@
 
 .policy-block[hidden] { display: none; }
 
+@media (min-width: 901px) {
+  #policyVideos:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .policy-heading { font-family: var(--font-serif); font-size: clamp(18px, 1.6vw, 22px); margin: 0 0 14px; }
 
 .policy-meta { color: var(--accent-2-text); font-weight: 700; font-size: var(--fs-label); margin: 0 0 6px !important; }
@@ -14,18 +18,12 @@
 
 .bill-search { margin: 0 0 14px; }
 
-.bill-search input {
-  width: 100%; min-height: 44px; padding: 8px 12px;
-  border: 1px solid var(--border); border-radius: 8px;
-  background: var(--paper); color: var(--text); font: inherit; font-size: var(--fs-body);
+.bill-search input { width: 100%; }
+
+#policyForumsTitle, #policyVideosTitle, .bill-search input {
   /* 칩으로 이동했을 때 고정 머리줄 아래에 초점 테두리까지 보이게 둔다. */
   scroll-margin-top: 80px;
 }
-
-/* 어둡게 검색칸은 의정활동 검색과 동일한 바탕·글자·테두리 토큰 사용. */
-[data-theme="dark"] .bill-search input { background: var(--bg-soft); }
-
-[data-theme="dark"] .bill-search input::placeholder { color: var(--muted); opacity: 1; }
 
 /* 어둡게에서 검색 지우기(×)도 밝은 잉크로 그려 대비를 확보한다. */
 [data-theme="dark"] .bill-search input::-webkit-search-cancel-button {
@@ -83,7 +81,9 @@
   color: var(--text); text-decoration: none; font-size: var(--fs-body);
 }
 
-.bill-row a:hover .bill-title { color: var(--accent-2-text); text-decoration: underline; }
+.bill-row a:hover .bill-title, .bill-row a:focus .bill-title {
+  color: var(--accent-2-text); text-decoration: underline;
+}
 
 .bill-number { color: var(--accent-2-text); font-weight: 700; font-size: var(--fs-label); white-space: nowrap; }
 

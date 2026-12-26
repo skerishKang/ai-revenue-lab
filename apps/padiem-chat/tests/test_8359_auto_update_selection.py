@@ -11,10 +11,11 @@ from app.pc_helper_auto_update import (
     needs_update, select, stage_allows,
 )
 from app.pc_helper_registration import SOURCE_SHA256
-from app.pc_helper_rollout import effective_plan
+from app.pc_helper_rollout import stored_plan
 from app.pc_helper_version_routes import helper_manifest
 from padiem_ai_core.pc_helper_ready import validate_helper_ready
 from _support.ops_audit_helpers import database
+from _support.pc_rollout_row import rollout_row
 
 CHAT_DIR = Path(__file__).resolve().parents[1]
 # The updater script source (attempt key) and the helper EXE release are two
@@ -110,7 +111,7 @@ def test_production_shaped_release_and_script_digests_select_a_managed_pc():
     helper_sha256 = "e" * 64
     manifest = helper_manifest(_deployment("0.3.0-rc2", helper_sha256))
     assert manifest is not None and manifest["sha256"] != SOURCE_SHA256
-    plan = effective_plan(None, manifest)
+    plan = stored_plan(rollout_row(manifest), manifest)
     device = "node//managed-fixture"
     observations = {device: _observation(helper_sha256, updater_source_sha256=OLD)}
     kwargs = dict(devices=[device], managed={device}, observations=observations,

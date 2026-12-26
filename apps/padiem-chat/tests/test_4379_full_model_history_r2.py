@@ -4,13 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.history import (
-    PRODUCT_SCOPE_CHAT,
-    D1HistoryStore, HISTORY_PREVIEW_SUFFIX, HistoryError,
-    MAX_HISTORY_MESSAGE_CHARS,
-)
-from app.claw_general_routes import _owner_claw_context
-from _support.claw_general_modules import patch_bound
+from app.history import PRODUCT_SCOPE_CHAT, D1HistoryStore, HISTORY_PREVIEW_SUFFIX, HistoryError
 
 CID = "chat_" + "a" * 32
 OWNER = "usr_" + "b" * 32
@@ -83,34 +77,6 @@ def fixture():
     return store, bucket, messages
 
 
-def test_full_long_exchange_r2_round_trip_and_owner_only(monkeypatch):
-    store, bucket, rows = fixture()
-    user_text = "사용자입력" * 3500 + "::USER_TAIL"
-    assistant_text = "긴응답" * 7200 + "::ANSWER_TAIL"
-    assert len(user_text) > MAX_HISTORY_MESSAGE_CHARS
-    assert asyncio.run(store.append_exchange(OWNER, CID, user_text, assistant_text, product_scope=PRODUCT_SCOPE_CHAT)) == CID
-    assert len(bucket.objects) == 2
-    displayed = asyncio.run(store.get_conversation(OWNER, CID, product_scope=PRODUCT_SCOPE_CHAT))
-    assert all(len(m["content"]) <= MAX_HISTORY_MESSAGE_CHARS for m in displayed["messages"])
-    assert all(m["content"].endswith(HISTORY_PREVIEW_SUFFIX) for m in displayed["messages"])
-    full = asyncio.run(store.get_conversation_model_context(OWNER, CID, product_scope=PRODUCT_SCOPE_CHAT))
-    assert [m["content"] for m in full["messages"]] == [user_text, assistant_text]
-    before = bucket.reads
-    assert asyncio.run(store.get_conversation_model_context("foreign", CID, product_scope=PRODUCT_SCOPE_CHAT)) is None
-    assert bucket.reads == before
-
-    patch_bound(monkeypatch, "auth_ready", lambda _: True)
-    patch_bound(monkeypatch, "current_user_id", lambda _: OWNER)
-    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(history_store=store)))
-    context = asyncio.run(_owner_claw_context(req, CID, "후속 질문"))
-    assert "::USER_TAIL" in context and "::ANSWER_TAIL" in context
-    assert context.endswith("후속 질문")
-    assert asyncio.run(store.delete_conversation(OWNER, CID, product_scope=PRODUCT_SCOPE_CHAT))
-    # #7388: the delete is a marker; the stored originals are part of what the
-    # 30-day window keeps and app.conversation_purge removes them with the rows.
-    assert bucket.objects
-
-
 def test_missing_private_full_context_fails_closed():
     store, bucket, rows = fixture()
     asyncio.run(store.append_exchange(OWNER, CID, "x" * 18000, "answer", product_scope=PRODUCT_SCOPE_CHAT))
@@ -134,16 +100,3 @@ def test_old_legacy_preview_does_not_become_model_truth():
                  "created_at": "x"})
     with pytest.raises(HistoryError, match="unavailable"):
         asyncio.run(store.get_conversation_model_context(OWNER, CID, product_scope=PRODUCT_SCOPE_CHAT))
-
-
-def test_claw_legacy_preview_refuses_before_provider(monkeypatch):
-    from app.history import HistoryContextIncomplete
-    store, bucket, rows = fixture()
-    rows.append({"id": "msg_" + "a" * 32, "role": "user", "sequence_number": 0,
-                 "content": "x" * (8000 - len(HISTORY_PREVIEW_SUFFIX)) + HISTORY_PREVIEW_SUFFIX,
-                 "created_at": "x"})
-    patch_bound(monkeypatch, "auth_ready", lambda _: True)
-    patch_bound(monkeypatch, "current_user_id", lambda _: OWNER)
-    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(history_store=store)))
-    with pytest.raises(HistoryContextIncomplete):
-        asyncio.run(_owner_claw_context(req, CID, "추가 질문"))

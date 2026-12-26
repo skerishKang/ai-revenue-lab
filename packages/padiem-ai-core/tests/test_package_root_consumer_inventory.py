@@ -37,6 +37,10 @@ EXPECTED_RUNTIME_ROOT_IMPORTS = {
     "apps/korean-ai-code-agent/src/kagent/ops_customer_quote_send.py": frozenset(
         {"ApprovalOutcome", "VerifiedApprovalDecision"}
     ),
+    # #9124: the PC result rules the executor shares with the Chat host, a real module of the package.
+    "apps/korean-ai-code-agent/src/kagent/local_agent_result_payload.py": frozenset(
+        {"pc_result_text"}
+    ),
     "apps/korean-ai-code-agent/src/kagent/ops_delivery_communication.py": frozenset(
         {"ApprovalOutcome", "VerifiedApprovalDecision"}
     ),
@@ -199,13 +203,6 @@ EXPECTED_RUNTIME_ROOT_IMPORTS = {
             "request_fingerprint",
         }
     ),
-    "apps/padiem-ai-engine/app/public_event_projection.py": frozenset(
-        {
-            "PublicUiEvent",
-            "PublicUiEventError",
-            "PublicUiEventStream",
-        }
-    ),
     "apps/padiem-ai-engine/app/service.py": frozenset(
         {
             "AgentProfile",
@@ -310,6 +307,34 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-mesh-queue/tests/test_261222_helper_file_reads.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261222_helper_file_ops.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261222_helper_file_ops_powershell_parity.py", "pc_file_op_wire"),
+    # #9124: the same rules for the second slice (name searches, deep listings, line reads).
+    ("apps/padiem-chat/tests/test_261222_pc_file_direct_search_chat.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261222_helper_file_search.py", "pc_file_op_wire"),
+    # #9124: the same rules for the changes (write, edit, new folder), and the shared door take.
+    ("apps/padiem-chat/tests/_support/pc_helper_door_take.py", "pc_file_op_wire"),
+    ("apps/padiem-chat/tests/test_261224_pc_file_write_direct_chat.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_file_writes.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/_support/queue_helper_pc.py", "pc_file_op_wire"),
+    # #9124: the same rules for one whole file.
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_whole_file.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_whole_file_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261225_helper_direct_console_line.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_whole_file.py", "pc_file_op_wire"),
+    # #9124: the same rules for a part of a document and the searches inside files.
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_document_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_source_files.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_large_write_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_large_edit_e2e.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261224_helper_status_e2e.py", "pc_helper_ready"),
+    ("apps/padiem-chat/tests/test_261225_admin_pc_update_failure.py", "pc_helper_ready"),
+    ("apps/padiem-chat/tests/test_261224_pc_large_write_door.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_document_parser.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_file_write.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_file_move.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261224_helper_file_write_powershell_parity.py", "pc_file_op_wire"),
+    # #9124: the PC result rules the executor shares with the Chat host.
+    ("apps/korean-ai-code-agent/src/kagent/local_agent_result_payload.py", "pc_result_text"),
+    ("packages/padiem-ai-core/tests/test_261224_pc_file_result.py", "pc_file_result"),
 }
 
 

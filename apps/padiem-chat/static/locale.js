@@ -2,8 +2,13 @@
   "use strict";
 
   const VALID_LOCALES = ["ko", "en"];
+  // #10265: only the language button writes this one value. A ?lang= value is
+  // for that page only and never enters browser storage.
+  const LOCALE_STORAGE_KEY = "padiem.chat.locale";
   const TRUSTED_AUTH_SESSION_STATES = new Set(["pending", "unavailable", "unreachable", "guest", "signed_in", "expired"]);
   const attachmentCapabilities = window.PadiemAttachmentCapabilities;
+  // The language the person picked here (?lang= or the picker); null = never picked.
+  let chosenLocale = null;
   const nativeConfirm = typeof window.confirm === "function" ? window.confirm.bind(window) : null;
 
   const labels = { ko: {}, en: {} };
@@ -42,6 +47,32 @@
     } catch (_) {
       return null;
     }
+  }
+
+  function readStoredLocale() {
+    try {
+      return normalizeLocale(window.localStorage.getItem(LOCALE_STORAGE_KEY));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeStoredLocale(lang) {
+    try {
+      if (lang === "en") window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
+      else window.localStorage.setItem(LOCALE_STORAGE_KEY, "ko");
+    } catch (_) {}
+  }
+
+  // URL ?lang= for this page, then the language button's remembered choice.
+  let initialLocaleCache = null;
+  function preferredLocale() {
+    if (initialLocaleCache !== null) {
+      const value = initialLocaleCache;
+      initialLocaleCache = null;
+      return value;
+    }
+    return getUrlLocale() || readStoredLocale();
   }
 
   function getCurrent() {
@@ -242,8 +273,14 @@
     }
     const attachmentInput = document.getElementById("attachmentFileInput");
     if (attachmentInput) attachmentInput.accept = attachmentCapabilities.accept;
+    // #10292: the attach button's hover hint says the same words as its
+    // accessible name. The picker input keeps the full format title.
     const attachmentButton = document.getElementById("attachmentButton");
-    if (attachmentButton) window.PadiemSharedTooltip?.label?.(attachmentButton, capabilityCopy.fileButtonTitle);
+    if (attachmentButton) {
+      const attachLabel = text("attachment-button-label", lang);
+      attachmentButton.setAttribute("aria-label", attachLabel);
+      window.PadiemSharedTooltip?.label?.(attachmentButton, attachLabel);
+    }
   }
 
   window.addEventListener("padiem:file-lane-capability", () => syncAttachmentCapabilityCopy(getCurrent()));
@@ -359,7 +396,11 @@
     const locale = normalizeLocale(lang) || "ko";
     const previous = document.documentElement.lang;
     document.documentElement.lang = locale;
-    if (persist) persistLocale(locale);
+    if (persist) {
+      chosenLocale = locale;
+      writeStoredLocale(locale);
+      persistLocale(locale);
+    }
     applyStaticBindings(locale);
     syncAttachmentCapabilityCopy(locale);
     syncGlassCopy(locale);
@@ -382,16 +423,29 @@
     return locale;
   }
 
+  function initialPcStarterCopy(locale) {
+    if (locale !== "en") return;
+    const line = document.querySelector("#pcConnectStarter [data-pc-connect-state]");
+    if (line && line.textContent.trim() === "확인 중…") {
+      line.textContent = text("claw-home-computer-setup", locale);
+    }
+  }
+
   function init() {
     installConfirmLocalization();
-    apply(getUrlLocale() || "ko", false);
+    chosenLocale = preferredLocale();
+    apply(chosenLocale || "ko", false);
+    initialPcStarterCopy(chosenLocale);
     syncBinaryAttachmentSupport();
     document.getElementById("languagePicker")?.addEventListener("click", (event) => {
       const button = event.target.closest("[data-locale-value]");
       const requested = button ? normalizeLocale(button.dataset.localeValue) : null;
       if (requested) apply(requested, true);
     });
-    window.addEventListener("popstate", () => apply(getUrlLocale() || "ko", false));
+    window.addEventListener("popstate", () => {
+      chosenLocale = preferredLocale();
+      apply(chosenLocale || "ko", false);
+    });
   }
 
   // Browser-level network failures keep their English diagnostic text in
@@ -412,12 +466,39 @@
   }
 
   window.__padiemLocale = {
-    VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale,
-    text: (key, variables = null) => text(key, getCurrent(), variables),
+    VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale, getChosen: () => chosenLocale,
+    text: (key, variables = null, lang = getCurrent()) => text(key, lang, variables),
     errorMessage, isNetworkErrorMessage,
     localizeExisting: () => localizeExistingDynamicControls(getCurrent())
   };
 
   window.addEventListener("padiem:capabilitychange", syncLoginButtonFromCapability);
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true }); else init();
+  let initialized = false;
+  let earlyApplied = false;
+  function boot() {
+    if (initialized) return;
+    initialized = true;
+    init();
+  }
+  initialLocaleCache = preferredLocale();
+  if (initialLocaleCache === "en" && document.body && document.body.firstElementChild) {
+    earlyApplied = true;
+    boot();
+  } else if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
+  } else {
+    boot();
+  }
+  let replayed = false;
+  function replayLocalizedParts() {
+    if (replayed || !earlyApplied || !document.body) return;
+    replayed = true;
+    window.dispatchEvent(new CustomEvent("padiem:localechange", {
+      detail: { lang: getCurrent(), replay: true }
+    }));
+  }
+  if (earlyApplied) {
+    if (document.readyState === "complete") replayLocalizedParts();
+    else window.addEventListener("load", replayLocalizedParts, { once: true });
+  }
 })();

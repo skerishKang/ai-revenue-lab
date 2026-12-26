@@ -306,23 +306,33 @@ def test_G_one_tier_and_one_country_are_badges_not_choice_controls(url):
         finally:ctx.close();browser.close()
 
 
-def test_H_signup_contrast_and_google_flag_from_server_methods(url):
+def test_H_session_lost_dialog_text_contrast_across_styles(url):
+    # #10280: the signup link and the Google row left with the in-app form. The
+    # dialog now carries the notice, the new-tab hint and the close control — each
+    # text must stay at 4.5:1 in every style (the gate the old signup link held).
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True)
-        for google in (False,True):
-            ctx,page=open_case(browser,url,authenticated=False,methods={'password':True,'google':google})
-            try:
-                page.locator('#councilAuthAction').click()
-                assert page.locator('#councilGoogleRow').is_visible()==google
-                for style in STYLES:
-                    set_style(page,style)
-                    login=page.locator('#councilSignupLink').evaluate("""e=>{
-                      const s=getComputedStyle(e),parent=getComputedStyle(e.parentElement);
-                      return {ink:s.color,background:parent.backgroundColor,
-                        surface:getComputedStyle(e.closest('#councilAuthPanel')).backgroundColor};
-                    }""")
-                    assert contrast(login['ink'],login['background'],login['surface'])>=4.5, (google,style,login)
-            finally:ctx.close()
+        ctx,page=open_case(browser,url)
+        try:
+            page.evaluate("() => window.PadiemCouncilApps.sessionLost()")
+            page.locator("#councilAuthNewTabHint").wait_for(state="visible")
+            for style in STYLES:
+                page.evaluate("(s) => window.PadiemCouncilApps.setTheme('kr', s)", style)
+                page.wait_for_timeout(120)
+                m=page.evaluate("""()=>{
+                  const g=(sel)=>{const s=getComputedStyle(document.querySelector(sel)); return {ink:s.color,bg:s.backgroundColor};};
+                  return {panel:getComputedStyle(document.querySelector('#councilAuthPanel')).backgroundColor,
+                    body:getComputedStyle(document.body).backgroundColor,
+                    status:g('#councilAuthStatus'), hint:g('#councilAuthNewTabHint'), close:g('#councilAuthClose')};
+                }""")
+                under=composite(rgba(m["body"]),[1,1,1])
+                panel_bg=composite(rgba(m["panel"]),under)
+                for key in ("status","hint","close"):
+                    row=m[key]
+                    bg=composite(rgba(row["bg"]),panel_bg)
+                    got=ratio(composite(rgba(row["ink"]),bg),bg)
+                    assert got>=4.5, (style,key,round(got,2),row)
+        finally:ctx.close()
         browser.close()
 
 

@@ -13,6 +13,7 @@ from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.tool_runtime import ToolHandlerError
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_result
 from app.pc_output_pages import pc_output_pages
 
 SIZE = 8_000_001
@@ -74,7 +75,7 @@ async def test_8000001_bytes_reconstruct_from_the_same_output_handle(tmp_path, m
             assert kwargs["mode"] == "read_output"
             return await fetch(kwargs["payload"])
 
-        monkeypatch.setattr(driver, "_signed_files_call", signed_call)
+        monkeypatch.setattr(pc_file_result, "_signed_files_call", signed_call)
         result = await driver._pc_structured_output(
             final=final, service=None, request_factory=None, secret=None, owner=None, code="pc_list")
         assert [row["Name"] for row in result] == ["한글😀", "last.txt"]
