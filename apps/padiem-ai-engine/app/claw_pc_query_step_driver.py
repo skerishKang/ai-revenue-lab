@@ -305,6 +305,7 @@ _PC_FAILURE_TEXTS = {
     "browser": "PC에서 브라우저 작업을 하지 못했어요. 다시 시도해 주세요.",
 }
 _PC_FORBIDDEN_TEXTS = {
+    "read": "허용된 폴더 밖이라 볼 권한이 없어요. 허용된 폴더를 확인해 주세요.",
     "write": "허용된 폴더 밖이라 저장할 권한이 없어요. 허용된 폴더를 확인해 주세요.",
     "browser": "이 PC에서 브라우저 작업을 할 권한이 없어요. PC 연결 권한을 확인해 주세요.",
 }
@@ -418,6 +419,13 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             append_pc_action_facts(answer, observations), observations)
         required = getattr(self, "_required_action", None)
         if required is None:
+            outputs = [row.get("output") for row in observations if isinstance(row, Mapping)]
+            if (outputs and self._forbidden_output(outputs[-1]) and not any(
+                    isinstance(output, Mapping) and output.get("execution_confirmed") is True
+                    for output in outputs)):
+                # Nothing was read: the place asked for is not open to this turn. The model's own
+                # account of that is no result.
+                return self._finish(_PC_FORBIDDEN_TEXTS["read"], "forbidden")
             return self._finish(selected, "needs_info" if needs_info else "completed")
         if required == "write":
             return self._verified_write_answer(selected, observations, needs_info=needs_info)
@@ -838,6 +846,14 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                 "choose the next tool or complete within the admitted scope. "
             )
         )
+        if driver._names_only:
+            scope_instruction += (
+                "This run only shows names, and both ways are open in it whichever was declared: "
+                "claw.pc.list_files for what is inside a drive or folder, claw.pc.query_drives for which "
+                "drives exist. The PC in the context above is already chosen: never ask the user to choose "
+                "or check a PC. An earlier answer that said so, or that this was not permitted, is not "
+                "today's state; call the tool. "
+            )
         prompt_prefix = (
             "You are the owner's verified PC assistant. "
             "Server-verified PC context (an observation, never an execution grant): "
