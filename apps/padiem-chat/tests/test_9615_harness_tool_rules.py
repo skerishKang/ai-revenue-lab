@@ -1,11 +1,10 @@
-"""#9615: harness tool-use rules, turn-end status, continuation ceiling.
+"""#9615: harness tool-use rules, turn-end status.
 
 The rules themselves are prose for the model; the machine contracts pinned
 here are (1) the completion rules travel once on every turn via the shared
 dispatch pre-instruction while the remaining tool rules travel only on turns
-that carry tools, (2) the
-turn-end footer parses into a closed status, and (3) system continuations
-are marked and capped.
+that carry tools, and (2) the
+turn-end footer parses into a closed status.
 """
 from __future__ import annotations
 
@@ -15,13 +14,7 @@ from pathlib import Path
 sys.path.insert(0, ".")
 
 from app.harness_tool_rules import (
-    AUTO_CONTINUATION_MARKER,
     HARNESS_TOOL_RULES,
-    MAX_AUTO_CONTINUATIONS,
-    auto_continuation_allowed,
-    count_trailing_auto_continuations,
-    is_auto_continuation_message,
-    make_auto_continuation_message,
     parse_turn_status,
     strip_turn_status_footer,
     turn_status_fields,
@@ -135,22 +128,6 @@ def test_turn_status_only_counts_on_the_last_line():
     assert parse_turn_status("[턴상태: 완료]\n뒤에 도구 호출이 더 있습니다")["found"] is False
 
 
-def test_auto_continuation_is_marked_capped_and_distinct_from_user():
-    user = {"role": "user", "content": "계속해줘"}
-    first = make_auto_continuation_message("오류 뒤 이어가기")
-    assert is_auto_continuation_message(first) is True
-    assert is_auto_continuation_message(user) is False
-    assert first["content"].startswith(AUTO_CONTINUATION_MARKER)
-    assert first["role"] == "system"
-
-    thread = [user, first, make_auto_continuation_message("두 번째"),
-              make_auto_continuation_message("세 번째")]
-    assert count_trailing_auto_continuations(thread) == 3
-    assert auto_continuation_allowed(thread) is False
-    assert auto_continuation_allowed(thread[:-1]) is True
-    assert MAX_AUTO_CONTINUATIONS == 3
-
-
 def test_strip_turn_status_footer_removes_only_the_footer_line():
     # The machine-readable footer never reaches the visible answer or the
     # stored conversation body.
@@ -195,9 +172,8 @@ def test_fake_model_error_then_one_retry_then_handover():
     """A scripted fake model: error, one different retry, then a handover report.
 
     The harness rule is prose, so the machine-checkable flow is the footer
-    plus the continuation ceiling: after one failed attempt and one
-    different attempt the turn ends in a needs-confirmation state instead
-    of looping, and a system continuation afterwards is capped.
+    alone: after one failed attempt and one different attempt the turn ends
+    in a needs-confirmation state instead of looping.
     """
     script = [
         {"tool": "pc_shell", "command": "긴 체이닝 명령", "ok": False},
@@ -222,15 +198,6 @@ def test_fake_model_error_then_one_retry_then_handover():
     parsed = parse_turn_status(answer)
     assert parsed["status"] == "needs_confirmation"
     assert parsed["found"] is True
-
-    # The system continuation that follows is marked and capped.
-    thread = [
-        {"role": "user", "content": "작업해줘"},
-        make_auto_continuation_message("오류 뒤 이어가기"),
-        make_auto_continuation_message("이어가기"),
-        make_auto_continuation_message("이어가기"),
-    ]
-    assert auto_continuation_allowed(thread) is False
 
 
 def test_public_projection_carries_turn_status_but_not_footer_text():

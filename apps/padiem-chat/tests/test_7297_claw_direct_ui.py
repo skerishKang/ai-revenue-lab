@@ -102,7 +102,7 @@ async def test_a_streamed_answer_is_recorded_under_the_action_of_its_evidence(mo
         app=SimpleNamespace(state=SimpleNamespace(history_store=store)), state=SimpleNamespace(), headers={})
     frames = [frame async for frame in finished_answer_frames(
         request, timing=None, guard=SimpleNamespace(success=AsyncMock(return_value="conv_1")), parts=["답", "입니다."],
-        event=SimpleNamespace(done=True, finish_reason="stop"), continued=0, notice={},
+        event=SimpleNamespace(done=True, finish_reason="stop"), notice={},
         prepared=SimpleNamespace(evidence=[found]) if source == "web" else None,
         drive_sources=[found] if source == "drive" else (), sources=[{"id": "ev_1"}], saving=True,
         question="질문", project_id=None, project=None, project_files_used=0)]

@@ -44,7 +44,7 @@ RIGHT = {
     "저장이 한 번만 실패": ([DONE], {}),
     "상태 꼬리말이 붙은 답": ([(ANSWER + FOOTER, "stop")], {}),
     "덜 끝났다고 적은 답": (
-        [(PART + UNFINISHED, "stop"), (ANSWER + FOOTER, "stop")], {"model_calls": 2}),
+        [(PART + UNFINISHED, "stop"), (ANSWER + FOOTER, "stop")], {}),
     "달력 등록": ([DONE], {"model_calls": 0, "runs": 0}),
     "시각이 빠진 달력 등록": ([DONE], {"model_calls": 0, "runs": 0}),
     "대화를 다시 열어 이어 물음": ([DONE], {"saved": SAVED * 2, "knows_earlier": True}),
@@ -69,7 +69,6 @@ NOT_FOR_CONTINUING = {*WORDS, *REMEMBERS, "저장이 한 번만 실패"}
 
 NO_CUT_SIGNAL = "이 길에는 답이 끝까지 왔는지 알려 주는 값이 오지 않아 잘린 답을 끝난 답으로 저장한다"
 NO_SECOND_TRY = "완성 답 길은 저장을 한 번 더 시도하지 않는다"
-NO_SELF_CONTINUE = "덜 끝난 답을 스스로 이어 가는 것은 채팅 길뿐이다"
 TAKEN_AS_COMPLETE = {"saved": SAVED, "runs": 1, "marked_cut": False, "can_continue": False}
 
 #: (상황, 길): (지금 다른 칸, 까닭). 고치면 줄을 지운다. 새 차이를 여기에 더해 통과시키지 않는다.
@@ -77,7 +76,6 @@ STILL_DIFFERENT = {
     ("길이 한도에서 잘림", "completed"): (TAKEN_AS_COMPLETE, NO_CUT_SIGNAL),
     ("끝 신호 없이 멈춤", "completed"): ({**TAKEN_AS_COMPLETE, "answered": True}, NO_CUT_SIGNAL),
     ("저장이 한 번만 실패", "completed"): (NOTHING_SAVED, NO_SECOND_TRY),
-    ("덜 끝났다고 적은 답", "completed"): ({"model_calls": 1}, NO_SELF_CONTINUE),
 }
 
 CASES = [

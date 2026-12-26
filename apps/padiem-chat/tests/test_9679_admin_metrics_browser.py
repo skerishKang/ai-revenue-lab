@@ -57,7 +57,6 @@ def _payload() -> dict:
                 "web_search_ok": 0 if offset >= -3 else None,
                 "web_search_failed": 0 if offset >= -1 else None,
                 "web_search_zero": None,
-                "auto_continuation": 3 if offset == -1 else 0,
                 "claw_run": None,
                 "util_speech": 0,
                 "util_sns": 0,

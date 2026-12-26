@@ -1,10 +1,8 @@
-"""#9615 3차: turn-status fields on every completion path + auto continuation.
+"""#9615 3차: turn-status fields on every completion path.
 
 Connector/PC lanes carry done-frame fields, PC-drive stored bodies drop the
-footer, and the streaming route actually fires bounded continuations whose
-count reaches the screen chip. Route wiring is pinned by source assertions
-(the route body is a large generator); the round consumer and the budget
-rule are exercised directly with fake streams.
+footer. Route wiring is pinned by source assertions (the route body is a
+large generator); the round consumer is exercised directly with fake streams.
 """
 from __future__ import annotations
 
@@ -16,14 +14,6 @@ import pytest
 
 from app.b14_client import ChatRuntimeError
 from app.harness_stream_round import consume_first_visible
-from app.harness_tool_rules import (
-    MAX_AUTO_CONTINUATIONS,
-    count_trailing_auto_continuations,
-    is_auto_continuation_message,
-    make_auto_continuation_message,
-    strip_turn_status_footer,
-    turn_status_fields,
-)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -119,49 +109,7 @@ def test_generic_error_is_held_distinctly():
     assert timing.outcome == "error"
 
 
-def test_continuation_budget_respects_entry_tail_and_cap():
-    # Entry thread already ends with two system continuations: only one left.
-    thread = [
-        {"role": "user", "content": "길게 해줘"},
-        make_auto_continuation_message("이어서"),
-        make_auto_continuation_message("이어서"),
-    ]
-    assert count_trailing_auto_continuations(thread) == 2
-    assert MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(thread) == 1
-    capped = thread + [make_auto_continuation_message("이어서")]
-    assert MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(capped) == 0
-
-
-def test_simulated_rounds_stop_at_cap_and_store_no_footer_or_marker():
-    """Mirror the route loop decision with the shipped helpers."""
-    budget = MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(
-        [{"role": "user", "content": "길게 해줘"}]
-    )
-    round_messages = [{"role": "user", "content": "길게 해줘"}]
-    stored_parts: list[str] = []
-    continuations_done = 0
-    in_progress = "1단계 완료\n[turn-status: in-progress] next: 2단계 진행"
-    for answer in [in_progress] * 10:
-        fields = turn_status_fields(answer)
-        if fields.get("turn_status") == "in_progress" and continuations_done < budget:
-            continuations_done += 1
-            stored_parts.append(strip_turn_status_footer(answer))
-            round_messages.append({"role": "assistant", "content": strip_turn_status_footer(answer)})
-            round_messages.append(
-                make_auto_continuation_message(fields.get("turn_status_detail") or "기본 지시")
-            )
-            continue
-        stored_parts.append(strip_turn_status_footer(answer))
-        break
-    assert continuations_done == MAX_AUTO_CONTINUATIONS
-    assert is_auto_continuation_message(round_messages[-1])
-    stored = "\n\n".join(stored_parts)
-    assert "[turn-status:" not in stored
-    assert "[시스템 이어가기]" not in stored
-    assert stored.count("1단계 완료") == MAX_AUTO_CONTINUATIONS + 1
-
-
-def test_route_pins_all_paths_fields_strip_and_continuation_wiring():
+def test_route_pins_all_paths_fields_and_strip():
     routes = (ROOT / "app" / "chat_routes.py").read_text(encoding="utf-8")
     drive = (ROOT / "app" / "chat_pc_drive.py").read_text(encoding="utf-8")
 
@@ -178,13 +126,3 @@ def test_route_pins_all_paths_fields_strip_and_continuation_wiring():
     # PC 드라이브 저장 본문: _save_pair와 레인 답변이 같은 규칙으로 벗긴다
     assert "uid, conversation_id, user_text, strip_turn_status_footer(answer)," in drive
     assert "content = strip_turn_status_footer(content)" in drive
-    # 자동 이어가기 배선: 상한 계산, 다음 라운드 디스패치, 완료 프레임 횟수
-    assert "MAX_AUTO_CONTINUATIONS - count_trailing_auto_continuations(messages)" in routes
-    assert "continuations_done < continuation_budget" in routes
-    assert 'yield _public_sse("continuation", {"auto_continuation_count": continuations_done' in routes
-    assert "continued=continuations_done" in routes
-    finished = (ROOT / "app" / "chat_answer_end.py").read_text(encoding="utf-8")
-    assert 'done["auto_continuation_count"] = continued' in finished
-    assert routes.count("await _api_chat_stream_dispatch_prepare(") == 2
-
-

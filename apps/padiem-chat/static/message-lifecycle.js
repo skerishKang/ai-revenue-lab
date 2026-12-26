@@ -372,9 +372,7 @@
       (card.querySelector(".capability-kit-header") || card).appendChild(chip);
     }
     chip.dataset.turnStatus = status;
-    const contCount = fields && Number.isInteger(fields.auto_continuation_count) ? fields.auto_continuation_count : 0;
-    const countText = contCount > 0 ? " · " + text("이어가기 " + contCount + "회", "continued " + contCount + "x") : "";
-    chip.textContent = (detail ? turnStateLabel(status) + " · " + detail : turnStateLabel(status)) + countText;
+    chip.textContent = detail ? turnStateLabel(status) + " · " + detail : turnStateLabel(status);
     chip.setAttribute("aria-live", "polite");
     return true;
   }

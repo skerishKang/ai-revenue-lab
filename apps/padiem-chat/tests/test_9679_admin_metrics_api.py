@@ -154,7 +154,8 @@ def test_daily_numbers_and_record_absence(admin_client):
     assert minus1["features"]["web_search_ok"] == 3
     assert minus1["features"]["web_search_failed"] == 1
     assert minus1["features"]["web_search_zero"] == 2
-    assert minus1["features"]["auto_continuation"] == 4
+    # 지운 기능의 지난 숫자는 표에 남아 있고, 화면은 그 숫자를 읽지 않은 채 열린다.
+    assert "auto_continuation" not in minus1["features"]
     assert minus1["features"]["pc_no_response"] == 3
     assert minus1["features"]["util_pdfmd"] is None
     assert minus1["errors"] == {"error_model_stall": 2, "error_provider_failure": None,
