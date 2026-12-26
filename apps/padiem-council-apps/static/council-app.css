@@ -3736,6 +3736,8 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   .council-strip { padding-right: 124px; }
 }
 @media (min-width: 1200px) and (max-width: 1259px) {
+  /* 등급 고르기의 기본 폭이 더 넓은 환경에서도 검색칸이 줄어들지 않게 한다. */
+  html.council-in-workspace .council-nav .council-nav-item { padding-inline: 8px; }
   /* 1000px 양식 양옆에 남은 여백 안에서 띄운다. */
   body.council-body .pf-cfb-open { right: 8px; padding-inline: 8px; }
 }
