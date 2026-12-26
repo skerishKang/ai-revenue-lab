@@ -6,8 +6,8 @@ PC의 목록과 이름은 언제나 이 회원의 연결에서 읽는다. 모델
 """
 from __future__ import annotations
 
-import hashlib
 import json
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -107,7 +107,7 @@ async def begin_pc_turn(
     if not eligible or uid is None or store is None:
         return turn
     request.state.pc_turn = turn
-    before = messages[:-1]
+    *before, now = messages
     questions = [at for at, message in enumerate(before) if is_pc_question(message)]
     if not questions or conversation_id is None:
         return turn
@@ -126,14 +126,14 @@ async def begin_pc_turn(
     if first is None:
         return turn
     # 물음 하나는 한 번만 이어진다. 번호가 물음마다 정해져 있어 두 번 눌러도, 두 화면에서 눌러도 같은 일이다.
-    run_id = "chat_pcq_" + hashlib.sha256(json.dumps(
-        ["pc_choice", uid, conversation_id, len(questions)]).encode()).hexdigest()[:32]
+    run_id = "chat_pcq_" + uuid.uuid5(uuid.NAMESPACE_OID, json.dumps(
+        ["pc_choice", uid, conversation_id, len(questions)])).hex
     if await store.get_claw_run(uid, run_id) is not None:
         turn.reply = await _already_sent(turn, store, uid=uid, conversation_id=conversation_id, pcs=pcs, said=said)
         return turn
     skipped = {first, *questions, *(at for at, found in names.items() if found)}
     turn.messages = [message for at, message in enumerate(before) if at not in skipped] + [
-        {**messages[-1], "content": before[first]["content"]}]
+        {**now, "content": before[first]["content"]}]
     turn.user_text, turn.said, turn.run_id = before[first]["content"], user_text, run_id
     turn.device_id = said[0] if len(said) == 1 else None
     return turn
