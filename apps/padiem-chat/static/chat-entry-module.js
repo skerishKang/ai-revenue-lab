@@ -12,7 +12,7 @@
     const epoch = deps.authViewEpoch;
     const thisOpen = newestOpen += 1;
     try {
-      const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { headers: { "Accept": "application/json" }, cache: "no-store" });
+      const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { headers: { "Accept": "application/json", "Accept-Language": globalThis.__padiemLocale?.getCurrent?.() === "en" ? "en" : "ko" }, cache: "no-store" });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data || !data.conversation || !Array.isArray(data.conversation.messages)) throw new Error(deps.uiT("conversation-load-failed"));
       const savedProjectId = typeof data.conversation.project_id === "string" ? data.conversation.project_id : null;

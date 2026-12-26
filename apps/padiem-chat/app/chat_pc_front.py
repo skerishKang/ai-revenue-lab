@@ -1,9 +1,4 @@
-"""모델을 부르기 전에 회원의 말로 바로 정해지는 PC 일. 작업 길과 채팅 길이 같이 쓴다.
-
-순서는 언제나 같다: PC 세션, "네"가 가리키는 앞 질문, 첨부 저장 확인, 회원이 적은 PC 명령.
-두 길 모두 이용 한도를 센 뒤에 부른다. 확인 카드는 저장소에 있고 한 번만 쓰이므로, 한 길에서
-띄운 카드를 다른 길에서 답해도 한 번만 실행된다.
-"""
+"""첨부 승인과 사용량 확인이 끝난 뒤 PC 세션과 회원이 적은 명령을 처리한다."""
 from __future__ import annotations
 
 import json
@@ -17,12 +12,11 @@ async def answer_pc_session_or_attachment(
     request: Any, *, uid: str, raw: Mapping[str, Any], messages: Any, stored_messages: Any,
     user_text: str, conversation_id: str | None, selected_device: Any,
 ) -> Any | None:
-    """PC 세션 차례이거나 첨부 저장 질문의 답이면 그 응답, 아니면 None.
+    """PC 세션 차례이면 그 응답, 아니면 None. 첨부 카드는 이곳에서 다시 고르지 않는다.
 
     "네"가 답한 PC 질문은 ``request.state.pc_confirmation_text``에, 카드인지 가릴 바로 앞 답은
     ``request.state.pc_answered_texts``에 남긴다.
     """
-    from .chat_attachment_pc_confirm import pending_attachment_response
     from .chat_pc_drive import answered_text, confirmation_followup
     from .chat_pc_session import handle_owner_turn
 
@@ -38,9 +32,7 @@ async def answer_pc_session_or_attachment(
     )
     request.state.pc_answered_texts = (
         answered_text(messages, user_text), answered_text(stored_messages, user_text))
-    return await pending_attachment_response(
-        request, uid=uid, user_text=user_text, conversation_id=conversation_id,
-    )
+    return None
 
 
 async def answer_pc_command(

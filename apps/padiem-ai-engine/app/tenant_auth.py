@@ -335,6 +335,35 @@ class UsageReceipt:
         }
 
 
+async def send_usage_event(client: Any, event: Mapping[str, Any]) -> dict[str, Any]:
+    """Send one receipt as it goes over the wire and check that this receipt was accepted."""
+
+    if not callable(getattr(client, "record_usage", None)):
+        raise ExecutionAdmissionError(
+            "entitlement_unavailable",
+            "Control Plane usage receipt authority is unavailable.",
+            status_code=503,
+        )
+    ack = _closed(
+        await _maybe_await(client.record_usage(usage_event=event)),
+        _RECEIPT_ACK_KEYS,
+        "usage receipt acknowledgement",
+    )
+    accepted = ack["accepted"]
+    if not isinstance(accepted, bool):
+        raise _unavailable("usage receipt acknowledgement accepted must be a boolean.")
+    if not accepted:
+        raise ExecutionAdmissionError("usage_receipt_rejected", "Control Plane did not accept the usage receipt.", status_code=503)
+    event_id = _identifier(ack["event_id"], "event_id")
+    if event_id != event["event_id"]:
+        raise ExecutionAdmissionError(
+            "entitlement_request_mismatch",
+            "Control Plane usage receipt event identity does not match.",
+            status_code=409,
+        )
+    return {"accepted": accepted, "event_id": event_id}
+
+
 class ControlPlaneTenantAdmissionAdapter:
     """Resolve trusted Engine execution admission through the Control Plane.
 
@@ -529,30 +558,7 @@ class ControlPlaneTenantAdmissionAdapter:
         silently dropping usage evidence.
         """
 
-        if not callable(getattr(self._client, "record_usage", None)):
-            raise ExecutionAdmissionError(
-                "entitlement_unavailable",
-                "Control Plane usage receipt authority is unavailable.",
-                status_code=503,
-            )
-        ack = _closed(
-            await _maybe_await(self._client.record_usage(usage_event=receipt.to_public_dict())),
-            _RECEIPT_ACK_KEYS,
-            "usage receipt acknowledgement",
-        )
-        accepted = ack["accepted"]
-        if not isinstance(accepted, bool):
-            raise _unavailable("usage receipt acknowledgement accepted must be a boolean.")
-        if not accepted:
-            raise ExecutionAdmissionError("usage_receipt_rejected", "Control Plane did not accept the usage receipt.", status_code=503)
-        event_id = _identifier(ack["event_id"], "event_id")
-        if event_id != receipt.event_id:
-            raise ExecutionAdmissionError(
-                "entitlement_request_mismatch",
-                "Control Plane usage receipt event identity does not match.",
-                status_code=409,
-            )
-        return {"accepted": accepted, "event_id": event_id}
+        return await send_usage_event(self._client, receipt.to_public_dict())
 
     def _build_reservation(
         self,

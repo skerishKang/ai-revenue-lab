@@ -2635,7 +2635,8 @@ body.focus-reading .bookmark-ribbon{
 .paper-seal{
   position:absolute;left:13px;bottom:13px;width:22px;height:22px;border-radius:50%;
   border:1px solid rgba(142,98,66,.14);display:grid;place-items:center;
-  color:#a78369;font:400 6px var(--serif);letter-spacing:.04em;opacity:.48
+  color:#a78369;font:400 6px/1 var(--serif);letter-spacing:.04em;opacity:.48;
+  white-space:nowrap;box-sizing:border-box
 }
 .chapter-stack.on .paper-seal{
   opacity:.72;border-color:rgba(166,97,63,.20)
@@ -6195,7 +6196,8 @@ body.smr-theme-dark{
 #index :is(.back-btn,#openChapter,#resume,.testament-tab,.chapter-nav button){
   font-size:12px;min-height:44px;min-width:44px;
 }
-#index :is(.chapter-stack .folio-tab,.paper-seal,.volume-focus small,.volume-focus-fact span,#resumeCardMeta){font-size:12px}
+/* 도장 낙관 글자(.paper-seal)는 읽는 글자가 아니라 장식이라 12px 규칙에서 뺀다. */
+#index :is(.chapter-stack .folio-tab,.volume-focus small,.volume-focus-fact span,#resumeCardMeta){font-size:12px}
 #index .chapter-specimen{pointer-events:none}
 @media(min-width:721px){
   #index .chapter-dots{top:2px;gap:0;align-items:center}

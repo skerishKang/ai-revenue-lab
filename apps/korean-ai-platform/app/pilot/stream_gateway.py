@@ -62,6 +62,7 @@ from app.pilot.deferred_writes import enqueue, skipped
 from app.pilot.catalog import get_catalog_by_id
 from app.pilot import continuation
 from app.pilot.errors import (
+    request_refusal_fields,
     InvalidRequest,
     MalformedUpstreamResponse,
     PilotError,
@@ -124,6 +125,7 @@ def _error_response(exc: PilotError, request_id: str) -> JSONResponse:
         content={
             "error": {
                 "code": code,
+                **request_refusal_fields(exc),
                 "message": message,
                 "request_id": request_id,
             }

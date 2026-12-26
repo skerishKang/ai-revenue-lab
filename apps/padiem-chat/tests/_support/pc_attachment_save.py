@@ -158,7 +158,14 @@ class PcSave:
 
     async def ask(self, text, *files, raw=None):
         """One attachment turn, exactly as the Chat route hands it over."""
+        from app.chat_attachment_links import record_attachment
+
+        # Numbered fixture files represent completed uploads, including their ledger rows.
         self.files.update({item.file_id: item for item in files if item.file_id})
+        for item in files:
+            if item.file_id:
+                await record_attachment(self.store.db, attachment_id=item.file_id, user_id=OWNER,
+                                        size_bytes=len(item.body))
         response = await save.maybe_pc_save_response(
             self.request, store=self.store, uid=OWNER, raw=raw or {}, user_text=text,
             attachments=list(files), conversation_id=CONVERSATION, history_use=None)

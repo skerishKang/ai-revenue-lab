@@ -14,7 +14,7 @@ import logging
 
 from starlette.background import BackgroundTask
 
-from .chat_attachment_links import link_saved_turn
+from .chat_attachment_links import keep_saved_turn
 from .harness_tool_rules import strip_turn_status_footer
 from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
 from .history_ids import _message_reference, validate_conversation_id
@@ -421,6 +421,7 @@ class TurnSaveGuard:
         self.assistant_sources = assistant_sources
         self.notice_language = notice_language
         self.save_notice_fields: dict[str, str] = {}
+        self.attachment_fields: dict[str, str] = {}
         #: 실패를 남긴 대화. 오류 응답에 실어 다시 보낸 질문이 같은 대화로 온다.
         self.kept_conversation_id: str | None = None
         self.settled = False
@@ -431,7 +432,7 @@ class TurnSaveGuard:
     @property
     def failure_fields(self) -> dict[str, str]:
         """오류 응답에 덧붙일 것: 질문이 남은 대화와 저장 실패 안내."""
-        fields = dict(self.save_notice_fields)
+        fields = {**self.attachment_fields, **self.save_notice_fields}
         if self.kept_conversation_id:
             fields["conversation_id"] = self.kept_conversation_id
         return fields
@@ -466,7 +467,7 @@ class TurnSaveGuard:
             )
         self.settled = True
         self.kept_conversation_id = saved
-        await link_saved_turn(self.store, saved, self.attachments)
+        await keep_saved_turn(self.attachment_fields, self.store, saved, self.attachments)
         return saved
 
     async def success(self, answer: str, assistant_sources=None, *, retry: bool = False) -> str | None:
@@ -490,7 +491,7 @@ class TurnSaveGuard:
         except asyncio.CancelledError:
             self.settled = False
             raise
-        await link_saved_turn(self.store, saved, self.attachments)
+        await keep_saved_turn(self.attachment_fields, self.store, saved, self.attachments)
         return saved
 
     async def interrupt(self, exc: BaseException, partial: str = "") -> None:

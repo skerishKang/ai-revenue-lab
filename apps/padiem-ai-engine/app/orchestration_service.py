@@ -1033,7 +1033,8 @@ class OrchestrationEngineService:
                 # caller that declared its scope keeps exactly that one.
                 scope_tools = PC_NAMES_TOOL_IDS
         if chat_first_decision is not None:
-            initial_decision = {"action": "tool", **chat_first_decision}
+            initial_decision = {"action": "tool", "tool_id": chat_first_decision["tool_id"],
+                                "arguments": chat_first_decision["arguments"]}
         driver_options = {"initial_decision": initial_decision} if initial_decision is not None else {}
         from app.byok_passthrough import core_model_policy
         driver = self._pc_query_step_driver_factory(
@@ -1044,6 +1045,7 @@ class OrchestrationEngineService:
         if chat_first_decision is not None:
             # A proposal, unlike a native call: what does not pass is dropped and the model chooses.
             driver.first_decision_may_be_dropped = True
+            driver.plain_listing = chat_first_decision.get("plain")
         configure_messages = getattr(driver, "configure_messages", None)
         if callable(configure_messages):
             configure_messages(exec_req.messages)

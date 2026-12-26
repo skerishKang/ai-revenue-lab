@@ -52,6 +52,7 @@ from .b54_canonical_session import (
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .config import Settings
 from .login_session_cookies import clear_scoped_chat_session_cookies
+from .mcp_approval_pending import pending_approvals_for_owner, pending_fields
 from .control_plane_identity import (
     PADIEM_CHAT_PRODUCT_ID,
     TrustedProductAuthEvidence,
@@ -393,6 +394,8 @@ async def auth_status(request: Request) -> JSONResponse:
             return member_grade
         payload["member_grade"] = member_grade
         payload["account_method"] = await _account_method(store, uid)
+        # #10306: 화면으로 돌아올 때마다 이미 하는 이 확인에 승인 대기를 싣는다. 새 요청은 없다.
+        payload.update(pending_fields(await pending_approvals_for_owner(request, uid)))
         # 화면이 질문을 보내기 전에 묻지 않도록 스킬 참고 상태를 먼저 알려 준다.
         skill_db = getattr(request.app.state, "account_data_db", None)
         if skill_db is not None:

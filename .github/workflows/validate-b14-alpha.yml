@@ -26,6 +26,7 @@ jobs:
   registry-ci-plan:
     name: B14 changeset classifier (fail-closed)
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
+    timeout-minutes: 10
     outputs:
       lane: ${{ steps.classify.outputs.lane }}
     steps:
@@ -93,6 +94,7 @@ jobs:
     if: always()
     needs: [registry-ci-plan, alpha-full-suite, alpha-model-registry-contract]
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
+    timeout-minutes: 10
     steps:
       - name: Enforce selected B14 lane
         env:

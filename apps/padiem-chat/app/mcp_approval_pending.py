@@ -31,22 +31,21 @@ def conversation_id_for_approval(user_id: str, approval: dict) -> str:
     return "chat_" + digest[:32]  # tier-limit-keep: 3 정해진 형식의 자리, 사용량 상한 아님
 
 
-def approval_conversation_index(user_id: str, approvals) -> dict[str, str]:
-    """Map conversation id -> first waiting approval id, oldest first."""
-    index: dict[str, str] = {}
+def approval_conversation_index(user_id: str, approvals) -> dict[str, list[str]]:
+    """Map conversation id -> its waiting approval ids, oldest first."""
+    index: dict[str, list[str]] = {}
     for approval in approvals or ():
         if not isinstance(approval, dict) or approval.get("status") != "pending":
             continue
         approval_id = approval.get("id")
         conversation_id = conversation_id_for_approval(user_id, approval)
-        if (isinstance(approval_id, str) and approval_id and conversation_id
-                and conversation_id not in index):
-            index[conversation_id] = approval_id
+        if isinstance(approval_id, str) and approval_id and conversation_id:
+            index.setdefault(conversation_id, []).append(approval_id)
     return index
 
 
-async def pending_approvals_for_owner(request, user_id: str) -> list[dict]:
-    """Pending approvals readable by this owner; failures never fail the page."""
+async def pending_approvals_for_owner(request, user_id: str) -> list[dict] | None:
+    """Pending approvals readable by this owner. None when they could not be read: never "nothing waits"."""
     store = getattr(getattr(request, "app", None), "state", None)
     store = getattr(store, "mcp_gateway_store", None)
     lister = getattr(store, "list_approvals", None)
@@ -57,12 +56,19 @@ async def pending_approvals_for_owner(request, user_id: str) -> list[dict]:
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="mcp_approval_pending", stage="list_approvals", exc=exc)
-        return []
+        return None
     return [approval for approval in approvals or ()
             if isinstance(approval, dict) and approval.get("status") == "pending"]
 
 
+def pending_fields(pending: list[dict] | None) -> dict:
+    """What a screen's existing read carries: how many wait and which one to open first."""
+    if pending is None:
+        return {}
+    return {"pending_approvals": len(pending), "pending_approval_id": pending[0]["id"] if pending else None}
+
+
 __all__ = [
     "approval_conversation_index", "conversation_id_for_approval",
-    "pending_approvals_for_owner",
+    "pending_approvals_for_owner", "pending_fields",
 ]

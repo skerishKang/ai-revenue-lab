@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .connector_conversation_id import connector_conversation_id
-from .pc_command_confirmation import STATUS_AWAITING_CONFIRMATION, STATUS_EXPIRED
+from .pc_command_confirmation import STATUS_AWAITING_CONFIRMATION, STATUS_EXPIRED, consume_card_row
 from .workspace_storage import _safe_identifier
 from .history_claw_threads import claw_thread_runs
 from .history_constants import (
@@ -568,6 +568,7 @@ class RunStore(StoreCore):
     async def consume_pc_command_confirmation(
         self, user_id: str, run_id: str, action: str = "pc_command", *,
         now: datetime | None = None,
+        attachment_claim: tuple[str, str, str, str] | None = None,
     ) -> bool:
         """#7566 — take one PC command card, exactly once.
 
@@ -600,12 +601,9 @@ class RunStore(StoreCore):
             return False
         moment = now if now is not None else datetime.now(timezone.utc)
         cutoff = _confirmation_card_cutoff(moment)
-        result = await self._run(
-            "UPDATE claw_run_history SET status='cancelled', updated_at=? "
-            "WHERE run_id=? AND user_id=? AND action=? "
-            "AND status=? AND created_at>=?",
-            _iso(moment), run_id, user_id, action, STATUS_AWAITING_CONFIRMATION,
-            cutoff,
+        result = await consume_card_row(
+            self, user_id=user_id, run_id=run_id, action=action,
+            now=_iso(moment), cutoff=cutoff, attachment_claim=attachment_claim,
         )
         if _changed_rows(result) == 1:
             return True

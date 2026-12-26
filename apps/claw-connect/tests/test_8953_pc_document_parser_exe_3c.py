@@ -244,7 +244,7 @@ def test_packager_and_release_manifest_do_not_create_separate_parser_updates():
     assembler = (CONNECT / "assemble-windows-pc-helper-release.ps1").read_text()
     assert "CONNECT_VERSION" in builder
     assert "SOURCE_DATE_EPOCH" in builder
-    assert "pypdf==6" in (CONNECT / "requirements-pc-document-parser-build.txt").read_text()
+    assert "pypdf==7" in (CONNECT / "requirements-pc-document-parser-build.txt").read_text()
     assert "padiem-user-helper.exe" in assembler and "padiem-document-parser.exe" in assembler
     assert "pc-helper-manifest.json" in assembler
     assert "downloads.padiem.net" not in assembler

@@ -35,7 +35,7 @@ _MISSING_TABLE = ("no such table: chat_attachments", "no such table: chat_attach
 _NO_CLAIM_COLUMN = "no such column: a.purging_at"
 _NO_PURGING_COLUMN = "no such column: purging_at"
 _LINK_SQL = (
-    "INSERT OR IGNORE INTO chat_attachment_links "
+    "INSERT OR REPLACE INTO chat_attachment_links "
     "(attachment_id, conversation_id, user_id, created_at) "
     "SELECT a.id, c.id, a.user_id, ? FROM chat_attachments a "
     "JOIN conversations c ON c.id=? AND c.user_id=a.user_id AND c.deleted_at IS NULL "
@@ -121,7 +121,8 @@ async def link_conversation_attachments(
 
     The insert copies the owner from the attachment row and requires the live
     conversation to belong to that same owner, so a foreign or unknown id links
-    nothing. Repeating a link is a no-op.
+    nothing. Reattaching replaces only that conversation's unique link, so
+    its timestamp and insertion order reflect the most recent saved turn.
     """
 
     ids = attachment_ids_from(attachments)
@@ -194,9 +195,33 @@ async def link_saved_turn(store: Any, conversation_id: Any, attachments: Any) ->
 async def keep_saved_turn(result: dict, store: Any, saved_id: Any, attachments: Any) -> None:
     """Put a saved turn's conversation id on the answer and link its attachments."""
 
-    if saved_id is not None:
-        result["conversation_id"] = saved_id
+    if saved_id is None:
+        return
+    result["conversation_id"] = saved_id
+    expected = set(attachment_ids_from(attachments))
+    if not expected:
+        return
+    try:
+        # INSERT OR IGNORE reports zero for existing links. A lost write reply
+        # can also hide a successful insert. Only the owner-scoped read decides.
         await link_saved_turn(store, saved_id, attachments)
+        slots = ",".join("?" for _ in expected)
+        rows = _rows(await _run(
+            store.db,
+            "SELECT l.attachment_id FROM chat_attachment_links l "
+            "JOIN conversations c ON c.id=l.conversation_id AND c.user_id=l.user_id "
+            "JOIN chat_attachments a ON a.id=l.attachment_id AND a.user_id=c.user_id "
+            "WHERE c.id=? AND c.deleted_at IS NULL AND l.attachment_id IN (" + slots + ")",
+            saved_id, *expected,
+        ))
+        present = expected.intersection(row["attachment_id"] for row in rows)
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_links", stage="verify", exc=exc)
+        result["save_notice"] = "첨부 파일이 대화에 연결됐는지 확인하지 못했습니다."
+        return
+    if present != expected:
+        result["save_notice"] = ("첨부 파일 일부가 대화에서 빠졌습니다." if present
+                                 else "첨부 파일이 대화에서 빠졌습니다.")
 
 
 async def released_attachments(binding: Any, conversation_ids: Iterable[str]) -> list[dict[str, str]] | None:

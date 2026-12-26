@@ -22,6 +22,7 @@ concurrency:
 jobs:
   b53-sidecar-s0-contract:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4

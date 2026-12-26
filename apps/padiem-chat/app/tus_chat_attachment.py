@@ -46,6 +46,7 @@ from starlette.responses import Response
 from .attachments import AttachmentValidationError
 from .binary_documents import BinaryDocumentValidationError, parse_binary_document_item_async
 from .chat_attachment_links import attachment_object_keys, record_attachment
+from .chat_attachment_text import remember_text, upload_metadata
 from .documents import DocumentAttachment, _validate_text
 from .file_lane import KINDS, owner
 from .local_r2 import put_stream
@@ -110,8 +111,9 @@ class ChatAttachmentStore:
             raise ValueError("attachment object store is required")
         self.r2_bucket = bucket
 
-    async def _put_bytes(self, key: str, body: bytes, content_type: str) -> None:
-        await _awaitable(self.r2_bucket.put(key, body, {"contentType": content_type}))
+    async def _put_bytes(self, key: str, body: bytes, content_type: str, writer=None) -> None:
+        put = self.r2_bucket.put if writer is None else writer
+        await _awaitable(put(key, body, {"contentType": content_type}))
 
     async def _get_bytes(self, key: str) -> bytes | None:
         obj = await _awaitable(self.r2_bucket.get(key))
@@ -191,10 +193,10 @@ class ChatAttachmentStore:
         body = await self._get_bytes(base + "/body")
         if body is None:
             return None
-        return meta, body
+        return upload_metadata(meta), body
 
     async def read_owner_attachment_meta(
-        self, user_id: str, attachment_id: str,
+        self, user_id: str, attachment_id: str, *, include_extracted: bool = False,
     ) -> dict[str, Any] | None:
         """Read only one owner's attachment metadata (never the body bytes)."""
         if not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
@@ -214,7 +216,7 @@ class ChatAttachmentStore:
         if (not isinstance(meta, dict) or meta.get("attachment_id") != attachment_id
                 or meta.get("user_id") != segment):
             return None
-        return meta
+        return meta if include_extracted else upload_metadata(meta)
 
     async def resolve(self, user_id: str, attachment_id: str) -> DocumentAttachment | None:
         """Read one attachment back as the model's document context.
@@ -265,6 +267,7 @@ class ChatAttachmentStore:
             })
         except BinaryDocumentValidationError as exc:
             raise AttachmentValidationError(str(exc)) from exc
+        await remember_text(self, base, meta, parsed)
         return DocumentAttachment(
             name=parsed.name, media_type=parsed.media_type, text=parsed.text,
             byte_size=parsed.byte_size, segments=parsed.segments,

@@ -38,6 +38,8 @@ from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOL
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
 from .chat_attachment_links import keep_saved_turn
+from .chat_attachment_dispatch import complete_with_followup, grounded_for_followup, stream_with_followup
+from .chat_attachment_followup import bind_followup
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming
 from .identity_call_map import link_run
@@ -429,7 +431,7 @@ async def _connector_tool_lane(
         result_json, await connector_result_context_chars(request, uid))
     result_context = "[connector:" + tool_name + " 결과]\n" + result_json
 
-    follow = client.stream_text_auto(
+    follow = stream_with_followup(request, uid, client, _close_stream,
         messages,
         skill=skill,
         additional_system_context=(
@@ -621,7 +623,42 @@ async def api_chat_stream(request: Request):
         raise
 
 
-async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
+async def _completed_answer_checks(request: Request, raw, custom, selected_model, tool_request, attachments):
+    """What only the completed address admits: a photo some model reads, and deep research. (refusal, model)"""
+    settings: Settings = request.app.state.settings
+    selected_model = await resolve_free_image_fallback(request, selected_model, attachments)
+    if settings.runtime_mode == "b14" and any(isinstance(item, ImageAttachment) for item in attachments):
+        # Owner decision 2026-12-17: B14 moves an image turn to the grade's own
+        # image order, so a grade with an order is served whatever its text
+        # model is. A caller's own model keeps the model check alone.
+        image_grade = raw.get("tier", "free") if custom is None else None
+        if not model_supports(selected_model, "image") and not tier_image_model_ids(image_grade):
+            return JSONResponse(
+                {
+                    "error": {
+                        "code": "image_model_unavailable",
+                        "message": "현재 선택된 AI 모델은 사진 입력을 지원하지 않습니다. 사진 지원 모델이 준비되면 다시 이용해 주세요.",
+                    }
+                },
+                status_code=503,
+            ), selected_model
+
+    if tool_request is not None and tool_request.tool.id == "deep_research":
+        if settings.runtime_mode != "b14" or settings.web_provider not in {"mock", "firecrawl"}:
+            return JSONResponse(
+                {"error": {"code": "deep_research_unavailable", "message": "심층 리서치를 현재 사용할 수 없습니다."}},
+                status_code=503,
+            ), selected_model
+    return None, selected_model
+
+
+async def _api_chat_intake(request: Request, timing: ChatStreamTiming | None = None):
+    """Read, check and admit one browser turn for either Chat address.
+
+    ``timing`` names the stream, and these are its only differences: it takes plain text, it alone
+    carries PC session text, and it marks when the body was valid.
+    """
+    streaming = timing is not None
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -639,9 +676,9 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
         return _too_large_response(), None
 
     try:
-        raw = (_decode_completed_binary_attachment(body) if request.url.path == "/api/chat" and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream" else json.loads(body.decode("utf-8")))
-        from .chat_pc_session import malformed_turn_error
-        session_denial = malformed_turn_error(request, raw)
+        raw = (decode_binary_attachment_frame(body) if request.url.path == "/api/chat" and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream" else json.loads(body.decode("utf-8")))
+        from .chat_pc_session import legacy_turn_error, malformed_turn_error
+        session_denial = (malformed_turn_error if streaming else legacy_turn_error)(request, raw)
         if session_denial is not None:
             return session_denial, None
         messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom = await _validate_payload_async(raw, file_resolver=file_resolver(request))
@@ -659,14 +696,19 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
         _journal_browser_refusal(_browser_refusal_reason(exc))
         message = str(exc) if isinstance(exc, BrowserRequestError) else "요청 형식이 올바르지 않습니다."
         return JSONResponse({"error": {"code": exc.code if isinstance(exc, BrowserRequestError) else "invalid_request", "message": message}}, status_code=422), None
-    timing.mark("validated")
 
-    if tool_request is not None or attachments:
-        _journal_browser_refusal("streaming_unsupported")
-        return JSONResponse(
-            {"error": {"code": "streaming_unsupported", "message": "스트리밍 채팅은 현재 일반 텍스트 질문만 지원합니다."}},
-            status_code=422,
-        ), None
+    if streaming:
+        timing.mark("validated")
+        if tool_request is not None or attachments:
+            _journal_browser_refusal("streaming_unsupported")
+            return JSONResponse(
+                {"error": {"code": "streaming_unsupported", "message": "스트리밍 채팅은 현재 일반 텍스트 질문만 지원합니다."}},
+                status_code=422,
+            ), None
+    else:
+        denial, selected_model = await _completed_answer_checks(request, raw, custom, selected_model, tool_request, attachments)
+        if denial is not None:
+            return denial, None
 
     uid = current_user_id(request) if auth_ready(request) else None
     # Owner decision 2026-11-05: Chat/Claw AI answers are signed-in only.
@@ -677,9 +719,10 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             {"error": {"code": "unauthorized", "message": "PADIEM Custom을 사용하려면 로그인이 필요합니다."}},
             status_code=401,
         ), None
-    session_denial = reserved_session_denial(request, raw, messages, plain_turn=custom is None and browser_project_id is None)
-    if session_denial is not None:
-        return session_denial, None
+    if streaming:
+        session_denial = reserved_session_denial(request, raw, messages, plain_turn=custom is None and browser_project_id is None)
+        if session_denial is not None:
+            return session_denial, None
     if "tier" in raw:
         if raw.get("tier") == "admin":
             admin_denial = await selected_admin_denial(request, uid)
@@ -689,7 +732,7 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
-    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=True, timing=timing)
+    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=streaming, timing=timing)
     if key_card_response is not None:
         return key_card_response, None
     if custom is None:
@@ -702,6 +745,11 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
     if browser_project_id is not None and uid is None:
         return JSONResponse({"error": {"code": "unauthorized", "message": "프로젝트를 사용하려면 로그인이 필요합니다."}}, status_code=401), None
     return None, (raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store)
+
+
+# The stream's body still calls the one function above by its old name.
+_api_chat_stream_intake = _api_chat_intake
+
 
 async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw):
     effective_project_id = browser_project_id
@@ -866,7 +914,7 @@ async def _pc_work_context_preflight(request, uid):
     return result if isinstance(result, str) else None
 
 
-async def _api_chat_stream_preflight(request, timing, uid, messages, reference_context):
+async def _api_chat_stream_preflight(request, timing, uid, messages, reference_context, *, raw=None, conversation_id=None, project_turn=False, attachments=()):
     latest_user_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     identity_question = is_padiem_identity_question(latest_user_text)
 
@@ -878,9 +926,6 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
             return (None, ())
         return await drive_general_grounding(request, latest_user_text)
 
-    async def _pc_preflight() -> str | None:
-        return await _pc_work_context_preflight(request, uid)
-
     async def _usage_preflight():
         if not request.app.state.usage_gate_enforced:
             return None
@@ -890,17 +935,29 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
             user_id=uid,
         )
 
-    # Drive/PC context, the PC work context and the usage-gate decision are
-    # independent of one another: one gather instead of two serial waits. The
-    # gate's own exception still propagates (never swallowed into a skip).
-    drive_result, pc_work_result, usage_decision = await asyncio.gather(
-        _drive_preflight(), _pc_preflight(), _usage_preflight(), return_exceptions=True,
-    )
-    timing.mark("preflight")
+    # 첨부 저장을 묻는 카드의 답은 프로젝트·유틸·새 첨부가 없는 질문에서만 본다.
+    if conversation_id and uid and not project_turn and not attachments and declared_util_scope(raw) is None:
+        from .chat_attachment_pc_confirm import pending_attachment_response
+
+        response = await pending_attachment_response(
+            request, uid=uid, user_text=latest_user_text, conversation_id=conversation_id,
+            authorize=_usage_preflight,
+        )
+        if response is not None:
+            return (response if timing is None else _as_chat_stream(response, timing)), None
+
+    # Stream charges in parallel. JSON rejects Drive errors before charging.
+    checks = [_drive_preflight(), _pc_work_context_preflight(request, uid)]
+    if timing is not None:
+        checks.append(_usage_preflight())
+    drive_result, pc_work_result, *usage = await asyncio.gather(*checks, return_exceptions=True)
+    if timing is not None:
+        timing.mark("preflight")
 
     if isinstance(drive_result, DriveGroundingError):
         return JSONResponse({"error": {"code": drive_result.code, "message": drive_result.message}}, status_code=drive_result.status_code), None
 
+    usage_decision = usage[0] if usage else await _usage_preflight()
     if isinstance(drive_result, BaseException):
         drive_result = (None, ())
 
@@ -916,7 +973,8 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
         raise usage_decision
     if usage_decision is not None and not usage_decision.allowed:
         return _usage_denied_response(usage_decision), None
-    timing.mark("usage")
+    if timing is not None:
+        timing.mark("usage")
     return None, (latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context)
 
 def _calendar_turn_key(request, raw, uid, conversation_id, messages, latest_user_text, timezone_name) -> str:
@@ -1131,7 +1189,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     # context and is never offered a PC tool, so it can neither be deferred
     # nor handed to the PC lane. Connector READ tools join the same
     # declaration only when the bounded grant check said "granted".
-    stream = client.stream_text_auto(
+    stream = stream_with_followup(request, uid, client, _close_stream,
         messages,
         skill=skill,
         additional_system_context=join_system_context(reference_context, pc_note, ask_note(request), connector_note, automation_note, card_guide),
@@ -1153,6 +1211,14 @@ def _api_chat_stream_response(body_iterator, background=None):
         background=background,
     )
 
+def _note_stream_turn_metrics(request, raw, conversation_id, messages, reference_context, auto_plan):
+    from .orchestration_routes import note_turn_metrics
+
+    turn_evidence = _public_evidence(auto_plan.prepared.evidence) if auto_plan is not None and auto_plan.prepared is not None else []
+    note_turn_metrics(request, raw, conversation_id=conversation_id, messages=messages, context=reference_context, evidence=turn_evidence)
+    return turn_evidence
+
+
 async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     intake_response, intake_values = await _api_chat_stream_intake(request, timing)
     if intake_response is not None: return intake_response
@@ -1163,7 +1229,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
     custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context, card_guide=declared_card_guide(raw))
     if custom_response is not None: return with_history_reference_header(custom_response, history_use)
-    preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context)
+    preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context, raw=raw, conversation_id=conversation_id, project_turn=browser_project_id is not None)
     if preflight_response is not None: return preflight_response
     latest_user_text, identity_question, drive_context, drive_sources, pc_work_result, reference_context = preflight_values
     front_response = await chat_pc_front(request, uid=uid, raw=raw, messages=sent_messages, stored_messages=messages, user_text=latest_user_text, conversation_id=conversation_id, store=store, project_turn=browser_project_id is not None, timing=timing)
@@ -1178,9 +1244,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     skill_error, skill_use, reference_context = await maybe_chat_skill_context(request, raw, latest_user_text, reference_context)
     if skill_error is not None:
         return skill_error
-    from .orchestration_routes import note_turn_metrics
-    turn_evidence = _public_evidence(auto_plan.prepared.evidence) if auto_plan is not None and auto_plan.prepared is not None else []
-    note_turn_metrics(request, raw, conversation_id=conversation_id, messages=messages, context=reference_context, evidence=turn_evidence)
+    turn_evidence = _note_stream_turn_metrics(request, raw, conversation_id, messages, reference_context, auto_plan)
+    bind_followup(request, conversation_id, effective_project_id)
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, card_guide=declared_card_guide(raw))
@@ -1454,107 +1519,6 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         return with_history_reference_header(with_skill_header(_api_chat_stream_response(body_iterator(), guard.background()), skill_use), history_use)
 
 
-# #2505: the frame decoder moved to ``app/binary_attachment_frame.py`` so the
-# Claw lane reads the same bytes. The module-level alias keeps every existing
-# Chat import (and its test) working unchanged.
-_decode_completed_binary_attachment = decode_binary_attachment_frame
-
-async def _api_chat_intake(request: Request):
-    content_length = request.headers.get("content-length")
-    if content_length:
-        try:
-            if (
-                MAX_BROWSER_BODY_BYTES is not None
-                and int(content_length) > MAX_BROWSER_BODY_BYTES
-            ):
-                return _too_large_response(), None
-        except ValueError:
-            _journal_browser_refusal("content_length_invalid")
-            return JSONResponse({"error": {"code": "invalid_request", "message": "요청 형식이 올바르지 않습니다."}}, status_code=422), None
-    try:
-        body = await read_bounded_request_body(request, max_bytes=MAX_BROWSER_BODY_BYTES)
-    except RequestBodyTooLarge:
-        return _too_large_response(), None
-
-    try:
-        raw = (_decode_completed_binary_attachment(body) if request.url.path == "/api/chat" and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream" else json.loads(body.decode("utf-8")))
-        from .chat_pc_session import legacy_turn_error
-        session_denial = legacy_turn_error(request, raw)
-        if session_denial is not None:
-            return session_denial, None
-        messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom = await _validate_payload_async(raw, file_resolver=file_resolver(request))
-        request.state.chat_product_surface = declared_product_surface(raw, request)
-        if custom is None:
-            # No-tier browser clients resolve the Free product tier; an
-            # explicit browser tier rides the request context.
-            selected_model, messages = _apply_b62_model_policy(
-                messages,
-                tier_id=raw.get("tier", "free"),
-            )
-        else:
-            selected_model = custom.model
-    except (UnicodeDecodeError, json.JSONDecodeError, BrowserRequestError, ValueError) as exc:
-        _journal_browser_refusal(_browser_refusal_reason(exc))
-        message = str(exc) if isinstance(exc, BrowserRequestError) else "요청 형식이 올바르지 않습니다."
-        return JSONResponse({"error": {"code": exc.code if isinstance(exc, BrowserRequestError) else "invalid_request", "message": message}}, status_code=422), None
-
-    settings: Settings = request.app.state.settings
-    selected_model = await resolve_free_image_fallback(request, selected_model, attachments)
-    if settings.runtime_mode == "b14" and any(isinstance(item, ImageAttachment) for item in attachments):
-        # Owner decision 2026-12-17: B14 moves an image turn to the grade's own
-        # image order, so a grade with an order is served whatever its text
-        # model is. A caller's own model keeps the model check alone.
-        image_grade = raw.get("tier", "free") if custom is None else None
-        if not model_supports(selected_model, "image") and not tier_image_model_ids(image_grade):
-            return JSONResponse(
-                {
-                    "error": {
-                        "code": "image_model_unavailable",
-                        "message": "현재 선택된 AI 모델은 사진 입력을 지원하지 않습니다. 사진 지원 모델이 준비되면 다시 이용해 주세요.",
-                    }
-                },
-                status_code=503,
-            ), None
-
-    if tool_request is not None and tool_request.tool.id == "deep_research":
-        if settings.runtime_mode != "b14" or settings.web_provider not in {"mock", "firecrawl"}:
-            return JSONResponse(
-                {"error": {"code": "deep_research_unavailable", "message": "심층 리서치를 현재 사용할 수 없습니다."}},
-                status_code=503,
-            ), None
-
-    uid = current_user_id(request) if auth_ready(request) else None
-    # Owner decision 2026-11-05: Chat/Claw AI answers are signed-in only.
-    if uid is None and getattr(getattr(request.app.state, "settings", None), "runtime_mode", None) != "mock":
-        return _login_required_response(), None
-    if custom is not None and uid is None:
-        return JSONResponse(
-            {"error": {"code": "unauthorized", "message": "PADIEM Custom을 사용하려면 로그인이 필요합니다."}},
-            status_code=401,
-        ), None
-    if "tier" in raw:
-        if raw.get("tier") == "admin":
-            admin_denial = await selected_admin_denial(request, uid)
-            if admin_denial is not None:
-                return admin_denial, None
-        else:
-            tier_denial = await selected_grade_denial(request, uid, raw["tier"])
-            if tier_denial is not None:
-                return tier_denial, None
-    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=False)
-    if key_card_response is not None:
-        return key_card_response, None
-    if custom is None:
-        refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
-        if refusal is not None:
-            return refusal, None
-        request.state.conversation_model_plan = plan
-    store: HistoryStore | None = getattr(request.app.state, "history_store", None)
-    project_file_store: ProjectFileStore | None = request.app.state.project_file_store
-    if browser_project_id is not None and uid is None:
-        return JSONResponse({"error": {"code": "unauthorized", "message": "프로젝트를 사용하려면 로그인이 필요합니다."}}, status_code=401), None
-    return None, (raw, messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom, selected_model, uid, store, project_file_store)
-
 async def api_chat(request: Request) -> JSONResponse:
     intake_response, intake_values = await _api_chat_intake(request)
     if intake_response is not None: return intake_response
@@ -1649,54 +1613,23 @@ async def api_chat(request: Request) -> JSONResponse:
                 saved_id = None
                 result.update(answer_not_saved(request, exc, stage="completed_answer"))
             if saved_id is not None:
-                result["conversation_id"] = saved_id
+                result.update(guard.attachment_fields)
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
         from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user_text, answer=result["answer"], conversation_id=saved_id)  # #7297 공통 실행 기록 투영
         return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
     from .chat_attachment_pc_save import maybe_pc_save_response
     if (pc_save := await maybe_pc_save_response(request, store=store, uid=uid, raw=raw, user_text=latest_user_text, attachments=attachments if custom is None else None, conversation_id=conversation_id, history_use=history_use)) is not None: return pc_save
-    identity_question = is_padiem_identity_question(latest_user_text)
-
-    async def _drive_preflight() -> tuple[str | None, tuple[dict[str, str], ...]]:
-        # Explicit Google connector naming belongs to the connector lane (or
-        # its own connection guidance). The generic Drive grounding must not
-        # pre-empt it with a query-error or a Drive-specific 409.
-        if identity_question or google_connector_intent(latest_user_text):
-            return (None, ())
-        return await drive_general_grounding(request, latest_user_text)
-
-    async def _pc_preflight() -> str | None:
-        return await _pc_work_context_preflight(request, uid)
-
-    drive_result, pc_work_result = await asyncio.gather(_drive_preflight(), _pc_preflight(), return_exceptions=True)
-
-    if isinstance(drive_result, DriveGroundingError):
-        return JSONResponse({"error": {"code": drive_result.code, "message": drive_result.message}}, status_code=drive_result.status_code)
-
-    if isinstance(drive_result, BaseException):
-        drive_result = (None, ())
-
-    drive_context, drive_sources = drive_result if isinstance(drive_result, tuple) else (None, ())
-    if drive_context:
-        reference_context = (reference_context + "\n\n" if reference_context else "") + drive_context
-    if isinstance(pc_work_result, str):
-        reference_context = (
-            reference_context + "\n\n" if reference_context else ""
-        ) + pc_work_result
-
-    if request.app.state.usage_gate_enforced:
-        usage_gate: UsageGate = request.app.state.usage_gate
-        usage_decision = await usage_gate.authorize(
-            raw_ip=request.headers.get("cf-connecting-ip"),
-            user_id=uid,
-        )
-        if not usage_decision.allowed:
-            return _usage_denied_response(usage_decision)
-
+    util_scope = declared_util_scope(raw)
+    preflight_response, values = await _api_chat_stream_preflight(
+        request, None, uid, messages, reference_context, raw=raw, conversation_id=conversation_id,
+        project_turn=browser_project_id is not None, attachments=attachments,
+    )
+    if preflight_response is not None:
+        return with_history_reference_header(preflight_response, history_use)
+    latest_user_text, identity_question, drive_context, drive_sources, _, reference_context = values
     timezone_name = raw.get("timezone") if isinstance(raw.get("timezone"), str) else None
     calendar_store = getattr(request.app.state, "calendar_store", None)
-    util_scope = declared_util_scope(raw)
     # An explicitly Google-named connector question ("구글 캘린더", "구글 드라이브")
     # The completed route declares no connector tools, so the native store
     # remains its only truthful calendar source: the #7124 skip does not
@@ -1753,7 +1686,8 @@ async def api_chat(request: Request) -> JSONResponse:
                         request.app.state.b14_catalog_source,
                     )
                     client = apply_guard_to_client(client, guard)
-                    return await client.complete(
+                    return await complete_with_followup(
+                        request, uid, conversation_id, effective_project_id, attachments, client,
                         messages,
                         skill=skill,
                         additional_system_context=reference_context,
@@ -1761,7 +1695,7 @@ async def api_chat(request: Request) -> JSONResponse:
                     )
 
                 if auto_decision is not None and auto_decision.requires_search:
-                    grounded: GroundedChatService = request.app.state.grounded_chat
+                    grounded: GroundedChatService = grounded_for_followup(request, uid, conversation_id, effective_project_id, messages, attachments)
                     try:
                         result = await grounded.complete(
                             messages,
@@ -1784,7 +1718,7 @@ async def api_chat(request: Request) -> JSONResponse:
                     if auto_decision is not None:
                         result.update(auto_grounding_skip_fields(auto_decision))
             else:
-                grounded = request.app.state.grounded_chat
+                grounded = grounded_for_followup(request, uid, conversation_id, effective_project_id, messages, attachments)
                 result = await grounded.complete(
                     messages,
                     skill=skill,
@@ -1820,7 +1754,7 @@ async def api_chat(request: Request) -> JSONResponse:
                 saved_id = None
                 result.update(answer_not_saved(request, exc, stage="completed_answer"))
             if saved_id is not None:
-                result["conversation_id"] = saved_id
+                result.update(guard.attachment_fields)
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
                     result["project"] = {"id": project.id, "name": project.name} if project is not None else None

@@ -14,6 +14,7 @@ from typing import Any
 from padiem_ai_core.pc_first_decision import parse_pc_first_decision
 
 from .oracle_mesh_pc_paths import _drive_reference, _pc_files_pick_root
+from .pc_dispatch_wait_window import request_language
 
 #: 기록 한 칸에 남는 말. 자리나 질문은 남기지 않는다.
 SENT = "sent"
@@ -27,10 +28,20 @@ _WRITTEN_HERE = {
         "'that folder', 'there', 'the second one' or leaves the place out, even if you can guess it."
     ),
 }
-DRIVES_PARAMETERS = {"type": "object", "properties": {"only_which_drives": {
+_JUST_THE_NAMES = {
     "type": "boolean",
-    "description": "True only when the user asks which drives exist and wants nothing from inside a drive.",
-}}}
+    "description": (
+        "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user "
+        "wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, "
+        "sets a form, language or tone here or earlier, adds another request, or when you are not sure."
+    ),
+}
+DRIVES_PARAMETERS = {"type": "object", "properties": {
+    "only_which_drives": {
+        "type": "boolean",
+        "description": "True only when the user asks which drives exist and wants nothing from inside a drive."},
+    "just_the_names": _JUST_THE_NAMES,
+}}
 FOLDER_PARAMETERS = {"type": "object", "properties": {
     "path": {"type": "string", "description": (
         "The drive or folder as the user wrote it, starting from an open place, such as D: or D:/reports. "
@@ -38,6 +49,7 @@ FOLDER_PARAMETERS = {"type": "object", "properties": {
     "written_in_this_message": _WRITTEN_HERE,
     "name_contains": {"type": "string", "description": (
         "Only when the user wants files whose name contains this text: the text exactly as written.")},
+    "just_the_names": _JUST_THE_NAMES,
 }}
 FILE_PARAMETERS = {"type": "object", "properties": {
     "path": {"type": "string", "description": (
@@ -97,6 +109,11 @@ def decide(request: Any, selected_tool: str, arguments: Any, *, text: str, links
     from .orchestration_routes import _turn_metrics
 
     decision, reason = first_decision(selected_tool, arguments, text=text, roots=open_places(links, device_id))
+    if (decision is not None and selected_tool != "files" and isinstance(arguments, Mapping)
+            and arguments.get("just_the_names") is True):
+        label = next((link.get("label") for link in links if link.get("mesh_node_id") == device_id), None)
+        if isinstance(label, str) and label.strip() and label.isprintable():
+            decision = {**decision, "plain": {"pc": label, "language": request_language(request)}}
     _turn_metrics(request)["pc_first_decision"] = reason
     return decision
 

@@ -242,7 +242,7 @@
   <main class="index-shell">
     <div class="index-folio">북AI / 서재 기록 / 01</div>
     <div class="index-hero">
-      <div><div class="kicker" style="color:#8d857c">성경 기억 읽기</div><h1>성경</h1><p>성경 전체를 하나의 긴 문서재 아니라 66권의 책으로 탐색합니다. 마지막 읽던 권과 장, 기억한 인물과 장소를 그대로 이어갑니다.</p></div>
+      <div><div class="kicker" style="color:#8d857c">성경 기억 읽기</div><h1>성경</h1><p>성경 전체를 하나의 긴 문서가 아니라 66권의 책으로 탐색합니다. 마지막 읽던 권과 장, 기억한 인물과 장소를 그대로 이어갑니다.</p></div>
       <div class="resume-card"><div class="resume-seal">01</div><small id="resumeCardTag">추천 본문</small><strong id="resumeReadingLabel">고린도전서 1장</strong><div id="resumeCardMeta" style="font-size:12px;color:#695f54;margin-top:5px">처음 읽는 분을 위한 추천 본문입니다.</div><button id="resume">추천 본문 읽기</button></div>
     </div>
     <div class="index-body">
@@ -7502,8 +7502,9 @@ function storyMemorySyncLibraryOrderControl(){
   if(btn){
     btn.dataset.mode=__smLibraryOrderMode;
     const sortText=__smLibraryOrderMode==='recent'?'정렬 · <b>최근순</b>':'<b>기본</b>';
+    const stateText=__smLibraryOrderMode==='recent'?' · 최근순':' · 기본';
     btn.innerHTML=btn.closest('#libOverflowMenu')
-      ?'<span class="sm-menu-label">책장 순서</span><span class="sm-menu-state">'+sortText+'</span>'
+      ?'<span class="sm-menu-label">책장 순서</span><span class="sm-menu-state">'+stateText+'</span>'
       :(__smLibraryOrderMode==='recent'?sortText:'책장 순서 · <b>기본</b>');
     btn.setAttribute('aria-pressed',__smLibraryOrderMode==='recent'?'true':'false');
   }
@@ -7514,7 +7515,7 @@ function storyMemoryEnsureLibraryStateControls(){
   if(document.getElementById('libraryOrderControl'))return;
   const host=document.getElementById('library');if(!host)return;
   const wrap=document.createElement('div');wrap.className='library-order-control';wrap.id='libraryOrderControl';
-  wrap.innerHTML='<small>읽기 상태</small><button type="button" class="library-order-toggle" id="libraryOrderToggle" aria-pressed="false">정렬 · <b>서재순</b></button><span class="library-reading-summary" id="libraryReadingSummary"></span>';
+  wrap.innerHTML='<small>읽기 상태</small><button type="button" class="library-order-toggle" id="libraryOrderToggle" aria-pressed="false">책장 순서 · <b>기본</b></button><span class="library-reading-summary" id="libraryReadingSummary"></span>';
   host.append(wrap);
   wrap.querySelector('#libraryOrderToggle').onclick=()=>storyMemoryApplyLibraryOrder(__smLibraryOrderMode==='recent'?'shelf':'recent');
   storyMemorySyncLibraryOrderControl();

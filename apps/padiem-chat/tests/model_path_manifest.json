@@ -92,6 +92,7 @@
     "test_chat_connector_calendar_drive_e2e_261107.py": "B14_MANAGED",
     "test_9632_failed_turn_save.py": "B14_MANAGED",
     "test_261225_kept_when_stopped.py": "B14_MANAGED",
+    "test_261226_chat_delivery_compare.py": "B14_MANAGED",
     "test_261224_answer_save_truth.py": "B14_MANAGED",
     "test_261224_answer_notice_browser.py": "B14_MANAGED",
     "test_10034_guard_read_fail_closed.py": "B14_MANAGED",
@@ -108,6 +109,7 @@
     "test_10034_chat_remaining_batch31_swallowed_failure.py": "NO_MODEL",
     "test_261224_first_question_kept.py": "B14_MANAGED",
     "test_261224_kept_and_truthful_together.py": "B14_MANAGED",
-    "test_9673_orchestration_partial_save.py": "B14_MANAGED"
+    "test_9673_orchestration_partial_save.py": "B14_MANAGED",
+    "test_attachment_refusal_261226.py": "B14_MANAGED"
   }
 }

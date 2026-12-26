@@ -20,8 +20,10 @@ import asyncio
 import os
 from pathlib import Path
 import tempfile
-from typing import Any
+from typing import Any, Awaitable
 from urllib.parse import quote, unquote
+
+from . import chat_attachment_write
 
 __all__ = ["LocalDiskR2", "LocalR2Listing", "LocalR2Object", "put_stream"]
 
@@ -193,9 +195,18 @@ class LocalDiskR2:
             return None
         return LocalR2Object(data)
 
+    def replace_attachment_meta(self, key: str, body: bytes,
+                                httpMetadata: dict[str, Any]) -> Awaitable[None] | None:
+        with chat_attachment_write.attachment_lock(self.root):
+            original = self._path(chat_attachment_write.body_key(key))
+            if original.is_file() and self._path(key).is_file():
+                # Use the synchronous atomic put even on the threaded subclass.
+                LocalDiskR2.put(self, key, body, httpMetadata)
+
     def delete(self, key: str) -> None:
         path = self._path(key)
-        path.unlink(missing_ok=True)
+        with chat_attachment_write.delete_lock(self.root, key):
+            path.unlink(missing_ok=True)
 
     def _prefix_dir(self, prefix: str) -> Path | None:
         """The directory that holds every key under ``prefix`` ("" = the root)."""
@@ -273,6 +284,10 @@ class ThreadedLocalDiskR2(LocalDiskR2):
     async def put_stream(self, key: str, source: Any,
                          httpMetadata: dict[str, Any] | None = None) -> None:
         await asyncio.to_thread(super().put_stream, key, source, httpMetadata)
+
+    async def replace_attachment_meta(self, key: str, body: bytes,
+                                      httpMetadata: dict[str, Any]) -> None:
+        await asyncio.to_thread(super().replace_attachment_meta, key, body, httpMetadata)
 
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(super().delete, key)

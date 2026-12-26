@@ -78,7 +78,7 @@ def test_product_pages_reuse_existing_admin_surfaces_and_return_to_the_hub():
         assert lacks(page_path, 'type="password"')
     # B14 management is the existing /admin-models page, reached by redirect.
     assert has(shared_path, 'redirect: "/admin-models"')
-    assert "/admin-models#routeEditorHeading" in shared_tokens
+    assert "/admin-models#modelOrderPanel" in shared_tokens
     assert "B66_ADMIN_ORIGIN" in shared_tokens
     assert "b66_platform_admin" in shared_tokens
     assert "b66_customer_admin" in shared_tokens

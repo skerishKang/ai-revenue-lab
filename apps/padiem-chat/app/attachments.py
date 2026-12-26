@@ -9,11 +9,7 @@ from typing import Any
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 from .model_request_tier import current_model_limits
 
-from .binary_documents import (
-    BinaryDocumentValidationError,
-    parse_binary_document_item,
-    parse_binary_document_item_async,
-)
+from .binary_documents import BinaryDocumentValidationError, parse_binary_document_item_async
 from .documents import DocumentAttachment, DocumentValidationError, parse_document_item
 
 # #4379: an attached image carries no PADIEM byte total. The platform
@@ -170,42 +166,11 @@ def _parse_image(item: dict[str, Any]) -> ImageAttachment:
     return ImageAttachment(name=name, media_type=media_type, base64_data=payload, byte_size=len(decoded))
 
 
-def _parse_document(item: dict[str, Any]) -> DocumentAttachment:
-    has_text = "text" in item
-    has_base64 = "base64" in item
-    has_raw = "raw_bytes" in item
-    if sum((has_text, has_base64, has_raw)) != 1:
-        raise AttachmentValidationError("문서는 텍스트 또는 바이너리 데이터 중 하나만 보낼 수 있습니다.")
-    if has_text:
-        try:
-            return parse_document_item(item)
-        except DocumentValidationError as exc:
-            raise AttachmentValidationError(str(exc)) from exc
-    try:
-        return parse_binary_document_item(item)
-    except BinaryDocumentValidationError as exc:
-        raise AttachmentValidationError(str(exc)) from exc
-
-
-def parse_attachments(raw: Any) -> tuple[ImageAttachment | DocumentAttachment, ...]:
-    parsed: list[ImageAttachment | DocumentAttachment] = []
-    for item in _attachment_items(raw):
-        item_type = item.get("type")
-        if item_type == "image":
-            parsed.append(_parse_image(item))
-        elif item_type == "document":
-            parsed.append(_parse_document(item))
-        else:
-            raise AttachmentValidationError("현재는 사진과 TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX, XLSX 문서만 첨부할 수 있습니다.")
-    return tuple(parsed)
-
-
 async def parse_attachments_async(
     raw: Any, *, file_resolver=None,
 ) -> tuple[ImageAttachment | DocumentAttachment, ...]:
-    """Worker request path: the same grammar with the async binary authority.
+    """The one reading of a message's attachments, for either Chat address.
 
-    Text and image attachments keep their existing synchronous validation.
     Binary documents go through the trusted async parser authority instead of
     blocking the Worker isolate on a synchronous service call.
     """
@@ -229,27 +194,10 @@ async def parse_attachments_async(
             has_raw = "raw_bytes" in item
             if sum((has_text, has_base64, has_raw)) != 1:
                 raise AttachmentValidationError("문서는 텍스트 또는 바이너리 데이터 중 하나만 보낼 수 있습니다.")
-            if has_text:
-                try:
-                    parsed.append(parse_document_item(item))
-                except DocumentValidationError as exc:
-                    raise AttachmentValidationError(str(exc)) from exc
-            else:
-                try:
-                    parsed.append(await parse_binary_document_item_async(item))
-                except BinaryDocumentValidationError as exc:
-                    raise AttachmentValidationError(str(exc)) from exc
+            try:
+                parsed.append(parse_document_item(item) if has_text else await parse_binary_document_item_async(item))
+            except (DocumentValidationError, BinaryDocumentValidationError) as exc:
+                raise AttachmentValidationError(str(exc)) from exc
         else:
             raise AttachmentValidationError("현재는 사진과 TXT, Markdown, CSV, JSON, PDF, DOCX, PPTX, XLSX 문서만 첨부할 수 있습니다.")
     return tuple(parsed)
-
-
-def _single_attachment_item(raw: Any) -> dict[str, Any] | None:
-    """Retained single-item view over the multi-item grammar.
-
-    Kept as a module-level helper because callers and tests read it directly;
-    the count contract itself moved to ``_attachment_items``.
-    """
-
-    items = _attachment_items(raw)
-    return items[0] if items else None

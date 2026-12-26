@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from .history_constants import CONNECTOR_REQUEST_PREFIX, CONNECTOR_RUN_TITLE_PREFIX
+from .mcp_approval_guidance import ATTACHMENT_APPROVAL_ANSWER
 from .oracle_mesh_dispatch import dispatch_oracle_mesh_command_intent
 from .oracle_mesh_pc_attachment import (
     ATTACHMENT_CHUNK_BYTES,
@@ -232,7 +233,7 @@ async def _dispatch(request, *, command, run_id, device_id, trusted_owner, targe
 
 async def queue_attachment_commands(
     request, *, run_id, device_id, trusted_owner, loaded, target, attachment_id, path,
-    chat_save=None,
+    chat_save=None, approved_path=None,
 ):
     """Queue the shared chunk + commit commands for one attachment transfer.
 
@@ -257,12 +258,21 @@ async def queue_attachment_commands(
             offset=offset,
             chunk_b64=chunk_base64(chunk),
         )
-        dispatched, failure = await _dispatch(
-            request, command=command, run_id=run_id, device_id=device_id,
-            trusted_owner=trusted_owner, target=target["target"],
-            call_ref=_call_ref(run_id, ref_token, str(offset)),
-        )
+        try:
+            dispatched, failure = await _dispatch(
+                request, command=command, run_id=run_id, device_id=device_id,
+                trusted_owner=trusted_owner, target=target["target"],
+                call_ref=_call_ref(run_id, ref_token, str(offset)),
+            )
+        except OSError as exc:
+            if chat_save is None:
+                raise
+            log_swallowed_failure(_LOG, event="mcp_pc_attachment", stage="chunk_ack", exc=exc)
+            dispatched, failure = None, None
         if failure is not None or dispatched is None:
+            # Even if this chunk landed, no commit was sent to report a result.
+            if chat_save is not None:
+                return None, _failure("pc_attachment_chunk_failed", "PC로 첨부 조각을 보내지 못했습니다.")
             return None, failure or _failure("pc_attachment_dispatch_failed", "PC로 첨부 전송을 준비하지 못했습니다.")
     commit = led_attachment_commit(
         root=root,
@@ -282,6 +292,23 @@ async def queue_attachment_commands(
         "path": path,
         **({"chat_save": chat_save} if chat_save is not None else {}),
     }
+    if approved_path is not None:
+        # Resolve the original input (including its folder label), not the
+        # relative path in the wire operation. No commit has been sent yet.
+        session, uid, _workspace = trusted_owner
+        try:
+            current, error = await resolve_attachment_target(
+                request, session=session, uid=uid, device_id=device_id, path=approved_path,
+            )
+        except OSError as exc:
+            log_swallowed_failure(_LOG, event="mcp_pc_attachment", stage="commit_target", exc=exc)
+            current, error = None, None
+        if (error is not None or current is None
+                or (current["root"], current["relative"], current["target_path"]) != (root, relative, target_path)
+                or current["target"].get("device_id") != device_id
+                or current["target"].get("node_ref") != target["target"].get("node_ref")):
+            return None, _failure("pc_target_unavailable", "승인한 PC와 저장 경로를 다시 확인하지 못했습니다.")
+        target = current
     dispatched, failure = await _dispatch(
         request, command=commit, run_id=run_id, device_id=device_id,
         trusted_owner=trusted_owner, target=target["target"],
@@ -519,7 +546,7 @@ async def execute_pc_write_attachment(
     if approval_id is None and await write_confirmation_required(request, uid):
         return {
             "status": "confirmation_required",
-            "answer": "이 첨부를 PC에 저장하려면 설정 → 고급 설정 → 연결된 AI에서 승인한 뒤, 같은 내용으로 다시 요청해야 저장됩니다.",
+            "answer": ATTACHMENT_APPROVAL_ANSWER,
         }
     loaded, failure = await _load_attachment(request, uid, arguments.get("chat_attachment_id"))
     if failure is not None:

@@ -288,9 +288,11 @@ def _loose_run_would_execute(payload: Any) -> bool:
 class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestrationEngineService):
     """Require trusted server admission before orchestration run and resume."""
 
-    def __init__(self, *args: Any, admission_adapter: Any | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, admission_adapter: Any | None = None,
+                 usage_receipt_outbox: Any | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._admission_adapter = admission_adapter
+        self._usage_receipt_outbox = usage_receipt_outbox
 
     async def _record_terminal_usage(
         self,
@@ -309,6 +311,8 @@ class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestration
                 status_code=503,
             )
         receipt = build_terminal_usage_receipt(original, outcome=outcome, result=result)
+        if self._usage_receipt_outbox is not None and await self._usage_receipt_outbox.keep(receipt):
+            return  # written down; it is sent behind the answer
         pending = recorder(receipt)
         if inspect.isawaitable(pending):
             await pending

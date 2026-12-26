@@ -17,7 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3,<9",
-    "pypdf>=6.21.4,<6.22",
+    "pypdf>=7.2.0,<7.3",
     "httpx>=0.28,<1",
 ]
 

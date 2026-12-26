@@ -197,6 +197,12 @@ class CurrentCanonicalSubjectResolver:
             )
         return session.subject.subject_id
 
+    async def resolve_product_user(self, *, subject_id: str) -> str:
+        """The read a signed PC callback starts with, through the same cached authority."""
+        return await self._authority.resolve_product_user_for_subject(
+            product_id=PADIEM_CHAT_PRODUCT_ID, canonical_subject_id=subject_id,
+        )
+
 
 def compose_host_orchestration(
     app: Any,

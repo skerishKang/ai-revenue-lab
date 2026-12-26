@@ -82,6 +82,7 @@ from .feature_usage import CLAW_RUN, record_for_request
 from .member_grade_access import claw_execution_tier_denial, verified_pc_tool_limits
 from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 from .pc_run_queue import run_queue_block
+from .pc_scope_notice_language import shown_notice
 from .model_policy import (
     current_admin_model_id,
     resolve_claw_execution_grade,
@@ -2071,7 +2072,7 @@ async def claw_pending_result(request: Request) -> JSONResponse:
                 notice = None
             if isinstance(notice, str) and notice:
                 # #5573: the pinned scope is a separate notice, never an answer.
-                result["scope_notice"] = notice
+                result["scope_notice"] = shown_notice(request, notice)
         if status in ("pending", "running"):
             # #9124: a run waiting for its PC tells its card where it stands in the line.
             waiting = await run_queue_block(history, user_id=uid, run_id=run_id)

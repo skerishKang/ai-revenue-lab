@@ -128,7 +128,8 @@ def test_streaming_chat_is_not_rewritten_by_the_removed_search_modes():
 def test_photo_and_search_tool_exclusion_stays_in_server_validation():
     import base64
 
-    from app.request_contract import BrowserRequestError, _validate_payload
+    from _support.read_input import validate_payload
+    from app.request_contract import BrowserRequestError
 
     raw = {
         "messages": [{"role": "user", "content": "찾아봐"}],
@@ -141,7 +142,7 @@ def test_photo_and_search_tool_exclusion_stays_in_server_validation():
         }],
     }
     try:
-        _validate_payload(raw)
+        validate_payload(raw)
     except BrowserRequestError:
         pass
     else:

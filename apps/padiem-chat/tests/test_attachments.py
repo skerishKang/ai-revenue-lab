@@ -9,7 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app.attachments import MAX_IMAGE_BYTES, parse_attachments
+from app.attachments import MAX_IMAGE_BYTES
+from _support.read_input import parse_attachments
 from app.config import Settings
 from app.main import create_app
 from app.model_policy import DEFAULT_B14_MODEL_ID, EXECUTABLE_B14_MODEL_IDS
@@ -36,12 +37,12 @@ def encoded(data: bytes) -> str:
 
 
 def test_native_image_bytes_remain_raw_until_provider_data_url():
-    from app.chat_routes import _decode_completed_binary_attachment
+    from app.binary_attachment_frame import decode_binary_attachment_frame
 
     metadata = {"attachments": [{"type": "image", "name": "photo.png", "media_type": "image/png"}]}
     header = json.dumps(metadata).encode("utf-8")
     frame = len(header).to_bytes(4, "big") + header + PNG
-    parsed = _decode_completed_binary_attachment(frame)
+    parsed = decode_binary_attachment_frame(frame)
     assert "raw_bytes" in parsed["attachments"][0]
     assert "base64" not in parsed["attachments"][0]
     image = parse_attachments(parsed["attachments"])[0]

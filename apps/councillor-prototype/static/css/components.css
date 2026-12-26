@@ -172,6 +172,11 @@ html[data-text-size="large"] .icon-text-large { display: none; }
 
 .footer-brand { display: flex; flex-direction: column; gap: 2px; }
 
+.footer-phone {
+  display: inline-flex; align-self: flex-start; align-items: center; min-height: var(--tap);
+  color: var(--paper); font-size: var(--fs-body); text-underline-offset: 3px;
+}
+
 .footer-brand strong { color: var(--paper); font-size: 18px; }
 
 .footer-brand span { font-size: var(--fs-label); color: rgba(245, 241, 232, 0.62); }
@@ -288,9 +293,15 @@ html[data-text-size="large"] .icon-text-large { display: none; }
   margin: 0; padding: 0; border: 0; background: rgba(4, 8, 14, .96);
 }
 
+html.lightbox-open { overflow: hidden; padding-right: var(--scrollbar-width); }
+
 .lightbox[open] { display: flex; flex-direction: column; }
 
 .lightbox::backdrop { background: rgba(4, 8, 14, .96); }
+
+.lightbox { touch-action: pan-y pinch-zoom; }
+
+#lightboxCount { margin-right: auto; font-variant-numeric: tabular-nums; }
 
 .lightbox-head {
   display: flex; align-items: center; justify-content: flex-end; gap: 12px;
@@ -551,3 +562,27 @@ body.lightbox-open .mobile-tabbar { visibility: hidden; }
 .media-source { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap); color: var(--accent-2-text); text-decoration: none; font-weight: 700; }
 
 .media-card .media-source { position: absolute; right: 8px; bottom: 4px; }
+
+@media (max-height: 500px) {
+  .topbar, .mobile-tabbar { position: static; }
+  body { padding-bottom: 0; }
+  .site-footer { padding-bottom: 20px; }
+  .lightbox[open] { overflow-y: auto; }
+  .lightbox-head, .lightbox-foot { flex-shrink: 0; }
+  .lightbox-body { flex: none; }
+}
+
+@media print {
+  html[data-theme], html[data-theme] body, html[data-theme] body * {
+    color: black; background: white; border-color: #ccc; box-shadow: none; text-shadow: none;
+  }
+  html[data-theme] body { display: block; padding: 0; }
+  html[data-theme] body .topbar, html[data-theme] body .mobile-tabbar,
+  html[data-theme] body button, html[data-theme] body .btn, html[data-theme] body input,
+  html[data-theme] body select, html[data-theme] body video, html[data-theme] body .intro-video,
+  html[data-theme] body .lightbox, html[data-theme] body .site-feedback,
+  html[data-theme] body .activity-toolbar, html[data-theme] body .bill-search,
+  html[data-theme] body .home-search, html[data-theme] body .policy-jump { display: none; }
+  html[data-theme] body main.section *, html[data-theme] body .site-footer * { color: black; background: white; }
+  .bill-row, .info-card { break-inside: avoid; }
+}

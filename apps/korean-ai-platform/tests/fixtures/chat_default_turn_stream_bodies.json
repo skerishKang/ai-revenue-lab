@@ -190,6 +190,10 @@
                     "only_which_drives": {
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -214,6 +218,10 @@
                     "name_contains": {
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -294,6 +302,10 @@
                     "only_which_drives": {
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -318,6 +330,10 @@
                     "name_contains": {
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -398,6 +414,10 @@
                     "only_which_drives": {
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -422,6 +442,10 @@
                     "name_contains": {
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -504,6 +528,10 @@
                     "only_which_drives": {
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -528,6 +556,10 @@
                     "name_contains": {
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -619,6 +651,10 @@
                     "only_which_drives": {
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -643,6 +679,10 @@
                     "name_contains": {
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -734,6 +774,10 @@
                     "only_which_drives": {
                       "type": "boolean",
                       "description": "True only when the user asks which drives exist and wants nothing from inside a drive."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
@@ -758,6 +802,10 @@
                     "name_contains": {
                       "type": "string",
                       "description": "Only when the user wants files whose name contains this text: the text exactly as written."
+                    },
+                    "just_the_names": {
+                      "type": "boolean",
+                      "description": "True only when a plain list of the names, exactly as they are, is the whole answer. False when the user wants anything counted, picked, filtered, sorted, compared, explained or summed up, asks for sizes or dates, sets a form, language or tone here or earlier, adds another request, or when you are not sure."
                     }
                   }
                 },
