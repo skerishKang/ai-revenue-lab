@@ -101,7 +101,8 @@
   const DRAFT_PLAIN_INSTRUCTION = "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
   // #10344: 그대로 밖으로 나가는 글이다. 입력에 없는 사실과 AI 가 덧붙이는 말을 막는다.
   const DRAFT_FACTS_INSTRUCTION = "입력한 내용에 없는 단체·사람 이름, 숫자, 날짜, 있었던 일을 지어내지 마세요. 모르는 것은 쓰지 말고 넘어가세요.";
-  const SNS_POST_ONLY_INSTRUCTION = "게시글에 올릴 글만 쓰세요. 오늘 날짜나 행사 날짜·요일에 대한 설명, 확인 질문, '참고로'로 시작하는 덧붙임을 쓰지 마세요. 소제목 앞에 ###를 붙이지 마세요.";
+  const SNS_POST_ONLY_INSTRUCTION = "게시글에 올릴 글만 쓰세요. 오늘 날짜나 행사 날짜·요일에 대한 설명, 확인 질문, '참고로'로 시작하는 덧붙임을 쓰지 마세요. 소제목 앞에 ###를 붙이지 마세요."
+    + " 제목부터 마지막 해시태그까지 그대로 게시할 내용만 쓰세요. 기호를 빼라는 말, 편집·게시 방법, 작성자에게 보내는 안내나 주석은 앞뒤 어디에도 넣지 마세요.";
 
   function generationFailureText(error) {
     if (error && error.emptyResult) return "생성 실패: 답을 받지 못했습니다. 다시 시도해 주세요.";
@@ -616,6 +617,15 @@
     const lib = window.PadiemDocumentExport;
     if (lib && typeof lib.blocksFromText === "function") {
       const blocks = lib.blocksFromText(text, { firstLineTitle: kind === "book", headings: true });
+      // 문서 변환기는 '1. '을 소제목보다 번호 목록으로 먼저 읽는다.
+      // 정해진 항목과 원래 소제목이던 줄만 복원하고, 일반 번호 목록은 그대로 둔다.
+      if (kind === "meeting") {
+        const section = /^(?:\d+[.)]\s*)?(?:회의\s*요약|주요\s*논의\s*사항|결정\s*사항|후속\s*업무|미해결\s*사항)\s*[:：]?$/;
+        for (const block of blocks) {
+          const label = (block.text || "").trim();
+          if (label && (section.test(label) || meta?.headings?.has(label))) block.kind = "heading";
+        }
+      }
       if (kind !== "book" && meta && meta.title && (!blocks.length || blocks[0].kind !== "title")) {
         blocks.unshift({ kind: "title", text: meta.title });
       }
@@ -633,7 +643,7 @@
         let lib;
         try { lib = await loadDocumentExport(); }
         catch (_) { return; }
-        const blocks = resultExportBlocks(options.kind, text, { title: options.title() });
+        const blocks = resultExportBlocks(options.kind, text, { title: options.title(), headings: options.headings });
         const titleBlock = blocks.find((block) => block.kind === "title");
         const docTitle = (titleBlock && titleBlock.text) || options.title() || "문서";
         const bytes = format === "hwpx"
@@ -972,6 +982,14 @@
       }
     }
   }
+  function showInlineNotice(line, text, tone) {
+    setNotice(line, text, tone);
+    if (text) line.scrollIntoView?.({ block: "nearest" });
+  }
+  function showSavedName(line, file) {
+    const name = storedName(file).replace(/\.txt$/i, "");
+    showInlineNotice(line, "내 기록에 저장했습니다 — " + name, "success");
+  }
   function beginGeneration(button) {
     const original = button.textContent;
     button.textContent = "생성 중…";
@@ -1014,6 +1032,15 @@
       removedRemaining = true;
     }
     return end;
+  }
+  function cleanMeetingDraft(text, headings) {
+    headings.clear();
+    return cleanCouncilDraft(text)
+      .replace(/^[ \t]*#{1,6}(?:[ \t]+|(?=\d+[.)]))(.*)$/gm, (_, title) => {
+        headings.add(title.trim());
+        return title;
+      })
+      .replace(/^([ \t]*)[-*][ \t]+/gm, "$1· ");
   }
   // #10192 2: activity-book display cleanup. Only display markers are removed;
   // the prose itself is untouched. Applied before and after the fact-check pass.
@@ -1792,7 +1819,7 @@
     let lib;
     try { lib = await loadDocumentExport(); }
     catch (_) { setNotice(notice, PC_REF_COPY.saveUnavailable, "error"); return; }
-    const blocks = resultExportBlocks(document.kind, text, { title: document.title() });
+    const blocks = resultExportBlocks(document.kind, text, { title: document.title(), headings: document.headings });
     const titleBlock = blocks.find((block) => block.kind === "title");
     const docTitle = (titleBlock && titleBlock.text) || document.title() || "문서";
     const bytes = format === "hwpx"
@@ -2217,7 +2244,7 @@
         if (outcome.file) {
           saveBtn.textContent = "저장됨";
           setTimeout(() => { saveBtn.textContent = "내 기록에 저장"; }, 1500);
-          setNotice(notice, "");
+          showSavedName(notice, outcome.file);
           await refreshSpeechList();
         } else if (outcome.failure) {
           showSaveFailure(notice, panel.actions, outcome.failure, () => saveBtn.click());
@@ -2285,6 +2312,7 @@
     prompt += `문체: ${toneMap[tone]}\n`;
     // #10344 3: 입력한 날짜·장소는 세 플랫폼 모두 본문에 꼭 넣는다. 비어 있으면 이 줄도 없다.
     if (whenwhere) prompt += "입력한 날짜와 장소를 본문에 꼭 넣으세요.\n";
+    else prompt += "행사 날짜가 없으므로 이미 열렸거나 앞으로 열릴 행사라고 단정하지 마세요. ‘열렸습니다’, ‘열릴 예정입니다’ 대신 시점을 정하지 않고 행사 내용만 소개하세요.\n";
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n제목, 본문, 해시태그를 구분하여 작성해 주세요.";
@@ -2329,6 +2357,13 @@
         if (req) field.required = true;
         if (placeholder) field.placeholder = placeholder;
         l.appendChild(field);
+        if (name === "whenwhere") {
+          const hint = el("small", "council-date-hint", "날짜를 넣으면 글이 더 정확해집니다.");
+          hint.id = "councilSnsDateHint";
+          field.setAttribute("aria-describedby", hint.id);
+          field.addEventListener("input", () => { hint.hidden = !!field.value.trim(); });
+          l.appendChild(hint);
+        }
         form.appendChild(l);
       });
       const toneLabel = el("label", null, "문체 ");
@@ -2417,6 +2452,8 @@
       photoBox.append(photoHead, photoList, photoNote);
       form.appendChild(photoBox);
       form.appendChild(photoTrashNotice);
+      const photoFailure = noticeLine("councilSnsPhotoFailure");
+      form.appendChild(photoFailure);
       let pendingRemove = null;
 
       function photoNoteText() {
@@ -2612,8 +2649,12 @@
           };
           const pid = councilProject.get();
           if (item.id && pid) {
-            const gone = await deleteProjectFile(pid, item.id);
-            if (!gone) { alert("사진 삭제 실패: " + item.name); return; }
+            const gone = await deleteProjectFile(pid, item.id).catch(() => false);
+            if (!gone) {
+              showInlineNotice(photoFailure, "사진 삭제 실패: " + item.name, "error");
+              return;
+            }
+            setNotice(photoFailure, "");
           }
           photos.splice(index, 1);
           pendingRemove = null;
@@ -2718,14 +2759,14 @@
           if (!pid) { failed.push(file.name); continue; }
           const prepared = await preparePhoto(file);
           if (!prepared) { failed.push(file.name); continue; }
-          const stored = await uploadProjectImage(pid, prepared.blob, file.name, prepared.type);
+          const stored = await uploadProjectImage(pid, prepared.blob, file.name, prepared.type).catch(() => null);
           if (!stored) { failed.push(file.name); continue; }
           photos.push({ id: stored.id, name: file.name, dataUrl: prepared.dataUrl, position: "auto" });
         }
-        if (failed.length) alert("사진 저장 실패: " + failed.join(", "));
         photoInput.value = "";
         renderPhotoList();
         renderPreview();
+        showInlineNotice(photoFailure, failed.length ? "사진 저장 실패: " + failed.join(", ") : "", "error");
         // An added photo is part of the durable composition as soon as its
         // upload landed — the roster records it right away.
         if (!failed.length) await writePhotoRoster(councilProject.get());
@@ -3058,7 +3099,7 @@
         if (outcome.file) {
           saveBtn.textContent = "저장됨";
           setTimeout(() => { saveBtn.textContent = "내 기록에 저장"; }, 1500);
-          setNotice(notice, "");
+          showSavedName(notice, outcome.file);
           // The saved draft rides in the roster so re-entry restores the
           // text and its platform, not only the photos.
           lastSavedDraft = { text: text, platform: platform, tone: toneSel.value };
@@ -3102,6 +3143,7 @@
     if (attendees) prompt += `참석자: ${attendees}\n`;
     prompt += `회의 내용:\n${content}\n\n`;
     prompt += "다음 항목으로 정리해 주세요:\n1. 회의 요약 (3-5문장)\n2. 주요 논의사항 (bullet)\n3. 결정사항 (bullet)\n4. 후속 업무 (담당자/일정이 원문에 있으면 포함)\n5. 미해결 사항";
+    prompt += "\n소제목은 위 번호와 이름만 쓰고 #을 붙이지 마세요. 목록은 줄 앞에 ‘- ’ 대신 ‘· ’를 쓰세요.";
     prompt += "\n" + DRAFT_PLAIN_INSTRUCTION;
     return prompt;
   }
@@ -3216,6 +3258,7 @@
       const { result, output, copyBtn: copyB, saveBtn: formSaveB, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn, offtopic } = panel;
       const topicWatch = createOfftopicWatch(offtopic, output);
 
+      const headings = new Set();
       const archive = el("div", "council-archive");
       archive.id = "councilMeetingArchive";
 
@@ -3241,10 +3284,10 @@
         refreshSave();
         try {
           const answer = await apiChat(buildMeetingPrompt(form), "meeting", (partial) => {
-            setResultValue(output, cleanCouncilDraft(partial));
+            setResultValue(output, cleanMeetingDraft(partial, headings));
             result.hidden = false;
           });
-          setResultValue(output, cleanCouncilDraft(answer));
+          setResultValue(output, cleanMeetingDraft(answer, headings));
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
@@ -3277,7 +3320,7 @@
         if (text) downloadText(text, meetingDownloadBase() + ".txt");
       });
       wireResultDownloads({
-        hwpxBtn: dlHwpxB, docxBtn: dlDocxB, kind: "meeting",
+        hwpxBtn: dlHwpxB, docxBtn: dlDocxB, kind: "meeting", headings,
         baseName: () => meetingDownloadBase(),
         title: () => fileNamePart(form.querySelector("[name=title]")?.value) || "회의",
         text: () => String(output.value || "").trim(),
@@ -3286,7 +3329,7 @@
         const title = form.querySelector("[name=title]");
         return "회의_" + (fileNamePart(title ? title.value : "") || "회의");
       }, {
-        kind: "meeting",
+        kind: "meeting", headings,
         baseName: () => {
           const title = form.querySelector("[name=title]");
           return "회의_" + (fileNamePart(title ? title.value : "") || "회의");
@@ -3319,7 +3362,7 @@
           formSaveB.textContent = "저장됨";
           setTimeout(() => { formSaveB.textContent = "내 기록에 저장"; }, 1500);
           markSaved();
-          setNotice(notice, "");
+          showSavedName(notice, outcome.file);
           await refreshArchive(archive);
         } else if (outcome.failure) {
           showSaveFailure(notice, panel.actions, outcome.failure, () => formSaveB.click());
@@ -3327,7 +3370,11 @@
       });
       refreshSave();
 
-      async function refreshArchive(arc) {
+      let updateRecords;
+      let archiveRun = 0;
+      async function refreshArchive(arc, reset = false) {
+        const run = ++archiveRun;
+        if (reset) updateRecords = null;
         const pid = await councilProject.ensure();
         if (!pid) return;
         const files = await listProjectFiles(pid);
@@ -3346,59 +3393,20 @@
           };
         }
 
-        // The book editor is built before the lists are drawn: a stored book has
-        // to reopen into it even when no record exists in this project yet.
-        const bookResult = el("div", "council-result");
-        bookResult.id = "councilBookResult";
-        bookResult.hidden = true;
-        const factCheck = el("p", "council-fact-check", "선택한 기록에 없는 내용이 없는지 사실관계를 확인해 주세요.");
-        factCheck.id = "councilBookFactCheck";
-        factCheck.setAttribute("role", "note");
-        const factResult = el("p", "council-book-fact-result");
-        factResult.id = "councilBookFactResult";
-        factResult.setAttribute("role", "status");
-        factResult.hidden = true;
-        bookResult.appendChild(el("h3", null, "활동집 초안"));
-        const bookOutput = document.createElement("textarea");
-        bookOutput.id = "councilBookOutput";
-        bookOutput.rows = 3;
-        bookResult.appendChild(bookOutput);
-        autoGrowResult(bookOutput);
-        const bookNotice = noticeLine("councilBookNotice");
-        const bookActions = el("div", "council-actions");
-        const bookCopy = el("button", "council-primary", "복사");
-        bookCopy.type = "button";
-        bookCopy.id = "councilBookCopy";
-        const bookSave = el("button", "council-save", "내 기록에 저장");
-        bookSave.type = "button";
-        bookSave.id = "councilBookSave";
-        const bookHwpx = el("button", null, "한글(HWPX)");
-        bookHwpx.type = "button";
-        bookHwpx.id = "councilBookDownloadHwpx";
-        bookHwpx.setAttribute("aria-label", "한글(HWPX) 파일로 내려받기");
-        const bookDocx = el("button", null, "워드(DOCX)");
-        bookDocx.type = "button";
-        bookDocx.id = "councilBookDownloadDocx";
-        bookDocx.setAttribute("aria-label", "워드(DOCX) 파일로 내려받기");
-        const bookDl = el("button", null, "텍스트");
-        bookDl.type = "button";
-        bookDl.id = "councilBookDownload";
-        const bookPcSave = el("button", null, PC_REF_COPY.save);
-        bookPcSave.type = "button";
-        bookPcSave.id = "councilBookPcSave";
-        bookActions.append(bookCopy, bookSave, bookHwpx, bookDocx, bookDl, bookPcSave);
-        bookActions.querySelectorAll("button").forEach((button) => button.classList.add("council-result-action"));
-        bookResult.appendChild(bookActions);
-        // #10192 2: the fact-check guidance comes after the result body/actions,
-        // so it never reads before the draft itself.
-        bookResult.append(factCheck, factResult);
+        if (run !== archiveRun) return;
+        if (!updateRecords) updateRecords = buildBookEditor(arc, pid, files);
+        updateRecords(meetingFiles, meetingMeta);
+      }
 
-        const bookBtn = el("button", "council-generate", "선택 기록으로 활동집 초안 생성");
-        bookBtn.type = "button";
-        bookBtn.id = "councilBookGenerate";
-
-        let bookBusy = false;
-        let bookFailed = false;
+      // 화면에서 바꾼 장 순서를 먼저 적용하고 새 기록만 뒤에 붙인다.
+      function renderMeetingRecords(arc, pid, meetingFiles, meetingMeta, bookBtn, isBusy) {
+        const checks = Array.from(arc.querySelectorAll(".council-book-check"));
+        const chosen = new Set(checks.filter((cb) => cb.checked).map((cb) => cb.value));
+        const order = new Map(checks.map((cb, index) => [cb.value, index]));
+        const position = (file) => order.get(file.id) ?? order.size;
+        meetingFiles.sort((a, b) => position(a) - position(b));
+        const from = arc.querySelector("#councilBookStart")?.value || "";
+        const to = arc.querySelector("#councilBookEnd")?.value || "";
         arc.replaceChildren();
         arc.appendChild(el("h3", null, "저장된 회의 기록"));
         if (!meetingFiles.length) {
@@ -3410,11 +3418,13 @@
           const start = document.createElement("input");
           start.type = "date";
           start.id = "councilBookStart";
+          start.value = from;
           startLabel.appendChild(start);
           const endLabel = el("label", null, "종료일 ");
           const end = document.createElement("input");
           end.type = "date";
           end.id = "councilBookEnd";
+          end.value = to;
           endLabel.appendChild(end);
           const selectPeriod = el("button", null, "기간에 맞는 기록 선택");
           selectPeriod.type = "button";
@@ -3481,13 +3491,14 @@
           selectedCount.id = "councilBookSelectedCount";
           selectedCount.setAttribute("role", "status");
           const selectHint = el("p", "council-book-select-hint", "기록을 1개 이상 골라 주세요.");
-          actionRow.append(bookBtn, selectedCount, selectHint);
+          const estimate = el("p", "council-book-estimate", "기록이 많으면 1~3분 걸릴 수 있습니다.");
+          actionRow.append(bookBtn, selectedCount, selectHint, estimate);
           arc.appendChild(actionRow);
           const ul = document.createElement("ul");
           const countSelected = () => {
             const count = ul.querySelectorAll(".council-book-check:checked").length;
             selectedCount.textContent = count + "개 선택됨";
-            bookBtn.disabled = bookBusy || count === 0;
+            bookBtn.disabled = isBusy() || count === 0;
             selectHint.hidden = count > 0;
           };
           const moveStatus = el("p", "council-visually-hidden");
@@ -3507,6 +3518,7 @@
             const cb = document.createElement("input");
             cb.type = "checkbox";
             cb.value = f.id;
+            cb.checked = chosen.has(f.id);
             cb.className = "council-book-check";
             cb.setAttribute("aria-label", f.name + " 활동집에 포함");
             /* 상자는 24px(#6075)로 두고, 그 주먹을 44×44 라벨로 감싼다. 라벨이 입력을
@@ -3529,6 +3541,7 @@
             btn.addEventListener("click", async () => {
               const content = await fetchProjectFile(pid, f.id);
               if (typeof content === "string") {
+                headings.clear();
                 const savedDate = content.match(/^회의 일시: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\n\n/);
                 if (savedDate) {
                   form.querySelector("[name=when]").value = savedDate[1];
@@ -3580,6 +3593,65 @@
           countSelected();
           selectPeriod.addEventListener("click", () => { void runPeriod(); });
         }
+      }
+
+      function buildBookEditor(arc, pid, files) {
+        let meetingFiles = [];
+        const records = document.createElement("div");
+        arc.replaceChildren(records);
+        // The book editor is built before the lists are drawn: a stored book has
+        // to reopen into it even when no record exists in this project yet.
+        const bookResult = el("div", "council-result");
+        bookResult.id = "councilBookResult";
+        bookResult.hidden = true;
+        const factCheck = el("p", "council-fact-check", "선택한 기록에 없는 내용이 없는지 사실관계를 확인해 주세요.");
+        factCheck.id = "councilBookFactCheck";
+        factCheck.setAttribute("role", "note");
+        const factResult = el("p", "council-book-fact-result");
+        factResult.id = "councilBookFactResult";
+        factResult.setAttribute("role", "status");
+        factResult.hidden = true;
+        bookResult.appendChild(el("h3", null, "활동집 초안"));
+        const bookOutput = document.createElement("textarea");
+        bookOutput.id = "councilBookOutput";
+        bookOutput.rows = 3;
+        bookResult.appendChild(bookOutput);
+        autoGrowResult(bookOutput);
+        const bookNotice = noticeLine("councilBookNotice");
+        const bookActions = el("div", "council-actions");
+        const bookCopy = el("button", "council-primary", "복사");
+        bookCopy.type = "button";
+        bookCopy.id = "councilBookCopy";
+        const bookSave = el("button", "council-save", "내 기록에 저장");
+        bookSave.type = "button";
+        bookSave.id = "councilBookSave";
+        const bookHwpx = el("button", null, "한글(HWPX)");
+        bookHwpx.type = "button";
+        bookHwpx.id = "councilBookDownloadHwpx";
+        bookHwpx.setAttribute("aria-label", "한글(HWPX) 파일로 내려받기");
+        const bookDocx = el("button", null, "워드(DOCX)");
+        bookDocx.type = "button";
+        bookDocx.id = "councilBookDownloadDocx";
+        bookDocx.setAttribute("aria-label", "워드(DOCX) 파일로 내려받기");
+        const bookDl = el("button", null, "텍스트");
+        bookDl.type = "button";
+        bookDl.id = "councilBookDownload";
+        const bookPcSave = el("button", null, PC_REF_COPY.save);
+        bookPcSave.type = "button";
+        bookPcSave.id = "councilBookPcSave";
+        bookActions.append(bookCopy, bookSave, bookHwpx, bookDocx, bookDl, bookPcSave);
+        bookActions.querySelectorAll("button").forEach((button) => button.classList.add("council-result-action"));
+        bookResult.appendChild(bookActions);
+        // #10192 2: the fact-check guidance comes after the result body/actions,
+        // so it never reads before the draft itself.
+        bookResult.append(factCheck, factResult);
+
+        const bookBtn = el("button", "council-generate", "선택 기록으로 활동집 초안 생성");
+        bookBtn.type = "button";
+        bookBtn.id = "councilBookGenerate";
+
+        let bookBusy = false;
+        let bookFailed = false;
         arc.appendChild(bookNotice);
         arc.appendChild(bookResult);
         // #10344 1: 확인할 곳은 결과칸 아래 따로 된 자리. 문서·복사·저장·내려받기에는 들어가지 않는다.
@@ -3615,7 +3687,9 @@
           }
           if (bookBusy) return;
           bookBusy = true;
-          bookBtn.disabled = true;
+          const originalLabel = beginGeneration(bookBtn);
+          const stopClock = startGenerationClock(bookBtn, null);
+          refreshBookSave();
           let stage = "read";
           setNotice(bookNotice, "선택한 회의 기록을 불러오는 중…", "busy");
           try {
@@ -3670,6 +3744,8 @@
             else setNotice(bookNotice, sentence, "error");
             if (!String(bookOutput.value || "").trim()) bookResult.hidden = true;
           } finally {
+            stopClock();
+            endGeneration(bookBtn, originalLabel);
             bookBusy = false;
             bookBtn.disabled = document.querySelectorAll(".council-book-check:checked").length === 0;
             refreshBookSave();
@@ -3721,7 +3797,7 @@
             return;
           }
           const saved = outcome.file;
-          setNotice(bookNotice, "");
+          showSavedName(bookNotice, saved);
           // 저장된 활동집 목록만 갱신해 초안과 확인 글, 원문 대조 결과를 함께 유지한다.
           bookSave.textContent = "저장됨";
           setTimeout(() => { bookSave.textContent = "내 기록에 저장"; }, 1500);
@@ -3749,9 +3825,9 @@
             btn.className = "council-book-open";
             btn.textContent = f.name + " (" + (f.content_chars || 0) + "자)";
             btn.addEventListener("click", async () => {
-              const content = await fetchProjectFile(pid, f.id);
+              const content = await fetchProjectFile(pid, f.id).catch(() => null);
               if (typeof content !== "string") {
-                alert("저장된 활동집의 본문을 읽을 수 없습니다.");
+                showInlineNotice(bookNotice, "저장된 활동집의 본문을 읽을 수 없습니다.", "error");
                 return;
               }
               bookResult.hidden = false;
@@ -3771,13 +3847,17 @@
           bookSec.appendChild(bookUl);
         }
         renderBookList(files);
+        return (nextFiles, meta) => {
+          meetingFiles = nextFiles;
+          renderMeetingRecords(records, pid, meetingFiles, meta, bookBtn, () => bookBusy);
+        };
       }
 
       // The archive and the stored-book list load when the tool opens, the same
       // way the speech list does and the way util-menu.js does it: a re-entry
       // must show what is already stored before anything is saved again.
       refreshArchive(archive);
-      onCountryChange(() => refreshArchive(archive));
+      onCountryChange(() => refreshArchive(archive, true));
 
       return { refreshArchive };
     }
@@ -4033,7 +4113,7 @@
   // 정확히 받으므로 #/sns 같은 조각을 붙이지 않는다(고른 도구는 저장소에 적어 둔다).
   const SHARED_LOGIN_URL = "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F";
   const AUTH_CHECK_FAILED_MESSAGE = "로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.";
-  const SESSION_EXPIRED_MESSAGE = "세션이 만료되었습니다. 다시 로그인하면 이 화면에서 이어나갑니다.";
+  const SESSION_EXPIRED_MESSAGE = "로그인이 풀렸습니다. 다시 로그인하면 이 화면에서 이어 갑니다.";
   const NEW_TAB_LOGIN_HINT = "로그인은 새 탭에서 열립니다. 마친 뒤 이 탭으로 돌아오면 쓰던 글이 그대로 있습니다.";
   const OTHER_ACCOUNT_MESSAGE = "다른 계정으로 로그인했습니다. 쓰던 글을 복사해 둔 뒤 새로고침해 주세요.";
   const session = { signedIn: false, built: false, bound: false, selected: null, pending: null,
@@ -4167,6 +4247,7 @@
 
   function applySelection(tool, moveFocus) {
     session.selected = tool;
+    if (tool) hideSearchStatus();
     paintNavCurrent(tool);
     TOOLS.forEach((key) => {
       const body = bodies[key];
@@ -4621,9 +4702,17 @@
   // ── 시안(04) 검색 상자: 실제 있는 도구 3종 안에서만 길을 찾아준다 ────────
   // 결과를 꾸미지 않는다: 어느 도구에도 걸리지 않으면 그 사실을 알리고
   // 실제 있는 업무 도구 목록으로 안내한다.
+  const TOOL_KEYWORDS = {
+    speech: ["연설"],
+    sns: ["보도자료"],
+    meeting: ["회의록", "의정보고서"],
+  };
   function bestToolFor(query) {
     const terms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) return null;
+    // 카드 안의 저장 파일 이름에도 같은 낱말이 있을 수 있다.
+    const exact = TOOLS.find((tool) => TOOL_KEYWORDS[tool].includes(terms.join(" ")));
+    if (exact) return exact;
     let best = null;
     let bestScore = -1;
     TOOLS.forEach((tool) => {
@@ -4673,7 +4762,9 @@
       }
       showSearchStatus("일치하는 업무 도구가 없습니다. 아래 도구 3종에서 확인해 보세요.");
       if (session.selected) applySelection(null, false);
-      scrollToWorks();
+      const status = host("councilSearchStatus");
+      if (status && typeof status.scrollIntoView === "function") status.scrollIntoView({ block: "start" });
+      else scrollToWorks();
     });
   }
 

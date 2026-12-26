@@ -13,7 +13,7 @@ from __future__ import annotations
 from _council_module import run
 
 LOGIN_URL = "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F"
-STATUS_EXPIRED_MESSAGE = "세션이 만료되었습니다. 다시 로그인하면 이 화면에서 이어나갑니다."
+STATUS_EXPIRED_MESSAGE = "로그인이 풀렸습니다. 다시 로그인하면 이 화면에서 이어 갑니다."
 NEW_TAB_HINT = "로그인은 새 탭에서 열립니다. 마친 뒤 이 탭으로 돌아오면 쓰던 글이 그대로 있습니다."
 OTHER_ACCOUNT_MESSAGE = "다른 계정으로 로그인했습니다. 쓰던 글을 복사해 둔 뒤 새로고침해 주세요."
 
