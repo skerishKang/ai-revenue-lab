@@ -39,6 +39,9 @@ from .auth_routes import auth_ready, current_user_id
 from .chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
 from .feature_usage import PC_NO_RESPONSE, record_for_request
 from .pc_dispatch_wait_window import await_pc_dispatch
+from .pc_first_decision import (
+    DRIVES_PARAMETERS, FILE_PARAMETERS, FOLDER_PARAMETERS, decide, note_places,
+)
 from .connector_account_shadow import mode_connector_read
 from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
@@ -353,6 +356,7 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
             "space). It never shows what is inside a drive: for the contents of a "
             "drive or folder, such as a listing of the D drive, use files_list."
         ),
+        parameters=DRIVES_PARAMETERS,
     ),
     ToolDefinition(
         name="files_list",
@@ -360,6 +364,7 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
             "List the files and folders inside one drive or one folder on the "
             "user's verified PC when the user only asks what is there."
         ),
+        parameters=FOLDER_PARAMETERS,
     ),
     ToolDefinition(
         name="files",
@@ -367,6 +372,7 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
             "Find, list or read text files on the user's verified PC when the "
             "user asks about a file's content."
         ),
+        parameters=FILE_PARAMETERS,
     ),
     ToolDefinition(
         name="browser",
@@ -1120,8 +1126,11 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
         return False
     if device_id is not None and not pc_context.selected_confirmed:
         return False
-    return await _check_mesh_grant(request, session, device_id=device_id,
-                                   owner_ref=uid)
+    if not await _check_mesh_grant(request, session, device_id=device_id,
+                                   owner_ref=uid):
+        return False
+    await note_places(request, uid=uid, device_id=pc_context.execution_device_id)
+    return True
 
 PC_CONNECTION_AVAILABLE = "available"
 PC_CONNECTION_NONE = "none"
@@ -1649,6 +1658,7 @@ async def execute_chat_pc_drive_lane(
     result_wait_seconds: float | None = None,
     live_answer: Any = None,
     card_guide: str = "",
+    tool_arguments: Any = None,
 ) -> tuple[str, str | None] | None:
     """Run the lane and return ``(answer, conversation_id)``.
 
@@ -1839,6 +1849,7 @@ async def execute_chat_pc_drive_lane(
     )
     if card_guide:
         additional_context += "\n\n" + card_guide
+    first = decide(request, selected, tool_arguments, text=execution_text, links=linked, device_id=device_id)
     return await _execute_chat_pc_files_lane(
         request, store=store, uid=uid, subject_id=subject_id,
         workspace_id=workspace_id, user_text=user_text,
@@ -1847,7 +1858,7 @@ async def execute_chat_pc_drive_lane(
         device_id=device_id, additional_system_context=additional_context,
         run_id=client_run_id, agent_plan=agent_plan,
         pc_action_context=pc_action_context,
-        result_wait_seconds=result_wait_seconds, live_answer=live_answer,
+        result_wait_seconds=result_wait_seconds, live_answer=live_answer, pc_first_decision=first,
     )
 
 
@@ -1870,6 +1881,7 @@ async def _execute_chat_pc_files_lane(
     pc_action_context: Any = None,
     result_wait_seconds: float | None = None,
     live_answer: Any = None,
+    pc_first_decision: Mapping[str, Any] | None = None,
 ) -> tuple[str, str | None]:
     """Stage and run the model-selected plan on the Chat product.
 
@@ -1953,6 +1965,7 @@ async def _execute_chat_pc_files_lane(
                 pc_delegation=pc_delegation,
                 **turn_dispatch_kwargs(request),
                 **({"on_text": live.push} if live is not None else {}),
+                **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
             ),
             wait_seconds=result_wait_seconds,
         )

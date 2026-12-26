@@ -41,6 +41,7 @@ from app.orchestration_service import (
     _validated_pc_declared_plan,
     _validated_pc_action_context,
     _validated_pc_delegation,
+    _validated_pc_first_decision,
     _validated_pc_gateway,
     _canonical_pc_plan,
 )
@@ -89,6 +90,8 @@ def _wire_allowed_fields(payload: Any) -> frozenset[str]:
         allowed |= {"pc_delegation"}
     if _validated_pc_gateway(payload) is not None:
         allowed |= {"pc_gateway"}
+    if _validated_pc_first_decision(payload) is not None:
+        allowed |= {"pc_first_decision"}
     return allowed
 
 
@@ -255,6 +258,7 @@ class IdentityBoundOrchestrationEngineService(OrchestrationEngineService):
                 pc_action_context=_validated_pc_action_context(payload),
                 pc_delegation=_validated_pc_delegation(payload),
                 pc_gateway=_validated_pc_gateway(payload),
+                chat_first_decision=_validated_pc_first_decision(payload),
             )
             if isinstance(attached, ServiceResponse):
                 return attached

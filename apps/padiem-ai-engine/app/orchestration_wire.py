@@ -53,6 +53,7 @@ _ORCHESTRATION_RESUME_OPTIONS = frozenset({
 })
 _ORCHESTRATE_ALLOWED = _EXEC_FIELDS | _ORCHESTRATION_OPTIONS | {
     "tool_arguments", "declared_plan", "pc_tools", "pc_action_context", "pc_delegation", "pc_gateway",
+    "pc_first_decision",
 }
 _RESUME_ALLOWED = (
     _EXEC_FIELDS | {"continuation_ref", "decision", "tool_arguments"}

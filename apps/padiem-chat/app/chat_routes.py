@@ -1423,6 +1423,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     ),
                                 ),
                                 selected_tool=selected_tool,
+                                **({"tool_arguments": given} if (given := getattr(tool_call, "arguments", None)) else {}),
                                 declared_plan=declared_plan,
                                 result_wait_seconds=_answer_budget_seconds(request, timing),
                                 live_answer=live_answer,
