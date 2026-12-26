@@ -11,7 +11,125 @@
  *
  * Colour note: the mockup's accent is BLUE (var(--accent) / var(--accent-2)), not gold.
  * The palette below follows the measured mockup.
- */:root {
+ *//* Keep the pre-webfont fallback close to Pretendard's width and line box so the
+   swap does not move the first screen. Each advance is matched to Pretendard's
+   own glyph width (Windows Malgun Gothic fallback). */
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:71.389%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0020;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:88.851%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0021;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:95.921%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0022;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:98.873%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0023;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100.000%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0024;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:103.094%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0025;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:74.507%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0026;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:86.737%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0027;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.859%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0028;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.859%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0029;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:110.805%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+002A;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:89.477%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+002B;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:117.857%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+002C;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:105.476%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+002D;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:116.071%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+002E;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:84.340%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+002F;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:108.156%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0030;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:79.610%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0031;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:106.560%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0032;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:112.057%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0033;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:113.298%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0034;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:108.333%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0035;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.348%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0036;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100.177%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0037;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:110.106%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0038;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.348%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0039;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:116.071%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+003A;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:116.071%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+003B;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:89.477%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+003C;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:89.477%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+003D;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:89.477%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+003E;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:104.246%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+003F;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:89.831%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0040;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:98.071%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0041;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:106.109%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0042;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:109.231%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0043;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:95.575%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0044;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:109.726%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0045;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.655%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0046;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:101.044%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0047;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:97.439%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0048;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:90.416%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0049;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:143.284%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+004A;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:105.211%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+004B;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.089%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+004C;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:92.971%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+004D;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:93.810%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+004E;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:93.939%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+004F;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:105.902%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0050;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:93.939%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0051;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:99.760%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0052;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.871%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0053;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:114.547%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0054;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100.625%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0055;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:101.771%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0056;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:95.955%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0057;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:101.868%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0058;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:112.478%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0059;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:102.096%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+005A;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.859%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+005B;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:43.734%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+005C;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.859%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+005D;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:63.136%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+005E;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:99.771%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+005F;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100.000%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0060;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:102.911%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0061;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:98.374%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0062;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.983%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0063;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:98.135%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0064;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:103.285%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0065;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:106.481%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0066;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:96.188%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0067;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:97.215%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0068;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:88.492%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0069;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:88.492%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+006A;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:102.124%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+006B;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:88.492%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+006C;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:94.784%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+006D;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:96.284%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+006E;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:94.703%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+006F;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:96.423%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0070;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:96.188%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0071;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:98.895%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0072;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:114.543%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0073;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:98.584%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0074;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:95.608%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0075;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:108.617%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0076;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:105.570%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0077;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:110.294%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0078;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:107.433%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+0079;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:110.994%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+007A;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.859%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+007B;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:127.755%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+007C;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:111.859%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+007D;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:89.477%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+007E;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:116.071%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+00B7;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:91.722%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2013;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:93.289%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2014;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100.000%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2190;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100.000%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2191;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:96.095%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2192;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:96.095%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2193;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:96.095%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2196;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:96.095%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2197;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:95.560%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2018;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:95.560%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2019;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:115.979%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+201C;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:115.979%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+201D;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:102.970%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2026;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100.000%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2039;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100.000%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+203A;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:89.477%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+00D7;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:86.426%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7A3, U+D7B0-D7FF;}
+@font-face{font-family:"Pretendard Fallback";src:local("Malgun Gothic");size-adjust:100%;ascent-override:93.75%;descent-override:25%;line-gap-override:0%;unicode-range:U+2000-2017, U+201A-201D, U+201E-2038, U+203B-219F, U+21A0-2BFF, U+3000-303F, U+FF00-FFEF;}
+
+:root {
   --navy: #0b1a2e;
   --navy-deep: #00183c;
   --navy-soft: #13233a;
@@ -46,7 +164,7 @@
   --footer-glyph: 0.8643em;
   /* Both families are self-hosted (static/fonts/). The webfont family is named
      first so a locally installed copy can never take over the rendering. */
-  --font: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  --font: "Pretendard Variable", "Pretendard", "Pretendard Fallback", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
   --font-serif: "MaruBuri", "Noto Serif KR", "Nanum Myeongjo", serif;
   /* Hero background layer — 영산강 in Gwangju, 3840x960 (4:1), cropped from a
      6016x4000 original. Source: Saigen Jiro, Wikimedia Commons, CC0. The
@@ -126,7 +244,7 @@ main { flex: 1 0 auto; }
 .section-inner { max-width: var(--maxw); margin: 0 auto; }
 
 /* One compact row: title left, note and link right (reference spends ~63px here). */.section-head {
-  display: grid; grid-template-columns: auto minmax(0, 46ch) auto;
+  display: grid; grid-template-columns: auto minmax(0, 27.40234375em) auto;
   align-items: end; gap: 6px 28px; margin-bottom: 16px;
 }
 
@@ -148,7 +266,7 @@ main { flex: 1 0 auto; }
   letter-spacing: -0.01em; color: var(--text);
 }
 
-.section-lead { margin: 0; font-size: var(--fs-body); color: var(--muted); max-width: 62ch; }
+.section-lead { margin: 0; font-size: var(--fs-body); color: var(--muted); max-width: 36.93359375em; }
 
 @media (max-width: 1100px) {
 :root { --gutter: 28px; }

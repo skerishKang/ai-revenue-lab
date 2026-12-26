@@ -9,6 +9,7 @@ so the deployed site never carries the token.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -35,6 +36,65 @@ CLEAN_LINKS = {
     "news.html": "./news",
 }
 
+
+def _clean_js(text: str) -> str:
+    # The single app.js still carries clean-URL strings for in-page navigation.
+    # The HTML pass cannot see inside JavaScript, so rewrite the same clean
+    # addresses there too; source keeps .html for the plain local preview.
+    if "./activity.html" not in text:
+        return text
+    return text.replace('"./activity.html#', '"./activity#').replace('"./activity.html"', '"./activity"')
+
+def collect_cacheable(static_root: Path) -> dict[str, bytes]:
+    """CSS, JS and fonts that ship under /v/<content-hash>/static/."""
+    files: dict[str, bytes] = {}
+    for dirname in ("css", "fonts"):
+        base = static_root / dirname
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.name.endswith(".md") or path.suffix.lower() in {".py", ".pyc"}:
+                continue
+            if "__pycache__" in path.parts:
+                continue
+            files[path.relative_to(static_root).as_posix()] = path.read_bytes()
+    for name in ("app.js", "site-feedback.js"):
+        path = static_root / name
+        if path.is_file():
+            files[name] = path.read_bytes()
+    result: dict[str, bytes] = {}
+    for rel, raw in sorted(files.items()):
+        if rel.endswith(".css"):
+            text = raw.decode("utf-8")
+            # The new folder is one level deeper than static/, so the panorama
+            # paths resolve from the site root instead of a missing /v/.../images.
+            text = text.replace('url("../../images/', 'url("/static/images/').replace("url('../../images/", "url('/static/images/")
+            raw = text.encode("utf-8")
+        elif rel.endswith(".js"):
+            raw = _clean_js(raw.decode("utf-8")).encode("utf-8")
+        result[rel] = raw
+    return result
+
+def _bundle_digest(files: dict[str, bytes]) -> str:
+    digest = hashlib.sha256()
+    for rel, data in sorted(files.items()):
+        digest.update(rel.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(data)
+        digest.update(b"\0")
+    return digest.hexdigest()[:12]
+
+def bundle_version(static_root: Path) -> str:
+    return _bundle_digest(collect_cacheable(static_root))
+
+def rewrite_asset_urls(html: str, version: str) -> str:
+    prefix = f"./v/{version}/static/"
+    return (
+        html.replace("./static/css/", prefix + "css/")
+        .replace("./static/fonts/", prefix + "fonts/")
+        .replace("./static/app.js", prefix + "app.js")
+        .replace("./static/site-feedback.js", prefix + "site-feedback.js")
+    )
 
 def read_base_url() -> str:
     config = json.loads(CONFIG.read_text(encoding="utf-8"))
@@ -67,10 +127,25 @@ def build(out_dir: Path, base_url: str) -> None:
             raise SystemExit(f"missing required asset: {name}")
         shutil.copy2(src, out_dir / name)
 
+    # Images and miraen.json keep their existing /static addresses; CSS, JS and
+    # fonts move to one content-hashed folder so they can be cached for a year.
     shutil.copytree(
         APP_ROOT / "static",
         out_dir / "static",
-        ignore=shutil.ignore_patterns("README.md", "*.md", "__pycache__", "*.pyc"),
+        ignore=shutil.ignore_patterns("README.md", "*.md", "__pycache__", "*.pyc",
+                                      "css", "fonts", "app.js", "site-feedback.js"),
+    )
+    assets = collect_cacheable(APP_ROOT / "static")
+    version = _bundle_digest(assets)
+    asset_root = out_dir / "v" / version / "static"
+    for rel, raw in assets.items():
+        target = asset_root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+    (out_dir / "_headers").write_text(
+        "/v/*\n  Cache-Control: public, max-age=31536000, immutable\n",
+        encoding="utf-8",
+        newline="\n",
     )
     prerender.make_thumbs(data, out_dir)
 
@@ -91,23 +166,12 @@ def build(out_dir: Path, base_url: str) -> None:
 
     for path in out_dir.glob("*.html"):
         with path.open("r", encoding="utf-8", newline="") as handle:
-            html = handle.read()
+            html = rewrite_asset_urls(handle.read(), version)
         for source, clean in CLEAN_LINKS.items():
             html = html.replace(f'href="./{source}"', f'href="{clean}"')
+            html = html.replace(f'action="./{source}"', f'action="{clean}"')
         with path.open("w", encoding="utf-8", newline="") as handle:
             handle.write(html)
-
-    # The single app.js still carries clean-URL strings for in-page navigation.
-    # The HTML pass above cannot see inside JavaScript, so rewrite the same clean
-    # addresses there too; source keeps .html for the plain local preview.
-    for path in out_dir.rglob("*.js"):
-        with path.open("r", encoding="utf-8", newline="") as handle:
-            js = handle.read()
-        if "./activity.html" not in js:
-            continue
-        js = js.replace('"./activity.html#', '"./activity#').replace('"./activity.html"', '"./activity"')
-        with path.open("w", encoding="utf-8", newline="") as handle:
-            handle.write(js)
 
     for path in out_dir.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:

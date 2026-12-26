@@ -4,7 +4,7 @@
   <meta name="theme-color" content="#ffffff" />
   <meta name="color-scheme" content="light dark" />
   <meta name="site-base" content="__BASE_URL__" />
-  {{THEME_SCRIPT}}
+{{IMAGE_PRELOADS}}  {{THEME_SCRIPT}}
   <script>
     (function () {
       try {
@@ -31,7 +31,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
 {{BOLD_PRELOAD}}  <link rel="stylesheet" href="./static/fonts/maruburi.css" />
-{{SUBSET_PRELOADS}}  <link rel="stylesheet" href="./static/fonts/pretendard/pretendard-variable-dynamic-subset.css" />
+{{SUBSET_PRELOADS}}  <link rel="stylesheet" href="./static/fonts/pretendard/pretendard-variable-dynamic-subset.css" media="print" onload="var l=this,i=document.querySelector('.intro-photo');if(i&&!i.complete){i.addEventListener('load',function(){l.media='all'},{once:true});i.addEventListener('error',function(){l.media='all'},{once:true})}else{this.media='all'}" />
+  <noscript><link rel="stylesheet" href="./static/fonts/pretendard/pretendard-variable-dynamic-subset.css" /></noscript>
   <link rel="stylesheet" href="./static/css/base.css" />
   <link rel="stylesheet" href="./static/css/components.css" />
   <link rel="stylesheet" href="./static/css/pages/{{PAGE_CSS}}.css" />

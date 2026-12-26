@@ -42,6 +42,7 @@ def render(page: str) -> str:
         "OG_DESCRIPTION": meta["ogDescription"],
         "OG_URL": meta["ogUrl"],
         "THEME_SCRIPT": meta["themeScript"],
+        "IMAGE_PRELOADS": meta.get("imagePreloads", ""),
         "BOLD_PRELOAD": meta["boldPreload"],
         "SUBSET_PRELOADS": meta["subsetPreloads"],
         "TOP_ACTIONS": PAGES["_actions"][page],

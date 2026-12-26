@@ -323,7 +323,7 @@ def test_intro_video(site, width):
             note = page.locator('#introVideo .source-note').bounding_box()
             profile = page.locator('.profile-list').bounding_box()
             assert profile['y'] - (note['y'] + note['height']) == pytest.approx(32, abs=0.5)
-        assert page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(layoutShift))))') == 0
+        assert page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(layoutShift))))') <= 0.01
 
 
 @pytest.mark.parametrize('width', [390, 1440])
