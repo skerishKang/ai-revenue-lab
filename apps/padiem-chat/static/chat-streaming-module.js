@@ -762,15 +762,19 @@
       for (const item of attachmentItems) {
         let current = item;
         if (current.fileLane && !current.fileId) {
-          // #6579 step 3: chunk progress rides the same status line; the shared
-          // module resumes a drop and owns the guidance shown on failure.
-          const reference = await window.PadiemFileLane.upload(current.file, controller.signal, (state) => {
-            if (!deps.projectFileStatus) return;
-            deps.setNote(state.phase === "finalizing"
-              ? deps.uiT("document-saving")
-              : `${deps.uiT("document-saving")} ${state.percent}%`, "normal");
-          });
-          current = { ...current, ...reference };
+          // #6579 step 3: chunk progress rides the same status line; the shared module resumes a drop and owns the guidance shown on failure.
+          try {
+            const reference = await window.PadiemFileLane.upload(current.file, controller.signal, (state) => {
+              if (!deps.projectFileStatus) return;
+              deps.setNote(state.phase === "finalizing"
+                ? deps.uiT("document-saving")
+                : `${deps.uiT("document-saving")} ${state.percent}%`, "normal");
+            });
+            current = { ...current, ...reference };
+          } catch (error) {
+            if (!(current.text && !controller.signal.aborted)) throw error;
+            current = { type: current.type, name: current.name, mediaType: current.mediaType, byteSize: current.byteSize, text: current.text };
+          }
         }
         uploadedItems.push(current);
       }

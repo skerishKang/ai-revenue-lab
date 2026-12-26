@@ -18,6 +18,9 @@
     return Number.isSafeInteger(file?.size) && file.size > 0 &&
       (file.size >= AUTO_BYTES || needsBinaryLane) && Object.hasOwn(TYPES, kind);
   }
+  function keepsText(file) {
+    return ["txt", "md", "csv"].includes(extension(file)) && file.size < AUTO_BYTES;
+  }
   async function available() {
     try {
       const response = await fetch("/api/files/capabilities", {credentials: "same-origin", cache: "no-store"});
@@ -97,5 +100,5 @@
       });
     });
   });
-  window.PadiemFileLane = Object.freeze({AUTO_BYTES, shouldUse, isBinary, available, pending, upload});
+  window.PadiemFileLane = Object.freeze({AUTO_BYTES, shouldUse, keepsText, isBinary, available, pending, upload});
 })();
