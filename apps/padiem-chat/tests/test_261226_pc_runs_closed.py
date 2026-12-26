@@ -668,7 +668,7 @@ def test_261226_two_runs_in_one_conversation_close_independently(monkeypatch):
             ("2026-01-01T00:00:00.000Z", failed_dispatch["dispatch_id"]),
         )
         late = _pending_body(monkeypatch, store, failed_run)
-        assert late["status"] == "result_unconfirmed"
+        assert late["status"] == "failed"
         assert _run_row(connection, failed_run)["status"] == "failed"
 
         # The direct owner-read settlement leaves an already closed run alone.

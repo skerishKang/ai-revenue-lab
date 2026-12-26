@@ -260,12 +260,13 @@ async def settle_open_pc_run(
     decision: str | None = None
     summary: str | None = None
     if not rows:
-        if isinstance(run_row, dict):
-            # A listed row with no queue dispatch carries no queue evidence;
-            # the result read path owns the orphan closure for those runs.
-            return None
         if not answer_window_ended(row, now=now.timestamp()):
             return None
+        # A listed row with no queue dispatch: the queue has confirmed that
+        # no command was ever sent. Only then, and only after the answer
+        # window is over, does the list path close it as failed. A queue read
+        # failure or a malformed answer leaves it open (state_reader already
+        # returned None above).
         decision = "failed"
     else:
         ends = [_dispatch_end(item, now) for item in rows]

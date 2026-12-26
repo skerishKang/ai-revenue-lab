@@ -2049,7 +2049,8 @@ async def claw_pending_result(request: Request) -> JSONResponse:
                     row = fresh
                 status = (
                     "result_unconfirmed"
-                    if uncertainty is not None and closed_status == "failed"
+                    if (uncertainty is not None and closed_status == "failed"
+                        and row.get("result_summary") != "pc_read_failed")
                     else closed_status
                 )
             elif uncertainty is not None:
