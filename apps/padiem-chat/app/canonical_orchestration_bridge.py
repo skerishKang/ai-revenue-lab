@@ -7,6 +7,7 @@ replaced with a freshly resolved Shared Control Plane canonical subject.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 import re
@@ -18,6 +19,14 @@ from .control_plane_identity import IdentityBridgeError
 from .orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationError
 
 _ENGINE_SUBJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$")
+
+
+#: The one agent whose steps come back to Chat as signed PC calls.
+_PC_AGENT_ID = "agent:padiem:chat-pc-query@1"
+
+
+def _is_pc_plan(agent_plan: Mapping[str, Any] | None) -> bool:
+    return isinstance(agent_plan, Mapping) and agent_plan.get("agent_id") == _PC_AGENT_ID
 
 
 class CanonicalSubjectResolver(Protocol):
@@ -41,10 +50,31 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
             raise ValueError("canonical_subject_resolver is required")
         super().__init__(*args, **kwargs)
         self._canonical_subject_resolver = canonical_subject_resolver
+        self._asking: set[asyncio.Future] = set()
         self._current_engine_subject: ContextVar[str | None] = ContextVar(
             "b62_current_engine_canonical_subject",
             default=None,
         )
+
+    def _ask_callback_owner(self, subject_id: str, *, pc_turn: bool) -> None:
+        """Ask for the member of this subject while the Engine is still checking the usage.
+
+        A PC turn's first signed callback has to resolve exactly this link, and nobody waits for it before.
+        The callback still asks and judges for itself: it joins this read, or finds its answer in the same
+        cache with the same lifetime. Nothing is taken from the answer here, and a failure is asked again.
+        """
+        ask = getattr(self._canonical_subject_resolver, "resolve_product_user", None)
+        if not pc_turn or not callable(ask):
+            return
+        asking = asyncio.ensure_future(ask(subject_id=subject_id))
+        self._asking.add(asking)
+
+        def answered(done: asyncio.Future) -> None:
+            self._asking.discard(done)
+            if not done.cancelled():
+                done.exception()  # the callback meets the same refusal and answers with it
+
+        asking.add_done_callback(answered)
 
     async def _resolve_engine_subject(self, product_user_id: str) -> str:
         try:
@@ -156,6 +186,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
                 "현재 인증 사용자와 AI 작업의 사용자 식별자가 일치하지 않습니다.",
                 status_code=409,
             )
+        self._ask_callback_owner(resolved_subject_id, pc_turn=_is_pc_plan(agent_plan))
         token = self._current_engine_subject.set(resolved_subject_id)
         try:
             return await super().start(
@@ -213,6 +244,7 @@ class CanonicalSubjectB62EngineOrchestrationBridge(B62EngineOrchestrationBridge)
                 "현재 인증 사용자와 AI 작업의 사용자 식별자가 일치하지 않습니다.",
                 status_code=409,
             )
+        self._ask_callback_owner(resolved_subject_id, pc_turn=pc_tools is not None)
         token = self._current_engine_subject.set(resolved_subject_id)
         iterator = super().start_stream(
             user_id=user_id,
