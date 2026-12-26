@@ -42,8 +42,7 @@ jobs:
   rehearse:
     name: Chat full pytest at now + 14 days
     runs-on: ubuntu-latest
-    # 전체 시험 한 번에 약 26분(2026-12-26). 두 번 돌리는 시간에 여유를 둔다.
-    timeout-minutes: 75
+    # 시간 제한을 두지 않는다. 시험이 늘면 끝까지 돌지 못해 11일 동안 잘렸다(GitHub 기본 한도 6시간만 남는다).
     defaults:
       run:
         working-directory: apps/padiem-chat
