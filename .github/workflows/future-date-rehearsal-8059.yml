@@ -42,7 +42,8 @@ jobs:
   rehearse:
     name: Chat full pytest at now + 14 days
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # 전체 시험 한 번에 약 26분(2026-12-26). 두 번 돌리는 시간에 여유를 둔다.
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: apps/padiem-chat
@@ -149,7 +150,7 @@ jobs:
           if [ -n "$PYTEST_TARGETS" ]; then
             read -r -a args <<< "$PYTEST_TARGETS"
           fi
-          uv run --locked python -m pytest -q "${args[@]}"
+          uv run --locked python -m pytest -q -rf "${args[@]}"
 
       - name: Rehearsal pytest (wall clock + 14 days)
         id: rehearsal
@@ -168,7 +169,7 @@ jobs:
           if [ -n "$PYTEST_TARGETS" ]; then
             read -r -a args <<< "$PYTEST_TARGETS"
           fi
-          LD_PRELOAD="$LIBFAKETIME" uv run --locked python -m pytest -q "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/rehearsal.log"
+          LD_PRELOAD="$LIBFAKETIME" uv run --locked python -m pytest -q -rf "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/rehearsal.log"
           status=${PIPESTATUS[0]}
           set -e
           # Only bounded test ids leave this step — never a value or a path.
