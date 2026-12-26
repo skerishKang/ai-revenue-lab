@@ -1788,7 +1788,10 @@ async def test_pc_path_normalization_and_refusals_settle_the_real_stream(
         for chunk in chunks: yield chunk
     lines = [item async for item in decode_orchestration_ndjson(source())]
     assert "orchestration" in lines[-1], chunks
-    assert lines[-1]["orchestration"]["execution"]["answer"] == "verified observation received"
+    # A place that is not open to the turn gets the server's own sentence, never the model's account of it.
+    assert lines[-1]["orchestration"]["execution"]["answer"] == (
+        "허용된 폴더 밖이라 볼 권한이 없어요. 허용된 폴더를 확인해 주세요."
+        if expected_stage == "pc_files_path_invalid" else "verified observation received")
     assert len(followups.prompts) == 1
     if expected_stage is None:
         assert pc.ops == ["list"]

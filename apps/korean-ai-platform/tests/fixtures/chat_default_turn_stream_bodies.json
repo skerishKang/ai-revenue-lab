@@ -188,7 +188,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -199,7 +199,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -265,7 +265,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -276,7 +276,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -342,7 +342,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -353,7 +353,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -421,7 +421,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -432,7 +432,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -509,7 +509,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -520,7 +520,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -597,7 +597,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the filesystem drives on the user's verified PC when the user asks which drives or disks exist."
+                "description": "Tell which drives the user's verified PC has (their names and free space). It never shows what is inside a drive: for the contents of a drive or folder, such as a listing of the D drive, use files_list."
               }
             },
             {
@@ -608,7 +608,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "List the files and folders in one folder on the user's verified PC when the user only asks what is there."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {

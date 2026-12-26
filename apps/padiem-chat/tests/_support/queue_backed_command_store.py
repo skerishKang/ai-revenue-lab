@@ -1,8 +1,10 @@
 """The production store shape for one owner's PC command: the queue proxy around the D1 history store."""
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
+import time
 from types import SimpleNamespace
 
 from _support.migrated_db_template import apply_copied_migrations
@@ -46,7 +48,18 @@ class _SameStoreDoor:
             bound = arguments.pop("turn_bound")
             if type(bound) is not bool:
                 raise TypeError("turn_bound must be a boolean")
+        if method == "wait_oracle_mesh_dispatch_for_owner":
+            return await self._wait(**arguments)
         return await getattr(self._inner, method)(**arguments)
+
+    async def _wait(self, *, user_id, dispatch_id, wait, seen_state):
+        """Like the queue: answer when the row leaves the state the asker has seen, or when the wait is over."""
+        until = time.monotonic() + wait
+        while True:
+            row = await self._inner.get_oracle_mesh_dispatch_for_owner(user_id=user_id, dispatch_id=dispatch_id)
+            if row is None or row["state"] != seen_state or time.monotonic() >= until:
+                return row
+            await asyncio.sleep(0.01)
 
 
 def wrapped_store(connection):

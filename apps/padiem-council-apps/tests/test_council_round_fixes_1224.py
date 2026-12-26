@@ -437,17 +437,17 @@ def test_1_a_new_generation_clears_the_previous_checks(browser, url):
         ctx.close()
 
 
-def test_1_leaving_the_tool_and_coming_back_drops_the_checks(browser, url):
+def test_1_leaving_the_tool_and_coming_back_keeps_the_checks(browser, url):
     ctx, page, _state = _open(browser, width=1280)
     try:
         _tool(page, url, "meeting")
         _generate_book(page)
-        assert "행사 일시 확인" in _notes_text(page)
+        assert "행사 일시 확인" in (checks := _notes_text(page))
         page.locator("#councilBack").click()
         page.wait_for_timeout(300)
         page.locator('button.council-card-select[data-tool="meeting"]').first.click()
         page.wait_for_timeout(600)
-        assert _notes_text(page) == ""
+        assert _notes_text(page) == checks
     finally:
         ctx.close()
 

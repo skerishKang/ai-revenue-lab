@@ -450,7 +450,9 @@ class LocalRequestScopeMiddleware:
     """
 
     def __init__(self, app: Any) -> None:
-        self.app = app
+        from app.pilot.provider_http import ProviderConnections
+
+        self.app = ProviderConnections(app)
         self.env = build_local_env()
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:

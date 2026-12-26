@@ -56,8 +56,8 @@ def test_re_editing_and_saving_under_a_new_title_keeps_both_versions() -> None:
     # The name follows the draft's own first line, and a re-save never deletes a
     # stored book: the earlier version stays readable.
     assert OBSERVATION["openLabelsC"] == [
-        BOOK_PREFIX + "주민 안전 활동집.txt (37자)",
         BOOK_PREFIX + "여름 활동 보고.txt (47자)",
+        BOOK_PREFIX + "주민 안전 활동집.txt (37자)",
     ]
 
 
@@ -80,7 +80,7 @@ def test_the_book_editor_keeps_copy_and_download_next_to_the_new_save() -> None:
     )
     # 2026-11-01: the download control is the three formats
     # [한글(HWPX)] [워드(DOCX)] [텍스트], next to copy and save as before.
-    for control in ('"복사"', '"한글(HWPX)"', '"워드(DOCX)"', '"텍스트"', "활동집 저장"):
+    for control in ('"복사"', '"한글(HWPX)"', '"워드(DOCX)"', '"텍스트"', 'const bookSave = el("button", "council-save", "내 기록에 저장")'):
         assert control in source, control
     # The naming rule is the Chat util's, so a book saved from either surface
     # lists in both instead of becoming a second, incompatible family.

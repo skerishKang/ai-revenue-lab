@@ -22,6 +22,7 @@ from app.pilot.b14_timeout_policy import (
     send_provider_request,
 )
 from app.pilot.provider_timeout_diagnostics import timeout_phase_of
+from app.pilot.provider_http import provider_client
 from app.pilot.errors import (
     MalformedUpstreamResponse,
     PilotNotConfigured,
@@ -178,7 +179,7 @@ async def call_chat_completions(
     if transport:
         client_kwargs["transport"] = transport
 
-    async with httpx.AsyncClient(**client_kwargs) as client:
+    async with provider_client(None, chat_url, **client_kwargs) as client:
         try:
             response, request_started = await send_provider_request(
                 client, "POST", chat_url, headers=headers, json=request_body,
