@@ -94,8 +94,14 @@
   overflow: auto;
   background: var(--rich-response-code-bg);
   color: var(--rich-response-code-text);
-  font: 0.88rem/1.62 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font: 0.88rem/1.62 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Droid Sans Mono", var(--font-body);
   tab-size: 2;
+}
+
+/* Hangul has no glyph in these faces, so it is drawn with the body font. The generic monospace is
+   left out: on a Korean Windows it is a bitmap face that would take every Hangul letter. */
+.assistant-content code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Droid Sans Mono", var(--font-body);
 }
 
 .rich-code-block code {
