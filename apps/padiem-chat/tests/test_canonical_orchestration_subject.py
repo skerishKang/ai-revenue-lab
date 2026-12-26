@@ -284,22 +284,21 @@ def test_every_field_taken_here_is_handed_on(name, monkeypatch) -> None:
         yield {}
 
     async def run():
-        ours = getattr(bridge, name)
         if name == "build_engine_request":
             monkeypatch.setattr(B62EngineOrchestrationBridge, name, staticmethod(record))
             token = bridge._current_engine_subject.set(CANONICAL_SUBJECT)
             try:
-                ours(**sent)
+                bridge.build_engine_request(**sent)
             finally:
                 bridge._current_engine_subject.reset(token)
         elif name == "start_stream":
             monkeypatch.setattr(B62EngineOrchestrationBridge, name, record_stream)
-            assert [record async for record in ours(**sent)] == [{}]
+            assert [record async for record in bridge.start_stream(**sent)] == [{}]
         else:
             monkeypatch.setattr(B62EngineOrchestrationBridge, name, record_later)
-            await ours(**sent)
+            await getattr(bridge, name)(**sent)
 
-    if name in ("resume", "cancel"):
+    if name == "resume":
         async def paused(**_named):
             return OrchestrationSnapshot(
                 continuation_ref=CONTINUATION_REF, user_id=PRODUCT_USER, pause_id="pause_1",
