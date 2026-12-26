@@ -344,14 +344,14 @@ def test_deferred_receipt_failure_never_removes_the_result(tmp_path, monkeypatch
         store = PcOutputStore(tmp_path)
         upload = await store.begin_pc_output(**OWNER, **_metadata(original))
         await _append(store, upload["upload_id"], 0, original)
-        real_state = output_fs.write_output_state
+        real_state = output_fs.write_output_note
 
         def lose_ref(path, record):
             if path.suffix == ".ref":
                 raise OSError("fixture deferred receipt failure")
             return real_state(path, record)
 
-        monkeypatch.setattr(output_fs, "write_output_state", lose_ref)
+        monkeypatch.setattr(output_fs, "write_output_note", lose_ref)
         ref = await store.finish_pc_output(**OWNER, upload_id=upload["upload_id"])
         restarted = PcOutputStore(tmp_path)
         assert restarted.store.read_bytes(
