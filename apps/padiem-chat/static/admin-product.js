@@ -20,14 +20,14 @@
     chat: {
       capability: "chat_admin",
       links: [
-        { title: "Chat 실행 경로 관리", href: "/admin-models#routeEditorHeading", copy: "Chat·Claw·B66 공통 등급별 기본 모델과 자동 폴백" },
+        { title: "Chat 모델 순서 관리", href: "/admin-models#modelOrderPanel", copy: "등급마다 모델 순서를 정하고, 잠시 끄거나 되돌립니다" },
         { title: "Chat 열기", href: "/", copy: "현재 로그인 세션으로 Padiem Chat 홈을 엽니다." },
       ],
     },
     claw: {
       capability: "claw_admin",
       links: [
-        { title: "Claw 실행 경로 관리", href: "/admin-models#routeEditorHeading", copy: "Chat·Claw·B66 공통 등급별 기본 모델과 자동 폴백" },
+        { title: "Claw 모델 순서 관리", href: "/admin-models#modelOrderPanel", copy: "등급마다 모델 순서를 정하고, 잠시 끄거나 되돌립니다" },
         { title: "Claw 열기", href: "/", copy: "Padiem Chat 홈에서 Claw 메뉴로 이동합니다." },
       ],
     },

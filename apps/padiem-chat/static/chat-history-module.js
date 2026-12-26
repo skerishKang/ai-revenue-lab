@@ -304,11 +304,12 @@
       pendingBadge.type = "button";
       pendingBadge.className = "history-approval-badge";
       pendingBadge.textContent = deps.uiT("history-approval-pending");
-      pendingBadge.setAttribute("aria-label", deps.uiT("history-approval-pending"));
+      pendingBadge.dataset.approvalIds = (conversation.pending_approval_ids || [pendingApprovalId]).join(" ");
+      pendingBadge.setAttribute("aria-label", deps.uiT("history-approval-pending") + ": " + conversation.title);
       pendingBadge.addEventListener("click", (event) => {
         if (event && typeof event.stopPropagation === "function") event.stopPropagation();
         if (window.PadiemMcpApprovalEntry?.open) {
-          window.PadiemMcpApprovalEntry.open(pendingApprovalId);
+          window.PadiemMcpApprovalEntry.open(pendingBadge.dataset.approvalIds.split(" ")[0]);
         } else {
           window.dispatchEvent(new CustomEvent("padiem:mcp-approval-focus", {
             detail: { approval_id: pendingApprovalId },
@@ -466,6 +467,7 @@
     summary.className = "history-group-label history-tool-requests-summary";
     summary.textContent = deps.uiT("history-tool-request-group");
     group.append(summary, ...rows);
+    window.PadiemMcpApprovalEntry?.markGroup?.(group);
     return group;
   }
   // The group the server says exists is read when it is opened, one page at a time.
@@ -621,7 +623,7 @@
       renderHistoryLoadFailed();
       return;
     }
-    if (typeof window.PadiemMcpApprovalEntry?.setPending === "function") {
+    if (typeof window.PadiemMcpApprovalEntry?.setPending === "function" && Number.isInteger(data.pending_approvals)) {
       window.PadiemMcpApprovalEntry.setPending(data.pending_approvals, data.pending_approval_id);
     }
     try {

@@ -935,12 +935,18 @@
             <h3 data-locale-key="pc-managed-page-ai">연결된 AI</h3>
           <section class="settings-section mcp-gateway-settings" id="mcpGatewaySettings" aria-labelledby="mcpGatewayTitle">
             <h3 id="mcpGatewayTitle" data-locale-key="mcp-settings-title">외부 AI 연결</h3>
-            <p data-locale-key="mcp-settings-help">MCP를 지원하는 외부 AI에 연결한 PC의 작업을 맡깁니다. PC에서 허용한 범위와 ‘PC에 맡길 일’ 설정이 그대로 적용됩니다.</p>
-            <label for="mcpGatewayEndpoint" data-locale-key="mcp-settings-endpoint">MCP 연결 주소</label>
+            <p data-locale-key="mcp-settings-help">다른 회사의 AI 앱에 내 PC의 작업을 맡깁니다. PC에서 허용한 범위와 ‘PC에 맡길 일’ 설정이 그대로 적용됩니다.</p>
+            <label for="mcpGatewayEndpoint" data-locale-key="mcp-settings-endpoint">연결 주소</label>
             <input id="mcpGatewayEndpoint" type="url" readonly spellcheck="false" />
             <p data-locale-key="mcp-settings-client-help">개인 토큰(Bearer)을 지원하는 AI 도구에서 연결 주소와 토큰을 입력하세요.</p>
             <p id="mcpGatewayStatus" class="mcp-settings-status" role="status" aria-live="polite"></p>
             <button type="button" class="settings-action" id="mcpGatewayRefresh" data-locale-key="mcp-settings-refresh">목록 새로 보기</button>
+            <div id="mcpGatewayApprovalsBlock" hidden>
+              <h4 data-locale-key="mcp-settings-approvals">확인이 필요한 작업</h4>
+              <p data-locale-key="mcp-settings-approval-help">아래 PC와 파일 경로, 저장할 내용 등 작업 전체를 확인해 주세요. 허락은 표시된 작업 한 번에만 적용됩니다.</p>
+              <p id="mcpGatewayApprovalMessage" class="mcp-settings-status" role="status" aria-live="polite" hidden></p>
+              <ul class="mcp-settings-list" id="mcpGatewayApprovals" data-locale-aria-label="mcp-settings-approvals" aria-label="확인이 필요한 작업"></ul>
+            </div>
             <h4 data-locale-key="mcp-settings-connections">발급한 연결</h4>
             <ul class="mcp-gateway-clients" id="mcpGatewayClientsList" data-locale-aria-label="mcp-settings-connections" aria-label="발급한 연결"></ul>
             <details class="mcp-gateway-legacy" id="mcpGatewayLegacyList">
@@ -968,12 +974,6 @@
                 <button type="button" class="settings-action" id="mcpGatewayCopy" data-locale-key="mcp-settings-copy">토큰 복사</button>
                 <button type="button" class="settings-action" id="mcpGatewayHide" data-locale-key="mcp-settings-hide">복사했어요 · 숨기기</button>
               </div>
-            </div>
-            <div id="mcpGatewayApprovalsBlock" hidden>
-              <h4 data-locale-key="mcp-settings-approvals">확인이 필요한 작업</h4>
-              <p data-locale-key="mcp-settings-approval-help">아래 PC와 파일 경로, 저장할 내용 등 작업 전체를 확인해 주세요. 허락은 표시된 작업 한 번에만 적용됩니다.</p>
-              <p id="mcpGatewayApprovalMessage" class="mcp-settings-status" role="status" aria-live="polite" hidden></p>
-              <ul class="mcp-settings-list" id="mcpGatewayApprovals" data-locale-aria-label="mcp-settings-approvals" aria-label="확인이 필요한 작업"></ul>
             </div>
             <div id="mcpGatewayManagedBlock" hidden>
               <h4 data-locale-key="pc-managed-title">PC 연결</h4>

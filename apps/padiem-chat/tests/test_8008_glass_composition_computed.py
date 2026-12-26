@@ -236,6 +236,9 @@ def _dom_isolated():
             continue
         page.evaluate(_RESET_JS)
         _frames(page)
+        # 화면 상태를 되돌리면 앱이 연결 표시를 한 번 더 바꾼다. 그 뒤에 다시 되돌려야 처음 기준과 같다.
+        page.evaluate(_RESET_JS)
+        _frames(page)
         state = page.evaluate(_ISOLATION_JS)
         assert state["extra"] == 0, state
         assert state["attrDiffs"] == 0, state

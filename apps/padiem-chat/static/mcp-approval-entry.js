@@ -104,15 +104,63 @@
     }
     notice.style.top = top + "px";
   }
+  // An answer that carries no count could not read it: what is on screen stays.
+  function applyStatus(data) {
+    if (data && data.authenticated === true && Number.isInteger(data.pending_approvals)) {
+      setPending(data.pending_approvals, data.pending_approval_id);
+    }
+  }
+  // The folded external-work group says how many wait, and offers the way to them inside.
+  function markGroup(group) {
+    const summary = group && group.querySelector(".history-tool-requests-summary");
+    if (!summary) return;
+    const text = (key, values) => root.__padiemLocale?.text?.(key, values) || "";
+    let mark = summary.querySelector(".history-approval-count");
+    let row = group.querySelector(".history-approval-row");
+    if (pendingCount < 1) {
+      mark?.remove();
+      row?.remove();
+      return;
+    }
+    if (!mark) {
+      mark = root.document.createElement("span");
+      mark.className = "history-approval-count";
+      summary.append(" ", mark);
+    }
+    if (!row) {
+      row = root.document.createElement("div");
+      row.className = "history-row history-approval-row";
+      const open = root.document.createElement("button");
+      open.type = "button";
+      open.className = "history-approval-open";
+      open.addEventListener("click", () => openApproval(firstApprovalId));
+      row.append(open);
+      summary.after(row);
+    }
+    const label = text("history-approval-pending") + " " + pendingCount;
+    if (mark.textContent !== label) mark.textContent = label;
+    row.firstChild.textContent = text("history-approval-open", { count: pendingCount });
+  }
+  // A row keeps its badge while one of the approvals it was drawn for still waits.
+  function dropAnsweredBadges(waiting) {
+    for (const badge of root.document.querySelectorAll?.(".history-approval-badge") || []) {
+      const left = String(badge.dataset.approvalIds || "").split(" ").filter((id) => waiting.includes(id));
+      if (left.length) badge.dataset.approvalIds = left.join(" ");
+      else badge.remove();
+    }
+  }
   function setPending(count, approvalId) {
     pendingCount = Number.isInteger(count) && count > 0 ? count : 0;
     firstApprovalId = typeof approvalId === "string" && APPROVAL_ID.test(approvalId) ? approvalId : "";
+    if (pendingCount < 1) dropAnsweredBadges([]);
+    markGroup(root.document.querySelector?.(".history-tool-requests"));
     const notice = root.document.getElementById("mcpApprovalNotice");
     const open = root.document.getElementById("mcpApprovalNoticeOpen");
     if (!notice) return;
-    if (open) open.textContent = pendingCount > 0
+    const said = pendingCount > 0
       ? (root.__padiemLocale?.text?.("mcp-approval-notice", { count: pendingCount }) || "")
       : "";
+    if (open && open.textContent !== said) open.textContent = said;
     notice.hidden = pendingCount < 1;
     placeNotice();
   }
@@ -121,6 +169,7 @@
     if (open) open.addEventListener("click", () => openApproval(firstApprovalId));
     root.addEventListener("padiem:mcp-approvals-changed", (event) => {
       const detail = event && event.detail ? event.detail : {};
+      if (Array.isArray(detail.waiting)) dropAnsweredBadges(detail.waiting);
       setPending(detail.count, detail.approval_id);
     });
     root.addEventListener("padiem:localechange", () => setPending(pendingCount, firstApprovalId));
@@ -129,6 +178,9 @@
   function boot() {
     pendingApprovalId = readApprovalId();
     wireNotice();
+    // The first status answer can arrive before this script does.
+    void Promise.resolve(root.PadiemAuthStatusRead?.read?.({ last: true }))
+      .then((answer) => applyStatus(answer && answer.ok === true ? answer.data : null)).catch(() => {});
     if (pendingApprovalId) {
       root.addEventListener("padiem:auth-state", onAuthState);
       const session = root.PadiemAuthSession && typeof root.PadiemAuthSession.get === "function"
@@ -137,7 +189,7 @@
       if (session) void onAuthState({ detail: { authenticated: session.authenticated === true } });
     }
   }
-  root.PadiemMcpApprovalEntry = { open: openApproval, openFor: openApproval, setPending };
+  root.PadiemMcpApprovalEntry = { open: openApproval, openFor: openApproval, setPending, applyStatus, markGroup };
   if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", boot, { once: true });
   else boot();
 })(typeof window !== "undefined" ? window : this);

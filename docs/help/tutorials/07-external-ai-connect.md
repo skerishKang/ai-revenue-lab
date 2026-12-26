@@ -2,7 +2,7 @@
 
 > 이 문서는 시나리오 대본 `docs/qa/scenarios/07-external-ai-connect.md`에서 자동으로 만들어집니다. 화면 문구를 바꾸려면 대본을 고친 뒤 `python tools/tutorial/build_tutorials.py`를 다시 실행하세요.
 
-**이런 분께:** ChatGPT·Claude 같은 외부 AI 앱의 커넥터에 이 채팅의 MCP 주소를 넣고 로그인·승인해 PC 작업을 맡기는 흐름을 확인합니다.
+**이런 분께:** ChatGPT·Claude 같은 외부 AI 앱의 커넥터에 이 채팅의 연결 주소를 넣고 로그인·승인해 PC 작업을 맡기는 흐름을 확인합니다.
 
 **준비물:** 계정이 필요합니다. 시험 계정이 확정되기 전까지는 화면 자리를 비워 두었습니다.
 
