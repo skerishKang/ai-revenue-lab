@@ -177,7 +177,7 @@ class PcLanes:
             return None
 
         async def execute(request, *, selected_tool, run_id=None, result_wait_seconds=None, declared_plan=None,
-                          conversation_messages=None, **asked):
+                          conversation_messages=None, card_guide="", **asked):
             """주인과 PC를 확인한 다음부터는 실제 코드다."""
             self.waits.append(result_wait_seconds)
             await chat_pc_drive._refuse_existing_client_run_id(self.store, uid=OWNER, client_run_id=run_id)
