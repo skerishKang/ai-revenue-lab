@@ -6108,7 +6108,7 @@ body.smr-theme-dark{
 }
 #index #volumePrev{left:-32px}
 #index #volumeNext{right:-32px}
-#index .sm-volume-arrow:focus-visible,#index #chapterNumberPick:focus-visible{
+#index .sm-volume-arrow:focus-visible,#index #chapterNumberPick:focus-visible,#index #bookNamePick:focus-visible{
   outline:2px solid #ac6b43;outline-offset:2px;
 }
 #index .volume-grid{
@@ -6143,11 +6143,11 @@ body.smr-theme-dark{
 }
 #index .chapter-title h2{word-break:keep-all}
 #index .sm-chapter-title-controls{display:flex;align-items:center;gap:12px}
-#index #chapterNumberPick{
+#index :is(#chapterNumberPick,#bookNamePick){
   display:inline-flex;align-items:center;justify-content:center;min-height:44px;
   padding:0 15px;border:1px solid #a98a6d;border-radius:11px;
   background:var(--sm-index-header-bg);color:var(--sm-index-head-ink);
-  font:600 13px/1.35 var(--sans);cursor:pointer;
+  font:600 13px/1.35 var(--sans);white-space:nowrap;cursor:pointer;
 }
 #index .chapter-dots.count-only{
   font:600 13px/1.35 var(--sans);color:var(--sm-index-desc-ink);
@@ -6178,7 +6178,7 @@ body.smr-theme-dark{
   #index .volume-grid{width:250px;max-width:100%;margin-inline:auto}
   #index .chapter-title{align-items:center;gap:8px}
   #index .sm-chapter-title-controls{gap:7px}
-  #index #chapterNumberPick{padding:0 9px;font-size:12px}
+  #index #chapterNumberPick,#index #bookNamePick{padding:0 9px;font-size:12px}
   #index .chapter-stack .folio-tab{left:5px;right:auto}
   #index .chapter-carousel .chapter-nav{bottom:6px}
 }
@@ -6191,7 +6191,7 @@ body.smr-theme-dark{
 #index .chapter-title>div:first-child,
 #index .chapter-title .sm-chapter-title-controls>span{display:none}
 #index .chapter-title .sm-chapter-title-controls{pointer-events:auto}
-#index .chapter-dots{left:18px;right:150px;justify-content:flex-start;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+#index .chapter-dots{left:18px;right:280px;justify-content:flex-start;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 #index .chapter-dots::-webkit-scrollbar{display:none}
 #index :is(.back-btn,#openChapter,#resume,.testament-tab,.chapter-nav button){
   font-size:12px;min-height:44px;min-width:44px;

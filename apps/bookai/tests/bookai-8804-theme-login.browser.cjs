@@ -62,7 +62,7 @@ test('#8804 서재·오늘 ⋯ 메뉴에 테마 항목이 있고 읽기 ⋯ 메�
   await page.locator('#libOverflow').click();
   await page.waitForTimeout(300);
   const libItems=await page.evaluate(()=>[...document.querySelectorAll('#libOverflowMenu > *')].map(e=>(e.textContent||'').trim()));
-  assert.ok(libItems.some(t=>t==='테마'),'서재 메뉴에 테마 없음 '+JSON.stringify(libItems));
+  assert.ok(libItems.some(t=>t==='읽기 화면 테마'),'서재 메뉴에 읽기 화면 테마 없음 '+JSON.stringify(libItems));
   assert.equal(libItems.filter(t=>t.includes('의견 보내기')).length,1,'서재 메뉴 의견 보내기 중복');
   await page.locator('#libOverflowMenu .sm-library-theme-item').click();
   await page.waitForTimeout(250);
@@ -79,7 +79,7 @@ test('#8804 서재·오늘 ⋯ 메뉴에 테마 항목이 있고 읽기 ⋯ 메�
   await page.locator('#bookaiTodayOverflow').click();
   await page.waitForTimeout(250);
   const todayItems=await page.evaluate(()=>[...document.querySelectorAll('#bookaiTodayOverflowMenu > button')].map(e=>(e.textContent||'').trim()));
-  assert.ok(todayItems.some(t=>t==='테마'),'오늘 메뉴에 테마 없음 '+JSON.stringify(todayItems));
+  assert.ok(todayItems.some(t=>t==='읽기 화면 테마'),'오늘 메뉴에 읽기 화면 테마 없음 '+JSON.stringify(todayItems));
   await page.evaluate(()=>{document.getElementById('todayBack')?.click();});
   await page.waitForSelector('#library.active',{timeout:10000});
   await page.locator('#openBook').click();
@@ -125,7 +125,7 @@ test('#8804 로그인 창: Google 공식 단추·닫기 제거·백업·복원 �
   assert.ok(s.backup&&s.backup.fs>=14&&s.backup.underline.includes('underline'),'백업 단추는 작은 글자 단추 '+JSON.stringify(s.backup));
   assert.ok(s.restore&&s.restore.fs>=14,'복원 단추 글자 '+JSON.stringify(s.restore));
   assert.ok(s.oldNameGone,'옛 이름 문장이 남아 있다');
-  assert.equal(s.themeLabel,'테마','설정 이름 '+s.themeLabel);
+  assert.equal(s.themeLabel,'읽기 화면 테마','설정 이름 '+s.themeLabel);
   assert.ok(s.toast,'알림 요소 없음');
   assert.ok(!s.dot,'로그아웃 상태에서 계정 동그라미가 그려진다');
  }finally{await page.close();}

@@ -60,7 +60,7 @@ test('영어 본문만 있는 자료와 한국어 자료도 한국어 표기를 
 test('읽기 설정 이름이 쉬운 한국어이고 어려운 항목에 설명이 붙는다', () => {
   assert.match(settingsJs, /segRow\('영어 함께 보기','englishMode'\)/);
   assert.doesNotMatch(settingsJs, /'번역본 표시'/);
-  assert.match(settingsJs, /segRow\('줄 간격','lineHeight'\)/);
+  assert.match(settingsJs, /segRow\('줄 사이','lineHeight'\)/);
   assert.match(settingsJs, /본문 줄 사이를 넓게 또는 좁게 조절합니다\./);
   assert.match(settingsJs, /본문 아래에 영어 원문을 함께 보여 줍니다\. 기본은 한글만이라 영어를 숨깁니다\./);
   assert.match(settingsCss, /\.srsg-desc\{/);
@@ -69,8 +69,8 @@ test('읽기 설정 이름이 쉬운 한국어이고 어려운 항목에 설명�
 });
 
 test('읽기 방식 두 항목에 실제 차이를 적은 설명이 붙는다', () => {
-  assert.match(settingsJs, /'찾아보며 읽기','어느 장이든 먼저 펼쳐 볼 수 있고, AI도 전체 내용을 참고합니다\.'/);
-  assert.match(settingsJs, /'처음 읽어요','읽은 곳까지만 넘기고, AI는 아직 안 읽은 내용을 접어 둡니다\.'/);
+  assert.match(settingsJs, /'전체에서 답하기','어느 장이든 먼저 펼쳐 볼 수 있고, AI도 전체 내용을 참고합니다\.'/);
+  assert.match(settingsJs, /'읽은 곳까지만 답하기','읽은 곳까지만 넘기고, AI는 아직 안 읽은 내용을 접어 둡니다\.'/);
   assert.match(settingsJs, /b\.append\(lb,nt\)/, '항목 이름과 설명이 버튼 안에 함께 있어야 한다');
   assert.match(settingsCss, /\.srsg-opt-note\{/);
 });

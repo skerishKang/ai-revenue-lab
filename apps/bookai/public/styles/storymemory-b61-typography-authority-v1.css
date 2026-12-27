@@ -154,7 +154,7 @@ body.smr-theme-dark {
 
 /* ===== B61 #1715 · Companion chat presentation ===== */
 .ai-panel .chat-thread{display:flex;flex-direction:column;gap:12px}
-.msg.ai{background:var(--sm-ai-answer-bg);color:var(--sm-ai-answer-ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.msg.ai{flex:0 0 auto;background:var(--sm-ai-answer-bg);color:var(--sm-ai-answer-ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .msg.ai h3{font-family:var(--sm-display);font-weight:700;font-size:14px;letter-spacing:-.01em;line-height:1.35}
 .msg.ai .verified{font-family:var(--sm-meta);font-size:9px;letter-spacing:.08em;text-transform:uppercase}
 .msg.ai .source{font-family:var(--sm-meta);font-size:12px;line-height:1.55;color:var(--sm-ai-answer-ink)}
@@ -162,7 +162,10 @@ body.smr-theme-dark {
 .msg.ai .answer-contract{display:flex;gap:5px;margin:5px 0 7px}
 .msg.ai .route-badge,.msg.ai .spoiler-badge{font-family:var(--sm-pill);font-size:9.5px;line-height:1.5;padding:2px 8px;border-radius:999px}
 /* rendered markdown body (#1715 §1) */
-.msg.ai .md-body{font-family:var(--sm-body-ko);font-size:15px;line-height:1.68;color:var(--sm-ai-answer-ink);letter-spacing:-.01em}
+.msg.ai .md-body{font-family:var(--sm-body-ko);font-size:17px;line-height:1.68;color:var(--sm-ai-answer-ink);letter-spacing:-.01em}
+body.smr-fs-sm .msg.ai .md-body{font-size:15.5px}
+body.smr-fs-lg .msg.ai .md-body{font-size:18.5px}
+body.smr-fs-xl .msg.ai .md-body{font-size:20.5px}
 #reader .ai-panel .msg.ai .md-body p{margin:0 0 8px;font-size:inherit;line-height:inherit;color:var(--sm-ai-answer-ink)}
 .msg.ai .md-body p:last-child{margin-bottom:0}
 .msg.ai .md-body ul,.msg.ai .md-body ol{margin:0 0 8px;padding-left:19px}
@@ -179,7 +182,7 @@ body.smr-theme-dark {
   font:600 9.5px/1.5 var(--sm-pill);letter-spacing:0;
 }
 /* answer actions (#1715 §4) */
-.save-ai-memory{font-family:var(--sm-pill);font-size:10.5px;font-weight:600;padding:5px 11px;border-radius:999px;line-height:1.5}
+.save-ai-memory{font-family:var(--sm-pill);font-size:14px;font-weight:600;padding:6px 12px;border-radius:999px;line-height:1.5}
 .save-ai-memory:focus-visible,.panel-rail-tab:focus-visible{outline:2px solid #b1704e;outline-offset:2px}
 .answer-disambiguation button{font-family:var(--sm-pill);font-size:10.5px;padding:4px 10px;border-radius:999px}
 /* user vs companion distinction */
@@ -288,7 +291,7 @@ body.smr-theme-dark {
   .ai-panel .voice-status{flex:0 0 auto;font:400 12px/1.45 var(--sm-body-ko);margin:0 0 12px;color:var(--sm-memory-muted,#665849)}
   .ai-panel .chat-thread{
     flex:1 1 auto!important;min-height:0!important;overflow-y:auto!important;overflow-x:hidden!important;
-    padding:2px 2px 14px 0!important;margin:0!important;overscroll-behavior:contain;
+    padding:2px 2px 24px 0!important;margin:0!important;overscroll-behavior:contain;
   }
   .ai-panel .ask{flex:0 0 auto!important;position:relative!important;inset:auto!important;margin-top:8px!important;padding-top:8px!important}
   /* Keep collapsed rails truly collapsed even after later component overrides. */
@@ -351,6 +354,11 @@ body.smr-theme-dark {
   .ai-panel .chat-thread:has(.msg.ai) .companion-empty-state{display:none!important}
 }
 @media (max-width:768px){
+  .ai-panel #chatThread{padding-bottom:24px}
+  .msg.ai .md-body{font-size:16px}
+  body.smr-fs-sm .msg.ai .md-body{font-size:14.5px}
+  body.smr-fs-lg .msg.ai .md-body{font-size:17.5px}
+  body.smr-fs-xl .msg.ai .md-body{font-size:20px}
   .companion-empty-state{display:flex;flex-direction:column;padding:16px 2px 14px;margin:auto 0}
   .companion-empty-state.is-hidden{display:none!important}
   .companion-empty-kicker{font:700 9px/1.2 var(--sm-meta);letter-spacing:.1em;color:#9b6d50;margin-bottom:8px}

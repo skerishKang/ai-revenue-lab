@@ -77,7 +77,7 @@
     const menu=document.createElement("div");
     menu.id="bookaiTodayOverflowMenu";menu.className="bookai-today-overflow-menu";
     const themeItem=document.createElement("button");
-    themeItem.type="button";themeItem.textContent="테마";
+    themeItem.type="button";themeItem.textContent="읽기 화면 테마";
     themeItem.className="bookai-feedback-menu-item sm-library-theme-item";
     themeItem.setAttribute("aria-haspopup","true");
     themeItem.addEventListener("click",(event)=>{
