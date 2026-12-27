@@ -1123,7 +1123,7 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
             util_scope=util_scope,
             **({"explicit_search": True} if raw.get("web_search") else {"file_first": partial(
                 file_before_search, request, uid, messages=messages, context=reference_context, pressed=False,
-            )} if uid and raw.get("conversation_id") else {}),
+            )} if getattr(request.state, "file_at_hand", None) else {}),
         )
     except GroundingError as exc:
         grounding_notice = grounding_fallback_fields(exc)
