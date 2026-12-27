@@ -50,7 +50,7 @@ def agent(**overrides) -> AgentProfile:
     return AgentProfile(**values)
 
 
-def dispatch(system_instruction: str | None = "Answer carefully.") -> dict:
+def dispatch(system_instruction: str | None = "Answer carefully.", **options) -> dict:
     executor = FakeExecutor()
     runtime = ExecutionRuntime(app_id="test-app", b14_client=executor)
     asyncio.run(runtime.run(ExecutionRequest(
@@ -58,6 +58,7 @@ def dispatch(system_instruction: str | None = "Answer carefully.") -> dict:
         messages=({"role": "user", "content": "오늘 기준으로 알려줘"},),
         trace_id="trace-4468",
         session_id="session-4468",
+        **options,
     )))
     assert len(executor.calls) == 1
     return executor.calls[0].to_payload()
@@ -119,9 +120,9 @@ def test_the_removed_transport_caps_do_not_exist() -> None:
 
 def test_completion_rules_reach_the_assembled_system_message() -> None:
     """#9615: verify-after-edit, final report, and near-limit handover travel
-    in the one shared pre-instruction, so plain Chat and Engine/Claw turns
-    carry them too. Assertions read the assembled system message only."""
-    content = system_message(dispatch())
+    in the one shared pre-instruction of a work dispatch (#10585: only there).
+    Assertions read the assembled system message only."""
+    content = system_message(dispatch(completion_rules=True))
     policy_copies = content.count(PREINSTRUCTION_VERSION)
     assert policy_copies == 1
     for marker in (
@@ -138,6 +139,6 @@ def test_completion_rules_reach_the_assembled_system_message() -> None:
 
 
 def test_added_completion_wording_stays_within_the_character_budget() -> None:
-    # Every dispatch carries this text; the owner asked for it short.
+    # Every work dispatch carries this text; the owner asked for it short.
     added = len("완료 규칙: ") + len(" ".join(COMPLETION_RULES))
     assert added <= 400, added
