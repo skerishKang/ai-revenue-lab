@@ -120,8 +120,8 @@ def test_saving_stores_each_draft_through_the_project_file_channel() -> None:
         "축사_제78주년 광복절 기념식_2026-08-15.txt",
         "현장1.png",
         "현장2.jpg",
-        "SNS 사진 구성.json",
         sns_name,
+        "SNS 사진 구성.json",
         "10월 주민 민원 회의.txt",
     ]
     # #A3: each writing carries the kind its screen saved it as, so each list
@@ -146,7 +146,7 @@ def test_the_photo_roster_v2_carries_order_positions_draft_and_platform() -> Non
     observed = run("generate")
     roster = observed["sns"]["roster"]
     assert roster is not None, "the roster file must exist after the composition"
-    assert roster["version"] == 2
+    assert roster["version"] == 3
     assert [p["name"] for p in roster["photos"]] == ["현장1.png", "현장2.jpg"]
     assert roster["photos"][0]["position"] == "0"
     assert roster["photos"][1]["position"] == "auto"
@@ -241,7 +241,7 @@ def test_reentry_restores_the_composition_and_delete_stays_in_sync() -> None:
     assert after_delete["deleteRequested"] is True
     assert after_delete["middleStillStored"] is False
     roster = after_delete["rosterAfterDelete"]
-    assert roster is not None and roster["version"] == 2
+    assert roster is not None and roster["version"] == 3
     assert [p["name"] for p in roster["photos"]] == ["앞.png", "끝.webp"]
     # the saved draft rides the rewrite — a photo change never drops it
     assert roster["draft"]["text"].startswith("생성된 초안 본문입니다.")

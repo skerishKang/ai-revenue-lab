@@ -394,9 +394,9 @@ async function fetch(url, init) {
       }
       saveBodies.push({ keys: Object.keys(body || {}).sort(), country: body && body.country,
                         doc_kind: body && body.doc_kind });
-      // #5731: a name already used by the same kind answers 409 with the existing file.
-      const sameName = storedFiles.find((f) => f.name === (body && body.name)
-        && (f.doc_kind || "") === ((body && body.doc_kind) || ""));
+      // #5731/#10578: only a file WITH a doc_kind collides on the same name.
+      const sameName = (body && body.doc_kind) && storedFiles.find((f) => f.name === body.name
+        && (f.doc_kind || "") === body.doc_kind);
       if (sameName) {
         return json({ error: { code: "name_taken",
                                existing: { id: sameName.id, name: sameName.name } } }, 409);
@@ -1852,7 +1852,7 @@ const SCENARIOS = {
     const down = find(A, "councilSnsPhotoList").querySelectorAll(".council-photo-move")[1];
     await down.dispatch("click");
     await sleep(60);
-    const rosterWrites = requests.filter((r) => r.url.indexOf("/files/") >= 0 && r.method === "PUT").length;
+    const rosterWrites = requests.filter((r) => r.method === "POST" && r.headers["Content-Type"] === "application/json").length;
     const rosterDeletes = requests.filter((r) => r.method === "DELETE").length;
     const rosterFiles = storedFiles.filter((f) => f.name === "SNS 사진 구성.json");
 

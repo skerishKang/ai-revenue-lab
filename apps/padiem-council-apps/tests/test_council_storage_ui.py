@@ -114,8 +114,8 @@ def test_each_list_asks_for_its_own_doc_kind() -> None:
 def test_the_roster_is_rewritten_in_place_and_only_its_photos_return() -> None:
     obs = run("roster")
     assert obs["rosterPosts"] == 1, obs
-    assert obs["rosterWrites"] >= 1, obs
-    assert obs["rosterDeletes"] == 0, obs
+    assert obs["rosterWrites"] >= 2, obs
+    assert obs["rosterDeletes"] == 2, obs
     assert obs["rosterCount"] == 1, obs
     assert obs["rosterNames"] == ["둘.png", "하나.png"], obs["rosterNames"]
     # A stored image the roster does not name never comes back.

@@ -209,7 +209,7 @@ Object.assign(SCENARIOS, {
       if (!file) return null;
       try { return JSON.parse(file.text).photos.map((p) => p.name); } catch (_) { return null; }
     };
-    const rosterWrites = () => requests.filter((r) => r.method === "PUT" && r.url.indexOf("/files/") >= 0).length;
+    const rosterWrites = () => requests.filter((r) => r.method === "POST" && r.headers["Content-Type"] === "application/json").length;
     const previewState = () => {
       const box = find(A, "councilSnsPreview");
       return { hidden: box.hidden,

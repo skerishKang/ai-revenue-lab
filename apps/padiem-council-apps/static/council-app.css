@@ -2526,6 +2526,14 @@ html.council-in-workspace .council-card.active {
 .council-sns-view { display: grid; gap: 8px; }
 .council-sns-view[hidden], .council-result textarea[hidden], .council-sns-preview[hidden] { display: none; }
 .council-sns-edit { min-height: 44px; justify-self: end; padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+/* #10578 1: '새 글 시작' sits beside '고치기' and asks before throwing away unsaved text. */
+.council-sns-view-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.council-sns-view-actions .council-sns-edit { justify-self: auto; }
+.council-sns-newpost-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--text) 55%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--text) 6%, var(--council-surface) 94%); }
+.council-sns-newpost-confirm[hidden] { display: none; }
+.council-sns-newpost-text { flex: 1 1 100%; margin: 0; color: var(--text); font-size: 14px; line-height: 1.45; }
+.council-sns-newpost-confirm button { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 44px; padding: 9px 16px; border: 1px solid color-mix(in srgb, var(--text) 75%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, var(--council-surface) 92%); color: var(--text); font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; }
+.council-sns-newpost-confirm button:hover { background: color-mix(in srgb, var(--text) 14%, var(--council-surface) 86%); }
 .council-nav {
   border-radius: 999px;
   padding: 0 12px;
