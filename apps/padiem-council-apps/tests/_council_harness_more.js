@@ -861,7 +861,7 @@ Object.assign(SCENARIOS, {
     const blogTab = Array.from(s.ctx.document.querySelectorAll(".council-sns-tab"))
       .find((t) => t.dataset.platform === "blog");
     await blogTab.dispatch("click");
-    await sleep(30);
+    await sleep(30); find(s, "councilSnsOutput").value = "블로그 본문입니다.";
     out.snsNoEvent = await grab(snsIds);
     // sns reopened saved instagram file
     const snsRow = find(s, "councilSnsSaved").querySelectorAll(".council-saved-open")
