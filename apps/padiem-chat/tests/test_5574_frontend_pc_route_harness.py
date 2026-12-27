@@ -1049,7 +1049,7 @@ def _assert_b14_tool_calls(harness: _PcHarness, count: int = 1, *, choice: str =
     """The PC turn was decided by the model on the one declared tool set."""
     assert len(harness.b14.calls) == count, harness.b14.calls
     call = harness.b14.calls[-1]
-    assert call["tools"] == ["query_drives", "files_list", "files", "browser"], call["tools"]
+    assert call["tools"] == ["query_drives", "files_list", "files", "browser", "files_write"], call["tools"]
     assert call["tool_choice"] == choice, call
     assert harness.b14.emitted[-1] == "files", harness.b14.emitted
     return call
@@ -1182,7 +1182,7 @@ def test_general_turn_keeps_ordinary_route_without_pc_work(
     assert len(harness.b14.calls) == 1  # one answer call; no classification
     call = harness.b14.calls[0]
     assert call["messages"][-1]["content"] == GENERAL_5574_TEXT
-    assert call["tools"] == (["query_drives", "files_list", "files", "browser"] if tools_declared else [])
+    assert call["tools"] == (["query_drives", "files_list", "files", "browser", "files_write"] if tools_declared else [])
     assert step["events"] == ["meta", "progress", "delta", "delta", "done"]
 
 

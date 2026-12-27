@@ -35,6 +35,11 @@ def _question(prefix, operation, arguments):
     return prefix + " " + action
 
 
+def folder_question(arguments) -> str:
+    """Ask about one new folder whose place the owner did not spell out. A yes confirms exactly that place."""
+    return _question(_PREFIXES[1], "mkdir", arguments)
+
+
 def confirmed_delegation_action(tool_id, arguments, records) -> bool:
     """An owner's next affirmative turn confirms exactly the shown action.
 

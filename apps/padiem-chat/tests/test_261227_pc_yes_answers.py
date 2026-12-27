@@ -65,7 +65,9 @@ def test_no_does_nothing(monkeypatch, tmp_path, change):
 @RISKY
 def test_other_words_in_between_take_the_question_back(monkeypatch, tmp_path, change):
     async def changed_mind(pc, chat):
+        pc.talks = True
         await pc.ask("아니다, 커피 이야기나 하자", chat)
+        pc.talks = False
         return await pc.ask("네", chat)
 
     pc, _reply = play(monkeypatch, tmp_path, change, changed_mind)
@@ -80,9 +82,10 @@ def test_a_question_the_model_made_up_is_asked_again_by_the_server(monkeypatch, 
                if exact else f"`{FILE}` 파일을 {verb}")
 
     async def model_asks(pc, chat):
-        pc.text = made_up
+        pc.text, pc.talks = made_up, True
         shown, _last = await pc.ask("고마워. 다음은?", chat)
         assert shown == made_up
+        pc.talks = False
         again, last = await pc.ask("네", chat)
         before = pc.folder(), len(pc.saved)
         await pc.ask("네", chat)

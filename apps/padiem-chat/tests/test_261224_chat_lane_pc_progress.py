@@ -73,8 +73,8 @@ def test_a_tool_called_after_some_text_is_still_run(monkeypatch):
 
 
 def test_a_tool_that_was_not_offered_is_not_run(monkeypatch):
-    lanes, frames = run(monkeypatch, events=(tool_call("files_write"),))
-    assert "files_write" not in lanes.model.offered[0]
+    lanes, frames = run(monkeypatch, events=(tool_call("files_edit"),))
+    assert "files_edit" not in lanes.model.offered[0]
     assert (lanes.waits, lanes.bridge.started) == ([], [])
     assert last(frames)["error"]["code"] == "chat_pc_tool_unsupported"
     assert lanes.saved()[0][0][1] == ASK
