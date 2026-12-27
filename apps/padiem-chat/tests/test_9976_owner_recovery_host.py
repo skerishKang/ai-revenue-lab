@@ -125,6 +125,14 @@ def host(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(cpython_shared_login, "NativeES256Signer", lambda: object())
     monkeypatch.setattr(cpython_shared_login, "NativeTokenVerifier", lambda audience: Verifier())
     copy_migrated_database(tmp_path / "chat.sqlite3", loader="local_cpython")
+    helper_ready = {"task_present": True, "install_dir_present": True, "pipe_open": True,
+                    "interactive_session": True, "helper_build": "a" * 12}
+    with sqlite3.connect(tmp_path / "chat.sqlite3") as conn:
+        conn.execute(
+            "INSERT INTO mesh_device_helper_ready (device_id, state_json, received_at) VALUES (?, ?, ?)",
+            (NODE, json.dumps(helper_ready),
+             datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")),
+        )
     app = build_app()
     mount_owner_pc_command(app)
     assert app.state.settings.connector_account_key_enabled is (mode == "account-key")
