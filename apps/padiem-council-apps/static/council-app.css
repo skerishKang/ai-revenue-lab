@@ -363,6 +363,32 @@ body.council-body {
   font-weight: 700;
   cursor: pointer;
 }
+/* #10579 2: '세 매체 한 번에' is the outlined second button beside '초안 생성'.
+   It wears the same secondary surface the result actions already carry, so it
+   keeps its 3:1 outline and readable ink in all five styles. */
+.council-generate-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  min-height: 44px;
+  padding: 10px 20px;
+  border: 1px solid color-mix(in srgb, var(--text) 75%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, var(--council-surface) 92%);
+  color: var(--text);
+  cursor: pointer;
+}
+.council-generate-secondary:hover {
+  background: color-mix(in srgb, var(--text) 14%, var(--council-surface) 86%);
+}
+.council-generate-secondary:disabled {
+  opacity: .62;
+  cursor: progress;
+}
 .council-generate:disabled,
 .council-login:disabled {
   /* A disabled control still names itself and stays legible; only its
@@ -807,6 +833,20 @@ body.council-body {
 .council-sns-media-grid.insta img { height: 160px; }
 
 .council-sns-tabs { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+/* #10579 8: a check mark beside the medium that holds a post; never colour alone. */
+.council-sns-tab-check { margin-left: 6px; font-size: 15px; line-height: 1; }
+.council-sns-empty-line { margin: 0; }
+/* #10579 3/4: one failure row per medium, each with its own action. */
+.council-sns-failure-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-right: 12px; }
+.council-tool-notice.council-notice-error > .council-sns-failure-rows {
+  grid-column: 1 / -1;
+  justify-self: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+}
+.council-sns-failure-row > .council-notice-retry { margin-left: 0; }
 .council-sns-tab {
   font: inherit;
   font-size: 16px;

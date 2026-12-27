@@ -93,6 +93,8 @@
   });
   const GEN_ERROR_FALLBACK = "생성에 실패했습니다. 잠시 후 다시 시도해 주세요.";
   const GEN_OFFLINE_COPY = "인터넷 연결을 확인해 주세요.";
+  // #10579 4: '세 글 모두 저장' shows from this many unsaved posts up.
+  const SNS_SAVE_ALL_MIN = 2;
   // 임시 완화(2026-11-02 한도 감사): 120초는 긴 생성을 시간으로 죽인다. 근본 해결은 진행 표시 전환.
   const GEN_TIMEOUT_MS = 300000;
   // 261220 B: 축사·SNS·회의 요청 글은 본문만 받는다. 활동집 사실 확인 규칙은 그대로 둔다.
@@ -1970,6 +1972,33 @@
     line.dataset.tone = "error";
   }
 
+  // #10579: one line per medium that failed, each with its own action. A medium
+  // that worked is never named here.
+  function showSnsFailureRows(line, rows) {
+    if (!line) return;
+    setNotice(line, "", "error");
+    line.hidden = false;
+    line.dataset.tone = "error";
+    if (line.classList) line.classList.add("council-notice-error");
+    const box = el("span", "council-sns-failure-rows");
+    rows.forEach((row) => {
+      const item = el("span", "council-sns-failure-row");
+      item.appendChild(el("span", "council-sns-failure-text", row.text));
+      if (row.action) {
+        const button = el("button", "council-notice-retry", row.action.label);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          setNotice(line, "");
+          button.disabled = true;
+          row.action.run();
+        });
+        item.appendChild(button);
+      }
+      box.appendChild(item);
+    });
+    line.appendChild(box);
+  }
+
   // ── speech module (prompt template ported verbatim from util-menu.js) ────
 
   function buildSpeechPrompt(form, references) {
@@ -2456,28 +2485,33 @@
 
       const tabDiv = el("div", "council-sns-tabs");
       const tabNames = { blog: "블로그", facebook: "페이스북", instagram: "인스타그램" };
+      // #10579 1: 매체마다 제 글을 따로 기억한다 — 글, 저장 여부와 저장한 이름·파일,
+      // '입력한 내용과 다른 글' 안내까지. 탭을 옮겨도 서로 섞이지 않는다.
+      const SNS_PLATFORMS = ["blog", "facebook", "instagram"];
+      const snsPost = () => ({
+        text: "", savedText: "", savedName: "", savedId: null, offtopic: false, failed: false,
+      });
+      const snsPosts = {};
+      SNS_PLATFORMS.forEach((key) => { snsPosts[key] = snsPost(); });
+      const snsTabs = {};
       let platform = "blog";
       Object.keys(tabNames).forEach((key) => {
         const b = el("button", "council-sns-tab" + (key === "blog" ? " active" : ""), tabNames[key]);
         b.type = "button";
         b.dataset.platform = key;
         b.setAttribute("aria-pressed", key === "blog" ? "true" : "false");
+        snsTabs[key] = b;
         b.addEventListener("click", () => {
           // 문체는 탭마다 두지 않는다. 폼은 그대로이므로 선택값은 자연스럽게 유지된다.
-          tabDiv.querySelectorAll(".council-sns-tab").forEach((x) => {
-            x.classList.remove("active");
-            x.setAttribute("aria-pressed", "false");
-          });
-          b.classList.add("active");
-          b.setAttribute("aria-pressed", "true");
-          platform = key;
-          title.textContent = tabNames[key] + " 게시글";
-          renderPhotoList();
-          renderPreview();
+          setPlatform(key);
         });
         tabDiv.appendChild(b);
       });
+      const emptyLine = el("p", "council-empty council-sns-empty-line");
+      emptyLine.id = "councilSnsEmptyLine";
+      emptyLine.hidden = true;
       form.appendChild(tabDiv);
+      form.appendChild(emptyLine);
 
       // #5728: photo composition replaces the old direct photo-URL field.
       // Photos are picked locally (multiple, image/*), previewed as
@@ -2784,12 +2818,12 @@
         renderPreview();
       }
 
-      // A photo another saved post still shows stays in the project; it only
-      // leaves the composition on screen.
-      function photoUsedByAnotherPost(photoId) {
+      // #10579 뒤처리 가: a photo any saved post still names — this post included —
+      // stays in the project. It only leaves the screen, and that post keeps its
+      // own record until it is saved again.
+      function photoUsedBySavedPost(photoId) {
         const fid = String(photoId);
         return Object.keys(savedPostPhotos).some((key) => {
-          if (openedPostId && String(key) === String(openedPostId)) return false;
           const list = savedPostPhotos[key];
           return Array.isArray(list) && list.some((e) => e && String(e.fileId) === fid);
         });
@@ -2798,7 +2832,7 @@
       function showPhotoSharedNotice() {
         photoTrashNotice.className = "council-tool-notice council-photo-trash-notice";
         if (photoTrashNotice.dataset) delete photoTrashNotice.dataset.tone;
-        photoTrashNotice.textContent = "이 글에서 사진을 뺐습니다. 저장한 다른 글에는 그대로 있습니다.";
+        photoTrashNotice.textContent = "이 글에서 사진을 뺐습니다. 저장한 글에는 그대로 있습니다.";
         photoTrashNotice.hidden = false;
       }
 
@@ -2916,8 +2950,8 @@
             position: item.position, index: index,
           };
           const pid = councilProject.get();
-          // A photo another saved post still shows stays in the project.
-          const shared = photoUsedByAnotherPost(id);
+          // A photo a saved post still names stays in the project.
+          const shared = photoUsedBySavedPost(id);
           if (item.id && pid && !shared) {
             const gone = await deleteProjectFile(pid, item.id).catch(() => false);
             if (!gone) {
@@ -2928,13 +2962,6 @@
           }
           photos.splice(index, 1);
           unreadablePhotos = unreadablePhotos.filter((u) => String(u.fileId) !== String(id));
-          // The opened post's own record no longer names the photo. Other
-          // posts keep theirs, so the file stays for them.
-          if (openedPostId && savedPostPhotos[String(openedPostId)]) {
-            const kept = savedPostPhotos[String(openedPostId)].filter((e) => !(e && String(e.fileId) === String(id)));
-            if (kept.length) savedPostPhotos[String(openedPostId)] = kept;
-            else delete savedPostPhotos[String(openedPostId)];
-          }
           pendingRemove = null;
           renderPhotoList();
           renderPreview();
@@ -3007,6 +3034,55 @@
         if (typeof File !== "function") return;
         await addPhotoFiles([new File([bytes], name, { type: type })]);
       }
+      // #10579 1: a medium with no post of its own hides the result box and says
+      // so in one line — the other medium's text never shows under its title.
+      function paintPost() {
+        const rec = snsPosts[platform];
+        const text = String(rec.text || "");
+        output.value = text;
+        if (typeof output.__growResult === "function") output.__growResult();
+        result.hidden = !text.trim();
+        offtopic.hidden = !rec.offtopic;
+        emptyLine.hidden = !!text.trim();
+        emptyLine.textContent = emptyLine.hidden ? "" : (tabNames[platform] + " 글은 아직 없습니다.");
+      }
+
+      // #10579 8: a check mark (never colour alone) plus a spoken "글 있음".
+      function refreshTabMarks() {
+        SNS_PLATFORMS.forEach((key) => {
+          const b = snsTabs[key];
+          if (!b) return;
+          const has = !!String(snsPosts[key].text || "").trim();
+          b.classList.toggle("has-post", has);
+          const old = b.querySelector(".council-sns-tab-check");
+          if (has && !old) {
+            const check = el("span", "council-sns-tab-check", "✓");
+            check.setAttribute("aria-hidden", "true");
+            const say = el("span", "council-visually-hidden", " 글 있음");
+            b.append(check, say);
+          } else if (!has && old) {
+            old.remove();
+            const say = b.querySelector(".council-visually-hidden");
+            if (say) say.remove();
+          }
+        });
+      }
+
+      function setPlatform(key) {
+        if (!snsPosts[key]) return;
+        platform = key;
+        Object.keys(snsTabs).forEach((k) => {
+          const on = k === key;
+          snsTabs[k].classList.toggle("active", on);
+          snsTabs[k].setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        title.textContent = tabNames[key] + " 게시글";
+        paintPost();
+        renderPhotoList();
+        renderPreview();
+        refreshSave();
+      }
+
       // The two entry points are named by where the photo is: 사진 추가 opens the
       // device picker, or the PC window once a PC is linked (then it reads
       // "내 PC에서 추가" and the device picker moves to the second button).
@@ -3061,6 +3137,12 @@
       }
       photoInput.addEventListener("change", () => { void addPhotoFiles(photoInput.files); });
 
+      function postIsUnsaved(key) {
+        const rec = snsPosts[key];
+        const text = String(rec.text || "").trim();
+        return !!text && text !== String(rec.savedText || "").trim();
+      }
+
       function blogParagraphs(text) {
         return String(text || "").split(new RegExp("\\n\\s*\\n")).filter((p) => p.trim());
       }
@@ -3109,7 +3191,12 @@
       const submitBtn = el("button", "council-generate", "초안 생성");
       submitBtn.type = "submit";
       submitBtn.id = "councilSnsGenerate";
-      formActions.append(submitBtn);
+      // #10579 2: the main button stays '초안 생성' (one medium); the outlined
+      // second button asks for all three in one press.
+      const batchBtn = el("button", "council-generate-secondary", "세 매체 한 번에");
+      batchBtn.type = "button";
+      batchBtn.id = "councilSnsGenerateAll";
+      formActions.append(submitBtn, batchBtn);
       form.appendChild(formActions);
       positionReference(form, refFieldset, formActions);
 
@@ -3122,7 +3209,8 @@
       editBtn.id = "councilSnsEdit";
       // #10578 1: a next post starts from a blank form — the previous post's
       // photos and text never leak into it. Saved posts and photos stay.
-      const newPostBtn = el("button", "council-sns-edit", "새 글 시작");
+      // #10579 뒤처리 나: 옆의 '고치기'와 같은 테두리·바탕을 쓴다(다섯 모양 모두).
+      const newPostBtn = el("button", "council-sns-edit council-result-action", "새 글 시작");
       newPostBtn.type = "button";
       newPostBtn.id = "councilSnsNewPost";
       const newPostConfirm = el("div", "council-sns-newpost-confirm");
@@ -3160,12 +3248,20 @@
       });
       const { result, output, copyBtn: copyB, saveBtn, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn, offtopic } = panel;
       const topicWatch = createOfftopicWatch(offtopic, output);
-      // #10578 1: the text that is already stored (or restored). A result that
-      // differs from it is unsaved and asks before 새 글 시작 throws it away.
-      let savedOutputText = "";
+      // #10579 1: hand edits stay with the medium they were typed in, and so
+      // does the 'other topic' notice that belongs to that post.
+      output.addEventListener("input", () => {
+        const rec = snsPosts[platform];
+        rec.text = output.value;
+        rec.offtopic = !offtopic.hidden;
+        result.hidden = !String(rec.text || "").trim();
+        emptyLine.hidden = !!String(rec.text || "").trim();
+        refreshTabMarks();
+        refreshSave();
+      });
+      // #10579 5: any medium with unsaved text asks before 새 글 시작 clears all three.
       function hasUnsavedResult() {
-        const text = String(output.value || "").trim();
-        return !!text && text !== String(savedOutputText || "").trim();
+        return SNS_PLATFORMS.some((key) => postIsUnsaved(key));
       }
       function startNewPost() {
         newPostConfirm.hidden = true;
@@ -3175,9 +3271,12 @@
           field.value = "";
           if (field.getAttribute && field.getAttribute("aria-invalid") === "true") clearRequiredHint(field);
         });
-        setResultValue(output, "");
+        SNS_PLATFORMS.forEach((key) => { snsPosts[key] = snsPost(); });
+        output.value = "";
         result.hidden = true;
         showSnsView(true);
+        paintPost();
+        refreshTabMarks();
         photos.length = 0;
         unreadablePhotos = [];
         pendingRemove = null;
@@ -3187,9 +3286,6 @@
         renderPhotoList();
         renderPreview();
         lastSavedDraft = null;
-        reopenedName = null;
-        savedOutputText = "";
-        failed = false;
         topicWatch.clear();
         refreshSave();
         const eventField = form.querySelector("[name=event]");
@@ -3241,30 +3337,28 @@
             const savedName = storedName(f) || f.name || "";
             // An older read still in flight must not overwrite what was opened.
             postPickRun += 1;
-            reopenedName = savedName || null;
-            setResultValue(output, content);
-            savedOutputText = content;
             newPostConfirm.hidden = true;
-            result.hidden = false;
-            failed = false;
             topicWatch.clear();
+            // #10579 6: a saved post opens in its own medium's place only; the
+            // other two keep whatever they were holding.
+            const savedPlatform = snsPlatformFromSavedName(savedName) || platform;
+            const rec = snsPosts[savedPlatform];
+            rec.text = content;
+            rec.savedText = content;
+            rec.savedName = savedName || null;
+            rec.savedId = String(f.id);
+            rec.offtopic = false;
+            rec.failed = false;
+            result.hidden = false;
+            setPlatform(savedPlatform);
+            showSnsView(false);
+            refreshTabMarks();
             // #10578 1: the post brings its own photos (an older post without a
             // record leaves the photo box empty). No photo file is deleted.
             void showPhotosForPost(f.id);
-            const savedPlatform = snsPlatformFromSavedName(savedName);
-            if (savedPlatform) {
-              const targetTab = Array.from(tabDiv.querySelectorAll(".council-sns-tab"))
-                .find((t) => t.dataset.platform === savedPlatform);
-              if (targetTab) targetTab.click();
-              else {
-                platform = savedPlatform;
-                title.textContent = ({ blog: "블로그", facebook: "페이스북", instagram: "인스타그램" })[savedPlatform] + " 게시글";
-              }
-              showSnsView(false);
-            }
             // The reopened post's own text, platform and tone become the saved
             // draft that rides the next roster write.
-            lastSavedDraft = { text: content, platform: platform, tone: toneSel.value, postId: String(f.id) };
+            lastSavedDraft = { text: content, platform: savedPlatform, tone: toneSel.value, postId: String(f.id) };
             refreshSave();
             setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
           });
@@ -3310,17 +3404,18 @@
               const toneOptions = Array.from(toneSel.querySelectorAll("option")).map((o) => o.value);
               if (toneOptions.indexOf(savedDraft.tone) >= 0) toneSel.value = savedDraft.tone;
             }
+            // #10579 7: re-entry brings back the one post that was saved last,
+            // in the medium it belonged to.
+            const draftKey = snsPosts[savedDraft.platform] ? savedDraft.platform : platform;
+            const draftRec = snsPosts[draftKey];
+            draftRec.text = savedDraft.text;
+            draftRec.savedText = savedDraft.text;
+            draftRec.failed = false;
             result.hidden = false;
-            setResultValue(output, savedDraft.text);
+            setPlatform(draftKey);
             showSnsView(false);
-            failed = false;
+            refreshTabMarks();
             refreshSave();
-            if (savedDraft.platform && savedDraft.platform !== platform) {
-              const targetTab = Array.from(tabDiv.querySelectorAll(".council-sns-tab")).find((t) => t.dataset.platform === savedDraft.platform);
-              if (targetTab) targetTab.click();
-              else { platform = savedDraft.platform; title.textContent = ({ blog: "블로그", facebook: "페이스북", instagram: "인스타그램" })[savedDraft.platform] + " 게시글"; }
-            }
-            showSnsView(false);
           }
           // Only the photos the roster names come back. A stale image file the
           // owner removed from the composition never resurrects itself just
@@ -3333,45 +3428,87 @@
       })();
 
       let busy = false;
-      let failed = false;
-      // 261220 E: an SNS draft reopened from the list saves under its own name.
-      let reopenedName = null;
+      // #10579 4: '세 글 모두 저장' exists only while two or more posts are unsaved.
+      let saveAllBtn = null;
+      function refreshSaveAll() {
+        const unsaved = SNS_PLATFORMS.filter((key) => postIsUnsaved(key)).length;
+        if (unsaved < SNS_SAVE_ALL_MIN) {
+          if (saveAllBtn && saveAllBtn.parentNode) saveAllBtn.parentNode.removeChild(saveAllBtn);
+          saveAllBtn = null;
+          return;
+        }
+        if (!saveAllBtn) {
+          saveAllBtn = el("button", "council-save council-result-action", "");
+          saveAllBtn.type = "button";
+          saveAllBtn.id = "councilSnsSaveAll";
+          saveAllBtn.addEventListener("click", () => { void saveAllPosts(); });
+          if (saveBtn.parentNode) {
+            saveBtn.parentNode.insertBefore(saveAllBtn, saveBtn.nextElementSibling || null);
+          }
+        }
+        saveAllBtn.textContent = unsaved === SNS_PLATFORMS.length ? "세 글 모두 저장" : "두 글 모두 저장";
+        saveAllBtn.disabled = busy;
+      }
       function refreshSave() {
-        saveBtn.disabled = busy || failed || !String(output.value || "").trim();
+        const rec = snsPosts[platform];
+        saveBtn.disabled = busy || rec.failed || !String(rec.text || "").trim();
+        refreshSaveAll();
+      }
+      // One medium's own draft: the answer lands in the medium that asked for it,
+      // even when the owner has moved to another tab in the meantime.
+      function setPostText(key, text) {
+        const rec = snsPosts[key];
+        rec.text = String(text || "");
+        if (key === platform) {
+          setResultValue(output, rec.text);
+          result.hidden = !rec.text.trim();
+          emptyLine.hidden = !!rec.text.trim();
+        }
       }
 
-      async function runGeneration() {
+      async function runGeneration(targetKey) {
         if (busy) return;
+        const target = snsPosts[targetKey] ? targetKey : platform;
+        const rec = snsPosts[target];
         busy = true;
-        reopenedName = null;
+        rec.savedName = "";
+        rec.savedId = null;
         const eventField = form.querySelector("[name=event]");
         topicWatch.snapshot(eventTopicWords(eventField ? eventField.value : ""));
         const originalSubmitLabel = beginGeneration(submitBtn);
         const stopClock = startGenerationClock(submitBtn, notice);
-        failed = false;
-        savedOutputText = "";
+        rec.failed = false;
+        rec.savedText = "";
         newPostConfirm.hidden = true;
         refreshSave();
         try {
           const answer = await apiChat(
-            buildSnsPrompt(form, platform, photos, pcSection ? pcSection.read() : ""), "sns",
+            buildSnsPrompt(form, target, photos, pcSection ? pcSection.read() : ""), "sns",
             (partial) => {
-              setResultValue(output, cleanSnsDraft(partial));
-              result.hidden = false;
-              showSnsView(false);
+              rec.offtopic = false;
+              setPostText(target, cleanSnsDraft(partial));
+              if (target === platform) showSnsView(false);
+              refreshTabMarks();
             },
           );
-          setResultValue(output, cleanSnsDraft(answer));
-          result.hidden = false;
-          showSnsView(false);
-          failed = false;
-          finishGeneration(notice, result);
-          topicWatch.evaluate();
+          rec.offtopic = false;
+          setPostText(target, cleanSnsDraft(answer));
+          rec.failed = false;
+          refreshTabMarks();
+          if (target === platform) {
+            showSnsView(false);
+            finishGeneration(notice, result);
+            topicWatch.evaluate();
+            rec.offtopic = !offtopic.hidden;
+          } else {
+            markUnsaved();
+            setNotice(notice, tabNames[target] + " 글을 만들었습니다.", "success");
+          }
         } catch (err) {
-          failed = true;
-          topicWatch.clear();
-          setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
-          if (!String(output.value || "").trim()) {
+          rec.failed = true;
+          if (target === platform) topicWatch.clear();
+          setNoticeWithRetry(notice, generationFailureText(err), () => runGeneration(target));
+          if (target === platform && !String(rec.text || "").trim()) {
             result.hidden = true;
             showSnsView(true);
           }
@@ -3380,29 +3517,97 @@
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
           refreshSave();
+          refreshTabMarks();
         }
       }
+
+      // #10579 3: the three prompts come from the form and the photos as they
+      // were when the button was pressed, so typing on never mixes in. The
+      // media are asked for one at a time — never together.
+      async function runBatchGeneration() {
+        if (busy) return;
+        busy = true;
+        newPostConfirm.hidden = true;
+        const refs = pcSection ? pcSection.read() : "";
+        const prompts = SNS_PLATFORMS.map((key) => ([key, buildSnsPrompt(form, key, photos.slice(), refs)]));
+        const originalSubmitLabel = beginGeneration(submitBtn);
+        const originalBatchLabel = beginGeneration(batchBtn);
+        refreshSave();
+        const failures = [];
+        let stopped = "";
+        try {
+          for (let i = 0; i < prompts.length; i += 1) {
+            const [key, prompt] = prompts[i];
+            const rec = snsPosts[key];
+            setNotice(notice, SNS_PLATFORMS.length + "개 중 " + (i + 1) + "개 만드는 중 — " + tabNames[key], "busy");
+            rec.failed = false;
+            rec.savedText = "";
+            rec.savedName = "";
+            rec.savedId = null;
+            try {
+              const answer = await apiChat(prompt, "sns", null);
+              rec.offtopic = false;
+              rec.failed = false;
+              setPostText(key, cleanSnsDraft(answer));
+              refreshTabMarks();
+            } catch (err) {
+              // A lost login stops the run at once; the other failures only skip
+              // that medium and the next one is still asked for.
+              if (err && err.status === 401) { stopped = "login"; break; }
+              rec.failed = true;
+              failures.push(key);
+            }
+          }
+        } finally {
+          busy = false;
+          endGeneration(submitBtn, originalSubmitLabel);
+          endGeneration(batchBtn, originalBatchLabel);
+          refreshSave();
+          refreshTabMarks();
+        }
+        if (stopped === "login") {
+          setNoticeWithRetry(notice, generationFailureText({ status: 401 }), () => runBatchGeneration());
+          return;
+        }
+        if (!failures.length) {
+          markUnsaved();
+          setNotice(notice, "세 매체 글이 준비됐습니다. 탭을 눌러 확인하세요.", "success");
+          return;
+        }
+        showSnsFailureRows(notice, failures.map((key) => ({
+          text: tabNames[key] + " 글을 만들지 못했습니다.",
+          action: { label: tabNames[key] + " 다시 만들기", run: () => runGeneration(key) },
+        })));
+      }
+
       const checkRequired = attachRequiredGuidance(form);
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         if (!checkRequired()) return;
         void runGeneration();
       });
+      batchBtn.addEventListener("click", () => {
+        if (busy) return;
+        if (!checkRequired()) return;
+        void runBatchGeneration();
+      });
       wireCopy(copyB, output);
       /** SNS_행사명_날짜 (행사명이 비면 '게시글') — 저장·내려받기 이름이 같은 줄기를 쓴다. */
-      function snsStoredName() {
+      function snsStoredName(key) {
         const event = form.querySelector("[name=event]");
         const eventPart = fileNamePart(event ? event.value : "") || "게시글";
-        return "SNS_" + tabNames[platform] + "_" + eventPart + "_" + todayStamp();
+        return "SNS_" + tabNames[key || platform] + "_" + eventPart + "_" + todayStamp();
       }
-      function snsSaveName() {
-        return reopenedName || (snsStoredName() + ".txt");
+      // 261220 E: an SNS draft reopened from the list saves under its own name.
+      function snsSaveName(key) {
+        const k = key || platform;
+        return snsPosts[k].savedName || (snsStoredName(k) + ".txt");
       }
       function snsDownloadBase() {
         return stripFileExtension(snsSaveName());
       }
       dlB.addEventListener("click", () => {
-        const text = String(output.value || "").trim();
+        const text = String(snsPosts[platform].text || "").trim();
         if (text) downloadText(text, snsSaveName());
       });
       wireResultDownloads({
@@ -3422,8 +3627,29 @@
         },
         title: () => title.textContent || "게시글",
       });
+      // #10578 1: the photos this post keeps, including one whose original could
+      // not be read right now.
+      function ownPhotos() {
+        const own = photos.map(photoEntry);
+        unreadablePhotos.forEach((entry) => {
+          if (!own.some((p) => String(p.fileId) === String(entry.fileId))) {
+            own.push({ fileId: String(entry.fileId), name: entry.name || "", position: entry.position || "auto" });
+          }
+        });
+        return own;
+      }
+      function recordSavedPost(key, file, text) {
+        const rec = snsPosts[key];
+        rec.savedText = text;
+        rec.failed = false;
+        if (file && file.id != null) {
+          rec.savedId = String(file.id);
+          rec.savedName = storedName(file) || rec.savedName || null;
+        }
+      }
       saveBtn.addEventListener("click", async () => {
-        const text = output.value.trim();
+        const rec = snsPosts[platform];
+        const text = String(rec.text || "").trim();
         if (!text || saveBtn.disabled) return;
         const pid = await councilProject.ensure();
         if (!pid) {
@@ -3438,7 +3664,7 @@
         // 새 이름/덮어쓰기. The platform name stays the fallback when no event
         // was typed. Stored drafts are listed by their doc_kind, not by name.
         const outcome = await saveCouncilText({
-          pid, name: snsSaveName(), text, kind: "sns", anchor: saveBtn,
+          pid, name: snsSaveName(platform), text, kind: "sns", anchor: saveBtn,
         });
         saveBtn.textContent = "내 기록에 저장";
         refreshSave();
@@ -3449,16 +3675,9 @@
           // The saved draft rides in the roster so re-entry restores the
           // text and its platform, not only the photos.
           lastSavedDraft = { text: text, platform: platform, tone: toneSel.value };
-          savedOutputText = text;
-          // #10578 1: this post keeps the photos that belonged to it, including
-          // one whose original could not be read right now.
+          recordSavedPost(platform, outcome.file, text);
           if (outcome.file.id != null) {
-            const own = photos.map(photoEntry);
-            unreadablePhotos.forEach((entry) => {
-              if (!own.some((p) => String(p.fileId) === String(entry.fileId))) {
-                own.push({ fileId: String(entry.fileId), name: entry.name || "", position: entry.position || "auto" });
-              }
-            });
+            const own = ownPhotos();
             if (own.length) savedPostPhotos[String(outcome.file.id)] = own;
             else delete savedPostPhotos[String(outcome.file.id)];
             openedPostId = String(outcome.file.id);
@@ -3469,7 +3688,78 @@
         } else if (outcome.failure) {
           showSaveFailure(notice, panel.actions, outcome.failure, () => saveBtn.click());
         }
+        refreshTabMarks();
+        refreshSave();
       });
+      // #10579 4: every unsaved medium is stored under the existing name rule. A
+      // name already in use takes the next free '(2)' name — never an overwrite,
+      // never a question. The photo composition is written once at the end.
+      async function saveOnePostWithoutAsking(pid, key) {
+        const rec = snsPosts[key];
+        const text = String(rec.text || "").trim();
+        const name = snsSaveName(key);
+        const first = await saveProjectFile(pid, name, text, "text/plain", "sns");
+        if (first.failure) return { failure: first.failure };
+        if (!first.conflict) return { file: first.file };
+        const files = await listProjectFiles(pid);
+        const free = nextFreeName(name, files.map((f) => f.name));
+        const second = await saveProjectFile(pid, free, text, "text/plain", "sns");
+        if (second.failure) return { failure: second.failure };
+        if (second.conflict) return { failure: { status: 409 } };
+        return { file: second.file };
+      }
+      async function saveAllPosts(keys) {
+        if (busy) return;
+        const pid = await councilProject.ensure();
+        if (!pid) {
+          setNotice(notice, "저장할 프로젝트를 찾지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
+          return;
+        }
+        const wanted = (Array.isArray(keys) ? keys : SNS_PLATFORMS.filter((key) => postIsUnsaved(key)))
+          .filter((key) => String(snsPosts[key].text || "").trim());
+        if (!wanted.length) return;
+        busy = true;
+        refreshSave();
+        clearSaveFailure(panel.actions);
+        const saved = [];
+        const failedKeys = [];
+        try {
+          for (const key of wanted) {
+            const rec = snsPosts[key];
+            const text = String(rec.text || "").trim();
+            const outcome = await saveOnePostWithoutAsking(pid, key);
+            if (!outcome.file) { failedKeys.push(key); continue; }
+            recordSavedPost(key, outcome.file, text);
+            if (outcome.file.id != null) {
+              const own = ownPhotos();
+              if (own.length) savedPostPhotos[String(outcome.file.id)] = own;
+              else delete savedPostPhotos[String(outcome.file.id)];
+              lastSavedDraft = { text: text, platform: key, tone: toneSel.value, postId: String(outcome.file.id) };
+            }
+            saved.push(key);
+          }
+          if (saved.length) {
+            markSaved();
+            await writePhotoRoster(pid, lastSavedDraft);
+            await refreshSnsList();
+          }
+        } finally {
+          busy = false;
+          refreshTabMarks();
+          refreshSave();
+        }
+        if (!failedKeys.length) {
+          setNotice(notice, saved.length + "개 글을 내 기록에 저장했습니다.", "success");
+          return;
+        }
+        // The ones that worked stay saved; the others name themselves with a retry.
+        showSnsFailureRows(notice, failedKeys.map((key) => ({
+          text: tabNames[key] + " 글을 저장하지 못했습니다.",
+          action: { label: "다시 시도", run: () => saveAllPosts(failedKeys) },
+        })));
+      }
+      paintPost();
+      refreshTabMarks();
       refreshSave();
       refreshSnsList();
       onCountryChange(refreshSnsList);
