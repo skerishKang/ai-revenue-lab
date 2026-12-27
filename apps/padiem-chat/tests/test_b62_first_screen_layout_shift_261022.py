@@ -237,16 +237,20 @@ FIRST_SCREEN = r"""
   };
   const snap = () => {
     const wrap = document.querySelector('.composer-wrap');
-    if (!wrap) return null;
+    const form = document.getElementById('composerForm');
+    const tools = document.querySelector('.composer-tools');
+    const input = document.getElementById('messageInput');
+    const send = document.getElementById('sendButton');
+    if (!wrap || !form || !tools || !input || !send) return null;
     const r = wrap.getBoundingClientRect();
     if (r.height < 2) return null;
     return {
       top: Math.round(r.y),
       height: Math.round(r.height),
-      tools: rect(document.querySelector('.composer-tools')),
-      form: rect(document.getElementById('composerForm')),
-      input: rect(document.getElementById('messageInput')),
-      send: rect(document.getElementById('sendButton')),
+      tools: rect(tools),
+      form: rect(form),
+      input: rect(input),
+      send: rect(send),
     };
   };
   const tick = () => {
