@@ -76,7 +76,13 @@ def test_a_pc_question_reads_once_to_prepare_and_again_to_run(monkeypatch, tmp_p
 @SAVED
 def test_a_pc_that_went_off_while_the_model_was_thinking_gets_no_command(monkeypatch, tmp_path, saved):
     member = Counted(monkeypatch, tmp_path, saved=saved)
-    member.on_model = lambda: member.presence.on.discard(LAPTOP)
+    load = member.presence.load
+
+    async def went_off(*, device_id):
+        row = await load(device_id=device_id)
+        return {**row, "connected": False} if member.asked_model and device_id == LAPTOP else row
+
+    member.presence.load = went_off
     said, _last = member.play("집 PC의 D드라이브 목록 보여줘")
     assert said != FOUND and member.commands == []
 
