@@ -82,6 +82,7 @@ from .local_agent_meshcentral_dispatch_job import (
     dispatch_job_create_ps,
     dispatch_job_marker_ps,
     dispatch_job_release_ps,
+    own_start_time_ps,
 )
 from .local_agent_meshcentral_stop import (
     CANCEL_KILL_WAIT_SECONDS,
@@ -972,11 +973,7 @@ def _file_dispatch_console_script(
             "Add-Content -LiteralPath $__pp -Value '"
             + _checked_host_tag(host_tag) + "' -Encoding ascii;"
         )
-    marker_lines += (
-        "$__padiem_dt=(Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").CreationDate;"
-        "if ($__padiem_dt) { Add-Content -LiteralPath $__pp"
-        " -Value $__padiem_dt.ToFileTime() -Encoding ascii };"
-    )
+    marker_lines += own_start_time_ps("$__pp")
     core = (
         "try{"
         + dispatch_job_create_ps(checked)

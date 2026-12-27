@@ -36,7 +36,7 @@ NEW_ACL_CHECK = "pstAcl $d 16 $true;"
 EMPTY_CHECK = "if([IO.Directory]::GetFileSystemEntries($d).Length){throw};"
 FILE_ACL_CHECK = "pstAcl $__fp 0 $true;"
 ANCESTOR_CHECK = "pstAncestors ([IO.DirectoryInfo]$base);"
-START_TIME_READ = '(Get-CimInstance Win32_Process -Filter "ProcessId=$PID").CreationDate'
+START_TIME_READ = "[Diagnostics.Process]::GetCurrentProcess().StartTime"
 #: The sweep's marker checks (e), each exactly once in the unmodified script.
 MARKER_PREFIX = port.PC_CANCEL_PID_FILE_PREFIX
 LIVE_CHECK = "if($__swk){continue}"
@@ -430,7 +430,7 @@ def test_a_missing_start_time_refuses_the_dispatch_and_leaves_nothing(scope_base
     _with_base(monkeypatch, scope_base)
     marker = tmp_path / "child-ran"
     _assert_refused(_inner(marker), tmp_path, marker,
-                    mutate=lambda s: _replaced(s, START_TIME_READ, "$(throw 'cim-unavailable')"))
+                    mutate=lambda s: _replaced(s, START_TIME_READ, "$(throw 'start-time-unavailable')"))
     assert list(scope_base.iterdir()) == [], "no scope may be left by the refused dispatch"
 
 
