@@ -105,7 +105,7 @@
  readerViewMode=mode==='flow'?'flow':'page';
  syncReaderViewButtons();
  const stored=restore?readStoredReaderProgress():{};
- const explicitRatio=(restoreRatio!==null&&restoreRatio!==undefined&&Number.isFinite(Number(restoreRatio)))?Math.max(0,Math.min(1,Number(restoreRatio))):null;
+ const explicitRatio=(restoreRatio!==null&&restoreRatio!==undefined&&Number.isFinite(Number(restoreRatio)))?Number(restoreRatio):null;
  const flowRatio=explicitRatio!==null?explicitRatio:(restore&&Number.isFinite(stored.scrollRatio)?stored.scrollRatio:null);
  if(readerViewMode==='flow'){
    renderFlowReader({restoreRatio:flowRatio,focusPage:(flowRatio===null&&!restore)?readerPageIndex:null,onRestored:typeof onRestored==='function'?onRestored:null});
