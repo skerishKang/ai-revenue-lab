@@ -31,6 +31,10 @@
     ko: Object.freeze({ pending: "대기", active: "진행 중", done: "완료", failed: "실패", stopped: "멈춤" }),
     en: Object.freeze({ pending: "Pending", active: "In progress", done: "Done", failed: "Failed", stopped: "Stopped" }),
   });
+  const FALLBACK_COPY = Object.freeze({
+    ko: { failed: "선택 카드를 보여 주지 못했어요. 글로 답해 주세요." },
+    en: { failed: "I couldn't show the choice card. Please answer in words." },
+  });
 
   function locale() {
     const current = window.__padiemLocale &&
@@ -459,15 +463,53 @@
     });
   }
 
+  function fallbackNode(parts) {
+    const wrap = document.createElement("div");
+    wrap.className = "a2ui-fallback";
+    parts.lines.forEach((text) => {
+      const line = document.createElement("p");
+      line.className = "a2ui-text";
+      line.textContent = text;
+      wrap.appendChild(line);
+    });
+    if (parts.options.length) {
+      const list = document.createElement("ul");
+      parts.options.forEach((text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
+        list.appendChild(item);
+      });
+      wrap.appendChild(list);
+    }
+    return wrap;
+  }
+
   function mount(article, outcome) {
     const renderer = window.PadiemA2ui;
-    if (!renderer || !enabled() || !(article instanceof Element)) return;
+    if (!renderer || !(article instanceof Element)) return;
     const blocks = article.querySelectorAll('.assistant-content .rich-response code[data-language="a2ui"]');
+    let failedWithoutText = false;
+    const showFallback = (block, source) => {
+      const parts = renderer.fallbackParts ? renderer.fallbackParts(source) : null;
+      if (parts) {
+        block.replaceWith(fallbackNode(parts));
+      } else {
+        block.remove();
+        failedWithoutText = true;
+      }
+    };
     blocks.forEach((code) => {
       const block = code.closest(".rich-code-block");
       if (!block) return;
+      if (!enabled()) {
+        showFallback(block, code.textContent);
+        return;
+      }
       const parsed = renderer.parse(code.textContent);
-      if (parsed.error) return;
+      if (parsed.error) {
+        showFallback(block, code.textContent);
+        return;
+      }
       const host = document.createElement("div");
       host.className = "a2ui-host";
       const conversationId = activeConversationId();
@@ -494,7 +536,10 @@
       const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction,
         downloadCsv: downloadTableCsv, loadChart, labels: { progress: PROGRESS_COPY[locale()] },
         progressOutcome: outcome || "completed" });
-      if (!result.ok) return;
+      if (!result.ok) {
+        showFallback(block, code.textContent);
+        return;
+      }
       const hasInputs = Boolean(inputFields(host).length);
       if (hasInputs) addInputNotice(host);
       answersByHost.set(host, hasInputs ? Object.assign({}, answers, { inputs: true }) : answers);
@@ -502,6 +547,16 @@
       enhanceScheduleCards(host);
       refreshAnswered();
     });
+    if (failedWithoutText) {
+      const content = article.querySelector(".assistant-content");
+      if (content && !content.textContent.trim() && !content.querySelector("[data-a2ui-fallback-notice]")) {
+        const notice = document.createElement("p");
+        notice.className = "a2ui-text a2ui-fallback-notice";
+        notice.setAttribute("data-a2ui-fallback-notice", "true");
+        notice.textContent = FALLBACK_COPY[locale()].failed;
+        content.appendChild(notice);
+      }
+    }
   }
 
   messageList.addEventListener("padiem:message-lifecycle", (event) => {

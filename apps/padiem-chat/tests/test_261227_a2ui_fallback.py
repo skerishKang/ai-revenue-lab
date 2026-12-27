@@ -1,0 +1,247 @@
+"""A card that strict validation refuses never leaves its a2ui JSON on screen."""
+from __future__ import annotations
+
+import http.server
+import json
+import threading
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+requires_browser = pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
+SITE = Path(__file__).resolve().parents[1] / "static"
+CATALOG = "padiem-chat-v1"
+CONVERSATION_ID = "chat_" + "c" * 32
+SIGNED_IN = {
+    "ok": True, "ready": True, "authenticated": True,
+    "user": {"name": "시험 사용자", "email": "tester@example.com"},
+    "history_ready": True, "project_files_ready": True,
+    "shared_login_enabled": True, "shared_session_present": True,
+}
+NAMES = ["DESK-01 · 사무실", "LAPTOP-02 · 집", "OLD-03"]
+PROMPT = "작업할 PC를 선택해 주세요."
+
+
+def card(options=None, *, prompt=PROMPT, messages=None, extra_component=None, extra_key=None):
+    options = list(options or NAMES)
+    messages = list(messages or options)
+    components = [
+        {"id": "root", "component": "Card", "child": "box"},
+        {"id": "box", "component": "Column", "children": ["prompt_text", "actions"]},
+        {"id": "prompt_text", "component": "Text", "text": prompt},
+        {"id": "actions", "component": "Row", "children": [f"pc_{i}" for i in range(len(options))]},
+    ]
+    for i, (label, message) in enumerate(zip(options, messages)):
+        components.extend([
+            {"id": f"name_{i}", "component": "Text", "text": label},
+            {"id": f"pc_{i}", "component": "Button", "child": f"name_{i}",
+             "action": {"event": {"name": f"choose_pc_{i}", "userMessage": message}}},
+        ])
+    if extra_component:
+        components.append(extra_component)
+        components[1]["children"].append(extra_component["id"])
+    message = {"version": "1.0", "createSurface": {
+        "surfaceId": "pc_choice_card", "catalogId": CATALOG,
+        "components": components, "dataModel": {},
+    }}
+    if extra_key:
+        message.update(extra_key)
+    return [message]
+
+
+def fence(payload):
+    body = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+    return f"```a2ui\n{body}\n```"
+
+
+def _stream(answer):
+    frames = [
+        ("meta", {"stream": True}),
+        ("delta", {"delta": answer}),
+        ("done", {"done": True, "conversation_id": CONVERSATION_ID, "turn_status": "complete"}),
+    ]
+    return "".join(f"event: {e}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n" for e, d in frames).encode()
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(SITE), **kwargs)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture(scope="module")
+def base():
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as web:
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{web.server_address[1]}"
+        web.shutdown()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    if sync_playwright is None:
+        pytest.skip("playwright is not installed")
+    with sync_playwright() as pw:
+        instance = pw.chromium.launch(headless=True)
+        yield instance
+        instance.close()
+
+
+@pytest.fixture(autouse=True)
+def _close_contexts(browser):
+    yield
+    for context in list(browser.contexts):
+        context.close()
+
+
+def open_chat(browser, base, answer, *, conversations=None, query="", outputs_state=None):
+    state = outputs_state if outputs_state is not None else {"saved": []}
+    context = browser.new_context(viewport={"width": 1440, "height": 950}, accept_downloads=True)
+    context.set_default_timeout(10000)
+
+    def route(handler):
+        path = urlsplit(handler.request.url).path
+        if path.endswith("/api/chat/stream"):
+            handler.fulfill(status=200, content_type="text/event-stream", body=_stream(answer))
+        elif path.endswith("/api/auth/status"):
+            handler.fulfill(status=200, content_type="application/json", body=json.dumps(SIGNED_IN))
+        elif path.startswith("/api/conversations/"):
+            detail = (conversations or {}).get(path.rsplit("/", 1)[-1])
+            if detail is not None:
+                handler.fulfill(status=200, content_type="application/json",
+                                body=json.dumps({"ok": True, "conversation": detail}, ensure_ascii=False))
+            else:
+                handler.fulfill(status=404, content_type="application/json", body="{}")
+        elif path.endswith("/api/conversations"):
+            handler.fulfill(status=200, content_type="application/json",
+                            body=json.dumps({"ok": True, "conversations": [], "has_more": False}))
+        elif "/api/projects" in handler.request.url:
+            handler.fulfill(status=200, content_type="application/json",
+                            body=json.dumps({"ok": True, "projects": [], "has_more": False}))
+        elif path.endswith("/api/outputs") and handler.request.method == "POST":
+            body = json.loads(handler.request.post_data or "{}")
+            state["saved"].append(body)
+            handler.fulfill(status=200, content_type="application/json",
+                            body=json.dumps({"ok": True, "output": {
+                                "id": "out_" + "a" * 32, "title": body.get("title", ""),
+                                "content": body.get("content", ""), "conversation_id": None, "project_id": None,
+                            }}))
+        elif path.endswith("/api/outputs") and handler.request.method == "GET":
+            handler.fulfill(status=200, content_type="application/json",
+                            body=json.dumps({"outputs": [], "next_cursor": None}))
+        elif "/api/" in handler.request.url:
+            handler.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True}))
+        else:
+            handler.continue_()
+
+    context.route("**/*", route)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.goto(f"{base}/{query}")
+    page.wait_for_selector("#messageInput")
+    page.wait_for_timeout(800)
+    page.errors = errors
+    return page, state
+
+
+def send(page, text="PC 파일을 지워줘"):
+    page.locator("#messageInput").fill(text)
+    page.locator("#sendButton").click()
+    page.wait_for_selector('.assistant-message[data-rich-response="true"]')
+    page.wait_for_timeout(300)
+
+
+@requires_browser
+@pytest.mark.parametrize("variant", ["mismatch", "seven", "unsupported", "extra_key"])
+def test_rejected_pc_card_shows_its_question_and_options_as_plain_text(browser, base, variant):
+    if variant == "mismatch":
+        messages = card(messages=[NAMES[0], "다른 답", NAMES[2]])
+    elif variant == "seven":
+        messages = card([f"PC-{i}" for i in range(1, 8)])
+    elif variant == "unsupported":
+        messages = card(extra_component={"id": "picked_list", "component": "Select", "options": NAMES})
+    else:
+        messages = card(extra_key={"metadata": {"note": "x"}})
+    page, _ = open_chat(browser, base, fence(messages))
+    send(page)
+    body = page.locator(".assistant-content").last.inner_text()
+    assert "createSurface" not in body and '"component"' not in body
+    assert page.locator('.rich-code-block code[data-language="a2ui"]').count() == 0
+    assert PROMPT in body
+    for name in (NAMES if variant != "seven" else [f"PC-{i}" for i in range(1, 8)]):
+        assert name in body
+    assert page.errors == []
+
+
+@requires_browser
+def test_unreadable_card_shows_notice_only_when_answer_has_no_other_text(browser, base):
+    page, _ = open_chat(browser, base, fence("{ broken json"))
+    send(page)
+    content = page.locator(".assistant-content").last.inner_text()
+    assert "broken json" not in content and "createSurface" not in content
+    assert "선택 카드를 보여 주지 못했어요. 글로 답해 주세요." in content
+    assert page.errors == []
+    page2, _ = open_chat(browser, base, "현재 온라인 상태인 PC가 3대 있습니다.\n\n" + fence("{ broken json"))
+    send(page2)
+    content2 = page2.locator(".assistant-content").last.inner_text()
+    assert "현재 온라인 상태인 PC가 3대 있습니다." in content2
+    assert "선택 카드를 보여 주지 못했어요" not in content2
+    assert "broken json" not in content2
+
+
+@requires_browser
+def test_json_code_block_and_unclosed_card_block_in_plain_ai_answer(browser, base):
+    json_answer = '보여 드릴게요.\n\n```json\n{"version":"1.0"}\n```'
+    page, _ = open_chat(browser, base, json_answer)
+    send(page)
+    code = page.locator('.assistant-content .rich-code-block code[data-language="json"]')
+    assert code.count() == 1 and '"version":"1.0"' in code.inner_text()
+
+    unclosed = "답입니다.\n\n```a2ui\n" + json.dumps(card(messages=[NAMES[0], "다른 답", NAMES[2]]), ensure_ascii=False)
+    page2, _ = open_chat(browser, base, unclosed)
+    send(page2)
+    content = page2.locator(".assistant-content").last.inner_text()
+    assert "답입니다." in content and PROMPT in content and "createSurface" not in content
+    assert page2.locator('.rich-code-block code[data-language="a2ui"]').count() == 0
+
+
+@requires_browser
+def test_reopened_conversation_uses_the_same_fallback(browser, base):
+    answer = fence(card(messages=[NAMES[0], "다른 답", NAMES[2]]))
+    detail = {"id": CONVERSATION_ID, "title": "지난 질문", "project_id": None, "messages": [
+        {"role": "user", "content": "지난 질문"},
+        {"role": "assistant", "content": answer},
+    ]}
+    page, _ = open_chat(browser, base, "무시됨", conversations={CONVERSATION_ID: detail},
+                        query=f"?notify=conversation&conversation_id={CONVERSATION_ID}")
+    page.wait_for_selector(".a2ui-fallback")
+    body = page.locator(".assistant-content").last.inner_text()
+    assert PROMPT in body and NAMES[0] in body and "createSurface" not in body
+    assert page.locator('.rich-code-block code[data-language="a2ui"]').count() == 0
+
+
+@requires_browser
+def test_exported_answer_uses_the_same_safe_fallback(browser, base):
+    page, state = open_chat(browser, base, fence(card(messages=[NAMES[0], "다른 답", NAMES[2]])))
+    send(page)
+    page.wait_for_function(
+        "() => { const b = document.querySelector('.answer-actions .answer-save'); return b && !b.hidden && !b.disabled; }")
+    page.locator(".answer-actions .answer-more").click()
+    page.locator(".answer-actions .answer-save").click()
+    for _ in range(50):
+        if state["saved"]:
+            break
+        page.wait_for_timeout(100)
+    assert state["saved"], "save request never reached the fixture"
+    saved = state["saved"][0]
+    assert "createSurface" not in saved["content"] and "createSurface" not in saved["title"]
+    assert PROMPT in saved["content"] and NAMES[0] in saved["content"]

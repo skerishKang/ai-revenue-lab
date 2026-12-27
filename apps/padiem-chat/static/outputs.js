@@ -228,6 +228,7 @@
     const out = [];
     let cursor = 0;
     let changed = false;
+    let droppedCard = false;
     while (cursor < lines.length) {
       const open = lines[cursor].match(/^\s*```([A-Za-z0-9_+.#-]*)\s*$/);
       if (!open || String(open[1]).toLowerCase() !== "a2ui") {
@@ -247,13 +248,16 @@
       if (api && typeof api.plainText === "function") {
         try { plain = api.plainText(body.join("\n")); } catch (_) { plain = null; }
       }
-      if (plain) {
-        out.push(plain);
-        changed = true;
-      } else {
-        for (let index = cursor; index < end; index += 1) out.push(lines[index]);
+      if (!plain && api && typeof api.fallbackText === "function") {
+        try { plain = api.fallbackText(body.join("\n")); } catch (_) { plain = null; }
       }
+      if (plain) out.push(plain);
+      else droppedCard = true;
+      changed = true;
       cursor = end;
+    }
+    if (changed && droppedCard && !out.join("").trim()) {
+      out.push(localeText("a2ui-fallback-failed", "선택 카드를 보여 주지 못했어요. 글로 답해 주세요."));
     }
     return changed ? out.join("\n") : raw;
   }
