@@ -552,6 +552,26 @@ const FRAMES = JSON.parse(process.argv[4]);
 const CONTENT_TYPE = process.argv[5];
 const ORCHESTRATION_JSON = JSON.parse(process.argv[6] || "null");
 
+const __pendingTimers = new Set();
+const __nativeSetTimeout = setTimeout;
+const __nativeClearTimeout = clearTimeout;
+function __trackedSetTimeout(fn, delay, ...args) {
+  const id = __nativeSetTimeout(() => {
+    __pendingTimers.delete(id);
+    fn(...args);
+  }, delay);
+  __pendingTimers.add(id);
+  return id;
+}
+function __trackedClearTimeout(id) {
+  __pendingTimers.delete(id);
+  __nativeClearTimeout(id);
+}
+function __clearPendingTimers() {
+  for (const id of __pendingTimers) __nativeClearTimeout(id);
+  __pendingTimers.clear();
+}
+
 function makeElement(tag) {
   const attrs = {};
   const classes = new Set();
@@ -839,8 +859,8 @@ const ctx = {
   TextEncoder,
   TextDecoder,
   AbortController,
-  setTimeout,
-  clearTimeout,
+  setTimeout: __trackedSetTimeout,
+  clearTimeout: __trackedClearTimeout,
   setImmediate,
   crypto: require("crypto").webcrypto,
   Uint8Array,
@@ -932,6 +952,7 @@ Object.assign(ctx, {
   const lastRequest = lastRequestRef;
   const queryIn = queryRef;
   __SCENARIO__
+  __clearPendingTimers();
   process.stdout.write(JSON.stringify(results));
 })().catch((err) => {
   process.stderr.write(String(err && err.stack || err));

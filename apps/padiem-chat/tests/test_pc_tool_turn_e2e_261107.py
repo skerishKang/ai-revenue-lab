@@ -520,7 +520,7 @@ def test_admin_reads_a_large_range_through_the_mcp_gateway(monkeypatch, tmp_path
         started = _call(client, "pc_shell_start", {"command": "echo synthetic"}).json()
         job = started["result"]["structuredContent"]["job_id"]
         history.rows[job].update(claimed=True, output=output)
-        args = {"job_id": job, "length": length}
+        args = {"job_id": job, "length": length, "wait_seconds": 0}
         running = _call(client, "pc_shell_read", args).json()["result"]["structuredContent"]
         assert running["status"] == "running"
         assert tuple(running[k] for k in ("offset", "bytes_returned", "next_offset",
