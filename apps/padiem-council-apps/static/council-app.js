@@ -3729,7 +3729,7 @@
           showSavedName(notice, outcome.file);
           // #10578 3: the just-saved record is drawn at once; its date comes
           // from the form so no other record has to be read first.
-          pendingArchiveSeed = { file: outcome.file, date: when ? when.slice(0, 10) : "" };
+          pendingArchiveSeed = { file: outcome.file, date: when ? when.slice(0, ARCHIVE_DATE_CHARS) : "" };
           await refreshArchive(archive);
         } else if (outcome.failure) {
           showSaveFailure(notice, panel.actions, outcome.failure, () => formSaveB.click());
@@ -3743,6 +3743,8 @@
       // record that was just saved carries its date from the form.
       const meetingMetaCache = new Map();
       const meetingFileStamp = (file) => String((file && (file.updated_at || file.created_at)) || "");
+      const ARCHIVE_DATE_CHARS = 10; // tier-limit-keep: 3 받는 쪽 한계 — YYYY-MM-DD 날짜 앞자리
+      const ARCHIVE_READ_LANES = 4; // tier-limit-keep: 3 받는 쪽 한계 — 기록 본문을 함께 읽는 줄기 수
       let pendingArchiveSeed = null;
       async function refreshArchive(arc, reset = false, seed = null) {
         const seeded = seed || pendingArchiveSeed;
@@ -3788,7 +3790,7 @@
           meetingMeta[String(file.id)] = meta;
         };
         const workers = [];
-        for (let i = 0; i < Math.min(4, queue.length); i += 1) {
+        for (let i = 0; i < Math.min(ARCHIVE_READ_LANES, queue.length); i += 1) {
           workers.push((async () => {
             while (queue.length) {
               const next = queue.shift();
