@@ -19,7 +19,6 @@ from .auto_grounding import EXPLICIT_SEARCH
 from .chat_attachment_followup import followup_context
 from .documents import DocumentAttachment
 from .grounding import GroundingError, grounding_fallback_fields
-from .history_constants import SEARCH_EVIDENCE_MARKER
 
 #: 검색어를 받지 않는다. 서버는 전처럼 회원의 질문 그대로 찾으므로, 파일의 글이 검색하는 곳으로 나가지 않는다.
 WEB_SEARCH_TOOL = ToolDefinition(
@@ -35,19 +34,6 @@ NOT_SEARCHED_NOTE = (
     "[웹 검색] 이번 차례에는 웹에서 찾지 않았습니다. 파일에 없는 바깥 사실을 답할 때는 웹에서 확인하지 않았다고 "
     "밝히고, 웹에서 찾아 달라고 하면 찾을 수 있다고 알려 주세요."
 )
-SEARCH_USED_NOTE = (
-    "[이전 검색] 표시된 앞선 답변은 검색으로 찾은 근거 자료를 사용해 작성했습니다. "
-    "앞선 답변에서 검색하지 않았다고 말하지 마세요. 같은 근거를 다시 볼 수 없으면 필요할 때 새로 찾거나 출처를 확인하세요."
-)
-
-def search_history_note(messages: list) -> str | None:
-    """Let the next turn know a prior answer came from a search, even without the evidence attached."""
-    for message in messages:
-        if (isinstance(message, dict) and message.get("role") == "assistant"
-                and isinstance(message.get("content"), str)
-                and SEARCH_EVIDENCE_MARKER in message["content"]):
-            return SEARCH_USED_NOTE
-    return None
 
 _CITED = re.compile(r"\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]")
 
@@ -161,13 +147,18 @@ async def model_search(
     if not uid or raw.get("web_search") or util_scope is not None:
         return None
     at_hand = await file_at_hand(request, uid, cid, project_id, messages, context)
-    if pc_request_requires_pc(latest_user_question(messages)) or not service.can_search(messages):
-        return None
-    decision = service.decide(messages, skill=skill, util_scope=util_scope)
-    if decision.reason == EXPLICIT_SEARCH:
-        return None
-    if not at_hand and decision.requires_search:
-        return None
+    if at_hand:
+        if pc_request_requires_pc(latest_user_question(messages)) or not service.can_search(messages):
+            return None
+        decision = service.decide(messages, skill=skill, util_scope=util_scope)
+        if decision.reason == EXPLICIT_SEARCH:
+            return None
+    else:
+        decision = service.decide(messages, skill=skill, util_scope=util_scope)
+        if decision.reason == EXPLICIT_SEARCH or decision.requires_search:
+            return None
+        if pc_request_requires_pc(latest_user_question(messages)) or not service.can_search(messages):
+            return None
     async with chat_request_tier_context(request, raw.get("tier", "free")):
         model_id = resolve_request_model_policy(messages).model_id
     if not await chat_pc_route_declares_tools(request, model_id):
@@ -176,6 +167,6 @@ async def model_search(
 
 
 __all__ = [
-    "NOT_SEARCHED_NOTE", "SEARCH_USED_NOTE", "WEB_SEARCH_TOOL", "ModelSearch", "cites_web", "file_at_hand", "file_before_search",
-    "model_search", "pc_tool_choice", "search_history_note",
+    "NOT_SEARCHED_NOTE", "WEB_SEARCH_TOOL", "ModelSearch", "cites_web", "file_at_hand", "file_before_search",
+    "model_search", "pc_tool_choice",
 ]

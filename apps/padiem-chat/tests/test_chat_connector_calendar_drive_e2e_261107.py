@@ -111,11 +111,14 @@ class _B14Gateway:
         tool_arguments: dict[str, Any] | None = None,
         answer: str = "일반 경로로 답변했습니다.",
         expected_context_title: str | None = None,
+        expected_tools: list[str] | None = None,
     ) -> None:
         self.tool_name = tool_name
         self.tool_arguments = tool_arguments or {}
         self.answer = answer
         self.expected_context_title = expected_context_title
+        self.expected_tools = expected_tools if expected_tools is not None else (
+            [tool_name] if tool_name is not None else [])
         self.raw_requests: list[bytes] = []
         self.requests: list[dict[str, Any]] = []
 
@@ -126,7 +129,7 @@ class _B14Gateway:
         self.requests.append(body)
         if self.tool_name is not None and body.get("tools"):
             names = [tool["function"]["name"] for tool in body["tools"]]
-            assert names == [self.tool_name], names
+            assert names == self.expected_tools, names
             tool_call = json.dumps(
                 {
                     "id": "call_e2e",
@@ -292,6 +295,7 @@ def test_a_max_calendar_turn_declares_serializes_executes_and_answers(
         },
         answer=f"연결된 캘린더에서 '{CALENDAR_TITLE}' 일정을 확인했습니다.",
         expected_context_title=CALENDAR_TITLE,
+        expected_tools=["calendar_read", "web_search"],
     )
     engine = _GoogleToolEngine()
 
@@ -305,7 +309,7 @@ def test_a_max_calendar_turn_declares_serializes_executes_and_answers(
     assert len(gateway.requests) == 2, gateway.requests
     first = gateway.requests[0]
     assert first["tool_choice"] == "auto"
-    assert [tool["function"]["name"] for tool in first["tools"]] == ["calendar_read"]
+    assert [tool["function"]["name"] for tool in first["tools"]] == ["calendar_read", "web_search"]
     parameters = first["tools"][0]["function"]["parameters"]
     assert parameters["required"] == ["calendarId", "timeMin", "timeMax"]
     # Actual serialized request bytes, not only the in-memory object: this is

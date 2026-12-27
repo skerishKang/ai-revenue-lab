@@ -155,12 +155,17 @@ async def test_search_fact_stays_in_model_history_next_turn(turn):
     turn.picks_web, turn.before = True, "찾아볼게요. "
     first = await ask(turn.world, STREAM, cid, PLACES_NO_RULE)
     cid = first["conversation_id"]
+    stored_answer = turn.world.db.execute(
+        "SELECT content FROM messages WHERE role='assistant' ORDER BY rowid DESC LIMIT 1").fetchone()[0]
     turn.picks_web = False
     await ask(turn.world, STREAM, cid, FOLLOWUP)
-    assert "<!--search_evidence_used:" in str(turn.world.model.messages[-1])
+    assert "<!--search_evidence_used" not in str(turn.world.model.messages[-1])
     context = turn.world.model.contexts[-1]
-    assert "검색" in context and "출처" in context
+    prefix = " ".join(stored_answer.split())[:60]
+    assert "[이전 검색] 아래 앞선 답변은" in context
     assert "검색하지 않았다고" in context
+    assert f"- 「{prefix}」" in context
+    assert "이전 대화의 내부 표시" not in context and "이 앞선 답변은" not in context
     assert len(turn.searches) == 1
 
 
@@ -171,9 +176,11 @@ async def test_search_fact_note_reaches_completed_chat_route(turn):
                             "retrieved_at": "2000-01-01T00:00:00Z"}],
     )
     await ask(turn.world, CHAT, cid, "그거 다시 설명해 줘")
-    assert "<!--search_evidence_used:" in str(turn.world.model.messages[-1])
+    assert "<!--search_evidence_used" not in str(turn.world.model.messages[-1])
     context = turn.world.model.contexts[-1]
-    assert "검색" in context and "검색하지 않았다고" in context
+    assert "[이전 검색] 아래 앞선 답변은" in context
+    assert "검색하지 않았다고" in context
+    assert f"- 「{ANSWER[:60]}」" in context
 
 
 async def test_without_native_tools_no_search_or_tool_for_plain_question(turn):
