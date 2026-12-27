@@ -55,7 +55,7 @@ def test_photo_delete_goes_to_trash_with_notice_and_roster_rewrite():
     after = obs["afterDelete"]
     assert obs["previewBefore"]["hidden"] is False, obs
     assert obs["previewBefore"]["names"] == ["첫째.png", "둘째.png", "셋째.png"], obs
-    assert after["deletes"] == 1, after
+    assert after["deletes"] == 3, after
     assert after["deleteUrl"] == "/api/projects/p1/files/" + obs["targetId"], after
     assert after["names"] == ["첫째.png", "셋째.png"], after
     assert after["count"] == "2장", after
@@ -133,8 +133,7 @@ def open_sns_case(browser, url, *, width=1280, restore_fail=False):
     by_id = {f["id"]: f for f in files}
     calls = {"delete": [], "restore": [], "roster_puts": []}
 
-    def meta(f):
-        return {k: v for k, v in f.items() if k != "text"}
+    def meta(f): return {k: v for k, v in f.items() if k != "text"}
 
     def mock(route):
         request = route.request
@@ -150,10 +149,16 @@ def open_sns_case(browser, url, *, width=1280, restore_fail=False):
                     "methods": {"password": True, "google": False}}
         elif path == "api/account/model-selection":
             data = {"allowed_tiers": ["free", "plus", "pro"], "restorable_tier": "pro"}
-        elif path == "api/projects":
-            data = {"projects": [{"id": "test-council", "name": "의원3종"}]}
+        elif path == "api/projects": data = {"projects": [{"id": "test-council", "name": "의원3종"}]}
         elif path == "api/projects/test-council/files":
-            data = {"files": [meta(f) for f in files]}
+            if method == "POST":
+                body = json.loads(request.post_data or "{}"); fid = "r" + str(len(files) + 1)
+                f = {"id": fid, "name": body.get("name", ""), "media_type": body.get("media_type", "text/plain"), "doc_kind": "", "content_chars": len(body.get("text", "")), "text": body.get("text", "")}
+                files.append(f); by_id[fid] = f
+                if f["name"] == "SNS 사진 구성.json": calls["roster_puts"].append(json.loads(f["text"]))
+                data = {"file": meta(f)}
+            else:
+                data = {"files": [meta(f) for f in files]}
         elif path.startswith("api/projects/test-council/files/") and path.endswith("/restore") and method == "POST":
             fid = path.split("/")[-2]
             calls["restore"].append(fid)
@@ -173,22 +178,17 @@ def open_sns_case(browser, url, *, width=1280, restore_fail=False):
             route.fulfill(status=200, content_type="image/jpeg", body=PHOTO)
             return
         elif path.startswith("api/projects/test-council/files/"):
-            fid = path.split("/")[-1]
+            fid = path.split("/")[-2] if path.endswith("/permanent") else path.split("/")[-1]
             f = by_id.get(fid)
             if method == "DELETE":
-                calls["delete"].append(fid)
+                if f and f["name"] != "SNS 사진 구성.json": calls["delete"].append(fid)
                 for i, x in enumerate(files):
                     if x["id"] == fid:
                         files.pop(i)
                         break
                 route.fulfill(status=204, body="")
                 return
-            if method == "PUT":
-                body = json.loads(request.post_data or "{}")
-                f["text"] = body.get("text", "")
-                calls["roster_puts"].append(json.loads(f["text"]))
-                data = {"file": meta(f), "previous": None}
-            elif f and f["name"] == "SNS 사진 구성.json":
+            if f and f["name"] == "SNS 사진 구성.json":
                 data = {"file": {"id": fid, "name": f["name"], "content": f["text"]}}
             else:
                 data = {"file": {"id": fid, "content": f["text"] if f else "",
