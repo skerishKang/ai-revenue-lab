@@ -241,7 +241,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there. If the request ends with changing a file, choose files_write."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -261,7 +261,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content. If the request ends with changing a file, choose files_write."
+                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
             },
             {
@@ -369,7 +369,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there. If the request ends with changing a file, choose files_write."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -389,7 +389,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content. If the request ends with changing a file, choose files_write."
+                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
             },
             {
@@ -497,7 +497,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there. If the request ends with changing a file, choose files_write."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -517,7 +517,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content. If the request ends with changing a file, choose files_write."
+                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
             },
             {

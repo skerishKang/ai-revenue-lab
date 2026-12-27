@@ -9,6 +9,7 @@ from app.b14_client import _execution_request
 from app.chat_connector_tools import CONNECTOR_TOOL_DECLARATIONS
 from app.chat_file_first import WEB_SEARCH_TOOL
 from app.chat_pc_drive import CHAT_PC_TOOL_DEFINITIONS, pc_tools_for_turn
+from app.model_first import pc_tools_for_context
 from app.task_modes import get_task_mode
 
 
@@ -41,3 +42,17 @@ def test_an_edit_turn_really_offers_the_edit_tool():
 @pytest.mark.parametrize("tools", [CONNECTOR_TOOL_DECLARATIONS, (WEB_SEARCH_TOOL,)])
 def test_a_turn_without_pc_tools_names_no_file_tool(tools):
     assert rule_four(tools) == "4. One step at a time: one job per tool call."
+
+
+@pytest.mark.parametrize("tools", [
+    CHAT_PC_TOOL_DEFINITIONS,
+    pc_tools_for_turn("파일을 바꾸지 마"),
+    pc_tools_for_context({"pc_tools": {"allowed_scopes": ["files_list", "files", "files_write"],
+                                       "device_id": "dev_a"}}, "작은메모.txt 읽어 줘"),
+    pc_tools_for_context({"pc_tools": {"allowed_scopes": ["files_list", "files"],
+                                       "device_id": "dev_a"}}, "견적서를 그 폴더로 옮겨 줘"),
+])
+def test_a_turn_without_files_write_never_mentions_it(tools):
+    assert "files_write" not in {tool.name for tool in tools}
+    text = rule_four(tools) + "\n" + "\n".join(tool.description for tool in tools)
+    assert "files_write" not in text

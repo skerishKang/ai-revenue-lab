@@ -207,11 +207,13 @@ def tool_names(context):
 
 
 def definitions(context):
+    offers_write = "files_write" in context["allowed_scopes"]
+    write_hint = " If the request ends with changing a file, choose files_write." if offers_write else ""
     descriptions = {
         "query_drives": ("Tell which drives the user's PC has. Never shows what is inside a drive; "
                          "use files_list for the contents of a drive or folder."),
-        "files_list": "List the names inside one PC drive or folder only. A pasted absolute Windows path inside an approved folder or drive is supported after server validation; never read file contents. If the request ends with changing a file, choose files_write.",
-        "files": "Read the requested PC file contents only when the user's turn asks for contents. If the request ends with changing a file, choose files_write.",
+        "files_list": ("List the names inside one PC drive or folder only. A pasted absolute Windows path inside an approved folder or drive is supported after server validation; never read file contents." + write_hint),
+        "files": ("Read the requested PC file contents only when the user's turn asks for contents." + write_hint),
         "files_write": ("Save, rename, move or delete one PC file, or create a folder; find or read it first "
                         "when needed. Do not choose it for read-only requests. Every change keeps the "
                         "original in a backup on the same drive and reports where it went."),
