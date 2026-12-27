@@ -253,6 +253,7 @@ def test_a_failed_registration_is_tried_again_once_and_a_running_or_unknown_one_
         db, feedback = database(full=True)
         try:
             store = D1MeshDeviceDriveStore(SqliteD1(db))
+            store._now = lambda: NOW
             await store.upsert_helper_ready(device_id=PC, state=OLD_READY, received_at=NOW)
             history = History()
             sent = []
