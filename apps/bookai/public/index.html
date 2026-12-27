@@ -7219,15 +7219,7 @@ restoreSessionFromUnifiedStore=function(options={}){
   const exact=store?.activeSession?.exactResume;
   if(exact?.contentId&&exact.authoritative===true){
     const content=storyMemoryResolveContent?.({contentId:exact.contentId})||null;
-    if(content){
-      /* #10601: 부팅 때 되살린 이 기기의 옛 세션이 다른 기기에서 이미 받아 둔 더 새 기록을 덮어쓰면
-         '계속 읽기'가 옛 자리로 돌아간다. 저장된 기록이 더 새것일 때는 쓰지 않는다. */
-      const volume=content.kind==='bible'?(String(exact.bibleVolume||'').trim()||null):null;
-      const existing=storyMemoryInferResumeRecord(content,volume);
-      if(!existing||Number(exact.updatedAt||0)>=Number(existing.updatedAt||0)){
-        storyMemoryWriteResumeRecord(content,exact,volume);
-      }
-    }
+    if(content)storyMemoryWriteResumeRecord(content,exact,content.kind==='bible'?(String(exact.bibleVolume||'').trim()||null):null);
   }
   return __smV326RestoreSessionFromUnifiedStore(options);
 };

@@ -47,8 +47,6 @@ body.smr-theme-dark{--sm-source-page-ink:#e2d4be}
   display:block;width:min(100%,696px);min-height:44px;font-size:13px;line-height:1.4;
   margin-left:0;margin-right:auto;word-break:keep-all;
 }
-/* #10601: 이어 보기 맨 아래에서 둥근 ⋯ 단추가 '다음 장' 오른쪽 끝을 덮지 않게 폭을 줄인다. */
-#reader.flow-mode #readerPageBody > .sm7573-next-chapter{width:calc(100% - 56px);margin-bottom:12px}
 @media(min-width:1920px){
   #reader #readerPageBody > .sm7573-next-chapter{width:100%;}
 }

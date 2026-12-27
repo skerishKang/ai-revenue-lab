@@ -311,6 +311,8 @@
       meta.delete('since:'+owner);
       await done;
       owner='';cache.clear();persisted.clear();recordMap.clear();writes=[];failure=null;
+      // 손님으로 이어서 쓸 수 있게 저장을 다시 연다.
+      retired=false;
       return {released:true,pending:0};
     });
   }

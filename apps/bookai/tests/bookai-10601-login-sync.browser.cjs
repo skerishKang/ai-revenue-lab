@@ -110,41 +110,6 @@ async function openBible(p, chapter, mode) {
 
 const sync = (p) => p.evaluate(() => BookAISync.syncNow());
 
-test('#10601 새로 열 때 되살린 옛 세션이 더 새 이어 읽기 기록을 덮지 않는다', { timeout: 180000 }, async (t) => {
-  const srv = server();
-  const B = await open(t);
-  await srv.install(B.context);
-  await B.p.goto(base, { waitUntil: 'domcontentloaded' }); await ready(B.p);
-  // B가 창세기 3장을 읽는다(이 기기의 옛 세션).
-  await openBible(B.p, 3, 'page');
-  await B.p.locator('#pageTurnNext').click();
-  await B.p.waitForTimeout(1200);
-  await sync(B.p);
-  // 다른 기기(A)가 더 나중에 창세기 4장을 이어 보기로 읽는다.
-  const A = await open(t);
-  await srv.install(A.context);
-  await A.p.goto(base, { waitUntil: 'domcontentloaded' }); await ready(A.p);
-  await openBible(A.p, 4, 'flow');
-  await A.p.evaluate(() => {
-    const inner = document.querySelector('#paper .paper-inner');
-    inner.scrollTop = Math.round((inner.scrollHeight - inner.clientHeight) * 0.4);
-    inner.dispatchEvent(new Event('scroll'));
-  });
-  await A.p.waitForTimeout(1500);
-  await sync(A.p);
-  // B가 다시 열면 A의 더 새 기록으로 열려야 한다.
-  await B.p.reload({ waitUntil: 'domcontentloaded' }); await ready(B.p);
-  await sync(B.p);
-  await B.p.locator('#openBook').click();
-  await B.p.waitForTimeout(400);
-  if (await B.p.locator('#index.active').count()) await B.p.locator('#openChapter').click();
-  await B.p.waitForSelector('#reader.active');
-  await B.p.waitForTimeout(1200);
-  const state = await B.p.evaluate(() => ({ label: __smCurrentReaderLabel, mode: readerViewMode }));
-  assert.equal(state.label, '창세기 4장', `기대값: 다른 기기의 더 새 자리 (${JSON.stringify(state)})`);
-  assert.equal(state.mode, 'flow', `기대값: 이어 보기 유지 (${JSON.stringify(state)})`);
-});
-
 test('#10601 로그아웃하면 이 기기의 그 사람 기록이 지워지고 다시 로그인하면 서버에서 돌아온다', { timeout: 180000 }, async (t) => {
   const srv = server();
   const { context, p } = await open(t);

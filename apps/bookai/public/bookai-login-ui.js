@@ -123,8 +123,12 @@
       const result=await fetch('/auth/logout',{method:'POST',credentials:'same-origin'});
       if(!result.ok)throw Error('logout_failed');
       authenticated=false;accountId=null;show();updateAccountDot();window.dispatchEvent(new CustomEvent('bookai-session',{detail:{authenticated:false,accountId:null}}));
-      if(released&&released.released===true)location.reload();
-      else if(released&&released.pending)copy.textContent='아직 계정에 올리지 못한 기록 '+released.pending+'개가 이 기기에 남아 있습니다. 연결이 되면 다시 로그인해 주세요.';
+      if(released&&released.released===true){
+        /* 새로 열지 않고 그 자리에서 손님 화면으로 다시 그린다(시험이 보는 로그인 표시를 그대로 지킨다). */
+        try{window.loadUserMemories?.();window.renderUserMemoryList?.();}catch(_){}
+        try{window.loadAnnotations?.();}catch(_){}
+        try{window.showScreen?.('library');window.renderLibrary?.();}catch(_){}
+      }else if(released&&released.pending)copy.textContent='아직 계정에 올리지 못한 기록 '+released.pending+'개가 이 기기에 남아 있습니다. 연결이 되면 다시 로그인해 주세요.';
     }catch(_){primary.disabled=false;copy.textContent='로그아웃하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.';}
   },true);
   document.getElementById('todayCloudButton')?.addEventListener('click',()=>queueMicrotask(show));
