@@ -1,10 +1,13 @@
 """Local, owner-linked attachment turns through the queue-backed history store."""
 import asyncio
 import json
+from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from _support.turn_save import (
     ANSWER, OWNER, QUESTION, ScriptedModel, body, chat_app, last_sse, open_store, post, sign_in,
@@ -96,3 +99,22 @@ async def first(world, *refs, **extra):
     )
     assert {row[0] for row in links} == {ref["file_id"] for ref in refs}
     return cid
+
+
+def three_pages(marker):
+    writer = PdfWriter()
+    font = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    }))
+    for value in (uuid4().hex, uuid4().hex, marker):
+        page = writer.add_blank_page(width=320, height=180)
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+        stream = DecodedStreamObject()
+        stream.set_data(f"BT /F1 10 Tf 12 90 Td ({value}) Tj ET".encode("ascii"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()

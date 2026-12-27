@@ -48,6 +48,14 @@ _UNREAD = (
     "이번 질문에 다음 파일의 본문은 제공되지 않았습니다. 읽었다고 말하거나 내용을 추측하지 마세요: "
 )
 
+#: 본문이 실린 때에만 함께 간다. 모델은 이 글로 파일이 이미 손에 있다는 것을 안다.
+FILE_NOTE = (
+    "[이 대화의 파일] 사용자가 이 대화에 붙인 파일의 본문이 이 안내와 함께 실려 있습니다. "
+    "그 파일에 대한 질문은 이 본문으로 바로 답하고, 그 파일을 읽으려고 도구를 부르지 마세요. "
+    "사용자가 웹에서 확인하거나 PC에서 할 일을 함께 부탁했으면 그 일도 하세요. "
+    "웹 근거가 함께 실려 있어도 답에 쓰지 않았으면 출처 번호를 붙이지 마세요."
+)
+
 
 def _size(text):
     return len(text.encode("utf-8"))
@@ -182,6 +190,10 @@ async def followup_context(request, uid, cid, project_id, messages, context, att
             parts, has_body = _fit(found.values(), room)
             if not parts:
                 return original
+            # 안내 때문에 문서가 밀려나지 않게, 남은 자리에만 붙인다.
+            if (has_body and FILE_NOTE not in (context or "")
+                    and sum(_size(part) + _size(_SEPARATOR) for part in parts) + _size(FILE_NOTE) <= room):
+                parts.append(FILE_NOTE)
             return PreparedContext(_SEPARATOR.join(filter(None, [context, *parts])),
                                    frozenset(found) if has_body else frozenset())
         return original

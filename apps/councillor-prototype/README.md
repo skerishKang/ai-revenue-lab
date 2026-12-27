@@ -24,7 +24,7 @@ python -m http.server 8792 --directory apps/councillor-prototype/dist
 - `static/miraen.json` — **내용 단일 소스.** 화면은 이 파일을 읽어 렌더링하고, 스크립트에는 내용을 복사하지 않습니다. `tests/`가 형식과 링크를 확인합니다.
 - `site.config.json` — 배포 기준 주소(`baseUrl`) 한 곳. HTML·`robots.txt`·`sitemap.xml`의 `__BASE_URL__`을 빌드할 때 이 값으로 바꿉니다.
 - `scripts/build-dist` — partials와 본문을 조립한 뒤 prerender를 적용해 `dist/`를 만듭니다. static·robots·sitemap·favicon만 복사하고 docs·tests·README·scripts는 넣지 않습니다. 내부 메뉴 링크는 `dist/`에서만 깨끗한 주소로 바꿉니다.
-- `scripts/check-links` — 공개한 외부 링크를 전부 GET해 4xx·5xx·시간초과를 보고합니다. PR이 아니라 주 1회 워크플로가 실행합니다.
+- `scripts/check-links` — 공개한 외부 링크를 전부 GET해 4xx·5xx·시간초과를 보고합니다. PR이 아니라 직접 실행(workflow_dispatch)으로만 돌립니다.
 
 ## 검증
 ```bash
@@ -39,6 +39,7 @@ python -m pytest apps/councillor-prototype/tests -q
 
 ## 배포
 `python scripts/build-dist`로 `dist/`를 만든 뒤 `dist/`를 배포합니다.
+- 배포할 때마다 국내 회선에서 `scripts/check-links`를 돌리고 결과를 배포 기록에 남긴다.
 
 ## 새 소식 유지 관리
 
