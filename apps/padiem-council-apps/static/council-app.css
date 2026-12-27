@@ -835,7 +835,9 @@ body.council-body {
 .council-sns-tabs { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 /* #10579 8: a check mark beside the medium that holds a post; never colour alone. */
 .council-sns-tab-check { margin-left: 6px; font-size: 15px; line-height: 1; }
-.council-sns-empty-line { margin: 0; }
+/* #10579 6: the '아직 없습니다' line takes the form's box, so its left edge
+   lines up with the form at every width (the 1024+ workspace widens it to 1000). */
+.council-sns-empty-line { margin: 0 auto; max-width: 720px; }
 /* #10579 3/4: one failure row per medium, each with its own action. */
 .council-sns-failure-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-right: 12px; }
 /* #10579 8: the rows sit beside the '!' (column 2), never on a line of their own. */
@@ -3691,6 +3693,7 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
 @media (min-width: 1024px) {
   html.council-in-workspace .council-card-body > .council-form,
   html.council-in-workspace .council-card-body:not(:has(.council-result:not([hidden]))) > .council-form,
+  html.council-in-workspace .council-card-body > .council-sns-empty-line,
   html.council-in-workspace .council-card-body > .council-tool-notice,
   html.council-in-workspace .council-card-body > .council-saved-list,
   html.council-in-workspace .council-card-body > .council-archive,

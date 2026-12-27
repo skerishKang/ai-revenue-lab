@@ -34,7 +34,7 @@ HOST = f"http://127.0.0.1:{PORT}"
 BASE = f"{HOST}/apps/council/"
 PROJECT = "test-council"
 FILES = f"/api/projects/{PROJECT}/files"
-HEIGHTS = {360: 780, 390: 844, 820: 1180, 1280: 900}
+HEIGHTS = {360: 780, 390: 844, 620: 900, 820: 1180, 1280: 900}
 STYLES = ("light", "classic", "modern", "dark", "minimal")
 ROSTER = "SNS 사진 구성.json"
 PLATFORMS = ("blog", "facebook", "instagram")
@@ -45,6 +45,11 @@ ANSWER = {
     "instagram": "인스타그램 본문입니다.",
 }
 SAVE_ALL_MIN = 2
+# #10579 review: named limits for the new layout checks (phones, alignment, rows).
+PHONE_MAX = 620
+EDGE_TOLERANCE = 1.5
+MARKER_COLUMN_MIN = 16
+MARKER_ROW_SLACK = 30
 
 S: dict = {}
 
@@ -745,3 +750,249 @@ def test_new_buttons_clear_layout_and_contrast_in_five_styles(browser):
                     assert contrast(b["color"], b["bg"], b["under"]) >= 4.5, (width, style, b)
                 assert m["buttons"][1]["border"] >= 1, (width, style, m["buttons"][1])
                 assert m["same"], (width, style)
+
+# ── #10579 review: the eight findings, one test per behaviour ───────────────
+
+_SHAPE = """() => { const p = document.querySelector('#councilSnsPreview'), b = document.querySelector('#councilSnsOutput');
+  return {preview: !p.hidden, hiddenBox: b.hidden, edit: document.querySelector('#councilSnsEdit').textContent,
+          text: p.innerText, photos: Array.from(p.querySelectorAll('img')).map(i => i.alt)}; }"""
+
+_MARKER_SHAPE = """() => { const line = document.querySelector('#councilSnsNotice'),
+  box = line.querySelector('.council-sns-failure-rows'), lr = line.getBoundingClientRect(), br = box.getBoundingClientRect();
+  return {col: getComputedStyle(box).gridColumnStart, lineH: lr.height, rowsH: br.height,
+          gapLeft: br.left - lr.left, padLeft: parseFloat(getComputedStyle(line).paddingLeft),
+          rowCount: box.querySelectorAll('.council-sns-failure-row').length}; }"""
+
+def test_batch_result_shows_preview_with_photo_and_button_names_match(browser):
+    with _open(browser, 390, chat_delay={"facebook": 0.8}) as (page, state):
+        _tool(page, "sns")
+        _fill(page)
+        _photo(page, ["현장.png"])
+        page.locator("#councilSnsGenerateAll").click()
+        # the moment the first post lands, the preview (with its photo) shows
+        page.wait_for_function("t => document.querySelector('#councilSnsOutput').value === t", arg=ANSWER["blog"])
+        first = page.evaluate(_SHAPE)
+        assert first["preview"] and first["hiddenBox"] and first["edit"] == "고치기", first
+        assert first["photos"] == ["현장.png"], first
+        _batch_done(page)
+        page.wait_for_function("() => document.querySelector('#councilSnsNotice').textContent === '세 매체 글이 준비됐습니다. 탭을 눌러 확인하세요.'")
+        for key in PLATFORMS:
+            _tab(page, key)
+            seen = page.evaluate(_SHAPE)
+            assert seen["preview"] and seen["hiddenBox"] and seen["edit"] == "고치기", (key, seen)
+            assert ANSWER[key] in seen["text"] and seen["photos"] == ["현장.png"], (key, seen)
+        # 고치기 keeps every tab in the edit screen, and the button says so
+        page.locator("#councilSnsEdit").click()
+        assert page.locator("#councilSnsOutput").is_visible() and page.locator("#councilSnsPreview").is_hidden()
+        assert page.locator("#councilSnsEdit").inner_text().strip() == "미리보기로"
+        _tab(page, "blog")
+        assert page.locator("#councilSnsOutput").is_visible() and page.locator("#councilSnsPreview").is_hidden()
+        assert page.locator("#councilSnsEdit").inner_text().strip() == "미리보기로"
+        assert _output(page).startswith("블로그 제목")
+
+def test_new_batch_clears_old_posts_and_a_failed_medium_is_not_saved(browser):
+    with _open(browser, 390) as (page, state):
+        _tool(page, "sns")
+        _fill(page, event="겨울 행사", content="겨울 행사 내용")
+        _batch(page)
+        page.wait_for_timeout(200)
+        page.locator("#councilSnsSaveAll").click()
+        page.wait_for_function("() => document.querySelector('#councilSnsNotice').textContent === '3개 글을 내 기록에 저장했습니다.'")
+        page.wait_for_timeout(200)
+        # a new event, and facebook fails: the old facebook post must not linger
+        page.locator("#councilSnsForm [name=event]").fill("봄 행사")
+        state["fail_chat"]["facebook"] = 1
+        _batch(page)
+        page.wait_for_function("() => document.querySelector('#councilSnsNotice').textContent.includes('페이스북 글을 만들지 못했습니다.')")
+        _tab(page, "facebook")
+        assert _output(page) == "" and page.locator("#councilSnsResult").is_hidden()
+        assert page.locator('.council-sns-tab[data-platform="facebook"] .council-sns-tab-check').count() == 0
+        _tab(page, "blog")
+        assert page.locator("#councilSnsSaveAll").inner_text().strip() == "두 글 모두 저장"
+        page.locator("#councilSnsSaveAll").click()
+        page.wait_for_function("() => document.querySelector('#councilSnsNotice').textContent === '2개 글을 내 기록에 저장했습니다.'")
+        _tab(page, "facebook")
+        assert page.locator("#councilSnsSave").is_disabled() and _output(page) == ""
+        names = sorted(f["name"] for f in state["files"].values() if f["doc_kind"] == "sns")
+        assert sorted(n.split("_")[1] for n in names if "봄 행사" in n) == ["블로그", "인스타그램"], names
+
+def test_unsaved_posts_ask_before_a_new_batch_and_cancel_keeps_them(browser):
+    with _open(browser, 390) as (page, state):
+        _tool(page, "sns")
+        _fill(page)
+        _photo(page, ["현장.png"])
+        _batch(page)
+        page.wait_for_timeout(150)
+        calls = len(state["chat"])
+        page.locator("#councilSnsGenerateAll").click()
+        confirm = page.locator("#councilSnsBatchConfirm")
+        confirm.wait_for(state="visible")
+        assert "저장하지 않은 글이 있습니다. 새로 만들까요?" in confirm.inner_text()
+        assert confirm.get_by_role("button", name="새로 만들기").count() == 1
+        assert confirm.get_by_role("button", name="취소").count() == 1
+        page.wait_for_timeout(250)
+        assert len(state["chat"]) == calls, state["chat"]
+        confirm.get_by_role("button", name="취소").click()
+        confirm.wait_for(state="hidden")
+        for key in PLATFORMS:
+            _tab(page, key)
+            assert _output(page) == ANSWER[key], key
+        assert page.locator("#councilSnsForm [name=event]").input_value() == "주민 정원 사업 설명회"
+        assert page.locator("#councilSnsForm [name=content]").input_value() == "정원 사업 신청 방법 안내"
+        assert page.locator(".council-photo-name").first.inner_text() == "현장.png"
+        page.locator("#councilSnsGenerateAll").click()
+        confirm.wait_for(state="visible")
+        confirm.get_by_role("button", name="새로 만들기").click()
+        _batch_done(page)
+        assert len(state["chat"]) == calls + 3
+        for key in PLATFORMS:
+            _tab(page, key)
+            assert _output(page) == ANSWER[key], key
+
+def test_save_keeps_the_medium_pressed_even_after_switching_tabs(browser):
+    with _open(browser, 390) as (page, state):
+        _tool(page, "sns")
+        _fill(page, event="겨울 행사", content="행사 내용")
+        _batch(page)
+        page.wait_for_timeout(200)
+        _tab(page, "blog")
+        page.locator("#councilSnsEdit").click()
+        page.locator("#councilSnsSave").click()
+        page.wait_for_function("() => document.querySelector('#councilSnsNotice').textContent.includes('내 기록에 저장했습니다')")
+        page.locator("#councilSnsOutput").fill("고친 블로그 글")
+        page.wait_for_timeout(150)
+        page.locator("#councilSnsSave").click()
+        page.locator(".council-save-choice").wait_for(state="visible")
+        # move to another medium while the name question is still open
+        _tab(page, "facebook")
+        page.locator("#councilSnsOutput").fill("페이스북에 적은 다른 글")
+        page.locator(".council-save-as-new").click()
+        page.wait_for_function("() => document.querySelectorAll('#councilSnsSaved .council-saved-open').length === 2")
+        page.wait_for_timeout(300)
+        sns_files = [f for f in state["files"].values() if f["doc_kind"] == "sns"]
+        assert sorted(f["content"] for f in sns_files) == ["고친 블로그 글", "블로그 제목\n\n블로그 본문입니다."], sns_files
+        assert any("블로그" in f["name"] and "(2)" in f["name"] for f in sns_files), sns_files
+        roster = _roster_json()
+        assert roster["draft"]["platform"] == "blog" and roster["draft"]["text"] == "고친 블로그 글", roster["draft"]
+        # the other medium's hand edit was never saved and is still there
+        assert _output(page) == "페이스북에 적은 다른 글"
+        assert page.locator('.council-sns-tab[data-platform="facebook"] .council-sns-tab-check').count() == 1
+        _tab(page, "instagram")
+        assert _output(page) == "인스타그램 본문입니다."
+
+def test_offtopic_notice_is_per_medium_and_uses_its_own_event_words(browser):
+    with _open(browser, 390) as (page, state):
+        _tool(page, "sns")
+        # only the instagram answer misses the event words
+        _fill(page, event="블로그 페이스북", content="정원 사업 신청 방법 안내")
+        _batch(page)
+        notice = page.locator("#councilSnsResultOfftopic")
+        for key, visible in (("blog", False), ("facebook", False), ("instagram", True)):
+            _tab(page, key)
+            assert notice.is_visible() == visible, key
+        page.locator("#councilSnsEdit").click()
+        page.locator("#councilSnsOutput").fill("인스타그램에 블로그 얘기 추가")
+        assert notice.is_hidden()
+        _tab(page, "blog")
+        page.locator("#councilSnsOutput").fill("행사와 상관없는 글")
+        assert notice.is_visible()
+        _tab(page, "facebook")
+        assert notice.is_hidden()
+
+def test_each_failure_row_retries_only_its_own_medium(browser):
+    with _open(browser, 390, fail_chat={"blog": 1, "instagram": 1}) as (page, state):
+        _tool(page, "sns")
+        _fill(page)
+        _batch(page)
+        rows = page.locator("#councilSnsNotice .council-sns-failure-row")
+        rows.first.wait_for(state="visible")
+        assert rows.count() == 2
+        page.locator("#councilSnsNotice .council-notice-retry", has_text="블로그 다시 만들기").click()
+        page.wait_for_function("() => document.querySelectorAll('#councilSnsNotice .council-sns-failure-row').length === 1")
+        _batch_done(page)
+        assert page.locator("#councilSnsNotice .council-sns-failure-text").all_inner_texts() == ["인스타그램 글을 만들지 못했습니다."]
+        assert page.locator("#councilSnsNotice .council-notice-retry").inner_text().strip() == "인스타그램 다시 만들기"
+        # the '!' keeps its own column beside the row, never a line of its own
+        m = page.evaluate(_MARKER_SHAPE)
+        assert m["col"] == "2" and m["rowCount"] == 1, m
+        assert m["gapLeft"] >= m["padLeft"] + MARKER_COLUMN_MIN, m
+        assert m["lineH"] <= m["rowsH"] + MARKER_ROW_SLACK, m
+        page.locator("#councilSnsNotice .council-notice-retry").click()
+        page.wait_for_function("() => document.querySelector('#councilSnsNotice').textContent === '인스타그램 글을 만들었습니다.'")
+        _batch_done(page)
+        for key in PLATFORMS:
+            _tab(page, key)
+            assert _output(page) == ANSWER[key], key
+        assert [c["platform"] for c in state["chat"]] == ["blog", "facebook", "instagram", "blog", "instagram"]
+    with _open(browser, 390) as (page, state):
+        _tool(page, "sns")
+        _fill(page, event="겨울 행사", content="행사 내용")
+        _batch(page)
+        page.wait_for_timeout(150)
+        today = page.evaluate("() => { const d = new Date(), p = n => n < 10 ? '0' + n : String(n);"
+                              " return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }")
+        state["fail_post_names"].update(["SNS_블로그_겨울 행사_" + today + ".txt",
+                                         "SNS_인스타그램_겨울 행사_" + today + ".txt"])
+        page.locator("#councilSnsSaveAll").click()
+        page.wait_for_function("() => document.querySelectorAll('#councilSnsNotice .council-sns-failure-row').length === 2")
+        state["fail_post_names"].clear()
+        page.locator("#councilSnsNotice .council-notice-retry").first.click()
+        page.wait_for_function("() => document.querySelectorAll('#councilSnsNotice .council-sns-failure-row').length === 1")
+        assert page.locator("#councilSnsNotice .council-sns-failure-text").all_inner_texts() == ["인스타그램 글을 저장하지 못했습니다."]
+        saved = sorted(f["name"] for f in state["files"].values() if f["doc_kind"] == "sns")
+        assert len(saved) == 2 and any("블로그" in n for n in saved) and all("인스타그램" not in n for n in saved), saved
+        page.locator("#councilSnsNotice .council-notice-retry").click()
+        page.wait_for_function("() => document.querySelector('#councilSnsNotice').textContent === '1개 글을 내 기록에 저장했습니다.'")
+        assert len([f for f in state["files"].values() if f["doc_kind"] == "sns"]) == 3
+
+def test_empty_line_shows_only_between_media_and_lines_up_with_the_form(browser):
+    for width in (390, 1280):
+        with _open(browser, width, fail_chat={"facebook": 1}, chat_delay={"blog": 0.8}) as (page, state):
+            _tool(page, "sns")
+            line = page.locator("#councilSnsEmptyLine")
+            assert line.is_hidden(), width
+            _fill(page)
+            page.locator("#councilSnsGenerateAll").click()
+            page.wait_for_function("() => (document.querySelector('#councilSnsNotice').textContent || '').includes('만드는 중')")
+            _tab(page, "facebook")
+            assert line.is_hidden() and line.text_content() == "", width
+            _batch_done(page)
+            page.wait_for_function("() => !document.querySelector('#councilSnsEmptyLine').hidden")
+            assert line.inner_text().strip() == "페이스북 글은 아직 없습니다.", width
+            edges = page.evaluate("() => ({line: document.querySelector('#councilSnsEmptyLine').getBoundingClientRect().left,"
+                                  " form: document.querySelector('#councilSnsForm').getBoundingClientRect().left})")
+            assert abs(edges["line"] - edges["form"]) <= EDGE_TOLERANCE, (width, edges)
+            _tab(page, "blog")
+            assert line.is_hidden(), width
+
+def test_phone_buttons_share_the_line_and_only_the_pressed_one_says_busy(browser):
+    for width in (360, 390, PHONE_MAX):
+        with _open(browser, width) as (page, state):
+            _tool(page, "sns")
+            m = page.evaluate("() => { const g = document.querySelector('#councilSnsGenerate').getBoundingClientRect(),"
+                              " a = document.querySelector('#councilSnsGenerateAll').getBoundingClientRect(),"
+                              " f = document.querySelector('#councilSnsForm .council-form-actions').getBoundingClientRect();"
+                              " return {gw: g.width, aw: a.width, fw: f.width, gbottom: g.bottom, atop: a.top}; }")
+            assert abs(m["gw"] - m["aw"]) <= EDGE_TOLERANCE and abs(m["aw"] - m["fw"]) <= EDGE_TOLERANCE, (width, m)
+            assert m["atop"] >= m["gbottom"] - EDGE_TOLERANCE, (width, m)
+    with _open(browser, 390, chat_delay={"blog": 0.8}) as (page, state):
+        _tool(page, "sns")
+        _fill(page)
+        page.locator("#councilSnsGenerate").click()
+        page.wait_for_function("() => document.querySelector('#councilSnsGenerate').textContent.indexOf('생성 중') === 0")
+        single = page.evaluate("() => ({gen: document.querySelector('#councilSnsGenerate').textContent, all:"
+                               " document.querySelector('#councilSnsGenerateAll').textContent,"
+                               " allOff: document.querySelector('#councilSnsGenerateAll').disabled})")
+        assert single["gen"].startswith("생성 중") and single["all"] == "세 매체 한 번에" and single["allOff"], single
+        _batch_done(page)
+        page.wait_for_function("() => document.querySelector('#councilSnsGenerate').textContent === '초안 생성'"
+                               " && !document.querySelector('#councilSnsGenerateAll').disabled")
+        page.locator("#councilSnsGenerateAll").click()
+        page.locator("#councilSnsBatchConfirm").wait_for(state="visible")
+        page.locator("#councilSnsBatchYes").click()
+        page.wait_for_function("() => document.querySelector('#councilSnsGenerateAll').textContent.indexOf('생성 중') === 0")
+        batch = page.evaluate("() => ({gen: document.querySelector('#councilSnsGenerate').textContent, genOff:"
+                              " document.querySelector('#councilSnsGenerate').disabled,"
+                              " all: document.querySelector('#councilSnsGenerateAll').textContent})")
+        assert batch["gen"] == "초안 생성" and batch["genOff"] and batch["all"].startswith("생성 중"), batch
+        _batch_done(page)
