@@ -413,7 +413,7 @@ PC_EDIT_TOOL_DEFINITION = ToolDefinition(
 #: The owner's own words that ask for a change. A request that only reads
 #: never matches, so opening the write lane is the request's own decision.
 _PC_WRITE_INTENT = re.compile(
-    r"(저장|써\s*줘|작성|고쳐|수정|바꿔|변경|옮겨|이동|이름.{0,6}바|지워|삭제"
+    r"(저장|써\s*줘|작성|고쳐|수정|바꾸|바꿔|변경|옮겨|이동|이름.{0,6}바|지워|삭제"
     r"|찾아.{0,6}바꿔|일부.{0,6}(?:바꿔|수정|편집)"
     r"|\b(save|write|fix|edit|replace|rename|move|delete|remove)\b)",
     re.IGNORECASE,
@@ -706,17 +706,23 @@ def chat_pc_plan_for_tool(tool_name: str) -> dict[str, Any] | None:
 
 
 def _declared_plan_for_tool(
-    tool_name: str, declared_plan: Any,
+    tool_name: str, declared_plan: Any, *,
+    user_text: Any = None, offered_tools: Any = (),
 ) -> dict[str, Any] | None:
     """The tool-derived plan, optionally narrowed to list-only.
 
     A supplied plan is not authority: it may only drop the read step of the
-    ``files`` plan. Every other value falls back to the exact plan the tool
-    name selects, so no caller can widen the Engine's scope.
+    ``files`` plan. On a turn whose own words ask for a change, a read tool
+    opens the write plan when that tool was offered, because finding the named
+    file is part of the same admitted write scope.
     """
     derived = chat_pc_plan_for_tool(tool_name)
     if derived is None:
         return None
+    if (tool_name in ("files", "files_list")
+            and isinstance(user_text, str) and "files_write" in offered_tools
+            and pc_write_intent(user_text)):
+        return build_chat_pc_files_write_agent_plan()
     if not isinstance(declared_plan, Mapping):
         return derived
     if dict(declared_plan) == derived:
@@ -1726,10 +1732,14 @@ async def execute_chat_pc_drive_lane(
     selected = selected_tool if isinstance(selected_tool, str) else None
     if selected is None:
         return None
-    agent_plan = _declared_plan_for_tool(selected, declared_plan)
+    offered = getattr(getattr(request, "state", None), "offered_pc_tools", ())
+    agent_plan = _declared_plan_for_tool(
+        selected, declared_plan, user_text=execution_text,
+        offered_tools=tuple(offered) if isinstance(offered, (set, frozenset, list, tuple)) else (),
+    )
     if agent_plan is None:
         return None
-    files_only = selected in ("files_list", "files")
+    files_only = selected in ("files_list", "files") and _pc_required_action(agent_plan) != "write"
     client_run_id = _client_lane_run_id(run_id)
     store: HistoryStore | None = getattr(request.app.state, "history_store", None)
     if store is None:

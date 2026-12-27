@@ -1024,8 +1024,17 @@ class OrchestrationEngineService:
             # may offer a second step over the same authority (a name search
             # beside a listing, #6460), and the plan shape already fixed which
             # scope this run is. Server grants are still intersected on top.
-            from kagent.pc_query_adapter import CHAT_APP_ID, PC_NAMES_TOOL_IDS, PC_REQUEST_SCOPE_TOOLS
-            scope_tools = frozenset(PC_REQUEST_SCOPE_TOOLS[ceiling])
+            from kagent.pc_query_adapter import (
+                CHAT_APP_ID, PC_CHAT_REQUEST_SCOPE_TOOLS, PC_NAMES_TOOL_IDS,
+                PC_REQUEST_SCOPE_TOOLS,
+            )
+            table = PC_REQUEST_SCOPE_TOOLS
+            if app_id == CHAT_APP_ID and pc_gateway is None and shape == (
+                    ("write_file", "claw.pc.write_file"),
+                    ("move_file", "claw.pc.move_file"),
+                    ("delete_file", "claw.pc.delete_file")):
+                table = PC_CHAT_REQUEST_SCOPE_TOOLS
+            scope_tools = frozenset(table[ceiling])
             if (app_id == CHAT_APP_ID and pc_gateway is None and declared_plan is None
                     and scope_tools <= PC_NAMES_TOOL_IDS):
                 # The first Chat model took "which drives" for "what is in this drive", or the

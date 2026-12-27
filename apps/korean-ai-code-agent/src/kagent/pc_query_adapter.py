@@ -244,6 +244,16 @@ PC_REQUEST_SCOPE_TOOLS = {
 #: ceiling for that turn, not a scope of its own: the signed claim stays
 #: ``files_list``, and the folder and the PC are still checked at each dispatch.
 PC_NAMES_TOOL_IDS = PC_REQUEST_SCOPE_TOOLS["files_list"] | PC_REQUEST_SCOPE_TOOLS["query_drives"]
+#: On a Chat turn that asked to change a file, finding the named file and reading
+#: it are part of the same admitted write scope. Other products keep the table
+#: above unchanged.
+PC_CHAT_WRITE_TOOL_IDS = PC_FILE_WRITE_TOOL_IDS | frozenset({
+    PC_LIST_FILES_TOOL_ID, PC_READ_FILE_TOOL_ID, PC_SEARCH_FILES_TOOL_ID,
+})
+PC_CHAT_REQUEST_SCOPE_TOOLS = {
+    **PC_REQUEST_SCOPE_TOOLS,
+    "files_write": PC_CHAT_WRITE_TOOL_IDS,
+}
 
 
 # #5015: the closed set of PC step details this product may name. Core keeps
@@ -923,6 +933,7 @@ class StructuredPCQueryStepDriver:
         # The trusted plan fixes the execution scope before any invocation.
         # Legacy drive/list calls may omit it; a read requires an admitted ceiling.
         self._allowed_tool_ids = allowed_tool_ids
+        self._scope_table = PC_REQUEST_SCOPE_TOOLS
         self._request_scope_enabled = False
         self._names_only = False
         self._remote_tool_ids = frozenset()
@@ -947,6 +958,11 @@ class StructuredPCQueryStepDriver:
         ):
             raise ValueError("invalid declared PC request plan")
         self._request_scope_enabled = True
+        self._scope_table = (
+            PC_CHAT_REQUEST_SCOPE_TOOLS
+            if getattr(authorization, "app_id", None) == CHAT_APP_ID
+            else PC_REQUEST_SCOPE_TOOLS
+        )
         # A server-authored gateway request may name an absolute folder path
         # (the external connector's caller-chosen root). The signed handler and
         # the registered-root check, not this model-output validator, decide
@@ -982,7 +998,7 @@ class StructuredPCQueryStepDriver:
     def _admitted_tool_ids(self, admitted: Any) -> frozenset[str]:
         if self._names_only and admitted == "files_list":
             return PC_NAMES_TOOL_IDS
-        return PC_REQUEST_SCOPE_TOOLS.get(admitted, frozenset())
+        return self._scope_table.get(admitted, frozenset())
 
     def _admit_request_scope(self, decision: Mapping[str, Any]) -> None:
         """First decision only; neither later plans nor intent can widen it."""
@@ -1012,14 +1028,18 @@ class StructuredPCQueryStepDriver:
             }.get(first_tool) if decision.get("action") == "tool" and isinstance(first_tool, str) else None
             if proposed is None and isinstance(first_tool, str):
                 proposed = remote_requested_scope(first_tool, decision.get("arguments"))
-        if not isinstance(proposed, str) or proposed not in PC_REQUEST_SCOPE_TOOLS or proposed == "none":
+        if not isinstance(proposed, str) or proposed not in self._scope_table or proposed == "none":
             proposed, source = "none", "missing"
         if self._names_only and proposed == "query_drives":
             proposed = "files_list"
-        allowed = PC_REQUEST_SCOPE_TOOLS[proposed] & (self._allowed_tool_ids or frozenset())
-        admitted = next((name for name, tools in PC_REQUEST_SCOPE_TOOLS.items() if tools == allowed), "none")
+        allowed = self._scope_table[proposed] & (self._allowed_tool_ids or frozenset())
+        admitted = next(
+            (name for name, tools in (*self._scope_table.items(), *PC_REQUEST_SCOPE_TOOLS.items())
+             if tools == allowed), "none")
         # Unrepresentable partial grants fail closed; no implicit list grant.
-        self._allowed_tool_ids = self._admitted_tool_ids(admitted)
+        # Intersect again so an admitted scope never widens the server grants.
+        self._allowed_tool_ids = self._admitted_tool_ids(admitted) & (
+            self._allowed_tool_ids or frozenset())
         self.scope_state["claim"] = {
             "version": 1, "requested": proposed, "admitted": admitted,
             "source": source,
@@ -1036,7 +1056,8 @@ class StructuredPCQueryStepDriver:
                     ("browser_read", PC_BROWSER_READ_TOOL_ID),
                     ("browser_screenshot", PC_BROWSER_SCREENSHOT_TOOL_ID),
                     ("browser_act", PC_BROWSER_ACT_TOOL_ID))
-                    if tool in PC_REQUEST_SCOPE_TOOLS[admitted]],
+                    if tool in self._scope_table[admitted]
+                    and tool in self._allowed_tool_ids],
         }
 
     async def _record_admitted_scope(self) -> None:
