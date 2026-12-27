@@ -2641,6 +2641,9 @@
           // text too; the last explicit 저장 wins.
           if (carriedDraft && carriedDraft.text) {
             roster.draft = { text: carriedDraft.text, platform: carriedDraft.platform || platform, tone: carriedDraft.tone || toneSel.value };
+            // The post this composition was last saved as, so re-entry still knows
+            // which post is on screen when a shared photo leaves it.
+            if (carriedDraft.postId) roster.draft.postId = String(carriedDraft.postId);
           }
           const posts = {};
           Object.keys(savedPostPhotos).forEach((key) => {
@@ -3261,7 +3264,7 @@
             }
             // The reopened post's own text, platform and tone become the saved
             // draft that rides the next roster write.
-            lastSavedDraft = { text: content, platform: platform, tone: toneSel.value };
+            lastSavedDraft = { text: content, platform: platform, tone: toneSel.value, postId: String(f.id) };
             refreshSave();
             setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
           });
@@ -3302,6 +3305,7 @@
             // rides future roster rewrites, so a later photo change never
             // silently drops the saved text.
             lastSavedDraft = savedDraft;
+            if (savedDraft.postId) openedPostId = String(savedDraft.postId);
             if (savedDraft.tone) {
               const toneOptions = Array.from(toneSel.querySelectorAll("option")).map((o) => o.value);
               if (toneOptions.indexOf(savedDraft.tone) >= 0) toneSel.value = savedDraft.tone;
@@ -3458,6 +3462,7 @@
             if (own.length) savedPostPhotos[String(outcome.file.id)] = own;
             else delete savedPostPhotos[String(outcome.file.id)];
             openedPostId = String(outcome.file.id);
+            lastSavedDraft.postId = String(outcome.file.id);
           }
           await writePhotoRoster(pid, lastSavedDraft);
           await refreshSnsList();
