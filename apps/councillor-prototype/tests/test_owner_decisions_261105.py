@@ -159,12 +159,15 @@ def test_old_council_records_say_which_council_they_came_from() -> None:
             assert "제9대 광주광역시의회" in notes, tile["title"]
 
 
-def test_the_link_check_runs_weekly_and_not_on_pull_requests() -> None:
+def test_the_link_check_runs_only_on_manual_dispatch_and_not_on_pull_requests() -> None:
     workflow = (ROOT.parents[1] / ".github/workflows/padiem-councillor-prototype-ci.yml").read_text(encoding="utf-8")
-    assert "0 0 * * 1" in workflow, "the weekly link check lost its schedule"
+    assert "schedule" not in workflow and "0 0 * * 1" not in workflow, "the weekly link check must be gone"
+    trigger_block = workflow.split("jobs:", 1)[0]
+    assert "workflow_dispatch:" in trigger_block, "the link check must stay manually runnable"
     assert "external-links" in workflow and "scripts/check-links" in workflow
     job = workflow.split("external-links:", 1)[1]
-    assert "github.event_name == 'schedule'" in job, "the link check must stay out of the PR lane"
+    assert "if: github.event_name == 'workflow_dispatch'" in job, "the link check must run only on manual dispatch"
+    assert "schedule" not in job and "pull_request" not in job, "the link check must stay out of the PR lane"
 
 
 def test_the_build_rewrites_internal_links_to_clean_urls() -> None:
