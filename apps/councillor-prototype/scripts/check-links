@@ -4,9 +4,9 @@
 Checked: activity records, media tiles, social channels, policy cards and every
 absolute href in the six HTML pages. A 4xx, 5xx or a timeout fails the run; a
 5xx, 429 or a connection failure is retried once after a short pause first, so a
-council server hiccup does not raise a false alarm. The weekly workflow runs this,
-not the pull-request lane: an external council page having a bad day must not
-block a content change.
+council server hiccup does not raise a false alarm. A manual workflow_dispatch
+run checks this, not the pull-request lane: an external council page having a bad day
+must not block a content change.
 """
 from __future__ import annotations
 

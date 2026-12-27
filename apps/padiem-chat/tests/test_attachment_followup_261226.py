@@ -12,10 +12,8 @@ from uuid import uuid4
 
 import pytest
 from PIL import Image
-from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from _support.attachment_followup import CHAT, FOLLOWUP, STREAM, ask, first, upload, world
+from _support.attachment_followup import CHAT, FOLLOWUP, STREAM, ask, first, three_pages, upload, world
 from _support.turn_save import ANSWER, OWNER, QUESTION, body, last_sse, post, saved_turns
 from app import attachments, chat_routes, documents, tus_chat_attachment
 from app.chat_attachment_links import attachment_object_keys
@@ -41,25 +39,6 @@ async def test_followup_gets_same_private_document_not_the_previous_answer(world
     assert marker not in json.dumps(result)
     assert marker not in str(world.model.messages[-1])
     assert [item[1] for item in saved_turns(world.db)[0]] == [QUESTION, ANSWER, FOLLOWUP, ANSWER]
-
-
-def three_pages(marker):
-    writer = PdfWriter()
-    font = writer._add_object(DictionaryObject({
-        NameObject("/Type"): NameObject("/Font"),
-        NameObject("/Subtype"): NameObject("/Type1"),
-        NameObject("/BaseFont"): NameObject("/Helvetica"),
-    }))
-    for value in (uuid4().hex, uuid4().hex, marker):
-        page = writer.add_blank_page(width=320, height=180)
-        page[NameObject("/Resources")] = DictionaryObject({
-            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
-        stream = DecodedStreamObject()
-        stream.set_data(f"BT /F1 10 Tf 12 90 Td ({value}) Tj ET".encode("ascii"))
-        page[NameObject("/Contents")] = writer._add_object(stream)
-    buf = BytesIO()
-    writer.write(buf)
-    return buf.getvalue()
 
 
 @pytest.mark.parametrize("path", [CHAT, STREAM])

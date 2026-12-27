@@ -574,14 +574,15 @@ jobs:
           # list is split by measured time (b62_chat_pytest_shard_weights.json):
           # longest file first, each onto the lightest shard. The script checks
           # that the union of the four shards is exactly the full list and no
-          # file runs twice, and fails closed otherwise.
+          # file runs twice, and fails closed otherwise. pytest scans tests once
+          # and b62_shard_select skips files outside this shard's list.
           mapfile -t all < <(find tests -name 'test_*.py' -type f | LC_ALL=C sort)
           test "${#all[@]}" -gt 0
           printf '%s\n' "${all[@]}" | python3 ../../.github/scripts/b62_chat_pytest_shards.py --shards "$SHARDS" --shard "$SHARD" > "$RUNNER_TEMP/b62-chat-shard-files.txt"
           mapfile -t mine < "$RUNNER_TEMP/b62-chat-shard-files.txt"
           test "${#mine[@]}" -gt 0
           echo "B62_CHAT_SHARD=$SHARD/$SHARDS files=${#mine[@]} total=${#all[@]}"
-          uv run --locked python -m pytest -q "${mine[@]}"
+          B62_CHAT_SHARD_LIST="$RUNNER_TEMP/b62-chat-shard-files.txt" PYTHONPATH=../../.github/scripts uv run --locked python -m pytest -q -p b62_shard_select tests
 
   # #7981: date-dependent golden contracts must run on every PR, because a
   # midnight rollover can break them without any app change. Small enough to
