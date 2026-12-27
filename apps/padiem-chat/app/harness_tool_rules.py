@@ -9,6 +9,7 @@ surface change will consume.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 HARNESS_RULES_VERSION = "padiem-harness-tool-rules.v1"
@@ -27,16 +28,30 @@ HARNESS_TOOL_RULES = (
     "needs confirmation (what).\n"
     "3. On error or limit: try a different approach once in the same turn. If that still "
     "fails, record where you are stuck and stop so the person can continue by saying so.\n"
-    "4. One shell step at a time: do not chain many jobs into one shell line. Prefer the "
-    "dedicated file tools (pc_read, pc_write, pc_edit, pc_search) for reading, writing, "
-    "editing and searching; use the shell only to run programs, tests and git, one job "
-    "per call, and check the exit code and error output.\n"
+    "4. One step at a time: one job per tool call.{files}\n"
     "5. For multi-step work, list the steps first, then work through them.\n"
     "6. End-of-turn status line (exactly one, as the last line):\n"
     "   [turn-status: complete]\n"
     "   [turn-status: in-progress] next: <one line>\n"
     "   [turn-status: needs-confirmation] what: <one line>"
 )
+
+# Only the tools this turn really offers are named; a name the model was not given
+# sends it to a tool that does not exist. A Chat turn has no shell tool.
+_FILE_TOOLS = (
+    ("files_list", "to see what is in a folder"),
+    ("files", "to find and read files"),
+    ("files_write", "to save, move or delete a file"),
+    ("files_edit", "to change part of a file"),
+)
+
+
+def harness_tool_rules(tool_names: Iterable[str]) -> str:
+    """The tool rules for a turn that offers these tools."""
+    offered = set(tool_names)
+    named = ", ".join(f"{name} {use}" for name, use in _FILE_TOOLS if name in offered)
+    return HARNESS_TOOL_RULES.replace("{files}", f" For files on the user's PC use {named}." if named else "")
+
 
 TURN_STATUS_COMPLETE = "complete"
 TURN_STATUS_IN_PROGRESS = "in_progress"
@@ -127,6 +142,7 @@ def parse_turn_status(answer: Any) -> dict[str, Any]:
 __all__ = [
     "HARNESS_RULES_VERSION",
     "HARNESS_TOOL_RULES",
+    "harness_tool_rules",
     "TURN_STATUS_COMPLETE",
     "TURN_STATUS_IN_PROGRESS",
     "TURN_STATUS_NEEDS_CONFIRMATION",
