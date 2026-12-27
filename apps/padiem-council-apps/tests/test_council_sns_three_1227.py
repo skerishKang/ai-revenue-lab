@@ -310,7 +310,7 @@ def _open(browser, width=390, style="light", files=None, **extra):
 def _tool(page, tool):
     page.locator(f'button.council-card-select[data-tool="{tool}"]').first.click()
     page.locator(f'html[data-active-tool="{tool}"] #councilBack').wait_for()
-    page.wait_for_timeout(200)
+    page.wait_for_timeout(40)
 
 
 def _pick_photos(page, names):
@@ -542,7 +542,6 @@ def test_save_all_uses_own_names_renames_a_clash_and_writes_the_roster_once(brow
         _fill(page, event="겨울 행사", content="행사 내용")
         _photo(page, ["현장.png"])
         _batch(page)
-        page.wait_for_timeout(300)
         before = state["roster_posts"]
         last = len(state["chat"])
         page.locator("#councilSnsSaveAll").click()
@@ -585,7 +584,6 @@ def test_save_all_partial_failure_keeps_what_worked_and_names_the_rest(browser):
         _tool(page, "sns")
         _fill(page, event="겨울 행사", content="행사 내용")
         _batch(page)
-        page.wait_for_timeout(200)
         assert not [f for f in state["files"].values() if f["doc_kind"] == "sns"]
         today = page.evaluate(
             "() => { const d = new Date(); const p = n => n < 10 ? '0' + n : String(n);"
@@ -599,7 +597,6 @@ def test_save_all_partial_failure_keeps_what_worked_and_names_the_rest(browser):
         saved = sorted(f["name"] for f in state["files"].values() if f["doc_kind"] == "sns")
         assert len(saved) == 2 and all("페이스북" not in n for n in saved), saved
         _tab(page, "blog")
-        page.wait_for_timeout(50)
         assert page.locator("#councilSnsSaveAll").count() == 0
         state["fail_post_names"].clear()
         page.locator("#councilSnsNotice .council-notice-retry").click()
@@ -613,16 +610,14 @@ def test_start_new_post_clears_all_three_and_asks_first(browser):
         _tool(page, "sns")
         _fill(page)
         _batch(page)
-        page.wait_for_timeout(200)
         page.locator("#councilSnsNewPost").click()
         confirm = page.locator("#councilSnsNewPostConfirm")
         confirm.wait_for(state="visible")
         assert "저장하지 않은 글이 있습니다. 새로 시작할까요?" in confirm.inner_text()
         confirm.get_by_role("button", name="새로 시작").click()
-        page.wait_for_timeout(400)
+        page.wait_for_timeout(50)
         for key in PLATFORMS:
             _tab(page, key)
-            page.wait_for_timeout(50)
             assert _output(page) == "", key
             assert page.locator("#councilSnsResult").is_hidden(), key
             # #10579 6: no medium holds a post, so the line stays hidden and empty.
@@ -633,12 +628,10 @@ def test_start_new_post_clears_all_three_and_asks_first(browser):
         _fill(page, event="행사", content="내용")
         page.locator("#councilSnsGenerateAll").click()
         _batch_done(page)
-        page.wait_for_timeout(200)
         page.locator("#councilSnsSaveAll").click()
         page.wait_for_function(
             "() => document.querySelector('#councilSnsNotice').textContent === '3개 글을 내 기록에 저장했습니다.'")
         page.locator("#councilSnsNewPost").click()
-        page.wait_for_timeout(200)
         assert page.locator("#councilSnsNewPostConfirm").is_hidden()
         assert _output(page) == ""
 
@@ -648,11 +641,9 @@ def test_reopened_post_lands_in_its_own_tab_only(browser):
         _tool(page, "sns")
         _fill(page, event="겨울 행사", content="행사 내용")
         _batch(page)
-        page.wait_for_timeout(200)
         page.locator("#councilSnsSaveAll").click()
         page.wait_for_function(
             "() => document.querySelector('#councilSnsNotice').textContent === '3개 글을 내 기록에 저장했습니다.'")
-        page.wait_for_timeout(300)
         _tab(page, "blog")
         # #10579 1: editing starts from 고치기; the build result is a preview first.
         page.locator("#councilSnsEdit").click()
@@ -676,11 +667,9 @@ def test_photo_a_saved_post_still_names_stays_in_the_project(browser):
         _fill(page, event="겨울 행사", content="행사 내용")
         _photo(page, ["같은.png"])
         _batch(page)
-        page.wait_for_timeout(200)
         page.locator("#councilSnsSaveAll").click()
         page.wait_for_function(
             "() => document.querySelector('#councilSnsNotice').textContent === '3개 글을 내 기록에 저장했습니다.'")
-        page.wait_for_timeout(300)
         photo_id = next(f["id"] for f in state["files"].values() if f["name"] == "같은.png")
         page.locator(".council-photo-remove").first.click()
         page.locator(".council-photo-confirm-yes").click()
@@ -689,7 +678,7 @@ def test_photo_a_saved_post_still_names_stays_in_the_project(browser):
         note.wait_for(state="visible")
         assert note.inner_text().strip() == "이 글에서 사진을 뺐습니다. 저장한 글에는 그대로 있습니다."
         assert note.locator(".council-photo-trash-undo").count() == 0
-        page.wait_for_timeout(500)
+        page.wait_for_timeout(200)
         assert photo_id in state["files"] and photo_id not in state["trash"]
         roster = _roster_json()
         assert len(roster["posts"]) == 3, roster["posts"]
@@ -697,7 +686,7 @@ def test_photo_a_saved_post_still_names_stays_in_the_project(browser):
             assert "같은.png" in [e["name"] for e in entries], entries
         # a photo no saved post names still goes to the trash with 되돌리기
         _photo(page, ["새.png"])
-        page.wait_for_timeout(400)
+        page.wait_for_timeout(100)
         new_id = next(f["id"] for f in state["files"].values() if f["name"] == "새.png")
         page.locator(".council-photo-remove").first.click()
         page.locator(".council-photo-confirm-yes").click()
@@ -726,17 +715,17 @@ _LAYOUT_SHAPE = """() => {
 
 
 def test_new_buttons_clear_layout_and_contrast_in_five_styles(browser):
-    for width in (360, 390, 820, 1280):
-        # The five styles are one html[data-style] switch, so one opened page
-        # covers all of them instead of loading the app twenty times.
-        with _open(browser, width, style=STYLES[0]) as (page, state):
-            _tool(page, "sns")
-            _fill(page)
-            page.locator("#councilSnsGenerateAll").click()
-            _batch_done(page)
+    with _open(browser, 360) as (page, state):
+        _tool(page, "sns")
+        _fill(page)
+        page.locator("#councilSnsGenerateAll").click()
+        _batch_done(page)
+        for width in (360, 390, 820, 1280):
+            page.set_viewport_size({"width": width, "height": HEIGHTS[width]})
             for style in STYLES:
+                # the five styles are one html[data-style] switch on the same page
                 page.evaluate("s => { document.documentElement.dataset.style = s; }", style)
-                page.wait_for_timeout(60)
+                page.wait_for_timeout(40)
                 m = page.evaluate(_LAYOUT_SHAPE)
                 assert m["overflow"] <= 0, (width, style, m)
                 for b in m["buttons"]:
@@ -757,7 +746,7 @@ _MARKER_SHAPE = """() => { const line = document.querySelector('#councilSnsNotic
           rowCount: box.querySelectorAll('.council-sns-failure-row').length}; }"""
 
 def test_batch_result_shows_preview_with_photo_and_button_names_match(browser):
-    with _open(browser, 390, chat_delay={"facebook": 0.8}) as (page, state):
+    with _open(browser, 390, chat_delay={"facebook": 0.5}) as (page, state):
         _tool(page, "sns")
         _fill(page)
         _photo(page, ["현장.png"])
@@ -788,10 +777,8 @@ def test_new_batch_clears_old_posts_and_a_failed_medium_is_not_saved(browser):
         _tool(page, "sns")
         _fill(page, event="겨울 행사", content="겨울 행사 내용")
         _batch(page)
-        page.wait_for_timeout(200)
         page.locator("#councilSnsSaveAll").click()
         page.wait_for_function("() => document.querySelector('#councilSnsNotice').textContent === '3개 글을 내 기록에 저장했습니다.'")
-        page.wait_for_timeout(200)
         # a new event, and facebook fails: the old facebook post must not linger
         page.locator("#councilSnsForm [name=event]").fill("봄 행사")
         state["fail_chat"]["facebook"] = 1
@@ -815,7 +802,6 @@ def test_unsaved_posts_ask_before_a_new_batch_and_cancel_keeps_them(browser):
         _fill(page)
         _photo(page, ["현장.png"])
         _batch(page)
-        page.wait_for_timeout(150)
         calls = len(state["chat"])
         page.locator("#councilSnsGenerateAll").click()
         confirm = page.locator("#councilSnsBatchConfirm")
@@ -847,7 +833,6 @@ def test_save_keeps_the_medium_pressed_even_after_switching_tabs(browser):
         _tool(page, "sns")
         _fill(page, event="겨울 행사", content="행사 내용")
         _batch(page)
-        page.wait_for_timeout(200)
         _tab(page, "blog")
         page.locator("#councilSnsEdit").click()
         page.locator("#councilSnsSave").click()
@@ -861,7 +846,6 @@ def test_save_keeps_the_medium_pressed_even_after_switching_tabs(browser):
         page.locator("#councilSnsOutput").fill("페이스북에 적은 다른 글")
         page.locator(".council-save-as-new").click()
         page.wait_for_function("() => document.querySelectorAll('#councilSnsSaved .council-saved-open').length === 2")
-        page.wait_for_timeout(300)
         sns_files = [f for f in state["files"].values() if f["doc_kind"] == "sns"]
         assert sorted(f["content"] for f in sns_files) == ["고친 블로그 글", "블로그 제목\n\n블로그 본문입니다."], sns_files
         assert any("블로그" in f["name"] and "(2)" in f["name"] for f in sns_files), sns_files
@@ -921,7 +905,6 @@ def test_each_failure_row_retries_only_its_own_medium(browser):
         _tool(page, "sns")
         _fill(page, event="겨울 행사", content="행사 내용")
         _batch(page)
-        page.wait_for_timeout(150)
         today = page.evaluate("() => { const d = new Date(), p = n => n < 10 ? '0' + n : String(n); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }")
         state["fail_post_names"].update(["SNS_블로그_겨울 행사_" + today + ".txt", "SNS_인스타그램_겨울 행사_" + today + ".txt"])
         page.locator("#councilSnsSaveAll").click()
@@ -937,12 +920,12 @@ def test_each_failure_row_retries_only_its_own_medium(browser):
         assert len([f for f in state["files"].values() if f["doc_kind"] == "sns"]) == 3
 
 def test_empty_line_shows_only_between_media_and_lines_up_with_the_form(browser):
-    with _open(browser, 390, fail_chat={"facebook": 1}, chat_delay={"blog": 0.8}) as (page, state):
+    with _open(browser, 390, fail_chat={"facebook": 1}, chat_delay={"blog": 0.5}) as (page, state):
         _tool(page, "sns")
         for width in (390, 1280):
             if width != 390:
                 # same tab, wider window: the second width needs no second browser.
-                _reset(fail_chat={"facebook": 1}, chat_delay={"blog": 0.8})
+                _reset(fail_chat={"facebook": 1}, chat_delay={"blog": 0.5})
                 page.set_viewport_size({"width": width, "height": HEIGHTS[width]})
                 page.goto(BASE)
                 page.locator("#councilAuthAction", has_text="내 계정").wait_for()
@@ -972,12 +955,12 @@ def test_phone_buttons_share_the_line_and_only_the_pressed_one_says_busy(browser
         _tool(page, "sns")
         for width in (360, 390, PHONE_MAX):
             page.set_viewport_size({"width": width, "height": HEIGHTS[width]})
-            page.wait_for_timeout(60)
+            page.wait_for_timeout(30)
             m = page.evaluate(_PHONE_JS)
             assert abs(m["gw"] - m["aw"]) <= EDGE_TOLERANCE and abs(m["aw"] - m["fw"]) <= EDGE_TOLERANCE, (width, m)
             assert m["atop"] >= m["gbottom"] - EDGE_TOLERANCE, (width, m)
         page.set_viewport_size({"width": 390, "height": HEIGHTS[390]})
-        state["chat_delay"]["blog"] = 0.8
+        state["chat_delay"]["blog"] = 0.5
         _fill(page)
         page.locator("#councilSnsGenerate").click()
         page.wait_for_function("() => document.querySelector('#councilSnsGenerate').textContent.indexOf('생성 중') === 0")
