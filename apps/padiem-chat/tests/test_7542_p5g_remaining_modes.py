@@ -859,3 +859,18 @@ async def test_an_android_ui_version_outside_the_list_refuses_in_all_three_modes
         await in_request(binding, call, enabled=enabled, key_mode=key_mode)
         await settled()
         assert not [c for c in binding.calls if c[0] in (SESSION_REVOKE_RPC, ACCOUNT_REVOKE_RPC)]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_session_clock():
+    global NOW, SESSION, CONSENT, REVOKED, AUTHORIZED, PENDING_OWNER
+    NOW = datetime.now(UTC)
+    SESSION = AuthSessionSnapshot(session_id=SID, product_id="b62",
+        subject=CanonicalSubjectRef(subject_type=SubjectType.USER, subject_id=PRIVATE),
+        issued_at=NOW - timedelta(minutes=1), expires_at=NOW + timedelta(minutes=10), tenant_id=TENANT)
+    CONSENT = {**CONSENT, "granted_at": NOW.isoformat(), "withdrawn_at": None}
+    REVOKED = {**REVOKED, "granted_at": NOW.isoformat(), "withdrawn_at": NOW.isoformat()}
+    AUTHORIZED = {**AUTHORIZED, "authorized_at": NOW.isoformat()}
+    PENDING_OWNER = AuthSessionSnapshot(session_id=SID, product_id="b54-padiem-claw",
+        subject=CanonicalSubjectRef(subject_type=SubjectType.USER, subject_id=PRIVATE),
+        issued_at=NOW - timedelta(minutes=1), expires_at=NOW + timedelta(minutes=10), tenant_id=TENANT)

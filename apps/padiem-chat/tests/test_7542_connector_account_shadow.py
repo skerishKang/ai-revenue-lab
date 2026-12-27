@@ -39,6 +39,16 @@ SESSION_METHOD = {"owner_scope":"resolve_connector_owner_scope", "workspace":"re
     "context":"resolve_connector_context", "consent":"resolve_connector_enrollment_consent_for_device"}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_session_clock():
+    global NOW, SESSION
+    NOW = datetime.now(timezone.utc)
+    SESSION = AuthSessionSnapshot(session_id=SID, product_id="b62",
+        subject=CanonicalSubjectRef(subject_type=SubjectType.USER, subject_id=PRIVATE),
+        issued_at=NOW-timedelta(minutes=1), expires_at=NOW+timedelta(minutes=10), tenant_id=TENANT)
+    BASELINE["consent"]["granted_at"] = NOW.isoformat()
+
+
 class Binding:
     _timeout = .03
     def __init__(self):
