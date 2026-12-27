@@ -425,6 +425,7 @@ def test_tab_without_a_post_hides_the_result_and_hand_edits_stay(browser):
         page.locator("#councilSnsGenerate").click()
         page.wait_for_function(
             "() => document.querySelector('#councilSnsOutput').value === '블로그 제목\\n\\n블로그 본문입니다.'")
+        page.locator("#councilSnsEdit").click()
         page.locator("#councilSnsOutput").fill("손으로 고친 블로그 글")
         _tab(page, "facebook")
         line = page.locator("#councilSnsEmptyLine")
@@ -688,14 +689,14 @@ def test_photo_a_saved_post_still_names_stays_in_the_project(browser):
         # a photo no saved post names still goes to the trash with 되돌리기
         _photo(page, ["새.png"])
         page.wait_for_timeout(400)
+        new_id = next(f["id"] for f in state["files"].values() if f["name"] == "새.png")
         page.locator(".council-photo-remove").first.click()
         page.locator(".council-photo-confirm-yes").click()
         page.wait_for_function("document.querySelector('#councilSnsPhotoCount').textContent.trim() === '0장'")
         page.wait_for_function(
             "() => document.querySelector('.council-photo-trash-notice').textContent.includes('사진을 지웠습니다')")
         assert page.locator(".council-photo-trash-undo").count() == 1
-        new_id = next(f["id"] for f in state["files"].values() if f["name"] == "새.png")
-        assert new_id not in state["files"]
+        assert new_id in state["trash"] and new_id not in state["files"]
 
 
 def test_new_buttons_clear_layout_and_contrast_in_five_styles(browser):
