@@ -1,9 +1,10 @@
 """이 대화에 읽을 수 있는 파일이 있으면, 웹 검색과 PC 도구를 서버가 글자로 미리 정하지 않고 모델이 정한다.
 
 모델이 답하기 전에 서버가 질문의 글자만 보고 웹 검색을 하거나 PC 도구를 꼭 부르게 하던 것이, 붙인 파일에 대한
-질문도 웹과 PC로 보냈다. 파일이 있으면 본문을 함께 받은 모델에게 웹 검색을 도구로 건넨다. 모델이 부르면 서버가
-하던 검색을 그대로 한 번 하고, 그 근거로 한 번 더 물어 답한다. 회원이 찾아 달라고 하거나 PC에서 할 일을 시킨 때는
-그대로 둔다. 파일이 없는 대화는 아무것도 바뀌지 않는다.
+질문도 웹과 PC로 보냈다. 파일이 있으면 본문을 함께 받은 모델에게 웹 검색을 도구로 건넨다. 파일이 없는 대화에서도
+서버 규칙이 먼저 검색하지 않는 차례에는 같은 도구를 건넨다. 모델이 부르면 서버가 하던 검색을 그대로 한 번 하고,
+그 근거로 한 번 더 물어 답한다. 회원이 찾아 달라고 하거나 PC에서 할 일을 시킨 때, 서버가 미리 검색하는 때는
+그대로 둔다.
 """
 from __future__ import annotations
 
@@ -18,14 +19,15 @@ from .auto_grounding import EXPLICIT_SEARCH
 from .chat_attachment_followup import followup_context
 from .documents import DocumentAttachment
 from .grounding import GroundingError, grounding_fallback_fields
+from .history_constants import SEARCH_EVIDENCE_MARKER
 
 #: 검색어를 받지 않는다. 서버는 전처럼 회원의 질문 그대로 찾으므로, 파일의 글이 검색하는 곳으로 나가지 않는다.
 WEB_SEARCH_TOOL = ToolDefinition(
     name="web_search",
     description=(
-        "Search the public web with the user's latest question. Call it when a good answer needs outside facts that "
-        "the attached files do not hold, such as current conditions, prices, places, schedules or news. Do not call "
-        "it for a question about what an attached file says."
+        "Search the public web with the user's latest question. Call it when a good answer needs current outside "
+        "facts or a real-world place recommendation, such as weather, prices, places, schedules or news. Do not "
+        "call it for greetings, translation, writing, calculation, or a question an attached file already answers."
     ),
 )
 #: 도구를 건넬 수 없는 길에서 추측으로 하던 검색을 거둔 때에만 함께 간다.
@@ -33,6 +35,19 @@ NOT_SEARCHED_NOTE = (
     "[웹 검색] 이번 차례에는 웹에서 찾지 않았습니다. 파일에 없는 바깥 사실을 답할 때는 웹에서 확인하지 않았다고 "
     "밝히고, 웹에서 찾아 달라고 하면 찾을 수 있다고 알려 주세요."
 )
+SEARCH_USED_NOTE = (
+    "[이전 검색] 표시된 앞선 답변은 검색으로 찾은 근거 자료를 사용해 작성했습니다. "
+    "앞선 답변에서 검색하지 않았다고 말하지 마세요. 같은 근거를 다시 볼 수 없으면 필요할 때 새로 찾거나 출처를 확인하세요."
+)
+
+def search_history_note(messages: list) -> str | None:
+    """Let the next turn know a prior answer came from a search, even without the evidence attached."""
+    for message in messages:
+        if (isinstance(message, dict) and message.get("role") == "assistant"
+                and isinstance(message.get("content"), str)
+                and SEARCH_EVIDENCE_MARKER in message["content"]):
+            return SEARCH_USED_NOTE
+    return None
 
 _CITED = re.compile(r"\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]")
 
@@ -143,13 +158,15 @@ async def model_search(
     from .model_policy import resolve_request_model_policy
 
     cid, project_id = getattr(request.state, "attachment_followup_scope", (None, None))
-    if not uid or not cid or raw.get("web_search") or util_scope is not None:
+    if not uid or raw.get("web_search") or util_scope is not None:
         return None
-    if not await file_at_hand(request, uid, cid, project_id, messages, context):
-        return None
+    at_hand = await file_at_hand(request, uid, cid, project_id, messages, context)
     if pc_request_requires_pc(latest_user_question(messages)) or not service.can_search(messages):
         return None
-    if service.decide(messages, skill=skill).reason == EXPLICIT_SEARCH:
+    decision = service.decide(messages, skill=skill, util_scope=util_scope)
+    if decision.reason == EXPLICIT_SEARCH:
+        return None
+    if not at_hand and decision.requires_search:
         return None
     async with chat_request_tier_context(request, raw.get("tier", "free")):
         model_id = resolve_request_model_policy(messages).model_id
@@ -159,6 +176,6 @@ async def model_search(
 
 
 __all__ = [
-    "NOT_SEARCHED_NOTE", "WEB_SEARCH_TOOL", "ModelSearch", "cites_web", "file_at_hand", "file_before_search",
-    "model_search", "pc_tool_choice",
+    "NOT_SEARCHED_NOTE", "SEARCH_USED_NOTE", "WEB_SEARCH_TOOL", "ModelSearch", "cites_web", "file_at_hand", "file_before_search",
+    "model_search", "pc_tool_choice", "search_history_note",
 ]

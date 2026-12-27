@@ -239,10 +239,15 @@ PC_SCOPE_NOTICE_LABELS = {
 }
 
 
+SEARCH_EVIDENCE_MARKER = "\n<!--search_evidence_used:v1-->"
+
 def strip_pc_scope_marker(content: str) -> str:
     """#7459: 저장용 내부 마커(<!--pc_scope:{...}-->)는 화면용 본문에 싣지 않는다."""
-    head, sep, _ = content.partition("\n<!--pc_scope:")
-    return strip_pc_session_confirmation_marker(head if sep else content)
+    for marker in ("\n<!--pc_scope:", "\n<!--search_evidence_used:"):
+        head, sep, _ = content.partition(marker)
+        if sep:
+            content = head
+    return strip_pc_session_confirmation_marker(content)
 
 
 def strip_pc_session_confirmation_marker(content: str) -> str:
