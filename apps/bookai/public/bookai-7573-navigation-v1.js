@@ -268,7 +268,8 @@ function openBookPicker(options){
   try{newTestament=Array.isArray(NEW_TESTAMENT)?NEW_TESTAMENT.slice():[];}catch(_){}
   if(!oldTestament.length||!newTestament.length){
     var all=volumeList();
-    oldTestament=all.slice(0,39);newTestament=all.slice(39);
+    var split=all.indexOf('마태복음');
+    if(split>0){oldTestament=all.slice(0,split);newTestament=all.slice(split);}
   }
   if(!oldTestament.length||!newTestament.length)return false;
   closeGrid();closeBookPicker();

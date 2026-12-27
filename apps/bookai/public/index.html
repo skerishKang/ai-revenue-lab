@@ -1367,12 +1367,12 @@ function applyVolumeSelection(v,b,arriving=false){
 function testamentForVolume(v){
  return OLD_TESTAMENT.includes(v)?'old':'new';
 }
-function renderVolumes(testament=activeTestament,{preserve=true}={}){
+function renderVolumes(testament=activeTestament,{preserve=true,includeAll=false}={}){
  activeTestament=testament==='old'?'old':'new';
  document.querySelectorAll('[data-testament]').forEach(btn=>{
    btn.classList.toggle('on',btn.dataset.testament===activeTestament);
  });
- const list=activeTestament==='old'?OLD_TESTAMENT:NEW_TESTAMENT;
+ const list=includeAll?OLD_TESTAMENT.concat(NEW_TESTAMENT):(activeTestament==='old'?OLD_TESTAMENT:NEW_TESTAMENT);
  let target=preserve?lastVolumeByTestament[activeTestament]:null;
  if(!target || !list.includes(target))target=activeTestament==='old'?'창세기':'고린도전서';
 
@@ -1382,11 +1382,16 @@ function renderVolumes(testament=activeTestament,{preserve=true}={}){
    b.type='button';
    b.className='volume'+(v===target?' on':'')+(Array.from(v).length>=6?' volume-long-name':'');
    b.dataset.volume=v;
-   b.dataset.testament=activeTestament;
-   const testamentLabel=activeTestament==='old'?'구약':'신약';
+   const bookTestament=testamentForVolume(v);
+   b.dataset.testament=bookTestament;
+   const testamentLabel=bookTestament==='old'?'구약':'신약';
     b.innerHTML=`<span class="volume-band top"></span><b>${v}</b><small>${volumeGridLabel(v,testamentLabel)}</small><span class="volume-band bottom"></span>`;
    b.onclick=()=>{
-     lastVolumeByTestament[activeTestament]=v;
+     activeTestament=bookTestament;
+     document.querySelectorAll('[data-testament]').forEach(btn=>{
+       btn.classList.toggle('on',btn.dataset.testament===activeTestament);
+     });
+     lastVolumeByTestament[bookTestament]=v;
      morphVolumeToPaper(v,b);
    };
    vg.append(b);
@@ -7778,7 +7783,10 @@ showScreen=function(id){
     const resume=storyMemorySyncBibleIndexResume({freshStart});
     const volume=resume?storyMemoryBiblePosition(resume.record).volume:(freshStart?'창세기':selectedVolume);
     if(volume&&VOLUME_CHAPTERS[volume]){
-      if(volume!==selectedVolume||freshStart){
+      if(freshStart){
+        lastVolumeByTestament[testamentForVolume(volume)]=volume;
+        renderVolumes(testamentForVolume(volume),{preserve:true,includeAll:true});
+      }else if(volume!==selectedVolume){
         lastVolumeByTestament[testamentForVolume(volume)]=volume;
         renderVolumes(testamentForVolume(volume),{preserve:true});
       }
