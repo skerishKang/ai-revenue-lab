@@ -32,6 +32,8 @@ class AutoGroundingPlan:
 # #6090: an automatic decision that would hand a document-sized body to the web
 # provider is not a search. Recording the reason keeps the skip auditable instead
 # of looking like "the classifier said no".
+#: Core's reason for a request whose own words ask for a search; the search button uses it too.
+EXPLICIT_SEARCH = "explicit_search_request"
 AUTOMATIC_SEARCH_OVER_QUERY_CAP = "automatic_search_body_exceeds_provider_query_cap"
 
 
@@ -89,6 +91,14 @@ class AutoGroundingService:
             getattr(web_provider, "_automatic_search_enabled", True)
         )
 
+    def can_search(self, messages: list[dict[str, str]]) -> bool:
+        """Whether a search of the latest question may run at all, whoever asks for it."""
+        return (
+            self._automatic_search_enabled
+            and not isinstance(self._web_provider, MockWebProvider)
+            and len(latest_user_question(messages)) <= MAX_QUERY_CHARS
+        )
+
     def decide(
         self,
         messages: list[dict[str, str]],
@@ -98,7 +108,7 @@ class AutoGroundingService:
         util_scope: str | None = None,
     ) -> SearchDecision:
         if explicit_search:
-            return SearchDecision(SearchDisposition.MUST_SEARCH, "explicit_search_request", latest_user_question(messages))
+            return SearchDecision(SearchDisposition.MUST_SEARCH, EXPLICIT_SEARCH, latest_user_question(messages))
         if util_scope in _DOCUMENT_UTIL_SCOPES:
             return SearchDecision(
                 SearchDisposition.NO_SEARCH,

@@ -42,7 +42,7 @@ from .chat_answer_end import finished_answer_frames
 from .chat_attachment_links import keep_saved_turn
 from .chat_attachment_dispatch import complete_with_followup, grounded_for_followup, stream_with_followup
 from .chat_attachment_followup import FILE_NOTE, bind_followup
-from .chat_file_first import cites_web, file_before_search, pc_tool_choice
+from .chat_file_first import NOT_SEARCHED_NOTE, WEB_SEARCH_TOOL, cites_web, file_before_search, model_search, pc_tool_choice
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming, ended_in_error
 from .identity_call_map import link_run
@@ -1113,8 +1113,10 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
     auto_grounding: AutoGroundingService = request.app.state.auto_grounding
     grounding_notice = {}
     auto_plan = None
+    searchable = not (drive_context or identity_question)
+    request.state.model_search = await model_search(request, uid, raw, auto_grounding, messages, reference_context, skill=skill, util_scope=util_scope) if searchable else None
     try:
-        auto_plan = None if (drive_context or identity_question) else await auto_grounding.prepare(
+        auto_plan = None if not searchable or request.state.model_search is not None else await auto_grounding.prepare(
             messages,
             skill=skill,
             additional_system_context=reference_context,
@@ -1131,6 +1133,8 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
         # prepared.context already carries the additional_system_context handed
         # to prepare(), including the verified PC state; do not append it again.
         reference_context = auto_plan.prepared.context
+    elif not grounding_notice and getattr(getattr(auto_plan, "decision", None), "requires_search", False):
+        reference_context = join_system_context(reference_context, NOT_SEARCHED_NOTE)
 
     client: B14Client = request.app.state.b14_client
     timing.mark("grounding")
@@ -1173,7 +1177,8 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     pc_tools, tool_choice = pressed_pc_tools(request, pc_tools, _last_user_text(messages), other_tools=connector_tools)
     tool_choice = await pc_tool_choice(request, uid, messages, reference_context, _last_user_text(messages), tool_choice)
     request.state.offered_pc_tools = frozenset(getattr(tool, "name", None) for tool in pc_tools)
-    turn_tools = pc_tools + connector_tools
+    search = getattr(request.state, "model_search", None) if tool_choice != "required" else None
+    turn_tools = pc_tools + connector_tools + ((WEB_SEARCH_TOOL,) if search is not None else ())
     # #7165: the context sentence follows the tools on this turn (PC tools
     # present or absent), so the model can never answer "remote AI cannot
     # reach the computer" on a PC-capable turn, and never invents PC
@@ -1209,6 +1214,10 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
         additional_system_context=join_system_context(reference_context, pc_note, ask_note(request), connector_note, automation_note, card_guide),
         **({"tools": turn_tools, "tool_choice": tool_choice} if turn_tools else {}),
     )
+    if search is not None:
+        stream = search.through(
+            stream, context=join_system_context(reference_context, connector_note, automation_note, card_guide), close=_close_stream,
+            answer=lambda context: stream_with_followup(request, uid, client, _close_stream, messages, skill=skill, additional_system_context=context))
     timing.mark("lane")
     latest_user = next((item["content"] for item in reversed(messages) if item["role"] == "user"), None)
     return tier_id, route_model, policy, client, stream, latest_user
@@ -1267,6 +1276,10 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         latest_user = pc_turn.said or latest_user
         answer_sources = turn_sources(drive_sources, turn_evidence)
         guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id, assistant_sources=answer_sources, notice_language=request_language(request))  # #9673
+        search = request.state.model_search
+        if search is not None:
+            search.found = lambda plan: setattr(guard, "assistant_sources", _note_stream_turn_metrics(
+                request, raw, conversation_id, messages, plan.prepared.context, plan))
 
         async def body_iterator():
             nonlocal stream, client
@@ -1299,6 +1312,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     prepared = getattr(auto_plan, "prepared", None)
                     if prepared is not None and not cites_web(request, "".join(answer_parts), prepared.evidence, pressed=bool(raw.get("web_search"))):
                         prepared = None
+                    if search is not None:
+                        prepared = search.prepared
+                        grounding_notice.update(search.notice)
                     return finished_answer_frames(
                         request, timing=timing, guard=guard, parts=answer_parts, event=event,
                         notice=grounding_notice, prepared=prepared, drive_sources=drive_sources,
@@ -1635,8 +1651,7 @@ async def api_chat(request: Request) -> JSONResponse:
                         request, uid, auto_decision, messages, reference_context, pressed=bool(raw.get("web_search")),
                         scope=(conversation_id, effective_project_id), attachments=attachments):
                     auto_decision = None
-                    if document_attachments:
-                        reference_context = join_system_context(reference_context, FILE_NOTE)
+                    reference_context = join_system_context(reference_context, FILE_NOTE if document_attachments else None, NOT_SEARCHED_NOTE)
 
                 async def _plain_completion() -> dict[str, Any]:
                     client: B14Client = request.app.state.b14_client
