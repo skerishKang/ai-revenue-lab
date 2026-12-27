@@ -247,12 +247,13 @@
       if (api && typeof api.plainText === "function") {
         try { plain = api.plainText(body.join("\n")); } catch (_) { plain = null; }
       }
-      if (plain) {
-        out.push(plain);
-        changed = true;
-      } else {
-        for (let index = cursor; index < end; index += 1) out.push(lines[index]);
+      const fallbackApi = typeof window !== "undefined" ? window.PadiemA2uiFallback : null;
+      if (!plain && fallbackApi && typeof fallbackApi.text === "function") {
+        try { plain = fallbackApi.text(body.join("\n")); } catch (_) { plain = null; }
       }
+      if (plain) out.push(plain);
+      else out.push(localeText("a2ui-fallback-failed", "카드를 보여 주지 못했어요. 다시 부탁해 주세요."));
+      changed = true;
       cursor = end;
     }
     return changed ? out.join("\n") : raw;
