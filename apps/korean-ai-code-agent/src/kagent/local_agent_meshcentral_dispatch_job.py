@@ -190,6 +190,20 @@ def dispatch_job_create_ps(dispatch_id: str) -> str:
     )
 
 
+def own_start_time_ps(marker: str) -> str:
+    """Write this console's own start time as its marker's last line.
+
+    The stop and the sweeps compare it with the time WMI gives for that pid (#7564). WMI keeps
+    microseconds, so the last digit of the process's own time is dropped and the two are the same
+    number. Asking the process itself saves a WMI question on every command that starts.
+    """
+    return (
+        "$__padiem_dt=[Diagnostics.Process]::GetCurrentProcess().StartTime;"
+        "if ($__padiem_dt) { $__padiem_ft=$__padiem_dt.ToFileTime(); Add-Content -LiteralPath " + marker
+        + " -Value ($__padiem_ft-$__padiem_ft%10) -Encoding ascii };"
+    )
+
+
 def dispatch_job_marker_ps(marker: str, checked_host_tag: str | None) -> str:
     """Record the wrapper PID and its identity after Job setup."""
     marks = (
@@ -201,12 +215,7 @@ def dispatch_job_marker_ps(marker: str, checked_host_tag: str | None) -> str:
             " Add-Content -LiteralPath $__padiem_pidfile -Value '"
             + checked_host_tag + "' -Encoding ascii;"
         )
-    return marks + (
-        " $__padiem_dt=(Get-CimInstance Win32_Process"
-        ' -Filter "ProcessId=$PID").CreationDate;'
-        " if ($__padiem_dt) { Add-Content -LiteralPath $__padiem_pidfile"
-        " -Value $__padiem_dt.ToFileTime() -Encoding ascii };"
-    )
+    return marks + " " + own_start_time_ps("$__padiem_pidfile")
 
 
 def browser_job_gate_ps(body: str, output_variable: str, *, has_dispatch: bool = True) -> str:

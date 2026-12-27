@@ -24,6 +24,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from kagent import local_agent_meshcentral_command_port as cp
+from kagent.local_agent_meshcentral_dispatch_job import own_start_time_ps
 from kagent.local_agent_oracle_mesh_executor import (
     USER_HELPER_PIPE_GUARD_PS,
     USER_HELPER_SECRET_PATH_GUARD_PS,
@@ -101,11 +102,11 @@ class MarkerScriptShapeTests(unittest.TestCase):
         wrapped = cp._wrap("Write-Output hi", self.DISPATCH, "test-host")
         self.assertIn("Set-Content -LiteralPath $__padiem_pidfile -Value $PID", wrapped)
         self.assertIn("Add-Content -LiteralPath $__padiem_pidfile -Value 'test-host'", wrapped)
-        self.assertIn("-Value $__padiem_dt.ToFileTime()", wrapped)
+        self.assertIn(own_start_time_ps("$__padiem_pidfile"), wrapped)
         staged = cp._file_dispatch_console_script(
             "Write-Output hi", self.DISPATCH, "test-host")
         self.assertIn("Set-Content -LiteralPath $__pp -Value $PID", staged)
-        self.assertIn("-Value $__padiem_dt.ToFileTime()", staged)
+        self.assertIn(own_start_time_ps("$__pp"), staged)
 
     def test_stop_verifies_owner_and_start_time(self):
         script = cp.cancel_kill_command(self.DISPATCH)
