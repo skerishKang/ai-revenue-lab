@@ -188,7 +188,7 @@ def test_unreadable_card_shows_notice_only_when_answer_has_no_other_text(browser
     send(page)
     content = page.locator(".assistant-content").last.inner_text()
     assert "broken json" not in content and "createSurface" not in content
-    assert "선택 카드를 보여 주지 못했어요. 글로 답해 주세요." in content
+    assert "카드를 보여 주지 못했어요. 다시 부탁해 주세요." in content
     assert page.errors == []
     page2, _ = open_chat(browser, base, "현재 온라인 상태인 PC가 3대 있습니다.\n\n" + fence("{ broken json"))
     send(page2)
@@ -245,3 +245,106 @@ def test_exported_answer_uses_the_same_safe_fallback(browser, base):
     saved = state["saved"][0]
     assert "createSurface" not in saved["content"] and "createSurface" not in saved["title"]
     assert PROMPT in saved["content"] and NAMES[0] in saved["content"]
+
+
+NOTICE = "카드를 보여 주지 못했어요. 다시 부탁해 주세요."
+
+
+@requires_browser
+def test_broken_card_with_other_text_and_export_copy_keeps_both(browser, base):
+    answer = "메일 초안입니다.\n\n" + fence("{ broken json")
+    page, state = open_chat(browser, base, answer)
+    send(page)
+    content = page.locator(".assistant-content").last.inner_text()
+    assert "메일 초안입니다." in content and NOTICE in content
+    assert "broken json" not in content
+    assert page.locator("[data-a2ui-fallback-notice]").count() == 1
+    page.wait_for_function(
+        "() => { const b = document.querySelector('.answer-actions .answer-copy'); return b && !b.hidden && !b.disabled; }")
+    page.evaluate("window.PadiemAnswerCopy = { copyText: (text) => { window.__copied = text; return true; } }")
+    page.locator(".answer-actions .answer-copy").click()
+    page.wait_for_function("typeof window.__copied === 'string'")
+    copied = page.evaluate("window.__copied")
+    assert "메일 초안입니다." in copied and NOTICE in copied and "broken json" not in copied
+    page.wait_for_function(
+        "() => { const b = document.querySelector('.answer-actions .answer-save'); return b && !b.hidden && !b.disabled; }")
+    page.locator(".answer-actions .answer-more").click()
+    page.locator(".answer-actions .answer-save").click()
+    for _ in range(50):
+        if state["saved"]:
+            break
+        page.wait_for_timeout(100)
+    assert state["saved"]
+    saved = state["saved"][0]["content"]
+    assert "메일 초안입니다." in saved and NOTICE in saved and "broken json" not in saved
+
+
+@requires_browser
+def test_multiline_body_inside_rejected_card_keeps_line_breaks(browser, base):
+    messages = card(messages=[NAMES[0], "다른 답", NAMES[2]])
+    body = {"id": "body", "component": "Text", "text": "첫째 줄\n둘째 줄"}
+    messages[0]["createSurface"]["components"].append(body)
+    messages[0]["createSurface"]["components"][1]["children"].append("body")
+    page, _ = open_chat(browser, base, fence(messages))
+    send(page)
+    wrap = page.locator(".a2ui-fallback").last
+    lines = wrap.inner_text().splitlines()
+    assert "첫째 줄" in lines and "둘째 줄" in lines
+    assert page.locator(".rich-code-block code[data-language='a2ui']").count() == 0
+
+
+@requires_browser
+def test_card_components_follow_root_screen_order_after_rejection(browser, base):
+    messages = [{
+        "version": "1.0", "createSurface": {
+            "surfaceId": "order_card", "catalogId": CATALOG, "dataModel": {},
+            "components": [
+                {"id": "choice_b", "component": "Text", "text": "둘째 선택지"},
+                {"id": "choice_a", "component": "Text", "text": "첫째 질문"},
+                {"id": "root", "component": "Card", "child": "box"},
+                {"id": "box", "component": "Column", "children": ["choice_a", "choice_b", "actions"]},
+                {"id": "actions", "component": "Row", "children": ["b1", "b2"]},
+                {"id": "lb1", "component": "Text", "text": "선택 B"},
+                {"id": "lb2", "component": "Text", "text": "선택 A"},
+                {"id": "b1", "component": "Button", "child": "lb1",
+                 "action": {"event": {"name": "x", "userMessage": "다른 답"}}},
+                {"id": "b2", "component": "Button", "child": "lb2",
+                 "action": {"event": {"name": "y", "userMessage": "선택 A"}}},
+            ],
+        },
+    }]
+    page, _ = open_chat(browser, base, fence(messages))
+    send(page)
+    text = page.locator(".a2ui-fallback").inner_text()
+    assert text.index("첫째 질문") < text.index("둘째 선택지") < text.index("선택 B") < text.index("선택 A")
+
+
+@requires_browser
+def test_cycle_card_finishes_and_shows_safe_text(browser, base):
+    messages = [{
+        "version": "1.0", "createSurface": {
+            "surfaceId": "cycle_card", "catalogId": CATALOG, "dataModel": {},
+            "components": [
+                {"id": "root", "component": "Card", "child": "loop"},
+                {"id": "loop", "component": "Column", "children": ["loop", "question"]},
+                {"id": "question", "component": "Text", "text": "순환 카드 질문"},
+            ],
+        },
+    }]
+    page, _ = open_chat(browser, base, fence(messages))
+    send(page)
+    page.wait_for_selector(".a2ui-fallback")
+    body = page.locator(".assistant-content").last.inner_text()
+    assert "순환 카드 질문" in body and "createSurface" not in body
+    assert page.errors == []
+
+
+@requires_browser
+def test_valid_card_and_plain_json_block_stay_as_before(browser, base):
+    valid = card()
+    page, _ = open_chat(browser, base, fence(valid) + "\n\n```json\n{\"a\":1}\n```")
+    send(page)
+    assert page.locator(".a2ui-surface button").count() == 3
+    code = page.locator('.rich-code-block code[data-language="json"]')
+    assert code.count() == 1 and '"a":1' in code.inner_text()
+    assert page.locator(".a2ui-fallback, [data-a2ui-fallback-notice]").count() == 0

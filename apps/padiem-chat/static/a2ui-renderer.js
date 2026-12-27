@@ -889,68 +889,6 @@
     }
   }
 
-  // Safe text for a card that strict validation refused: only the question
-  // lines and option labels already written in Text components, never JSON.
-  function fallbackParts(input) {
-    const parsed = parse(input);
-    if (parsed.error) return null;
-    const surfaces = new Map();
-    for (const message of parsed.messages) {
-      if (!isObject(message)) continue;
-      const created = message.createSurface;
-      if (isObject(created) && typeof created.surfaceId === "string") {
-        const components = new Map();
-        if (Array.isArray(created.components)) {
-          for (const def of created.components) {
-            if (isObject(def) && typeof def.id === "string") components.set(def.id, def);
-          }
-        }
-        surfaces.set(created.surfaceId, {
-          data: isObject(created.dataModel) ? created.dataModel : {}, components,
-        });
-      }
-      const updated = message.updateComponents;
-      if (updated && surfaces.has(updated.surfaceId) && Array.isArray(updated.components)) {
-        const surface = surfaces.get(updated.surfaceId);
-        for (const def of updated.components) {
-          if (isObject(def) && typeof def.id === "string") surface.components.set(def.id, def);
-        }
-      }
-      const model = message.updateDataModel;
-      if (model && surfaces.has(model.surfaceId)) {
-        writePath(surfaces.get(model.surfaceId), model.path, model.value === undefined ? null : model.value);
-      }
-    }
-    const lines = [];
-    const options = [];
-    surfaces.forEach((surface) => {
-      const childIds = new Set();
-      surface.components.forEach((def) => {
-        if (def && def.component === "Button" && typeof def.child === "string") childIds.add(def.child);
-      });
-      surface.components.forEach((def) => {
-        if (!def || def.component !== "Text") return;
-        const raw = def.text;
-        let text = "";
-        if (typeof raw === "string") text = raw;
-        else if (typeof raw === "number" || typeof raw === "boolean") text = String(raw);
-        else if (isObject(raw) && own(raw, "@path")) text = toText(readPath(surface.data, raw["@path"]));
-        text = text.replace(/\s+/g, " ").trim();
-        if (!text) return;
-        if (text.length > MAX_TEXT_CHARS) text = text.slice(0, MAX_TEXT_CHARS);
-        (childIds.has(def.id) ? options : lines).push(text);
-      });
-    });
-    if (!lines.length && !options.length) return null;
-    return { lines, options };
-  }
-
-  function fallbackText(input) {
-    const parts = fallbackParts(input);
-    if (!parts) return null;
-    return parts.lines.concat(parts.options.map((text) => "- " + text)).join("\n");
-  }
-
   // The readable text of a card block: table rows as table text, a card as
   // the content it draws (never its buttons or the a2ui JSON source).
   function plainText(input) {
@@ -976,7 +914,5 @@
     parse,
     render,
     plainText,
-    fallbackParts,
-    fallbackText,
   });
 });

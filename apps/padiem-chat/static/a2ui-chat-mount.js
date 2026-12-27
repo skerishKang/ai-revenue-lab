@@ -31,10 +31,13 @@
     ko: Object.freeze({ pending: "대기", active: "진행 중", done: "완료", failed: "실패", stopped: "멈춤" }),
     en: Object.freeze({ pending: "Pending", active: "In progress", done: "Done", failed: "Failed", stopped: "Stopped" }),
   });
-  const FALLBACK_COPY = Object.freeze({
-    ko: { failed: "선택 카드를 보여 주지 못했어요. 글로 답해 주세요." },
-    en: { failed: "I couldn't show the choice card. Please answer in words." },
-  });
+
+  function fallbackNoticeText() {
+    const api = window.__padiemLocale;
+    const text = api && typeof api.text === "function" ? api.text("a2ui-fallback-failed") : "";
+    return text && text !== "a2ui-fallback-failed"
+      ? text : "카드를 보여 주지 못했어요. 다시 부탁해 주세요.";
+  }
 
   function locale() {
     const current = window.__padiemLocale &&
@@ -467,10 +470,13 @@
     const wrap = document.createElement("div");
     wrap.className = "a2ui-fallback";
     parts.lines.forEach((text) => {
-      const line = document.createElement("p");
-      line.className = "a2ui-text";
-      line.textContent = text;
-      wrap.appendChild(line);
+      text.split(/\r?\n/).forEach((line) => {
+        if (!line) return;
+        const paragraph = document.createElement("p");
+        paragraph.className = "a2ui-text";
+        paragraph.textContent = line;
+        wrap.appendChild(paragraph);
+      });
     });
     if (parts.options.length) {
       const list = document.createElement("ul");
@@ -488,15 +494,19 @@
     const renderer = window.PadiemA2ui;
     if (!renderer || !(article instanceof Element)) return;
     const blocks = article.querySelectorAll('.assistant-content .rich-response code[data-language="a2ui"]');
-    let failedWithoutText = false;
+    const fallbackApi = window.PadiemA2uiFallback;
     const showFallback = (block, source) => {
-      const parts = renderer.fallbackParts ? renderer.fallbackParts(source) : null;
+      const parts = fallbackApi && typeof fallbackApi.parts === "function"
+        ? fallbackApi.parts(source) : null;
       if (parts) {
         block.replaceWith(fallbackNode(parts));
-      } else {
-        block.remove();
-        failedWithoutText = true;
+        return;
       }
+      const notice = document.createElement("p");
+      notice.className = "a2ui-text a2ui-fallback-notice";
+      notice.setAttribute("data-a2ui-fallback-notice", "true");
+      notice.textContent = fallbackNoticeText();
+      block.replaceWith(notice);
     };
     blocks.forEach((code) => {
       const block = code.closest(".rich-code-block");
@@ -547,16 +557,6 @@
       enhanceScheduleCards(host);
       refreshAnswered();
     });
-    if (failedWithoutText) {
-      const content = article.querySelector(".assistant-content");
-      if (content && !content.textContent.trim() && !content.querySelector("[data-a2ui-fallback-notice]")) {
-        const notice = document.createElement("p");
-        notice.className = "a2ui-text a2ui-fallback-notice";
-        notice.setAttribute("data-a2ui-fallback-notice", "true");
-        notice.textContent = FALLBACK_COPY[locale()].failed;
-        content.appendChild(notice);
-      }
-    }
   }
 
   messageList.addEventListener("padiem:message-lifecycle", (event) => {
