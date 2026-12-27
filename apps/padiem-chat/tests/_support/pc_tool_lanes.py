@@ -25,6 +25,7 @@ from padiem_ai_engine_client import PadiemAiEngineClientError
 
 ASK = "내 PC 바탕화면 파일 목록 보여줘"
 LISTED = "바탕화면 파일은 notes.txt 하나입니다."
+RAW = "명령 실행 결과\n--- 출력 1/1 시작 ---\nnotes.txt\n--- 출력 끝 ---"
 RUN = "chat_pcq_" + "a" * 32
 WORKSPACE = "ws-pc-lanes"
 PAUSE = {"approval_pause": {"continuation_id": "pause_1", "expires_at": "2099-01-01T00:00:00+00:00"},
@@ -108,6 +109,7 @@ class PcBridge(B62EngineOrchestrationBridge):
         super().__init__(client=ResumeClient(), store=store)
         self.script = script
         self.before_answer = None  # PC로 명령이 나가고 결과가 오는 순서
+        self.released, self.late = asyncio.Event(), (LISTED, {})  # 늦게 끝나는 엔진과 그때 줄 답
         self.started: list[dict] = []
         self.reached = asyncio.Event()
 
@@ -116,11 +118,13 @@ class PcBridge(B62EngineOrchestrationBridge):
         if self.before_answer is not None:
             await self.before_answer(asked["session_id"])
         self.reached.set()
-        if self.script == HANG:
-            await asyncio.Event().wait()
-        if isinstance(self.script, Exception):
-            raise self.script
-        answer, orchestration = self.script
+        script = self.script
+        if script == HANG:
+            await self.released.wait()
+            script = self.late
+        if isinstance(script, Exception):
+            raise script
+        answer, orchestration = script
         await self._persist_pause(
             public=orchestration, user_id=asked["user_id"], user_text=asked["user_text"],
             conversation_id=asked["conversation_id"], engine_request={
@@ -217,16 +221,24 @@ class PcLanes:
             **_dispatch_arguments("call_list_" + "1" * 20, suffix="list", command="Get-ChildItem"),
             "user_id": OWNER, "run_id": run_id})
 
-    async def finish_late(self, run_id=RUN, *, status="completed", content=LISTED):
-        """PC의 확인된 결과가 도착한다. 답을 보낸 뒤에 와도 같은 곳에 남는다."""
+    async def finish_late(self, run_id=RUN, *, status="completed", content=RAW, ends_run=False):
+        """PC의 확인된 결과가 도착한다. 명령 하나의 원문으로 남고, ``ends_run``이 아니면 일 전체를 끝내지 않는다."""
         run = await self.store.get_claw_run(OWNER, run_id)
         self.db.execute("UPDATE oracle_mesh_dispatch SET state=? WHERE run_id=?", (
             "done" if status == "completed" else "failed", run_id))
         return await self.store.append_local_task_result(
             user_id=OWNER, run_id=run_id, summary="verified-" + status, content=content, status=status,
-            message_id=result_message_id(
+            command_scope=None if ends_run else "oracle_mesh_cmd_list", message_id=result_message_id(
                 conversation_id=run["conversation_id"], command_id="oracle_mesh_cmd_list",
                 revision_ref="oracle_mesh_rev_list"))
+
+    async def answer_late(self, run_id=RUN, script=None):
+        """기다리지 않게 된 엔진이 일을 마친다. 결과를 묻는 길이 끝을 볼 때까지 기다린다."""
+        self.bridge.late = script or self.bridge.late
+        self.bridge.released.set()
+        while (found := await self.look_up(run_id))["status"] in ("pending", "running"):
+            await asyncio.sleep(0.01)
+        return found
 
     async def look_up(self, run_id=RUN):
         """화면이 실행 번호로 결과를 묻는다."""
@@ -254,7 +266,8 @@ class PcLanes:
         return self.db.execute("SELECT COUNT(*) AS n FROM oracle_mesh_dispatch").fetchone()["n"]
 
     def saved(self):
-        return saved_turns(self.db)
+        """대화마다 회원의 질문과 답. PC가 보낸 원문은 답이 아니다."""
+        return [[row for row in turn if row[1] != RAW] for turn in saved_turns(self.db)]
 
     def runs(self):
         return [(row["action"], row["status"]) for row in self.db.execute(
@@ -279,5 +292,5 @@ def kinds(frames):
 
 
 __all__ = [
-    "ASK", "HANG", "LISTED", "PAUSE", "PcLanes", "RUN", "event", "kinds", "tool_call",
+    "ASK", "HANG", "LISTED", "PAUSE", "PcLanes", "RAW", "RUN", "event", "kinds", "tool_call",
 ]

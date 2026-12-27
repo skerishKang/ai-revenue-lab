@@ -95,7 +95,7 @@ async def _scenario(lanes, lane, plan):
             messages=talk(text, card.get("answer") or "PC 명령 확인: 실행할까요?", "네"))
     if plan.get("late"):
         await lanes.finish_late()
-        found = await lanes.look_up()
+        found = await lanes.answer_late()
         assert found["answer"] == LISTED
         later = {"later": found["status"]}
     if plan.get("decides"):

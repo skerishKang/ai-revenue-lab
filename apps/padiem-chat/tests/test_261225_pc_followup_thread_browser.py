@@ -21,7 +21,7 @@ pytest.importorskip("playwright.sync_api")
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
-from _support.pc_tool_lanes import ASK, PcLanes, event, tool_call
+from _support.pc_tool_lanes import ASK, HANG, PcLanes, event, tool_call
 from _support.turn_save import OWNER, chat_app
 from app import conversation_routes, work_lane_handover
 from app.orchestration_routes import install_orchestration_routes
@@ -30,8 +30,8 @@ SIGNED_IN = {"ok": True, "ready": True, "authenticated": True,
              "user": {"name": "검증 사용자", "email": "verify@example.com"},
              "history_ready": True, "project_files_ready": True,
              "shared_login_enabled": True, "shared_session_present": True}
-#: PC가 돌려준 여러 줄짜리 결과. 화면에는 첫 줄부터 그대로 나온다.
-RESULT = "명령 실행 결과\n--- 출력 시작 ---\n[\n  {\"Name\": \"C\"},\n  {\"Name\": \"D\"}\n]\n--- 출력 끝 ---"
+#: 엔진이 PC의 원문을 읽고 늦게 만든 답. 화면에는 원문이 아니라 이 답만 나온다.
+RESULT = "드라이브는 둘입니다.\n- C\n- D"
 STEW = ("김치찌개 끓이는 법을 세 줄로 알려줘", "1. 김치를 볶습니다.\n2. 물을 붓습니다.\n3. 끓입니다.", "김치를 볶습니다.")
 NOODLE = ("그럼 거기에 라면 사리를 넣으려면 언제 넣어?", "거의 다 끓었을 때 넣으세요.", "거의 다 끓었을 때 넣으세요.")
 RICE = ("밥은 몇 인분이 어울려?", "밥은 **한 사람에 한 공기**가 알맞습니다.\n\n줄여도 됩니다.",
@@ -82,7 +82,7 @@ class Model:
 
 @pytest.fixture
 def live(monkeypatch):
-    lanes = PcLanes(monkeypatch, arrives=False)  # 명령은 나갔고 결과는 답보다 늦게 온다
+    lanes = PcLanes(monkeypatch, script=HANG, wait=0.05)  # 명령은 나갔고, 답은 화면이 기다리는 시간보다 늦게 온다
     lanes.model = Model()
     for module in (conversation_routes, work_lane_handover):
         monkeypatch.setattr(module, "auth_ready", lambda request: True)
@@ -153,11 +153,16 @@ class Screen:
         expect(self.last_answer).to_have_attribute("data-lifecycle", "completed", timeout=15000)
 
     def pc_answers(self):
-        """PC가 늦게 답해, 확인된 결과가 저장된다."""
+        """PC의 결과가 늦게 오고, 엔진이 그것을 읽어 답을 마친다."""
         lanes = self.live.lanes
         run_id = lanes.db.execute("SELECT run_id FROM claw_run_history").fetchone()["run_id"]
-        asyncio.run_coroutine_threadsafe(
-            lanes.finish_late(run_id, content=RESULT), lanes.model.loop).result(10)
+
+        async def late():
+            await lanes.finish_late(run_id)
+            lanes.bridge.late = (RESULT, {})
+            lanes.bridge.released.set()
+
+        asyncio.run_coroutine_threadsafe(late(), lanes.model.loop).result(10)
 
     def close_and_open_again(self, *, shows):
         """새로 연 화면에서 최근 대화의 그 대화를 누른다. ``shows``는 보일 말풍선의 수다."""
@@ -171,7 +176,7 @@ class Screen:
 
 
 def test_every_question_and_answer_stays_on_screen_after_a_pc_turn(live):
-    first = [("나", ASK), ("답", "명령 실행 결과")]
+    first = [("나", ASK), ("답", "드라이브는 둘입니다.")]
     second = [("나", STEW[0]), ("답", STEW[2])]
     third = [("나", NOODLE[0]), ("답", NOODLE[2])]
     fourth = [("나", RICE[0]), ("답", RICE[2])]
@@ -216,7 +221,7 @@ def test_a_pc_result_that_lands_during_another_answer_shows_under_its_question(l
     """PC 일이 도는 대화를 다시 열어 다른 것을 묻는 사이에 PC 결과가 온다."""
     model = live.lanes.model
     model.hold = NOODLE[0]
-    asked, result, again = ("나", ASK), ("답", "명령 실행 결과"), ("나", NOODLE[0])
+    asked, result, again = ("나", ASK), ("답", "드라이브는 둘입니다."), ("나", NOODLE[0])
     with sync_playwright() as playwright:
         screen = Screen(playwright, live)
         try:

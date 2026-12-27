@@ -29,6 +29,7 @@ from app.chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
 from app.chat_pc_tool_turn import chat_pc_tool_frames
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore
+from app.history_pc_answer import unfinished_text
 from app.history_pc_run_state import settle_open_pc_run
 from app.orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationError
 from app.queue_store_proxy import QueueForwardingHistoryStore
@@ -375,8 +376,9 @@ def test_261226_no_reply_waits_for_the_turn_and_a_late_result_is_still_an_answer
         _pending_body(monkeypatch, store, run_id)
         assert _run_row(connection, run_id)["status"] == "completed"
         late = _pending_body(monkeypatch, store, run_id)
-        assert late["status"] == "completed"
-        assert "LATE PC OUTPUT" in late.get("answer", "")
+        # The command ended and nobody answered: its raw output is a record, not an answer.
+        assert late["status"] == "failed"
+        assert late["answer"] == unfinished_text("pc_files_query", 1)
     finally:
         connection.close()
 
@@ -523,7 +525,8 @@ def test_261226_answer_save_failure_closes_the_run_without_hiding_the_result(mon
         assert _run_row(connection, run_id)["status"] == "failed"
         late = _pending_body(monkeypatch, store, run_id)
         assert late["status"] == "failed"
-        assert "VERIFIED BEFORE ANSWER" in late.get("answer", "")
+        assert late["answer"] == unfinished_text("pc_files_query", 1)
+        assert any("VERIFIED BEFORE ANSWER" in text for text in _assistant_messages(connection, run_id))
     finally:
         connection.close()
 

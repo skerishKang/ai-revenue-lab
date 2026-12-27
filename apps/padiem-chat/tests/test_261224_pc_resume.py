@@ -183,12 +183,16 @@ def test_a_timeout_waits_for_the_pc_and_takes_the_late_result(monkeypatch, lane)
         first, again = await lanes.decide(), await lanes.decide()
         waiting, meanwhile = lanes.saved(), await lanes.look_up()
         await lanes.finish_late()
+        lanes.db.execute("UPDATE oracle_mesh_dispatch SET expires_at='2026-01-01T00:00:00.000Z'")
+        await lanes.look_up()  # 이 차례의 시간이 끝나 일이 닫힌다
         return first, again[0], waiting, meanwhile, await lanes.look_up()
 
     lanes, ((status, reply), again, waiting, meanwhile, found) = paused(monkeypatch, lane, late, error=SLOW)
     assert (status, reply["pc_pending"], reply["run_id"], again) == (200, True, RUN, 409)
     assert waiting == [[QUESTION]] and meanwhile["status"] in WORKING
-    assert (found["status"], lanes.sent_commands(), lanes.saved()) == ("completed", 1, answered())
+    # 엔진의 답은 오지 않았다. PC의 원문을 답이라고 하지 않고, 어디까지 했는지만 말한다.
+    assert (found["status"], lanes.sent_commands(), lanes.saved()) == ("failed", 1, [[QUESTION]])
+    assert found["answer"].startswith("PC 파일 작업 1개는 마쳤지만")
 
 
 @LANES
@@ -233,7 +237,7 @@ def test_a_failed_command_closes_the_run_as_failed(monkeypatch, lane):
     async def fails(lanes):
         async def send(run_id):
             await lanes.send_to_pc(run_id)
-            await lanes.finish_late(run_id, status="failed", content="읽지 못했습니다.")
+            await lanes.finish_late(run_id, status="failed", content="읽지 못했습니다.", ends_run=True)
 
         lanes.client.on_approved = send
         return await lanes.decide()

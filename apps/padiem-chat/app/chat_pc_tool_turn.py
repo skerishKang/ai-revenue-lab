@@ -65,10 +65,15 @@ async def pc_tool_turn(
     answer, saved_id = outcome
     pending, needs_confirmation, failed, error_code, _ = model_first_turn_state(
         outcome, reason, still_pending=result_still_pending(), no_result_code=PC_DISPATCH_NO_RESULT_CODE)
-    if live is not None and live.shown and (failed or pending or not live.begins(answer)):
+    shown = live is not None and live.shown
+    if shown and (failed or not pending and not live.begins(answer)):
         yield "cut", None
         return
     done: dict[str, Any] = {"saved_id": saved_id, "save_notice": getattr(outcome, "save_notice", None)}
+    if shown and pending:
+        # 쓰던 답은 뒤에서 이어 저장된다. 화면의 글은 그대로 두고, 결과를 묻는 길이 끝난 답으로 바꾼다.
+        yield "done", {**done, "turn_status": "in_progress", "pending_run_id": pending_run_id()}
+        return
     if failed:
         # The server's verdict owns the card and the turn state, not the model's prose.
         # PR1.1 (나): no dispatch visible at the check may still register late, so the

@@ -42,6 +42,7 @@ from .pc_dispatch_wait_window import await_pc_dispatch
 from .pc_first_decision import (
     DRIVES_PARAMETERS, FILE_PARAMETERS, FOLDER_PARAMETERS, decide, note_places,
 )
+from .pc_late_answer import EngineWork, LateAnswer
 from .pc_scope_notice_language import shown_notice
 from .connector_account_shadow import mode_connector_read
 from .swallowed_failure_log import log_swallowed_failure
@@ -1989,63 +1990,49 @@ async def _execute_chat_pc_files_lane(
     from .pc_live_answer import PcAnswerCut, reads_only
 
     live = live_answer if live_answer is not None and reads_only(agent_plan) else None
+    # The Engine call outlives this turn's own wait: its one answer is stored whenever it comes.
+    work = EngineWork(bridge.start(
+        user_id=uid,
+        messages=({"role": "user", "content": engine_text},),
+        skill=skill,
+        model_id=model_id,
+        user_text=user_text,
+        conversation_id=staged_conversation_id,
+        subject_id=subject_id,
+        session_id=lane_run_id,
+        agent_plan=agent_plan,
+        additional_system_context=additional_system_context,
+        tool_arguments=tool_arguments,
+        pc_action_context=(pc_action_context if pc_action_context is not None else
+                           [{"role": "user", "content": user_text}]),
+        pc_delegation=pc_delegation,
+        **turn_dispatch_kwargs(request),
+        **({"on_text": live.push} if live is not None else {}),
+        **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
+    ))
+    lane = {"store": store, "uid": uid, "lane_run_id": lane_run_id, "agent_plan": agent_plan,
+            "staged_conversation_id": staged_conversation_id}
+
+    def follow_behind() -> None:
+        LateAnswer(request, store, uid=uid, run_id=lane_run_id, conversation_id=staged_conversation_id,
+                   action="pc_browser_query" if browser_only else "pc_files_query").follow(
+            work,
+            settle=lambda late: settle_pc_lane_result(request, outcome=late, device_id=device_id, **lane),
+            refused=lambda exc, notice: _engine_refused(request, exc, notice=notice, **lane))
+
     try:
-        completed, outcome = await await_pc_dispatch(
-            bridge.start(
-                user_id=uid,
-                messages=({"role": "user", "content": engine_text},),
-                skill=skill,
-                model_id=model_id,
-                user_text=user_text,
-                conversation_id=staged_conversation_id,
-                subject_id=subject_id,
-                session_id=lane_run_id,
-                agent_plan=agent_plan,
-                additional_system_context=additional_system_context,
-                tool_arguments=tool_arguments,
-                pc_action_context=(pc_action_context if pc_action_context is not None else
-                                   [{"role": "user", "content": user_text}]),
-                pc_delegation=pc_delegation,
-                **turn_dispatch_kwargs(request),
-                **({"on_text": live.push} if live is not None else {}),
-                **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
-            ),
-            wait_seconds=result_wait_seconds,
-        )
+        completed, outcome = await await_pc_dispatch(work.result(), wait_seconds=result_wait_seconds)
+    except asyncio.CancelledError:
+        if live is not None and live.shown:
+            await work.stop()  # the text already on the screen is kept as this turn's partial answer
+        else:
+            follow_behind()
+        raise
     except B62OrchestrationError as exc:
         if live is not None and live.started:
             raise PcAnswerCut from exc
-        if exc.code == PC_WORK_FAILED_CODE:
-            return await _failed_pc_lane_outcome(
-                request, store, uid=uid, run_id=lane_run_id,
-                agent_plan=agent_plan, conversation_id=staged_conversation_id,
-            )
-        if exc.code == "pc_phone_unsupported":
-            # #9758: the phone answered first with its own refusal; the turn
-            # answers with that sentence, not with a PC failure card.
-            await _append_lane_notice(
-                request, store, uid=uid, run_id=lane_run_id,
-                content="휴대폰은 이 작업을 지원하지 않습니다.", status="failed",
-            )
-            return "휴대폰은 이 작업을 지원하지 않습니다.", staged_conversation_id
-        if exc.code in PC_PATH_SCOPE_REFUSALS:
-            # #7841: the place asked for is outside the owner's granted folders.
-            # Nothing is widened and nothing failed: the turn answers with what
-            # can be seen, so the owner reads a way forward, not an error.
-            await _append_lane_notice(
-                request, store, uid=uid, run_id=lane_run_id,
-                content=PC_PATH_SCOPE_GUIDANCE, status="failed",
-            )
-            return PC_PATH_SCOPE_GUIDANCE, staged_conversation_id
-        await _append_lane_notice(
-            request, store, uid=uid, run_id=lane_run_id,
-            content="PC 작업을 끝내지 못했어요. PC 연결 상태를 확인한 뒤 다시 시도해 주세요.",
-            status="failed",
-        )
-        raise ChatPCDriveError(
-            "chat_pc_engine_unavailable", exc.user_message, exc.status_code, cause=exc.code,
-        ) from exc
-    if live is not None and live.started and not (completed and live.begins(outcome.answer)):
+        return await _engine_refused(request, exc, **lane)
+    if completed and live is not None and live.started and not live.begins(outcome.answer):
         # The text on the screen is the beginning of the saved answer, or no answer is saved.
         raise PcAnswerCut
     if not completed:
@@ -2072,10 +2059,14 @@ async def _execute_chat_pc_files_lane(
             # run open and hand the original run id to the browser's result
             # poll so that late verified result can still land here.
             note_result_still_pending(lane_run_id)
+            follow_behind()
             return _lane_outcome(
                 pc_wait_text("waiting", request), staged_conversation_id,
                 turn_status="in_progress", pc_outcome="in_progress",
             )
+        await work.stop()
+        if live is not None and live.started:
+            raise PcAnswerCut
         # Terminal window expiry. A failed dispatch was registered and the PC
         # never answered; no dispatch visible at this check may still be
         # registered afterwards, so the copy names only that the result was
@@ -2094,6 +2085,45 @@ async def _execute_chat_pc_files_lane(
     return await settle_pc_lane_result(
         request, store=store, uid=uid, lane_run_id=lane_run_id, agent_plan=agent_plan,
         outcome=outcome, staged_conversation_id=staged_conversation_id, device_id=device_id)
+
+
+async def _engine_refused(
+    request: Request, exc: Exception, *, store: HistoryStore, uid: str, lane_run_id: str,
+    agent_plan: Mapping[str, Any], staged_conversation_id: str | None,
+    notice: str = "PC 작업을 끝내지 못했어요. PC 연결 상태를 확인한 뒤 다시 시도해 주세요.",
+) -> tuple[str, str | None]:
+    """End a staged PC run whose Engine call was refused, live or after the turn's own wait."""
+    code = getattr(exc, "code", None)
+    if code == PC_WORK_FAILED_CODE:
+        return await _failed_pc_lane_outcome(
+            request, store, uid=uid, run_id=lane_run_id,
+            agent_plan=agent_plan, conversation_id=staged_conversation_id,
+        )
+    if code == "pc_phone_unsupported":
+        # #9758: the phone answered first with its own refusal; the turn
+        # answers with that sentence, not with a PC failure card.
+        await _append_lane_notice(
+            request, store, uid=uid, run_id=lane_run_id,
+            content="휴대폰은 이 작업을 지원하지 않습니다.", status="failed",
+        )
+        return "휴대폰은 이 작업을 지원하지 않습니다.", staged_conversation_id
+    if code in PC_PATH_SCOPE_REFUSALS:
+        # #7841: the place asked for is outside the owner's granted folders.
+        # Nothing is widened and nothing failed: the turn answers with what
+        # can be seen, so the owner reads a way forward, not an error.
+        await _append_lane_notice(
+            request, store, uid=uid, run_id=lane_run_id,
+            content=PC_PATH_SCOPE_GUIDANCE, status="failed",
+        )
+        return PC_PATH_SCOPE_GUIDANCE, staged_conversation_id
+    await _append_lane_notice(
+        request, store, uid=uid, run_id=lane_run_id, content=notice, status="failed",
+    )
+    if code is None:
+        raise exc
+    raise ChatPCDriveError(
+        "chat_pc_engine_unavailable", exc.user_message, exc.status_code, cause=code,
+    ) from exc
 
 
 async def settle_pc_lane_result(
