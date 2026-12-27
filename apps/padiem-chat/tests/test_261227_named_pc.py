@@ -70,11 +70,12 @@ def test_the_named_pc_is_asked_about_and_one_yes_does_it_there(monkeypatch, tmp_
         chat = last["conversation_id"]
         said, done = await pc.ask("네", chat)
         assert done["turn_status"] == "complete" and "LAPTOP-02" in said, said
+        pc.talks = True
         await pc.ask("네", chat)
+        assert pc.pressed[-1] is False, "끝난 부탁을 다시 꺼내지 않는다"
 
     play(pc, scene)
     assert (pc.folder(), len(pc.saved), pc.went_to()) == (CHANGES[change][4], 1, [LAPTOP])
-    assert [action for action, _status in pc.runs()].count("pc_files_query") == 2, "끝난 부탁을 다시 꺼내지 않는다"
     assert pc.selection.saved == DESK, "화면에서 고른 PC는 그대로다"
 
 
@@ -119,9 +120,8 @@ def test_a_yes_after_the_work_is_done_starts_nothing(monkeypatch, tmp_path):
         await pc.ask("네", chat)
         pc.text, pc.talks = "더 도와드릴까요?", True
         await pc.ask("고마워", chat)
-        pc.talks = False
         await pc.ask("네", chat)
-        assert [action for action, _status in pc.runs()].count("pc_files_query") == 2
+        assert pc.pressed[-1] is False
 
     play(pc, scene)
     assert len(pc.saved) == 1

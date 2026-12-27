@@ -62,8 +62,11 @@ class Changing(external.ExternalAi):
         self.presence.on.add(LAPTOP)
         chosen = tool_of(change)
 
-        async def stream_text_auto(_messages, *, tools=(), **_options):
+        self.pressed = []
+
+        async def stream_text_auto(_messages, *, tools=(), tool_choice=None, **_options):
             self.offered.append([tool.name for tool in tools])
+            self.pressed.append(tool_choice == "required")
             self.model.choice = (chosen, {})
             if chosen in self.offered[-1] and not self.talks:
                 yield _call(chosen)
