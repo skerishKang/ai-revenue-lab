@@ -74,6 +74,7 @@ def test_the_named_pc_is_asked_about_and_one_yes_does_it_there(monkeypatch, tmp_
 
     play(pc, scene)
     assert (pc.folder(), len(pc.saved), pc.went_to()) == (CHANGES[change][4], 1, [LAPTOP])
+    assert [action for action, _status in pc.runs()].count("pc_files_query") == 2, "끝난 부탁을 다시 꺼내지 않는다"
     assert pc.selection.saved == DESK, "화면에서 고른 PC는 그대로다"
 
 

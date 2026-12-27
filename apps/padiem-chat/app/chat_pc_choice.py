@@ -193,11 +193,12 @@ def already_answered(language: str, conversation_id: str | None) -> Any:
 
 async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
     """이 차례의 PC. 하나로 정해지지 않으면 물을 것을 남기고 None을 돌려준다."""
+    from .mesh_presence_diagnostics import LOAD_OK
     from .pc_device_pairing_store import link_named_in
     from .pc_name_in_words import pcs_in_words, unclear
     from .pc_work_context import (
         SAVED_SELECTION_NONE, SAVED_SELECTION_SELECTED, SAVED_SELECTION_UNCONFIGURED,
-        _link_devices_with_presence, linked_pc_targets,
+        _link_devices_with_presence, _mesh_presence_probe, linked_pc_targets,
     )
 
     turn = getattr(getattr(request, "state", None), "pc_turn", None)
@@ -223,7 +224,10 @@ async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
         # 이번 말에 적힌 이름이 화면에서 고른 PC보다 앞선다. 꺼져 있으면 다른 PC로 바꾸지 않고 묻는다.
         devices = await _link_devices_with_presence(request, pcs, now=datetime.now(timezone.utc))
         if devices is not None:
-            if named is not None and not any(device.device_id == named and device.usable for device in devices):
+            # 켜졌는지 알 수 없으면 말한 PC로 간다. 실행하는 쪽이 그 PC를 다시 확인한다.
+            online, _receipt, read = (await _mesh_presence_probe(request, device_id=named, now=datetime.now(timezone.utc))
+                                      if named is not None else (True, None, None))
+            if online is not True and read == LOAD_OK:
                 turn.question = _question(devices, gone=named)
                 return None
             if unclear(*pcs_in_words(turn.user_text, pcs)):
