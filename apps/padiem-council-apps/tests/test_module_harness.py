@@ -250,8 +250,8 @@ def test_reentry_restores_the_composition_and_delete_stays_in_sync() -> None:
     session_c = observed["sessionC"]
     assert session_c["countC"] == "2장"
     assert session_c["namesC"] == ["앞.png", "끝.webp"]
-    # the draft re-saved under instagram restores under instagram
-    assert session_c["titleC"] == "인스타그램 게시글"
+    # #10579 1: each medium keeps its own post, so switching to instagram leaves the blog draft as it was
+    assert session_c["titleC"] == "블로그 게시글"
     assert session_c["draftC"] == roster["draft"]["text"]
     assert not observed["pageErrors"], observed["pageErrors"]
     assert observed["alerts"] == []

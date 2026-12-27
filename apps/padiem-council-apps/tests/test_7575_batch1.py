@@ -132,7 +132,7 @@ def test_19_one_sns_tone_value_survives_platform_switches():
 
 
 def test_20_sns_saved_name_carries_the_platform():
-    assert 'return "SNS_" + tabNames[platform] + "_"' in JS
+    assert 'return "SNS_" + tabNames[medium] + "_"' in JS
 
 
 def test_22_meeting_save_refreshes_the_activity_list():

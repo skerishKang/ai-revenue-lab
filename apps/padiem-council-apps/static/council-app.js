@@ -2511,7 +2511,6 @@
       emptyLine.id = "councilSnsEmptyLine";
       emptyLine.hidden = true;
       form.appendChild(tabDiv);
-      form.appendChild(emptyLine);
 
       // #5728: photo composition replaces the old direct photo-URL field.
       // Photos are picked locally (multiple, image/*), previewed as
@@ -3303,7 +3302,9 @@
       // 저장한 SNS 글도 다시 열 수 있다 — 축사 목록과 같은 프로젝트 파일 규칙.
       const savedList = el("div", "council-saved-list");
       savedList.id = "councilSnsSaved";
-      host.replaceChildren(form, notice, result, savedList);
+      // #10579 1: the '아직 없습니다' line sits with the result area, not in the
+      // form, so the form keeps the height it had.
+      host.replaceChildren(form, emptyLine, notice, result, savedList);
 
       async function refreshSnsList() {
         const pid = await councilProject.ensure();
@@ -3597,7 +3598,9 @@
       function snsStoredName(key) {
         const event = form.querySelector("[name=event]");
         const eventPart = fileNamePart(event ? event.value : "") || "게시글";
-        return "SNS_" + tabNames[key || platform] + "_" + eventPart + "_" + todayStamp();
+        // #10579 4: the medium the post belongs to names the file.
+        const medium = key || platform;
+        return "SNS_" + tabNames[medium] + "_" + eventPart + "_" + todayStamp();
       }
       // 261220 E: an SNS draft reopened from the list saves under its own name.
       function snsSaveName(key) {
@@ -3608,7 +3611,7 @@
         return stripFileExtension(snsSaveName());
       }
       dlB.addEventListener("click", () => {
-        const text = String(snsPosts[platform].text || "").trim();
+        const text = String(output.value || "").trim();
         if (text) downloadText(text, snsSaveName());
       });
       wireResultDownloads({
