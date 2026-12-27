@@ -678,6 +678,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
     compactor = PCContextCompactor(store=compaction_store, store_factory=compaction_store_factory)
     budget_cache = {"resolved": compaction_token_budget is not None, "value": compaction_token_budget}
 
+    asked_tools: dict[int, Any] = {}
     first_decisions = [dict(initial_decision)] if initial_decision is not None else []
     plain_listing: list[tuple[dict[str, Any], Any]] = []  # the first step taken, until its result is seen
 
@@ -1066,7 +1067,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             except Exception:
                 print("pc_work_metrics_compaction_failed", flush=True)
         from app.pc_answer_stream import sink_for
-        left = unread(observations)
+        left = unread(observations, asked_tools)
         # A document with a part still unread, or already shortened, may gain a line after the answer.
         sink = (sink_for(driver, observations)
                 if b14_stream_client is not None and left is None and not compactor.shortened else None)
@@ -1081,7 +1082,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                     observations, answer, user_text=context.input_text,
                     reason="model_step_not_object",
                 )}
-            if (left is not None and isinstance(decision, Mapping) and decision.get("action") == "complete"
+            if (left is not None and not left["chosen"] and isinstance(decision, Mapping) and decision.get("action") == "complete"
                     and decision.get("needs_info") is not True and driver.asked_to_go_on != left):
                 # Asked again only when more was read since: a member who wanted one part gets it now.
                 driver.asked_to_go_on = left
@@ -1102,10 +1103,18 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                 "model response is not valid JSON", detail="model_response_not_json",
             ) from exc
 
+    async def remembered_step(*, context, compiled_profile, observations):
+        """The step, with what its tool was asked for: a result does not say how much of a file was wanted."""
+        decision = await select_step(context=context, compiled_profile=compiled_profile, observations=observations)
+        if isinstance(decision, Mapping) and decision.get("action") == "tool":
+            ran = sum(1 for row in observations if isinstance(row, Mapping) and isinstance(row.get("tool_id"), str))
+            asked_tools[ran] = decision.get("arguments")
+        return decision
+
     # Ops derive from the admitted plan ceiling. The optional model intent
     # may narrow a step to listing; it never opens or widens the ceiling.
     driver = ActionGuardedPCQueryStepDriver(
-        select_step=select_step, static_arguments=static_arguments,
+        select_step=remembered_step, static_arguments=static_arguments,
         allowed_tool_ids=allowed_tool_ids,
         record_scope=record_scope,
         answer_presenter=plain_user_answer,
@@ -1116,7 +1125,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
     driver.get_compaction_context = lambda: compactor
     driver.asked_to_go_on = None
     driver.reading_notes = lambda observations: [note for note in (
-        coverage_note(observations), SHORTENED_NOTE if compactor.shortened else "") if note]
+        coverage_note(observations, asked_tools), SHORTENED_NOTE if compactor.shortened else "") if note]
     driver.adopt_compaction_context = adopt_compaction_context
     driver.adopt_compaction_budget = adopt_compaction_budget
     driver.recall_context = lambda arguments: compactor.recall(arguments, owner_scope=_PC_QUERY_OWNER.get())
