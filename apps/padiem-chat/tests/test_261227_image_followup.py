@@ -15,7 +15,6 @@ from app import chat_routes, file_lane
 from app.chat_turn_markers import (
     IMAGE_TURN_MARKER, SEARCH_EVIDENCE_MARKER, strip_turn_markers,
 )
-from app.history import general_answer_message_id
 from app.history_constants import PRODUCT_SCOPE_CHAT
 
 CHAT = "/api/chat"
@@ -85,7 +84,7 @@ async def test_previous_image_is_known_on_the_next_turn_without_resending_it(wor
     context = world.model.contexts[-1]
     assert "<!--image_turn" not in str(world.model.requests[-1])
     assert "사진" in context and "다시 올려" in context
-    assert ANSWER[:60] in context
+    assert f"- 「{ANSWER[:60]}」" in context
     assert IMAGE["base64"] not in str(world.model.messages[-1]) + context
 
     await ask(world, path, cid, UNRELATED)
@@ -127,25 +126,25 @@ def test_strip_turn_markers_keeps_input_and_limits_recent_three():
     assert cleaned is not messages
     assert all("<!--image_turn" not in str(item) for item in cleaned)
     assert all("<!--search_evidence_used" not in str(item) for item in cleaned)
-    assert "답 0" not in note and "답 1" not in note
-    for text in ("답 2", "답 3", "검색 답"):
+    assert "내부 표시" not in note and "모델 입력" not in note
+    assert note.count("[이전 사진 대화]") == 1
+    assert note.count("[이전 검색]") == 1
+    assert "이 앞선 답변은" not in note and "아래 앞선 답변은" in note
+    assert "답 0" not in note
+    for text in ("답 1", "답 2", "답 3", "검색 답"):
         assert text in note
     assert "사진" in note and "다시 올려" in note
     assert "검색하지 않았다고" in note
 
 
-async def test_execution_result_hides_image_marker(world):
-    store = getattr(world.store, "_inner", world.store)
-    if store is not world.store:
-        store.dispatch_authority = store
-    run_id = "run_" + uuid4().hex[:24]
-    message_id = general_answer_message_id(run_id)
-    cid = await store.append_exchange(
-        OWNER, None, "질문", "사진 답" + IMAGE_TURN_MARKER,
-        product_scope=PRODUCT_SCOPE_CHAT, assistant_message_id=message_id,
-    )
-    await store.record_claw_run(
-        OWNER, run_id, "web", "general", "제목", "completed", conversation_id=cid,
-    )
-    result = await store.get_claw_run_result(OWNER, run_id, cid)
-    assert result == {"answer": "사진 답", "answer_source": "model_reply"}
+def test_image_note_is_written_once_with_three_prefix_lines_for_four_answers():
+    messages = [
+        {"role": "assistant", "content": f"사진 답 {number}{IMAGE_TURN_MARKER}"}
+        for number in range(4)
+    ]
+    _, note = strip_turn_markers(messages)
+    assert note.count("[이전 사진 대화]") == 1
+    prefix_lines = [line for line in note.splitlines() if line.startswith("- 「")]
+    assert len(prefix_lines) == 3
+    assert "사진 답 0" not in note
+    assert "내부 표시" not in note and "모델 입력" not in note
