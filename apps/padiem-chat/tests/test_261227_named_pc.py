@@ -174,3 +174,10 @@ def test_a_name_in_material_does_not_choose_a_pc(monkeypatch, tmp_path):
 
     asked, _last = play(pc, scene)
     assert "DESK-01" in asked and "LAPTOP-02" not in asked
+
+
+def test_the_pc_rig_never_leaves_its_owner_resolver_on_the_mcp_gateway(monkeypatch, tmp_path):
+    """The connector lane reads the real resolver after these tests, never a rig's fenced closure."""
+    from app import mcp_gateway_execution
+    Home(monkeypatch, tmp_path, "delete")
+    assert "_resolve_chat_owner" not in vars(mcp_gateway_execution)

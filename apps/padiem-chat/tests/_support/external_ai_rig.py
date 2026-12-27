@@ -23,7 +23,7 @@ from padiem_control_plane import b54_identity_bridge
 
 from _support import engine_over_loopback as loopback, queue_backed_command_store as stores
 from _support.pc_choice_rig import DESK, Member
-from app import mcp_gateway_execution as execution, member_grade_access, oracle_mesh_result_routes as result_routes
+from app import chat_pc_drive, member_grade_access, oracle_mesh_result_routes as result_routes
 from app import pc_work_context
 from app.d1_sqlite import SqliteD1
 from app.mcp_gateway_store import D1McpGatewayStore
@@ -76,7 +76,7 @@ class ExternalAi(Member):
             from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
             return MEMBER_LIMITS
 
-        monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+        monkeypatch.setattr(chat_pc_drive, "_resolve_chat_owner", owner)
         monkeypatch.setattr(member_grade_access, "verified_pc_tool_limits", member_limits)
         monkeypatch.setitem(self.app.state._state, "pc_delegation_store", _NoRules())
         for name, module in list(sys.modules.items()):

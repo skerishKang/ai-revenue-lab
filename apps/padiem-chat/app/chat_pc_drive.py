@@ -1955,6 +1955,9 @@ async def _execute_chat_pc_files_lane(
         for step in agent_plan.get("steps", ())
     )
     try:
+        claim = getattr(store, "claim_new_chat_pc_run", None)
+        if callable(claim):
+            await claim(user_id=uid, run_id=lane_run_id, workspace_id=workspace_id)
         staged_conversation_id = await store.record_chat_pc_drive_run(
             user_id=uid, run_id=lane_run_id, workspace_id=workspace_id,
             user_text=user_text, conversation_id=conversation_id,
