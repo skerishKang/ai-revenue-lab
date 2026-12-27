@@ -127,6 +127,8 @@ class PCContextCompactor:
         self._last_tokens: int | None = None
         self._reduced = False
         self._seen_in_model: set[str] = set()
+        #: Text a tool returned left the context without a summary or a handle to read it again.
+        self.shortened = False
 
     def configure_messages(self, messages: Sequence[Mapping[str, Any]]) -> None:
         self._originals = tuple(json.loads(_json(dict(m))) for m in messages)
@@ -460,7 +462,7 @@ class PCContextCompactor:
                     "tokens_before": tokens_before, "tokens_after": tokens_before}
         tail_start = max(0, len(self._messages) - max(0, keep_recent))
         candidate: list[dict[str, Any]] = []
-        changed = False
+        changed = lost = False
         for index, message in enumerate(self._messages):
             role = message.get("role")
             if role in {"user", "system", "developer"}:
@@ -475,6 +477,7 @@ class PCContextCompactor:
                 compact["content"] = _compact_tool_result(content)
                 candidate.append(compact)
                 changed = True
+                lost = lost or (oversized and '"output_ref":null' in compact["content"])
                 continue
             candidate.append(message)
         if not changed:
@@ -483,6 +486,7 @@ class PCContextCompactor:
         if budget_valid and needs_compaction([{"role": "user", "content": prompt}], token_budget):
             return None
         self._messages = candidate
+        self.shortened = self.shortened or lost
         tokens_after = estimate_tokens(prompt)
         self._last_tokens = tokens_after
         self._reduced = True

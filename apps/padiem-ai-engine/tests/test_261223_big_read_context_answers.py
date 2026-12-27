@@ -13,6 +13,7 @@ from app.claw_pc_query_step_driver import (
 )
 from app.pc_context_compaction import PCContextCompactor
 from app.pc_context_continuation import checkpoint_answer, plain_user_answer
+from app.pc_read_coverage import SHORTENED_NOTE
 from app.pc_tools_turn import CatalogToolCapabilities
 from padiem_ai_core.agent_runtime import AgentStepContext
 from padiem_ai_core.compaction import CompactionStore, HEADINGS
@@ -178,7 +179,8 @@ def test_unknown_budget_without_archive_shrinks_instead_of_growing(monkeypatch):
         model, _pc_driver, final = _run_ten_chunks(resolver=no_budget)
     finally:
         _PC_QUERY_OWNER.reset(token)
-    assert final.answer == "큰 파일 끝까지 확인했습니다."
+    # Nothing could summarize what left the context, so the answer says that some of it may be missing.
+    assert final.answer == "큰 파일 끝까지 확인했습니다.\n\n" + SHORTENED_NOTE
     assert max(model.normal_prompt_sizes) < sum(model.normal_prompt_sizes) / 2
 
 
