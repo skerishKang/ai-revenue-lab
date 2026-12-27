@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .history_constants import PC_QUESTION_PREFIX
 from .history_ids import validate_conversation_id
 from .history_types import ProjectProfile, VerifiedDispatch, _VERIFIED_FOR
 
@@ -135,6 +136,9 @@ def _run_history_session(row: dict[str, Any]) -> dict[str, str] | None:
 
 
 def _run_history_public(row: dict[str, Any]) -> dict[str, Any]:
+    summary = row.get("result_summary")
+    if summary is not None and str(summary).startswith(PC_QUESTION_PREFIX):
+        summary = None
     document_id = row.get("artifact_document_id")
     artifact = None
     if document_id is not None and str(document_id):
@@ -151,7 +155,7 @@ def _run_history_public(row: dict[str, Any]) -> dict[str, Any]:
         "status": str(row.get("status", "")),
         "created_at": str(row.get("created_at", "")),
         "updated_at": str(row.get("updated_at", "")),
-        "result_summary": str(row.get("result_summary")) if row.get("result_summary") is not None else None,
+        "result_summary": str(summary) if summary is not None else None,
         "artifact": artifact,
         "session": _run_history_session(row),
     }

@@ -150,6 +150,8 @@ ORACLE_MESH_FAIR_ORDER_SQL = (
 #: The run actions that are a confirmation card: staged as ``waiting_approval``
 #: and taken exactly once by ``consume_pc_command_confirmation`` (#7566, #7561).
 PC_CONFIRMATION_CARD_ACTIONS = frozenset({"pc_command", "desktop_type", "pc_session_start", "pc_session_input"})
+#: 파일을 바꾸기 전에 물은 실행 기록의 요약 칸. 뒤에는 질문한 PC가 온다. 서버만 읽는다.
+PC_QUESTION_PREFIX = "pc-question:"
 
 
 # Persisted approval handoff bound; B14 applies the model registry's context

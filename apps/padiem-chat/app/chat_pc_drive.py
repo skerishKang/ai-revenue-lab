@@ -398,6 +398,17 @@ PC_WRITE_TOOL_DEFINITION = ToolDefinition(
     ),
 )
 
+#: Offered beside the write tool when the turn asks to change part of a file. The Engine
+#: admits it as its own one-step plan, so the write tool cannot stand in for it.
+PC_EDIT_TOOL_DEFINITION = ToolDefinition(
+    name="files_edit",
+    description=(
+        "Replace one exact piece of text inside an existing file on the user's verified PC, "
+        "keeping everything else. Use files_write to save a whole file, or to rename, move or "
+        "delete one."
+    ),
+)
+
 #: The owner's own words that ask for a change. A request that only reads
 #: never matches, so opening the write lane is the request's own decision.
 _PC_WRITE_INTENT = re.compile(
@@ -656,10 +667,11 @@ def pc_edit_intent(user_text: Any) -> bool:
 
 
 def pc_tools_for_turn(user_text: Any) -> tuple[ToolDefinition, ...]:
-    """The declared PC tools: always the read set, plus write when asked."""
-    return CHAT_PC_TOOL_DEFINITIONS + (
-        (PC_WRITE_TOOL_DEFINITION,) if pc_write_intent(user_text) else ()
-    )
+    """The declared PC tools: always the read set, plus write (and edit) when asked."""
+    if not pc_write_intent(user_text):
+        return CHAT_PC_TOOL_DEFINITIONS
+    edits = (PC_EDIT_TOOL_DEFINITION,) if pc_edit_intent(user_text) else ()
+    return (*CHAT_PC_TOOL_DEFINITIONS, PC_WRITE_TOOL_DEFINITION, *edits)
 
 
 def chat_pc_plan_for_tool(tool_name: str) -> dict[str, Any] | None:
@@ -1305,7 +1317,12 @@ async def resolve_chat_pc_stream_context(
             scopes.extend(["files_list", "files"])
             # The owner asked to change something: the same turn may write,
             # move or delete, and each step's command backs up first.
-            if pc_write_intent(user_text) or (confirmation_text and pc_write_intent(confirmation_text)):
+            from .pc_yes_answer import change_tool
+
+            asked_tool = change_tool(confirmation_text)
+            if asked_tool is not None:
+                scopes.append(asked_tool)
+            elif pc_write_intent(user_text) or pc_write_intent(confirmation_text):
                 scopes.append("files_write")
         return {"pc_tools": {"device_id": device_id, "allowed_scopes": scopes},
                 "subject_id": subject_id, "workspace_id": workspace_id}
@@ -1596,7 +1613,7 @@ def _pc_failure_answer(agent_plan: Mapping[str, Any]) -> str:
 
 async def _save_pc_followup_answer(
     request: Request, store: HistoryStore, *, uid: str, run_id: str, answer: str,
-    run_status: str | None = None,
+    run_status: str | None = None, run_summary: str | None = None,
 ) -> bool:
     stored = False
     append_step = getattr(store, "append_step_result_message", None)
@@ -1618,7 +1635,7 @@ async def _save_pc_followup_answer(
         update = getattr(store, "update_claw_run_status", None)
         if callable(update):
             try:
-                await update(uid, run_id, run_status)
+                await update(uid, run_id, run_status, **({"result_summary": run_summary} if run_summary else {}))
             except Exception as exc:
                 log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mark_run_status", exc=exc)
     return stored
@@ -1749,9 +1766,13 @@ async def execute_chat_pc_drive_lane(
     # PC I used"). Exactly one match decides; two names in one request decide
     # nothing, and the ordinary ambiguity refusal is left to stand.
     named_device_id = None
+    changes_files = _pc_required_action(agent_plan) == "write"
+    asked = getattr(getattr(request.state, "pc_turn", None), "asked", None) if changes_files else None
     linked = await linked_pc_targets(request, uid)
     if linked:
         named_device_id = link_named_in(execution_user_text or user_text, linked)
+    if named_device_id is None and asked is not None:
+        named_device_id = asked.device_id  # "네"는 질문한 그 PC에서 하라는 말이다.
     if named_device_id is not None:
         device_id = named_device_id
     elif device_id is not None:
@@ -1853,6 +1874,15 @@ async def execute_chat_pc_drive_lane(
     if card_guide:
         additional_context += "\n\n" + card_guide
     first = decide(request, selected, tool_arguments, text=execution_text, links=linked, device_id=device_id)
+    if changes_files:
+        from .pc_yes_answer import take_question, without_consent
+
+        if asked is None or asked.device_id != device_id:
+            pc_action_context = without_consent(pc_action_context)
+        elif not await take_question(store, uid=uid, asked=asked):
+            from .chat_pc_choice import already_answered
+
+            return already_answered(request.state.pc_turn.language, conversation_id)
     return await _execute_chat_pc_files_lane(
         request, store=store, uid=uid, subject_id=subject_id,
         workspace_id=workspace_id, user_text=user_text,
@@ -2053,13 +2083,13 @@ async def _execute_chat_pc_files_lane(
         return notice_text, staged_conversation_id
     return await settle_pc_lane_result(
         request, store=store, uid=uid, lane_run_id=lane_run_id, agent_plan=agent_plan,
-        outcome=outcome, staged_conversation_id=staged_conversation_id)
+        outcome=outcome, staged_conversation_id=staged_conversation_id, device_id=device_id)
 
 
 async def settle_pc_lane_result(
     request: Request, *, store: HistoryStore, uid: str, lane_run_id: str,
     agent_plan: Mapping[str, Any], outcome: Any, staged_conversation_id: str | None,
-    sources: object = None,
+    sources: object = None, device_id: str | None = None,
 ) -> ChatPCLaneOutcome:
     """Judge one Engine answer of a staged PC run and store it beside its question.
 
@@ -2095,10 +2125,13 @@ async def settle_pc_lane_result(
     )
     if verdict in {"needs_confirmation", "needs_info"}:
         if answer and answer.strip():
+            from .pc_yes_answer import question_summary
+
             composed = answer.strip()
             await _save_pc_followup_answer(
                 request, store, uid=uid, run_id=lane_run_id,
                 answer=composed, run_status="waiting_approval",
+                run_summary=(question_summary(device_id) if _pc_required_action(agent_plan) == "write" else None),
             )
             return _lane_outcome(
                 composed, staged_conversation_id,
