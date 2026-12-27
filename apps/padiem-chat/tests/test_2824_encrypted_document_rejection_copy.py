@@ -29,22 +29,28 @@ def _docx_xml(text: str = "SAFE") -> bytes:
     ).encode()
 
 
+FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def _zip_entry(name: str) -> ZipInfo:
+    info = ZipInfo(name, date_time=FIXED_ZIP_TIME)
+    info.filename = name
+    info.compress_type = ZIP_DEFLATED
+    return info
+
+
 def _plain_docx() -> bytes:
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-        archive.writestr("word/document.xml", _docx_xml())
+        archive.writestr(_zip_entry("word/document.xml"), _docx_xml())
     return output.getvalue()
 
 
 def _docx_with_link(name: str = "word/link.xml") -> bytes:
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-        part = ZipInfo("word/document.xml")
-        part.filename = "word/document.xml"
-        part.compress_type = ZIP_DEFLATED
-        archive.writestr(part, _docx_xml())
-        link = ZipInfo(name)
-        link.filename = name
+        archive.writestr(_zip_entry("word/document.xml"), _docx_xml())
+        link = _zip_entry(name)
         link.create_system = 3
         link.external_attr = (stat.S_IFLNK | 0o777) << 16
         archive.writestr(link, b"../../Windows/win.ini")
@@ -54,7 +60,7 @@ def _docx_with_link(name: str = "word/link.xml") -> bytes:
 def _docx_local_header_encrypted() -> bytes:
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-        archive.writestr("word/document.xml", _docx_xml())
+        archive.writestr(_zip_entry("word/document.xml"), _docx_xml())
     data = bytearray(output.getvalue())
     index = data.find(b"PK\x03\x04")
     data[index + 6] |= 0x01
@@ -93,6 +99,7 @@ def _upload(name: str, media_type: str, payload: bytes):
         ("secret.docx", _ole_encrypted_package()),
         ("locked.docx", _docx_local_header_encrypted()),
     ],
+    ids=["ole_encrypted_package", "local_header_encrypted"],
 )
 def test_an_encrypted_docx_is_named_encrypted_not_corrupt(name: str, payload: bytes) -> None:
     with pytest.raises(AttachmentValidationError) as refused:

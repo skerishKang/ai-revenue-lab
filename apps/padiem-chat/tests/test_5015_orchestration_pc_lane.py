@@ -15,7 +15,7 @@ async def test_no_wording_decides_whether_the_model_gets_pc_tools(monkeypatch, t
     assert sse_frames(response.text)[-1][0] == "done"
     assert len(model.calls) == 1
     call = model.calls[0]
-    assert {tool.name for tool in call["tools"]} == {"files_list", "files", "query_drives", "browser"}
+    assert {tool.name for tool in call["tools"]} == {"files_list", "files", "files_write", "query_drives", "browser"}
     assert call["tool_choice"] == ("required" if text == PC_TEXT else "auto")
     assert "agent_plan" not in call and "tool_arguments" not in call
     assert not bridge.requests and not store.staged and not store.pending_turns

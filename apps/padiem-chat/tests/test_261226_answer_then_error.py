@@ -12,7 +12,7 @@ from app import chat_routes
 from app.chat_stream_timing import ENDINGS, ChatStreamTiming, ended_in_error
 
 QUESTION, ANSWER = ("user", ASK, "complete"), ("assistant", WHOLE, "complete")
-NOT_OFFERED = "files_write"
+NOT_OFFERED = "files_edit"
 
 
 def play(turn, scene):

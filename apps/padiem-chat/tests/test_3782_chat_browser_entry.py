@@ -22,7 +22,7 @@ def test_browser_plan_is_closed_and_model_cannot_widen_it():
     }
     assert lane._declared_plan_for_tool("browser", lane.chat_pc_plan_for_tool("files_write")) == plan
     assert "browser" in {tool.name for tool in lane.pc_tools_for_turn("example.com 열어서 제목 알려 줘")}
-    assert "files_write" not in {tool.name for tool in lane.pc_tools_for_turn("example.com 열어서 제목 알려 줘")}
+    assert "files_edit" not in {tool.name for tool in lane.pc_tools_for_turn("example.com 열어서 제목 알려 줘")}
 
 
 def test_browser_coarse_tool_stages_multi_command_run_and_preserves_provenance(monkeypatch):

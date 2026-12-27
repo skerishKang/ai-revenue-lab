@@ -65,6 +65,8 @@ def test_dry_run_no_writes_and_permission_and_one_dispatch(monkeypatch):
         db, feedback = database(full=True)
         try:
             store = D1MeshDeviceDriveStore(SqliteD1(db))
+            store._now = lambda: NOW
+            store._helper_asked = {device: NOW for device in DEVICES}
             for device, update in zip(DEVICES[:4], ({"updater_source_sha256": SOURCE_SHA256}, {},
                 {"helper_status_present": False}, {})):
                 await store.upsert_helper_ready(device_id=device, state={**READY, **update}, received_at=NOW)
