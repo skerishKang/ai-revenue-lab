@@ -18,6 +18,7 @@ import base64
 import re
 import unittest
 
+from kagent.local_agent_meshcentral_dispatch_job import own_start_time_ps
 from kagent.local_agent_meshcentral_command_port import (
     CONSOLE_CHUNK_CHARS,
     ENVELOPE_PREFIX,
@@ -100,7 +101,7 @@ class TheMarkerAndInvocationMatchTheStopContract(unittest.TestCase):
         self.assertIn("Set-Content -LiteralPath $__pp -Value $PID -Encoding ascii", script)
         # No tag: no host line. #7564 adds the start-time line unconditionally.
         self.assertNotIn("Add-Content -LiteralPath $__pp -Value '", script)
-        self.assertIn("-Value $__padiem_dt.ToFileTime()", script)
+        self.assertIn(own_start_time_ps("$__pp"), script)
 
     def test_the_client_runs_as_a_file_not_as_console_input(self):
         script = _file_dispatch_console_script("whoami", DID, HOST)
