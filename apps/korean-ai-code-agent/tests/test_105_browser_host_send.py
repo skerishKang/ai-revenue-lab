@@ -163,10 +163,11 @@ def _port(offline_client, key_file, **kwargs):
     )
 
 
-def _run(command_port, probe, **kwargs):
+def _run(command_port, probe, *, timeout_seconds=9, **kwargs):
     return command_port.run_command(
         node_ref=NODE, command=BODY, dispatch_id=DISPATCH, browser_job_required=True,
-        cancel_probe=probe, line_probe=False, timeout_seconds=9, reap_idle_on_timeout=False, **kwargs,
+        cancel_probe=probe, line_probe=False, timeout_seconds=timeout_seconds,
+        reap_idle_on_timeout=False, **kwargs,
     )
 
 
@@ -205,7 +206,9 @@ def test_cancel_during_auth_does_not_write_final_browser_request(tmp_path, monke
 
     command_port = _port(offline_client, key_file)
     monkeypatch.setattr(command_port, "_stop_on_pc", lambda *_a, **_kw: stops.append(True))
-    outcome = _run(command_port, cancel_probe, session_lane=False)
+    # The auth wait ends on the fixture's stop/auth-release event, not on a fixed
+    # spawn-to-cancel deadline; a slow Windows Node start must not turn into a timeout.
+    outcome = _run(command_port, cancel_probe, session_lane=False, timeout_seconds=None)
     assert (tmp_path / "auth-release").exists()
     assert not (tmp_path / "wire").exists(), "the final request reached WebSocket.send"
     # #10024: how many probes see the auth wait depends on how long the first
