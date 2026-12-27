@@ -639,6 +639,17 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
         return selected
 
 
+def _named_model(model_id, model_policy):
+    """The model a step names, or None to follow the grade's own order as an ordinary answer does.
+
+    A name says the member picked that model, and the model server then has no next one to move to. Only the
+    question moves on: tools that already ran are in its messages, and the next model reads the same results.
+    """
+    turn = model_policy.get("conversation_options") if model_policy else None
+    picked = turn.get("model_override") if isinstance(turn, Mapping) else getattr(turn, "model_override", None)
+    return None if picked is False and model_policy.get("product_tier") else model_id
+
+
 def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_type=None,
                                optimize_for=None, service=None, request_factory=None,
                                secret=None, tool_arguments=None, initial_decision=None,
@@ -711,9 +722,11 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
 
     async def call_model(messages, observations=(), sink=None):
         from padiem_ai_core.b14_execution import B14ExecutionError, B14RoutingOptions, B14ChatRequest
-        request = B14ChatRequest(model=model_id, messages=tuple(messages), max_tokens=None,
+        request = B14ChatRequest(model=_named_model(model_id, model_policy), messages=tuple(messages), max_tokens=None,
             routing=B14RoutingOptions(product_tier=model_policy.get("product_tier") if model_policy else None,
-                max_retries=model_policy.get("max_retries") if model_policy else None))
+                max_retries=model_policy.get("max_retries") if model_policy else None,
+                # Another model of the grade may take this question over only if it can use tools.
+                required_capabilities=("tools",) if model_policy and model_policy.get("product_tier") else None))
         from app.pc_work_metrics import current_pc_work_metrics
 
         metrics = current_pc_work_metrics()
