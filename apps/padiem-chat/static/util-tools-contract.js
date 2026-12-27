@@ -84,7 +84,7 @@
     if (v.memo) prompt += `메모: ${v.memo}\n`;
     if (v.audience) prompt += `대상 독자: ${v.audience}\n`;
     prompt += `문체: ${SNS_TONE_MAP[v.tone] || "전문적이고 신뢰감 있는"}\n`;
-    prompt += "\n제목, 본문, 해시태그를 구분하여 작성해 주세요.";
+    prompt += "\n제목, 본문, 해시태그 순서로 쓰고 사이를 한 줄씩 띄우세요. ‘제목’, ‘본문’, ‘해시태그’라는 말은 따로 적지 마세요.";
     return prompt;
   }
 
