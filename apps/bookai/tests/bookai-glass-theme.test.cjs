@@ -40,7 +40,7 @@ async function openSettingsPanel(p){
     await openSettingsPanel(p);
     const glassBtn=p.locator('.srsg-panel .srsg-sw button[data-value="glass"]');
     assert.equal(await glassBtn.count(),1,'glass swatch exists');
-    assert.equal(await glassBtn.getAttribute('aria-label'),'글래스');
+    assert.equal(await glassBtn.getAttribute('aria-label'),'유리');
     // 글래스 선택
     await glassBtn.click();
     assert.equal(await p.evaluate(()=>document.body.classList.contains('smr-theme-glass')),true);

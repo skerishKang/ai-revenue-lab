@@ -91,7 +91,7 @@ test('설정과 입력의 크기·테마 이름', {timeout:25000},async t=>{
   await reader(p);
   await p.evaluate(()=>document.querySelector('.srsg-btn').click());
   await p.waitForSelector('.srsg-sw button');
-  assert.deepEqual(await p.locator('.srsg-sw button').allInnerTexts(),['기본','밝게','세피아','어둡게','글래스'],'기대값: 테마 이름 5개');
+  assert.deepEqual(await p.locator('.srsg-sw button').allInnerTexts(),['기본','밝게','누런 종이','어둡게','유리'],'기대값: 테마 이름 5개');
   await check(p,'.srsg-desc,.srsg-opt-note,.srsg-sw button','.srsg-sw button');
   await p.click('.srsg-x');
   await p.click('#aiRailTab');

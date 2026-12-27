@@ -256,10 +256,82 @@ function closeGrid(){
   var o=document.getElementById('sm7573ChapterGrid');
   if(o)o.remove();
 }
+function bookPickerOpen(){return !!document.getElementById('sm7573BookPicker');}
+function closeBookPicker(){
+  var o=document.getElementById('sm7573BookPicker');
+  if(o)o.remove();
+}
+function openBookPicker(options){
+  options=options||{};
+  var oldTestament=[],newTestament=[];
+  try{oldTestament=Array.isArray(OLD_TESTAMENT)?OLD_TESTAMENT.slice():[];}catch(_){}
+  try{newTestament=Array.isArray(NEW_TESTAMENT)?NEW_TESTAMENT.slice():[];}catch(_){}
+  if(!oldTestament.length||!newTestament.length){
+    var all=volumeList();
+    oldTestament=all.slice(0,39);newTestament=all.slice(39);
+  }
+  if(!oldTestament.length||!newTestament.length)return false;
+  closeGrid();closeBookPicker();
+  var ov=document.createElement('div');
+  ov.id='sm7573BookPicker';
+  ov.className='sm7573-grid-overlay sm7573-books-overlay';
+  var card=document.createElement('div');
+  card.className='sm7573-grid-card sm7573-books-card';
+  card.setAttribute('role','dialog');
+  card.setAttribute('aria-modal','true');
+  card.setAttribute('aria-label','책 이름으로 고르기');
+  var head=document.createElement('div');
+  head.className='sm7573-grid-head sm7573-books-head';
+  var title=document.createElement('strong');
+  title.textContent='책 이름으로 고르기';
+  var x=document.createElement('button');
+  x.type='button';
+  x.className='sm7573-grid-x';
+  x.setAttribute('aria-label','닫기');
+  x.textContent='×';
+  x.addEventListener('click',closeBookPicker);
+  head.append(title,x);
+  var body=document.createElement('div');
+  body.className='sm7573-books-body';
+  function addSection(label,names){
+    var section=document.createElement('section');
+    section.className='sm7573-books-section';
+    var caption=document.createElement('div');
+    caption.className='sm7573-books-label';
+    caption.textContent=label+' '+names.length+'권';
+    var grid=document.createElement('div');
+    grid.className='sm7573-books-grid';
+    names.forEach(function(name){
+      var b=document.createElement('button');
+      b.type='button';
+      b.className='sm7573-book-btn'+(options.selected===name?' on':'');
+      b.dataset.volume=name;
+      b.textContent=name;
+      b.setAttribute('aria-label',name+' 고르기'+(options.selected===name?' · 지금 책':''));
+      b.addEventListener('click',function(){
+        closeBookPicker();
+        if(typeof options.onChoose==='function'){options.onChoose(name);return;}
+        var count=chapterCountOf(name);
+        if(count)openGrid({volume:name,chapter:1,count:count});
+      });
+      grid.append(b);
+    });
+    section.append(caption,grid);
+    body.append(section);
+  }
+  addSection('구약',oldTestament);
+  addSection('신약',newTestament);
+  card.append(head,body);
+  ov.append(card);
+  ov.addEventListener('click',function(e){if(e.target===ov)closeBookPicker();});
+  document.body.append(ov);
+  return true;
+}
 function openGrid(options){
   var ctx=options&&options.volume&&options.count?{volume:String(options.volume),chapter:Number(options.chapter),count:Number(options.count)}:currentBibleContext();
   if(!ctx||!Number.isFinite(ctx.count)||ctx.count<1)return false;
   var onSelect=options&&typeof options.onSelect==='function'?options.onSelect:null;
+  closeBookPicker();
   closeGrid();
   var ov=document.createElement('div');
   ov.id='sm7573ChapterGrid';
@@ -337,7 +409,9 @@ function openGrid(options){
   return true;
 }
 document.addEventListener('keydown',function(e){
-  if(e.key!=='Escape'||!gridOpen())return;
+  if(e.key!=='Escape')return;
+  if(bookPickerOpen()){e.preventDefault();e.stopPropagation();closeBookPicker();return;}
+  if(!gridOpen())return;
   e.preventDefault();
   e.stopPropagation();
   closeGrid();
@@ -356,6 +430,9 @@ window.BookAI7573NavigationV1=Object.freeze({
   openBibleChapter:openBibleChapter,
   openGrid:openGrid,
   closeGrid:closeGrid,
-  gridOpen:gridOpen
+  gridOpen:gridOpen,
+  openBookPicker:openBookPicker,
+  closeBookPicker:closeBookPicker,
+  bookPickerOpen:bookPickerOpen
 });
 })();

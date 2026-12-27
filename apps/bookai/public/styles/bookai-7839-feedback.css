@@ -44,7 +44,7 @@
   border-radius: 10px;
   background: var(--paper, #fffdf8);
   color: var(--ink, #292925);
-  font: inherit;
+  font: 400 16px/1.55 var(--sans, Arial, sans-serif);
   resize: vertical;
 }
 .bookai-feedback-screen-label {

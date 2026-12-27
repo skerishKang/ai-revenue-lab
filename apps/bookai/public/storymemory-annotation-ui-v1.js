@@ -274,10 +274,12 @@ var toolbar,bkBtn,pop,ta;
 function buildUI(){
   var stage=document.querySelector('#reader .reader-stage')||document.getElementById('reader');
   toolbar=document.createElement('div');toolbar.id='smalToolbar';toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','표시 도구');
-  ['yellow','mint','pink','blue'].forEach(function(c){
+  [['yellow','노랑'],['mint','초록'],['pink','분홍'],['blue','파랑']].forEach(function(entry){
+    var c=entry[0],name=entry[1];
     var d=document.createElement('button');d.type='button';d.className='smal-dot';d.dataset.smalColor=c;
-    d.title='형광펜 · '+c;d.setAttribute('aria-label','형광펜 '+c);
-    d.style.background={yellow:'#ffe066',mint:'#7ed6a8',pink:'#f48fb1',blue:'#89b4f0'}[c];
+    d.title=name+' 형광펜';d.setAttribute('aria-label',name+' 형광펜');
+    d.style.setProperty('--smal-dot-color',{yellow:'#ffe066',mint:'#7ed6a8',pink:'#f48fb1',blue:'#89b4f0'}[c]);
+    var label=document.createElement('span');label.className='smal-dot-name';label.textContent=name;d.appendChild(label);
     d.onclick=function(){if(pendingSel){addItem('highlight',pendingSel,{color:c});hideToolbar();}};
     toolbar.appendChild(d);
   });

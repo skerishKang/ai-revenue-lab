@@ -268,7 +268,7 @@
           <span>책</span><i></i><b>→</b><i></i><span>종이</span>
         </div>
         <div class="chapter-carousel" id="chapterCarousel">
-          <div class="chapter-title"><div><small>종이 묶음을 고르세요</small><h2 id="chapterTitle">고린도전서</h2></div><div class="sm-chapter-title-controls"><button type="button" id="chapterNumberPick">장 번호로 고르기</button><span>장</span></div></div>
+          <div class="chapter-title"><div><small>종이 묶음을 고르세요</small><h2 id="chapterTitle">고린도전서</h2></div><div class="sm-chapter-title-controls"><button type="button" id="bookNamePick">책 이름으로 고르기</button><button type="button" id="chapterNumberPick">장 번호로 고르기</button><span>장</span></div></div>
           <div class="chapter-ambient-line line-a"></div>
           <div class="chapter-ambient-line line-b"></div>
           <div class="world-key-light world-key-light-chapter" aria-hidden="true"></div><div class="chapter-shadow-bed"></div>
@@ -310,6 +310,7 @@
         </div>
       </div>
 
+      <div class="annotation-empty annotation-global-notice" id="annotationGlobalNotice" hidden></div>
       <section class="global-memory-overview" id="globalMemoryOverview" aria-live="polite"></section>
 
       <div class="rail-nav memory-filter-nav" id="memoryFilterNav">
@@ -1422,6 +1423,28 @@ document.getElementById('chapterNumberPick')?.addEventListener('click',()=>{
   }
  });
 });
+document.getElementById('bookNamePick')?.addEventListener('click',()=>{
+ const nav=window.BookAI7573NavigationV1;
+ if(!nav||typeof nav.openBookPicker!=='function')return;
+ nav.openBookPicker({
+  selected:selectedVolume,
+  onChoose:volume=>{
+   const testament=testamentForVolume(volume);
+   lastVolumeByTestament[testament]=volume;
+   renderVolumes(testament,{preserve:true});
+   const button=document.getElementById('volumes')?.querySelector(`[data-volume="${CSS.escape(volume)}"]`);
+   applyVolumeSelection(volume,button,false);
+   nav.openGrid({
+    volume,chapter:selectedChapter,count:chapterCount,
+    onSelect:n=>{
+     window.__smRingCancelSnap?.();
+     selectChapter(n);
+     openChapterMorph();
+    }
+   });
+  }
+ });
+});
 let chapterCount=16;
 let selectedChapter=1;
 const CHAPTER_PREVIEW=[
@@ -2482,6 +2505,7 @@ function applyMemoryFilter(filter){
   const showAnnotations=['all','note'].includes(__smMemoryFilter);
   document.querySelector('.annotation-counts')?.classList.toggle('memory-filter-hidden',!showAnnotations);
   document.getElementById('annotationMemoryList')?.classList.toggle('memory-filter-hidden',!showAnnotations);
+  document.getElementById('annotationGlobalNotice')?.classList.toggle('memory-filter-hidden',!showAnnotations);
 
   const showNotes=['all','note','ai','person','place','concept'].includes(__smMemoryFilter);
   document.getElementById('userMemoryList')?.classList.toggle('memory-filter-hidden',!showNotes);
@@ -4046,11 +4070,28 @@ function recordAnnotation(type,text,meta=savedSelectionMeta){
 }
 function renderAnnotationMemoryList(){
  const host=document.getElementById('annotationMemoryList');
+ if(!host)return;
+ const notice=document.getElementById('annotationGlobalNotice');
+ const clearNotice=()=>{if(notice){notice.hidden=true;notice.replaceChildren();}};
  const items=__smAnnotations.filter(a=>a.context===__smCurrentReaderLabel).slice(-8).reverse();
  if(!items.length){
+   const currentMarks=storyMemoryAllMarks().filter(a=>a.context===__smCurrentReaderLabel).length;
+   const globalCount=globalMemoryStats().memories;
+   if(currentMarks===0&&globalCount>0){
+     if(notice){
+       const btn=document.createElement('button');btn.type='button';btn.className='annotation-global-memory-link';
+       btn.textContent=`이 장에는 아직 없습니다. 전체 기억 ${globalCount}개 보기`;
+       btn.onclick=()=>{applyMemoryScope('global');__smGlobalView='readings';renderGlobalMemoryOverview();};
+       notice.replaceChildren(btn);notice.hidden=false;
+     }
+     host.innerHTML='<div class="annotation-empty">표시한 문장이 여기에 연결됩니다.</div>';
+     return;
+   }
+   clearNotice();
    host.innerHTML='<div class="annotation-empty">표시한 문장이 여기에 연결됩니다.</div>';
    return;
  }
+ clearNotice();
  host.innerHTML='';
  items.forEach(a=>{
    const wrap=document.createElement('div');
@@ -4311,7 +4352,7 @@ function routeCompanionQuestion(question,{selection=null}={}){
   }
   if(__smInterpretationCue(q))return buildInterpretationAnswer(q,entities);
   if(entities.length===1)return buildCanonicalAnswer(entities[0]);
-  if(/이 부분|이 문장|현재 본문|이 페이지|여기|핵심/.test(q))return buildSupportedTextAnswer(q,null);
+  if(/이 부분|이 문장|현재 본문|이 페이지|이 장|기억할 구절|어려운 말|여기|핵심/.test(q))return buildSupportedTextAnswer(q,null);
   return {route:'UNKNOWN',title:'현재 범위에서 확인되지 않음',body:'현재 읽은 범위와 검증된 Memory에서 이 질문에 답할 근거를 찾지 못했습니다. 추측해서 답하지 않습니다.',source:`${__smCurrentReaderLabel} · 현재 공개 범위`,spoilerBlocked:false};
 }
 window.storyMemoryRouteQuestion=routeCompanionQuestion;
@@ -4332,13 +4373,15 @@ function contextualQuestionForEntity(name){
 function contextualQuestionSet(){
   const page=__smReaderSafePage();
   const text=__smReaderPageText(page);
-  const entities=memoryEntityNames().filter(name=>text.includes(name));
+  const entities=memoryEntityNames().filter(name=>text.includes(name)&&['person','place'].includes(inferSystemMemoryType(name)));
   const out=[];
   entities.slice(0,2).forEach(name=>{const q=contextualQuestionForEntity(name);out.push({key:name,label:q,query:q})});
-  if(entities.includes('바울')&&entities.includes('아볼로'))out.push({key:'관계',label:'바울 ↔ 아볼로 관계?',query:'바울과 아볼로의 관계는?'});
-  if(entities.includes('하나님의 밭'))out.push({key:'interpret',label:'“하나님의 밭”의 의미?',query:'하나님의 밭은 무슨 의미인가요?'});
-  out.push({key:'page',label:'이 페이지 근거만 정리',query:'이 페이지 핵심을 현재 본문 근거만으로 정리해 주세요'});
-  return out.slice(0,4);
+  [
+    {key:'chapter-summary',label:'이 장은 어떤 내용인가요?',query:'이 장은 어떤 내용인가요?'},
+    {key:'easy-words',label:'어려운 말을 쉽게 풀어 주세요',query:'어려운 말을 쉽게 풀어 주세요'},
+    {key:'memory-verse',label:'이 장에서 기억할 구절은 무엇인가요?',query:'이 장에서 기억할 구절은 무엇인가요?'}
+  ].forEach(item=>out.push(item));
+  return out.slice(0,5);
 }
 function renderContextualQuestions(){
   const host=document.querySelector('.ai-panel .quick');if(!host)return;
@@ -5145,8 +5188,8 @@ function endCurl(){
     __smCleanupCurl();
   },duration+35)
 }
-document.getElementById('turnRight').addEventListener('pointerdown',e=>startCurl(e,1));
-document.getElementById('turnLeft').addEventListener('pointerdown',e=>startCurl(e,-1));
+document.getElementById('turnRight').addEventListener('pointerdown',e=>{if(e.pointerType==='touch')return;startCurl(e,1)});
+document.getElementById('turnLeft').addEventListener('pointerdown',e=>{if(e.pointerType==='touch')return;startCurl(e,-1)});
 window.addEventListener('pointermove',moveCurl,{passive:false});window.addEventListener('pointerup',endCurl);
 
 
@@ -5197,6 +5240,7 @@ motionRange.addEventListener('input',()=>{
    predominantly horizontal single-finger swipe advances the reading position. */
 let __smReaderSwipeStart=null;
 const smReaderPaper=document.getElementById('paper');
+const smReaderTouchSurface=document.getElementById('paperStack')||smReaderPaper;
 function __smReaderSwipeTurn(step){
   if(readerViewMode==='flow'){
     const sections=[...document.querySelectorAll('#readerPageBody .reader-flow-section')];
@@ -5214,26 +5258,42 @@ function __smReaderSwipeTurn(step){
   }
   animateReaderPageTurn(step);
 }
-smReaderPaper.addEventListener('touchstart',e=>{
+function __smReaderSwipeIgnored(target){
+  return !!(target&&target.closest&&target.closest('button,input,textarea,select,a,summary,label,[contenteditable],#smalToolbar,#smalPop,#selectionToolbar,.memory-rail,.ai-panel,.smal-dock'));
+}
+smReaderTouchSurface.addEventListener('touchstart',e=>{
   __smReaderSwipeStart=null;
-  if(!__smReaderCompactMode() || !document.getElementById('reader').classList.contains('active'))return;
+  if(!document.getElementById('reader').classList.contains('active'))return;
   if(e.touches.length!==1 || document.body.classList.contains('memory-open')||document.body.classList.contains('ai-open'))return;
-  if(e.target.closest('button,input,textarea,select,a,[contenteditable],.turn-zone,.selection-toolbar'))return;
+  if(__smReaderSwipeIgnored(e.target))return;
   const t=e.touches[0];
-  __smReaderSwipeStart={x:t.clientX,y:t.clientY,id:t.identifier};
+  __smReaderSwipeStart={x:t.clientX,y:t.clientY,id:t.identifier,cancelled:false,horizontal:false};
 },{passive:true});
-smReaderPaper.addEventListener('touchend',e=>{
+smReaderTouchSurface.addEventListener('touchmove',e=>{
+  const start=__smReaderSwipeStart;
+  if(!start)return;
+  if(e.touches.length!==1){start.cancelled=true;return;}
+  const t=e.touches[0];
+  const dx=t.clientX-start.x,dy=t.clientY-start.y;
+  if(window.getSelection()?.toString().trim()){start.cancelled=true;return;}
+  if(Math.abs(dy)>18&&Math.abs(dy)>Math.abs(dx)*0.8){start.cancelled=true;return;}
+  if(Math.abs(dx)>14&&Math.abs(dx)>Math.abs(dy)*1.25){
+    start.horizontal=true;
+    if(e.cancelable)e.preventDefault();
+  }
+},{passive:false});
+smReaderTouchSurface.addEventListener('touchend',e=>{
   const start=__smReaderSwipeStart;
   __smReaderSwipeStart=null;
-  if(!start || e.touches.length || e.changedTouches.length!==1)return;
+  if(!start || start.cancelled || e.touches.length || e.changedTouches.length!==1)return;
   const t=e.changedTouches[0];
   if(t.identifier!==start.id)return;
+  if(window.getSelection()?.toString().trim())return;
   const dx=t.clientX-start.x,dy=t.clientY-start.y;
   if(Math.abs(dx)<64 || Math.abs(dx)<=Math.abs(dy)*1.25)return;
-  if(window.getSelection()?.toString().trim())return;
   __smReaderSwipeTurn(dx<0?1:-1);
 },{passive:true});
-smReaderPaper.addEventListener('touchcancel',()=>{__smReaderSwipeStart=null},{passive:true});
+smReaderTouchSurface.addEventListener('touchcancel',()=>{__smReaderSwipeStart=null},{passive:true});
 
 
 /* mobile / Fold sheets */
@@ -5677,6 +5737,7 @@ applyMemoryFilter=function(filter){
   const showAnnotations=['all','note'].includes(__smMemoryFilter);
   document.querySelector('.annotation-counts')?.classList.toggle('memory-filter-hidden',!showAnnotations);
   document.getElementById('annotationMemoryList')?.classList.toggle('memory-filter-hidden',!showAnnotations);
+  document.getElementById('annotationGlobalNotice')?.classList.toggle('memory-filter-hidden',!showAnnotations);
   const showNotes=['all','note','ai','person','place','group','event','concept'].includes(__smMemoryFilter);
   document.getElementById('userMemoryList')?.classList.toggle('memory-filter-hidden',!showNotes);
 };
@@ -7445,7 +7506,7 @@ function storyMemoryResumeLocatorLabel(record={}){
   const verse=loc.match(/:(?:verse|v):(\d+[a-z]?)/i)?.[1];
   if(row)return `문단 ${String(Number(row)||row).padStart(3,'0')}`;
   if(verse)return `${verse}절`;
-  if(record.mode==='flow'&&/^bible:/i.test(loc)){
+  if(/^bible:/i.test(loc)){
     const parts=loc.split(':');
     const last=parts[parts.length-1]||'',prev=parts[parts.length-2]||'';
     if(/^\d+[a-z]?$/i.test(last)&&/^\d+$/.test(prev))return `${last}절`;
@@ -7660,7 +7721,8 @@ const __smV327OpenBookClick=document.getElementById('openBook')?.onclick;
 if(document.getElementById('openBook'))document.getElementById('openBook').onclick=function(event){
   if(storyMemoryPendingBook(BOOKS[selected]?.title))return storyMemoryShowPendingBook();
   const p=storyMemoryResumeForBook(BOOKS?.[selected]);
-  if(p&&this.dataset.resumeReady==='true')return storyMemoryOpenExactResume(p);
+  if(p&&this.dataset.resumeReady==='true'){window.__smBibleIndexFreshStart=false;return storyMemoryOpenExactResume(p);}
+  window.__smBibleIndexFreshStart=BOOKS?.[selected]?.title==='성경'&&!p&&this.dataset.resumeReady!=='true'&&!storyMemoryHasAnyReadingRecordForStart();
   return __smV327OpenBookClick?.call(this,event);
 };
 storyMemorySyncLibraryContinueCard();
@@ -7668,7 +7730,19 @@ storyMemorySyncLibraryContinueCard();
 // Bible index continue card shares the same latest Bible master record instead of a hardcoded chapter.
 // #1706: with no genuine master record the static card only previews what the
 // product shows once real content exists — it never claims a resume that did not happen.
-function storyMemorySyncBibleIndexResume(){
+function storyMemoryHasAnyReadingRecordForStart(){
+  try{
+    if(typeof storyMemoryBestResumeRecord==='function'&&storyMemoryBestResumeRecord())return true;
+    if(typeof storyMemoryResumeRecords==='function'&&storyMemoryResumeRecords().length)return true;
+    if(typeof allReaderProgressEntries==='function'&&allReaderProgressEntries().length)return true;
+  }catch(_){}
+  return false;
+}
+function storyMemoryOpenGenesisFirst(){
+  setReaderContext({kind:'bible',book:'성경',volume:'창세기',chapter:1,chapterCount:VOLUME_CHAPTERS['창세기']||50});
+  transitionTo('reader');
+}
+function storyMemorySyncBibleIndexResume(options={}){
   const content=storyMemoryResolveContent('성경');
   const record=content?storyMemoryInferResumeRecord(content):null;
   const tag=document.getElementById('resumeCardTag');
@@ -7676,6 +7750,10 @@ function storyMemorySyncBibleIndexResume(){
   if(!record){
     if(tag)tag.textContent='추천 본문';
     if(meta)meta.textContent='처음 읽는 분을 위한 추천 본문입니다.';
+    if(options.freshStart){
+      const label=document.getElementById('resumeReadingLabel');if(label)label.textContent='창세기 1장';
+      const btn=document.getElementById('resume');if(btn){btn.textContent='추천 본문 읽기';btn.onclick=storyMemoryOpenGenesisFirst;}
+    }
     return null;
   }
   if(tag)tag.textContent='이어서 읽기';
@@ -7695,10 +7773,12 @@ showScreen=function(id){
   }
   const result=__smV328ShowScreenForIndexResume(id);
   if(id==='index'){
-    const resume=storyMemorySyncBibleIndexResume();
-    const volume=resume?storyMemoryBiblePosition(resume.record).volume:selectedVolume;
+    const freshStart=!!window.__smBibleIndexFreshStart&&!storyMemoryHasAnyReadingRecordForStart();
+    window.__smBibleIndexFreshStart=false;
+    const resume=storyMemorySyncBibleIndexResume({freshStart});
+    const volume=resume?storyMemoryBiblePosition(resume.record).volume:(freshStart?'창세기':selectedVolume);
     if(volume&&VOLUME_CHAPTERS[volume]){
-      if(volume!==selectedVolume){
+      if(volume!==selectedVolume||freshStart){
         lastVolumeByTestament[testamentForVolume(volume)]=volume;
         renderVolumes(testamentForVolume(volume),{preserve:true});
       }
