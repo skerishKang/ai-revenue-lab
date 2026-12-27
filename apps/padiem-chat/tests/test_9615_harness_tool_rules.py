@@ -1,9 +1,9 @@
 """#9615: harness tool-use rules, turn-end status.
 
 The rules themselves are prose for the model; the machine contracts pinned
-here are (1) the completion rules travel once on every turn via the shared
-dispatch pre-instruction while the remaining tool rules travel only on turns
-that carry tools, and (2) the
+here are (1) the completion rules travel once, via the shared dispatch
+pre-instruction, on a turn that must call a PC tool (#10585) while the remaining
+tool rules travel on every turn that carries tools, and (2) the
 turn-end footer parses into a closed status.
 """
 from __future__ import annotations
@@ -49,11 +49,12 @@ def test_rules_are_one_language_and_wire_status_is_english_only():
     assert "[turn-status: complete]" in HARNESS_TOOL_RULES
 
 
-def test_completion_rules_once_on_every_turn_harness_rules_only_with_tools():
+def test_completion_rules_only_on_a_work_turn_harness_rules_with_any_tools():
     # #9615 dedup: the three completion rules live in the shared dispatch
-    # pre-instruction, so they appear exactly once on plain and tool turns
-    # alike; the English duplicates are gone, and the remaining tool rules
-    # still travel only on turns that carry tools.
+    # pre-instruction, so they appear at most once; the English duplicates are
+    # gone, and the remaining tool rules still travel only with tools.
+    # #10585: tools alone do not bring the completion rules, because a connected
+    # PC puts tools on every question. The turn that must call one does.
     # #9672 (stage 2): Core composes that pre-instruction once where the
     # system message is built, and the Chat client no longer adds its own
     # copy to additional_system_context. The counts below therefore read
@@ -67,13 +68,13 @@ def test_completion_rules_once_on_every_turn_harness_rules_only_with_tools():
 
     skill = get_task_mode()
 
-    def build(tools):
+    def build(tools, **choice):
         return _execution_request(
             [{"role": "user", "content": "파일 읽어줘"}],
             skill=skill, model="probe-model",
             required_capabilities=("chat",),
             additional_system_context="제품 맥락",
-            tools=tools,
+            tools=tools, **choice,
         )
 
     from padiem_ai_core.tool_channel import ToolDefinition
@@ -96,16 +97,18 @@ def test_completion_rules_once_on_every_turn_harness_rules_only_with_tools():
     sample = datetime(2026, 12, 11, tzinfo=timezone.utc)
     plain = build(())
     plain_context = _compose_system_instruction(plain, lambda: sample) or ""
-    with_tools = build((ToolDefinition(name="pc_read", description="파일 읽기"),))
-    tool_context = _compose_system_instruction(with_tools, lambda: sample) or ""
-    for context in (plain_context, tool_context):
+    tools = (ToolDefinition(name="pc_read", description="파일 읽기"),)
+    tool_context = _compose_system_instruction(build(tools, tool_choice="auto"), lambda: sample) or ""
+    work_context = _compose_system_instruction(build(tools, tool_choice="required"), lambda: sample) or ""
+    for context, expected in ((plain_context, 0), (tool_context, 0), (work_context, 1)):
         for marker in completion_markers:
-            assert context.count(marker) == 1, marker
+            assert context.count(marker) == expected, marker
         for marker in duplicate_markers:
             assert context.count(marker) == 0, marker
     for marker in tool_only_markers:
         assert plain_context.count(marker) == 0, marker
         assert tool_context.count(marker) == 1, marker
+        assert work_context.count(marker) == 1, marker
     assert "제품 맥락" in tool_context
 
 
