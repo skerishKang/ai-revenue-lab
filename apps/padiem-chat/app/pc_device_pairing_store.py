@@ -2423,23 +2423,14 @@ def link_named_in(text: Any, links: Any) -> str | None:
     likely to type - and the answer is allowed only when exactly one link
     matches. No match, two matches, and an unnamed link all answer ``None``,
     which leaves the caller's normal "which PC is this?" judgement untouched
-    rather than quietly picking the newest or the first.
+    rather than quietly picking the newest or the first. A name inside a file
+    path is a place, not a PC. A change also needs the name to stand by itself
+    (``pc_name_in_words.unclear``).
     """
-    if not isinstance(text, str) or not text.strip() or not isinstance(links, (list, tuple)):
-        return None
-    haystack = " ".join(text.casefold().split())
-    if not haystack:
-        return None
-    matched: list[str] = []
-    for link in links:
-        if not isinstance(link, Mapping):
-            continue
-        node = link.get("mesh_node_id")
-        if not isinstance(node, str) or not node:
-            continue
-        if any(token in haystack for token in name_tokens(link.get("label"))):
-            if node not in matched:
-                matched.append(node)
+    from .pc_name_in_words import pcs_in_words
+
+    clear, near = pcs_in_words(text, links)
+    matched = clear or near
     return matched[0] if len(matched) == 1 else None
 
 

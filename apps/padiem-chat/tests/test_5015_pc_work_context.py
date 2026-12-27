@@ -626,7 +626,7 @@ class _ChatHistory:
         self.pairs.append((user_text, answer))
         return conversation_id or ("chat_" + "n" * 32)
 
-    async def record_chat_pc_drive_run(self, *, user_id, run_id, workspace_id, user_text, conversation_id, action=None, title_prefix=None):
+    async def record_chat_pc_drive_run(self, *, user_id, run_id, workspace_id, user_text, conversation_id, action=None, title_prefix=None, **extra):
         self.staged = {"run_id": run_id, "workspace_id": workspace_id}
         return conversation_id or ("chat_" + "s" * 32)
 

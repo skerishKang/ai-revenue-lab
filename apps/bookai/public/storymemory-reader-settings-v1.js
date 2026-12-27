@@ -8,7 +8,7 @@
   var ENUM={font:['noto-sans-kr','pretendard-system','serif'],fontSize:['sm','base','lg','xl'],lineHeight:['tight','relaxed','loose'],theme:['default','light','sepia','dark','glass'],englishMode:['show','compact','hide']};
   var PAPERS={'default':null,light:'#ffffff',sepia:'#f2e8d5',dark:'#262019'};
   var LABELS={
-    font:[['noto-sans-kr','산세리프'],['pretendard-system','시스템'],['serif','세리프']],
+    font:[['noto-sans-kr','고딕체'],['pretendard-system','기기 글꼴'],['serif','명조체']],
     fontSize:[['sm','작게'],['base','기본'],['lg','크게'],['xl','매우 크게']],
     lineHeight:[['tight','좁게'],['relaxed','기본'],['loose','넓게']],
     englishMode:[['show','한영 함께'],['compact','영어 작게'],['hide','한글만']],
@@ -112,9 +112,9 @@
   }
   function themeRow(){
     var row=document.createElement('div');row.className='srsg-row';
-    var lb=document.createElement('div');lb.className='srsg-label';lb.id='srsg-label-theme';lb.textContent='테마';row.appendChild(lb);
+    var lb=document.createElement('div');lb.className='srsg-label';lb.id='srsg-label-theme';lb.textContent='읽기 화면 테마';row.appendChild(lb);
     var seg=document.createElement('div');seg.className='srsg-sw';seg.dataset.field='theme';seg.setAttribute('role','group');seg.setAttribute('aria-labelledby',lb.id);
-    [['default','기본','#fffdf8'],['light','밝게','#ffffff'],['sepia','세피아','#f2e8d5'],['dark','어둡게','#262019'],['glass','글래스','linear-gradient(135deg,rgba(250,247,242,.92),rgba(250,247,242,.4))']].forEach(function(t){
+    [['default','기본','#fffdf8'],['light','밝게','#ffffff'],['sepia','누런 종이','#f2e8d5'],['dark','어둡게','#262019'],['glass','유리','linear-gradient(135deg,rgba(250,247,242,.92),rgba(250,247,242,.4))']].forEach(function(t){
       var b=document.createElement('button');b.type='button';b.dataset.value=t[0];b.title=t[1];b.setAttribute('aria-label',t[1]);
       b.style.background=t[2];
       b.textContent=t[1];
@@ -144,10 +144,10 @@
   }
   function readingModeRow(){
     var row=document.createElement('div');row.className='srsg-row';
-    var lb=document.createElement('div');lb.className='srsg-label';lb.id='srsg-label-readingMode';lb.textContent='읽기 방식';row.appendChild(lb);
+    var lb=document.createElement('div');lb.className='srsg-label';lb.id='srsg-label-readingMode';lb.textContent='AI가 답하는 범위';row.appendChild(lb);
     var seg=document.createElement('div');seg.className='srsg-seg';seg.dataset.field='readingMode';seg.setAttribute('role','group');seg.setAttribute('aria-labelledby',lb.id);
-    [['browse','찾아보며 읽기','어느 장이든 먼저 펼쳐 볼 수 있고, AI도 전체 내용을 참고합니다.'],
-     ['first_read','처음 읽어요','읽은 곳까지만 넘기고, AI는 아직 안 읽은 내용을 접어 둡니다.']].forEach(function(opt){
+    [['browse','전체에서 답하기','어느 장이든 먼저 펼쳐 볼 수 있고, AI도 전체 내용을 참고합니다.'],
+     ['first_read','읽은 곳까지만 답하기','읽은 곳까지만 넘기고, AI는 아직 안 읽은 내용을 접어 둡니다.']].forEach(function(opt){
       var b=readingModeOption(opt);
       b.onclick=function(){
         if(window.storyMemorySetReadingModeV1)window.storyMemorySetReadingModeV1(currentReadingModeWorkKey(),opt[0]);
@@ -157,12 +157,40 @@
     });
     row.appendChild(seg);return row;
   }
+  function syncViewModeRow(){
+    if(!panel)return;
+    var seg=panel.querySelector('[data-field="viewMode"]');
+    if(!seg)return;
+    var mode='page';
+    try{if(typeof readerViewMode==='string'&&readerViewMode==='flow')mode='flow';}catch(_){}
+    seg.querySelectorAll('button').forEach(function(b){
+      var on=(b.dataset.value===mode);
+      b.classList.toggle('on',on);
+      b.setAttribute('aria-pressed',String(on));
+    });
+  }
+  function viewModeRow(){
+    var row=document.createElement('div');row.className='srsg-row';
+    var lb=document.createElement('div');lb.className='srsg-label';lb.id='srsg-label-viewMode';lb.textContent='보기 방식';row.appendChild(lb);
+    var seg=document.createElement('div');seg.className='srsg-seg';seg.dataset.field='viewMode';seg.setAttribute('role','group');seg.setAttribute('aria-labelledby',lb.id);
+    [['page','쪽 보기'],['flow','이어 보기']].forEach(function(opt){
+      var b=document.createElement('button');b.type='button';b.dataset.value=opt[0];b.textContent=opt[1];b.setAttribute('aria-pressed','false');
+      b.onclick=function(){
+        if(typeof applyReaderViewMode==='function')applyReaderViewMode(opt[0]);
+        syncViewModeRow();
+      };
+      seg.appendChild(b);
+    });
+    row.appendChild(seg);
+    noteRow(row,'이어 보기는 아래로 내려 가며 읽습니다.');
+    return row;
+  }
   var panel=null;
   function syncPanel(){
     if(!panel)return;
     panel.querySelectorAll('.srsg-seg,.srsg-sw').forEach(function(seg){
       var field=seg.dataset.field;
-      if(field==='readingMode')return;
+      if(field==='readingMode'||field==='viewMode')return;
       seg.querySelectorAll('button').forEach(function(b){
         var v=b.dataset.value;
         if(field==='verseNumbers')v=(v==='true');
@@ -172,6 +200,7 @@
       });
     });
     syncReadingModeRow();
+    syncViewModeRow();
   }
   function buildUI(){
     var stage=document.querySelector('#reader .reader-stage')||document.getElementById('reader');
@@ -193,7 +222,8 @@
     head.appendChild(hb);head.appendChild(hx);panel.appendChild(head);
     panel.appendChild(segRow('글꼴','font'));
     panel.appendChild(segRow('글자 크기','fontSize'));
-    panel.appendChild(noteRow(segRow('줄 간격','lineHeight'),'본문 줄 사이를 넓게 또는 좁게 조절합니다.'));
+    panel.appendChild(viewModeRow());
+    panel.appendChild(noteRow(segRow('줄 사이','lineHeight'),'본문 줄 사이를 넓게 또는 좁게 조절합니다.'));
     panel.appendChild(themeRow());
     panel.appendChild(noteRow(segRow('영어 함께 보기','englishMode'),'본문 아래에 영어 원문을 함께 보여 줍니다. 기본은 한글만이라 영어를 숨깁니다.'));
     panel.appendChild(segRow('절 번호','verseNumbers'));
@@ -212,7 +242,7 @@
       var opening=!document.body.classList.contains('smr-open');
       document.body.classList.toggle('smr-open',opening);
       gear.setAttribute('aria-expanded',String(opening));
-      if(opening){syncReadingModeRow();hx.focus();}
+      if(opening){syncReadingModeRow();syncViewModeRow();hx.focus();}
     };
     panel.addEventListener('keydown',function(e){
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeSettings(true);}
@@ -331,9 +361,9 @@
     /* #8804: 서재·오늘 ⋯ 메뉴에서도 테마를 바꿀 수 있게 한다(읽기 설정과 같은 저장소). */
     openThemePicker:function(anchor){
       var old=document.getElementById('smThemePicker');if(old)old.remove();
-      var pick=document.createElement('div');pick.id='smThemePicker';pick.className='sm-theme-picker';pick.setAttribute('role','menu');pick.setAttribute('aria-label','테마');
+      var pick=document.createElement('div');pick.id='smThemePicker';pick.className='sm-theme-picker';pick.setAttribute('role','menu');pick.setAttribute('aria-label','읽기 화면 테마');
       var current=state.theme;
-      [['default','기본'],['light','밝게'],['sepia','세피아'],['dark','어둡게'],['glass','글래스']].forEach(function(t){
+      [['default','기본'],['light','밝게'],['sepia','누런 종이'],['dark','어둡게'],['glass','유리']].forEach(function(t){
         var b=document.createElement('button');b.type='button';b.setAttribute('role','menuitemradio');
         b.setAttribute('aria-checked',String(current===t[0]));b.textContent=t[1];
         if(current===t[0])b.classList.add('on');

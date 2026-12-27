@@ -73,7 +73,7 @@
   var themeItem=document.createElement('button');
   themeItem.type='button';themeItem.className='sm-library-menu-item sm-library-theme-item';
   themeItem.setAttribute('aria-haspopup','true');
-  themeItem.textContent='테마';
+  themeItem.textContent='읽기 화면 테마';
   themeItem.addEventListener('click',function(e){
     e.stopPropagation();
     var api=window.__smReaderSettingsV1;

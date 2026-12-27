@@ -8,9 +8,9 @@ const pub=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public')
 const read=f=>fs.readFileSync(path.join(pub,f),'utf8');
 const shelf=()=>read('styles/storymemory-b61-library-firstscreen-v1.css');
 
-test('#8779-A 읽기 설정 이름은 테마로 확정(#8804)',()=>{
+test('#8779-A 읽기 설정 이름은 읽기 화면 테마로 확정(#8804)',()=>{
  const js=read('storymemory-reader-settings-v1.js');
- assert.match(js,/lb\.textContent='테마'/);
+ assert.match(js,/lb\.textContent='읽기 화면 테마'/);
  assert.doesNotMatch(js,/lb\.textContent='테마 · 배경'/);
 });
 

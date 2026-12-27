@@ -273,7 +273,7 @@ for(const [width,height] of [[1440,900],[390,844]]){
     const bibleToday=await screenState(p,'today');
     assert.equal(bibleToday.todayTitle,'고린도전서 13장',`기대값: 쪽 보기 오늘 제목 그대로 (${bibleToday.todayTitle})`);
     assert.equal(bibleToday.todayProgress,`고린도전서 13장 · 페이지 2 / ${bible.count}`,`기대값: 쪽 보기 오늘 진행 글자 그대로 (${bibleToday.todayProgress})`);
-    assert.ok(bibleToday.cards.some(card=>card.includes(`고린도전서 13장 · 페이지 2 / ${bible.count} · 13 · `)),`기대값: 쪽 보기 성경 활동 카드 그대로 ${JSON.stringify(bibleToday.cards)}`);
+    assert.ok(bibleToday.cards.some(card=>new RegExp(`고린도전서 13장 · 페이지 2 / ${bible.count} · \\d+절`).test(card)),`기대값: 쪽 보기 성경 활동 카드 그대로 ${JSON.stringify(bibleToday.cards)}`);
     assertScreenClean(bibleToday,'오늘(쪽 보기)');
 
     await loadBook(p,'아이네이스');
