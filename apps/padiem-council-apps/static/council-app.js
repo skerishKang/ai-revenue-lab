@@ -471,6 +471,18 @@
     return (data && data.files) ? data.files : [];
   }
 
+  // #10578: a read that failed is not an empty list. The SNS roster asks this
+  // one so a failed read never rewrites the stored composition; every other
+  // caller keeps listProjectFiles and its [] fallback.
+  async function listProjectFilesOrNull(pid) {
+    try {
+      const res = await fetch("/api/projects/" + pid + "/files", { credentials: "include" });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return (data && Array.isArray(data.files)) ? data.files : null;
+    } catch (_) { return null; }
+  }
+
   // #8778 A / E: keep the original filename in title/identity while showing
   // a readable manuscript name, update date, and only a genuinely known count.
   // 261220 D: the list date is the browser's local date, not a UTC string cut.
@@ -2574,6 +2586,16 @@
       // empty composition never overwrites the stored one.
       let rosterLoadPromise = null;
       let postPickRun = 0;
+      // #10578: the stored composition could not be read (file list or roster
+      // file). Until a read works again nothing is written and no roster is
+      // removed — an unread composition is never replaced by an empty one.
+      let rosterUnread = false;
+      // The post whose photos are on screen; a photo it shares with another
+      // saved post stays in the project when it leaves this one.
+      let openedPostId = null;
+      // Which line the photo failure notice is showing, so a roster write that
+      // works never clears an upload failure notice.
+      let photoNoticeKind = "";
       function photoEntry(p) {
         return { fileId: String(p.id), name: p.name, position: p.position || "auto" };
       }
@@ -2583,6 +2605,7 @@
       }
       function showRosterSaveFailure() {
         if (!photoFailure) return;
+        photoNoticeKind = "roster";
         setNotice(photoFailure, "사진 구성을 저장하지 못했습니다. 다시 시도해 주세요.", "error");
         photoFailure.hidden = false;
         const retry = el("button", "council-notice-retry", "다시 시도");
@@ -2600,7 +2623,14 @@
         rosterWriteChain = rosterWriteChain.then(async () => {
           // An early change must wait until the stored composition is loaded.
           if (rosterLoadPromise) { try { await rosterLoadPromise; } catch (_) { /* keep going */ } }
-          const existing = await listProjectFiles(pid);
+          // A read that failed before is tried once more: without a readable
+          // file list and roster there is nothing safe to replace.
+          if (rosterUnread) {
+            const recovered = await reloadPhotoRoster(pid);
+            if (!recovered) { showRosterSaveFailure(); return; }
+          }
+          const existing = await listProjectFilesOrNull(pid);
+          if (!existing) { showRosterSaveFailure(); return; }
           const existingIds = new Set(existing.map((f) => String(f.id)));
           const rosterPhotos = photos.map(photoEntry);
           unreadablePhotos.forEach((entry) => {
@@ -2623,37 +2653,150 @@
           // created first and the older one is removed only once that worked.
           const created = await saveProjectFile(pid, PHOTO_ROSTER_NAME, JSON.stringify(roster), "application/json");
           if (!created || !created.file) { showRosterSaveFailure(); return; }
-          setNotice(photoFailure, "");
+          if (photoNoticeKind === "roster") { photoNoticeKind = ""; setNotice(photoFailure, ""); }
           const freshId = String(created.file.id);
           const stale = existing.filter((f) => rosterIsReplaceable(f) && String(f.id) !== freshId);
           for (const old of stale) { await deleteProjectFilePermanent(pid, old.id); }
-        }).catch(() => { /* the composition keeps working; the roster stays last-known */ });
+        }).catch(() => { showRosterSaveFailure(); });
         return rosterWriteChain;
+      }
+
+      // The roster file the newest stamps name, read as data. ok:false means it
+      // exists but could not be read — the composition must not be rewritten.
+      async function readPhotoRoster(pid, files) {
+        const stamp = (f) => Date.parse((f && (f.updated_at || f.created_at)) || "") || 0;
+        const rosterFile = files.filter((f) => storedName(f) === PHOTO_ROSTER_NAME)
+          .slice().sort((a, b) => stamp(b) - stamp(a))[0];
+        if (!rosterFile) return { ok: true, order: null, posts: null, draft: null };
+        const res = await fetch("/api/projects/" + pid + "/files/" + encodeURIComponent(rosterFile.id), { credentials: "include" })
+          .catch(() => null);
+        if (!res || !res.ok) return { ok: false };
+        const detail = await res.json().catch(() => null);
+        if (!detail || !detail.file) return { ok: false };
+        let roster;
+        try { roster = JSON.parse(String(detail.file.content || "")); } catch (_) { return { ok: false }; }
+        if (!roster || typeof roster !== "object") return { ok: false };
+        return {
+          ok: true,
+          order: Array.isArray(roster.photos) ? roster.photos : null,
+          posts: (roster.posts && typeof roster.posts === "object" && !Array.isArray(roster.posts)) ? roster.posts : null,
+          draft: (roster.draft && typeof roster.draft.text === "string" && roster.draft.text.trim()) ? roster.draft : null,
+        };
+      }
+
+      // A photo named by the roster comes back only while its file still
+      // exists: one missing from the file list was deleted and drops out. One
+      // that exists but cannot be read right now stays (unreadablePhotos) so a
+      // later write never loses it. Each photo is taken at most once.
+      async function applyRosterPhotos(pid, files, order, mine) {
+        if (!order || !order.length) return;
+        const imageFiles = files.filter((f) => f.media_type === "image/png"
+          || f.media_type === "image/jpeg" || f.media_type === "image/webp");
+        const wanted = [];
+        order.forEach((entry) => {
+          const fileId = entry && entry.fileId ? String(entry.fileId) : "";
+          if (!fileId) return;
+          if (wanted.some((w) => w.fileId === fileId)
+            || photos.some((p) => String(p.id) === fileId)
+            || unreadablePhotos.some((u) => String(u.fileId) === fileId)) return;
+          const meta = imageFiles.find((f) => String(f.id) === fileId);
+          if (!meta) return;
+          wanted.push({
+            fileId: fileId, meta: meta,
+            name: (entry && entry.name) || meta.name || "",
+            position: (entry && typeof entry.position === "string" && entry.position) ? entry.position : "auto",
+          });
+        });
+        const placed = [];
+        for (const item of wanted) {
+          const dataUrl = await fetchOriginalDataUrl(pid, item.meta.id).catch(() => null);
+          if (mine !== postPickRun) return;
+          if (!dataUrl) {
+            unreadablePhotos.push({ fileId: item.fileId, name: item.name || item.meta.name, position: item.position });
+            continue;
+          }
+          placed.push({ id: item.meta.id, name: item.meta.name, dataUrl: dataUrl, position: item.position });
+        }
+        photos.unshift(...placed);
+      }
+
+      // One retry of the stored composition before a write gives up on it.
+      async function reloadPhotoRoster(pid) {
+        try {
+          const files = await listProjectFilesOrNull(pid);
+          if (!files) return false;
+          const read = await readPhotoRoster(pid, files);
+          if (!read.ok) return false;
+          rosterUnread = false;
+          if (read.posts) savedPostPhotos = Object.assign({}, read.posts, savedPostPhotos);
+          if (!lastSavedDraft && read.draft) lastSavedDraft = read.draft;
+          await applyRosterPhotos(pid, files, read.order, postPickRun);
+          renderPhotoList();
+          renderPreview();
+          return true;
+        } catch (_) { return false; }
       }
 
       // #10578 1: opening a saved post swaps the photo box to that post's photos.
       async function showPhotosForPost(fileId) {
         postPickRun += 1;
         const mine = postPickRun;
+        openedPostId = String(fileId);
         const pid = councilProject.get();
         photos.length = 0;
         unreadablePhotos = [];
         pendingRemove = null;
+        // The roster may still be on its way; the post's own list rides in it.
+        if (rosterLoadPromise) { try { await rosterLoadPromise; } catch (_) { /* keep going */ } }
+        if (mine !== postPickRun) return;
         const entries = savedPostPhotos && savedPostPhotos[String(fileId)];
         if (Array.isArray(entries) && entries.length && pid) {
+          const files = await listProjectFilesOrNull(pid);
+          if (mine !== postPickRun) return;
           for (const entry of entries) {
             if (!entry || !entry.fileId) continue;
-            const dataUrl = await fetchOriginalDataUrl(pid, entry.fileId).catch(() => null);
+            const fid = String(entry.fileId);
+            if (photos.some((p) => String(p.id) === fid)
+              || unreadablePhotos.some((u) => String(u.fileId) === fid)) continue;
+            const meta = files ? files.find((f) => String(f.id) === fid) : null;
+            // A listed file that is gone was deleted and leaves the post; a
+            // photo that exists but cannot be read right now stays.
+            if (files && !meta) continue;
+            const dataUrl = await fetchOriginalDataUrl(pid, fid).catch(() => null);
             if (mine !== postPickRun) return;
-            if (!dataUrl) continue;
+            if (!dataUrl) {
+              unreadablePhotos.push({
+                fileId: fid, name: (meta && meta.name) || entry.name || "",
+                position: entry.position || "auto",
+              });
+              continue;
+            }
             photos.push({
-              id: entry.fileId, name: entry.name || "", dataUrl: dataUrl,
+              id: fid, name: (meta && meta.name) || entry.name || "", dataUrl: dataUrl,
               position: entry.position || "auto",
             });
           }
         }
         renderPhotoList();
         renderPreview();
+      }
+
+      // A photo another saved post still shows stays in the project; it only
+      // leaves the composition on screen.
+      function photoUsedByAnotherPost(photoId) {
+        const fid = String(photoId);
+        return Object.keys(savedPostPhotos).some((key) => {
+          if (openedPostId && String(key) === String(openedPostId)) return false;
+          const list = savedPostPhotos[key];
+          return Array.isArray(list) && list.some((e) => e && String(e.fileId) === fid);
+        });
+      }
+
+      function showPhotoSharedNotice() {
+        photoTrashNotice.className = "council-tool-notice council-photo-trash-notice";
+        if (photoTrashNotice.dataset) delete photoTrashNotice.dataset.tone;
+        photoTrashNotice.textContent = "이 글에서 사진을 뺐습니다. 저장한 다른 글에는 그대로 있습니다.";
+        photoTrashNotice.hidden = false;
       }
 
       function renderPhotoList() {
@@ -2770,19 +2913,30 @@
             position: item.position, index: index,
           };
           const pid = councilProject.get();
-          if (item.id && pid) {
+          // A photo another saved post still shows stays in the project.
+          const shared = photoUsedByAnotherPost(id);
+          if (item.id && pid && !shared) {
             const gone = await deleteProjectFile(pid, item.id).catch(() => false);
             if (!gone) {
               showInlineNotice(photoFailure, "사진 삭제 실패: " + item.name, "error");
               return;
             }
-            setNotice(photoFailure, "");
+            if (photoNoticeKind !== "upload") setNotice(photoFailure, "");
           }
           photos.splice(index, 1);
+          unreadablePhotos = unreadablePhotos.filter((u) => String(u.fileId) !== String(id));
+          // The opened post's own record no longer names the photo. Other
+          // posts keep theirs, so the file stays for them.
+          if (openedPostId && savedPostPhotos[String(openedPostId)]) {
+            const kept = savedPostPhotos[String(openedPostId)].filter((e) => !(e && String(e.fileId) === String(id)));
+            if (kept.length) savedPostPhotos[String(openedPostId)] = kept;
+            else delete savedPostPhotos[String(openedPostId)];
+          }
           pendingRemove = null;
           renderPhotoList();
           renderPreview();
-          if (item.id && pid) showPhotoTrashNotice(removed);
+          if (shared) showPhotoSharedNotice();
+          else if (item.id && pid) showPhotoTrashNotice(removed);
           // Every durable composition change (reorder and removal here,
           // insertion positions on the selects) rewrites the roster file, so
           // the order and the blog insertion positions outlive the session.
@@ -2872,6 +3026,7 @@
       async function addPhotoFiles(pickedFiles) {
         const files = Array.from(pickedFiles || []);
         const failed = [];
+        let added = 0;
         for (const file of files) {
           if (!file || String(file.type || "").indexOf("image/") !== 0) continue;
           // A photo joins the composition only once the project-file upload
@@ -2884,14 +3039,22 @@
           const stored = await uploadProjectImage(pid, prepared.blob, file.name, prepared.type).catch(() => null);
           if (!stored) { failed.push(file.name); continue; }
           photos.push({ id: stored.id, name: file.name, dataUrl: prepared.dataUrl, position: "auto" });
+          added += 1;
         }
         photoInput.value = "";
         renderPhotoList();
         renderPreview();
-        showInlineNotice(photoFailure, failed.length ? "사진 저장 실패: " + failed.join(", ") : "", "error");
-        // An added photo is part of the durable composition as soon as its
-        // upload landed — the roster records it right away.
-        if (!failed.length) await writePhotoRoster(councilProject.get());
+        if (failed.length) {
+          photoNoticeKind = "upload";
+          showInlineNotice(photoFailure, "사진 저장 실패: " + failed.join(", "), "error");
+        } else if (photoNoticeKind === "upload") {
+          photoNoticeKind = "";
+          setNotice(photoFailure, "");
+        }
+        // A photo that landed is part of the durable composition as soon as
+        // its upload finished — even when another photo in the same pick did
+        // not upload. The upload failure notice stays on screen.
+        if (added || !failed.length) await writePhotoRoster(councilProject.get());
       }
       photoInput.addEventListener("change", () => { void addPhotoFiles(photoInput.files); });
 
@@ -2956,7 +3119,7 @@
       editBtn.id = "councilSnsEdit";
       // #10578 1: a next post starts from a blank form — the previous post's
       // photos and text never leak into it. Saved posts and photos stay.
-      const newPostBtn = el("button", "council-sns-edit council-result-action", "새 글 시작");
+      const newPostBtn = el("button", "council-sns-edit", "새 글 시작");
       newPostBtn.type = "button";
       newPostBtn.id = "councilSnsNewPost";
       const newPostConfirm = el("div", "council-sns-newpost-confirm");
@@ -3015,6 +3178,9 @@
         photos.length = 0;
         unreadablePhotos = [];
         pendingRemove = null;
+        openedPostId = null;
+        // A read still on its way must not land in this blank post.
+        postPickRun += 1;
         renderPhotoList();
         renderPreview();
         lastSavedDraft = null;
@@ -3070,6 +3236,8 @@
               return;
             }
             const savedName = storedName(f) || f.name || "";
+            // An older read still in flight must not overwrite what was opened.
+            postPickRun += 1;
             reopenedName = savedName || null;
             setResultValue(output, content);
             savedOutputText = content;
@@ -3091,6 +3259,9 @@
               }
               showSnsView(false);
             }
+            // The reopened post's own text, platform and tone become the saved
+            // draft that rides the next roster write.
+            lastSavedDraft = { text: content, platform: platform, tone: toneSel.value };
             refreshSave();
             setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
           });
@@ -3110,37 +3281,21 @@
       rosterLoadPromise = (async () => {
         try {
           const pid = await councilProject.ensure();
-          if (!pid) return;
-          const files = await listProjectFiles(pid);
-          const imageFiles = files.filter((f) => f.media_type === "image/png"
-            || f.media_type === "image/jpeg" || f.media_type === "image/webp");
-          let order = null;
-          let savedDraft = null;
-          // #10578 1: a replaced roster is created under the same name before its
-          // predecessor is removed. Reading takes the newest one.
-          const rosterStamp = (f) => Date.parse((f && (f.updated_at || f.created_at)) || "") || 0;
-          const rosterFiles = files.filter((f) => f.name === PHOTO_ROSTER_NAME)
-            .slice().sort((a, b) => rosterStamp(b) - rosterStamp(a));
-          const rosterFile = rosterFiles[0];
-          if (rosterFile) {
-            const detailRes = await fetch("/api/projects/" + pid + "/files/" + encodeURIComponent(rosterFile.id), { credentials: "include" });
-            if (detailRes.ok) {
-              const detail = await detailRes.json().catch(() => null);
-              try {
-                const roster = JSON.parse(String((detail && detail.file && detail.file.content) || ""));
-                if (roster && Array.isArray(roster.photos)) order = roster.photos;
-                // v3 adds the photos of each saved post; v1/v2 stay readable.
-                if (roster && roster.posts && typeof roster.posts === "object" && !Array.isArray(roster.posts)) {
-                  savedPostPhotos = roster.posts;
-                }
-                // A saved draft is part of the same roster record; a v1
-                // roster (photos only) leaves the draft area untouched.
-                if (roster && roster.draft && typeof roster.draft.text === "string" && roster.draft.text.trim()) {
-                  savedDraft = roster.draft;
-                }
-              } catch (_) { /* unreadable roster falls back to the stored order */ }
-            }
-          }
+          if (!pid) { rosterUnread = true; return; }
+          const pickAtStart = postPickRun;
+          const files = await listProjectFilesOrNull(pid);
+          // A failed list is not an empty project: keep the composition unread
+          // so no write replaces the stored roster with an empty one.
+          if (!files) { rosterUnread = true; return; }
+          const read = await readPhotoRoster(pid, files);
+          if (!read.ok) { rosterUnread = true; return; }
+          rosterUnread = false;
+          // #10578 1: the saved posts' photos ride in the roster (v3); v1/v2 stay readable.
+          if (read.posts) savedPostPhotos = read.posts;
+          const savedDraft = read.draft;
+          // '새 글 시작' or an opened post while this read was on its way wins:
+          // the late answer never lands in that screen.
+          if (pickAtStart !== postPickRun) return;
           if (savedDraft) {
             // The draft comes back with the platform it was written for;
             // photos restore after this so the preview is coherent. It also
@@ -3161,37 +3316,16 @@
               if (targetTab) targetTab.click();
               else { platform = savedDraft.platform; title.textContent = ({ blog: "블로그", facebook: "페이스북", instagram: "인스타그램" })[savedDraft.platform] + " 게시글"; }
             }
+            showSnsView(false);
           }
-          if (savedDraft) showSnsView(false);
           // Only the photos the roster names come back. A stale image file the
           // owner removed from the composition never resurrects itself just
           // because it is still stored in the project.
-          if (!order || !order.length) return;
-          const pickAtStart = postPickRun;
-          const ordered = [];
-          order.forEach((entry) => {
-            const meta = imageFiles.find((f) => f.id === (entry && entry.fileId));
-            if (meta) ordered.push({ meta: meta, position: entry && typeof entry.position === "string" && entry.position ? entry.position : "auto" });
-            else if (entry && entry.fileId) {
-              // The original list could not be listed just now; keep the entry so
-              // the next roster write never drops it.
-              unreadablePhotos.push({ fileId: String(entry.fileId), name: entry.name || "", position: entry.position || "auto" });
-            }
-          });
-          for (const entry of ordered) {
-            const dataUrl = await fetchOriginalDataUrl(pid, entry.meta.id);
-            if (pickAtStart !== postPickRun) return;
-            if (!dataUrl) {
-              // A photo whose original could not be read right now stays in the
-              // roster — one failed read never removes it from the composition.
-              unreadablePhotos.push({ fileId: String(entry.meta.id), name: entry.meta.name, position: entry.position });
-              continue;
-            }
-            photos.push({ id: entry.meta.id, name: entry.meta.name, dataUrl: dataUrl, position: entry.position });
-          }
+          await applyRosterPhotos(pid, files, read.order, pickAtStart);
+          if (pickAtStart !== postPickRun) return;
           renderPhotoList();
           renderPreview();
-        } catch (_) { /* restore is best effort; an empty composition stays honest */ }
+        } catch (_) { rosterUnread = true; }
       })();
 
       let busy = false;
@@ -3312,10 +3446,18 @@
           // text and its platform, not only the photos.
           lastSavedDraft = { text: text, platform: platform, tone: toneSel.value };
           savedOutputText = text;
-          // #10578 1: this post keeps the photos that belonged to it.
+          // #10578 1: this post keeps the photos that belonged to it, including
+          // one whose original could not be read right now.
           if (outcome.file.id != null) {
-            if (photos.length) savedPostPhotos[String(outcome.file.id)] = photos.map(photoEntry);
+            const own = photos.map(photoEntry);
+            unreadablePhotos.forEach((entry) => {
+              if (!own.some((p) => String(p.fileId) === String(entry.fileId))) {
+                own.push({ fileId: String(entry.fileId), name: entry.name || "", position: entry.position || "auto" });
+              }
+            });
+            if (own.length) savedPostPhotos[String(outcome.file.id)] = own;
             else delete savedPostPhotos[String(outcome.file.id)];
+            openedPostId = String(outcome.file.id);
           }
           await writePhotoRoster(pid, lastSavedDraft);
           await refreshSnsList();
@@ -3580,7 +3722,10 @@
           setTimeout(() => { formSaveB.textContent = "내 기록에 저장"; }, 1500);
           markSaved();
           showSavedName(notice, outcome.file);
-          await refreshArchive(archive, false, { file: outcome.file, date: when ? when.slice(0, 10) : "" });
+          // #10578 3: the just-saved record is drawn at once; its date comes
+          // from the form so no other record has to be read first.
+          pendingArchiveSeed = { file: outcome.file, date: when ? when.slice(0, 10) : "" };
+          await refreshArchive(archive);
         } else if (outcome.failure) {
           showSaveFailure(notice, panel.actions, outcome.failure, () => formSaveB.click());
         }
@@ -3593,7 +3738,10 @@
       // record that was just saved carries its date from the form.
       const meetingMetaCache = new Map();
       const meetingFileStamp = (file) => String((file && (file.updated_at || file.created_at)) || "");
+      let pendingArchiveSeed = null;
       async function refreshArchive(arc, reset = false, seed = null) {
+        const seeded = seed || pendingArchiveSeed;
+        pendingArchiveSeed = null;
         const run = ++archiveRun;
         if (reset) { updateRecords = null; meetingMetaCache.clear(); }
         const pid = await councilProject.ensure();
@@ -3604,11 +3752,11 @@
         // family; documents from before kinds existed keep the name rule.
         const meetingFiles = files.filter(isMeetingFile).filter(sameCountry);
         const meetingMeta = {};
-        if (seed && seed.file && seed.file.id != null) {
-          const saved = files.find((f) => String(f.id) === String(seed.file.id)) || seed.file;
-          meetingMetaCache.set(String(seed.file.id), {
+        if (seeded && seeded.file && seeded.file.id != null) {
+          const saved = files.find((f) => String(f.id) === String(seeded.file.id)) || seeded.file;
+          meetingMetaCache.set(String(seeded.file.id), {
             stamp: meetingFileStamp(saved),
-            meta: { name: savedFileCaptionParts(saved).title, date: seed.date || "" },
+            meta: { name: savedFileCaptionParts(saved).title, date: seeded.date || "" },
           });
         }
         const pending = [];

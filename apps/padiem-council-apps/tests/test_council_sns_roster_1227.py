@@ -45,6 +45,8 @@ def _reset(files=None, **extra):
     S.clear()
     S.update({
         "files": {}, "trash": {}, "calls": [], "permanent": [], "seq": 0,
+        "permanent_names": {}, "fail_list": False, "fail_roster_get": 0,
+        "delay_original": {}, "fail_upload_names": set(),
         "fail_roster_post": 0, "delay": {}, "fail_original": {}, "puts": [],
         "answer": {"sns": "인스타그램 새 글\n\n본문입니다.", "meeting": "1. 회의 요약\n본문",
                    "book": "활동집 제목\n\n본문", "fact": "활동집 제목\n\n본문\n\n고친 곳: 0"},
@@ -165,12 +167,17 @@ class _Handler(BaseHTTPRequestHandler):
     def _files_collection(self, method, raw):
         S["calls"].append([method, FILES])
         if method == "GET":
+            # A failed read is not an empty project: the client must tell them apart.
+            if S["fail_list"]:
+                return self._send(503, {"error": {"code": "store_unavailable"}})
             return self._send(200, {"files": [_meta(f) for f in S["files"].values()]})
         if method != "POST":
             return self._send(405)
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip()
         if ctype == "application/octet-stream":
             name = unquote(self.headers.get("X-Padiem-Filename") or "photo")
+            if name in S["fail_upload_names"]:
+                return self._send(503, {"error": {"code": "store_unavailable"}})
             media = self.headers.get("X-Padiem-Media-Type") or "application/octet-stream"
             f = _add(name, media_type=media, bytes_=raw)
             return self._send(200, {"file": _meta(f)})
@@ -199,6 +206,9 @@ class _Handler(BaseHTTPRequestHandler):
         S["calls"].append([method, FILES + "/" + fid + ("/" + tail if tail else "")])
         f = S["files"].get(fid)
         if method == "GET" and tail == "original":
+            wait = S["delay_original"].get(fid, 0)
+            if wait:
+                time.sleep(wait)
             if S["fail_original"].get(fid, 0) > 0:
                 S["fail_original"][fid] -= 1
                 return self._send(404, {})
@@ -216,8 +226,9 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "DELETE" and tail == "permanent":
             if fid not in S["trash"]:
                 return self._send(404, {})
-            S["trash"].pop(fid)
+            gone = S["trash"].pop(fid)
             S["permanent"].append(fid)
+            S["permanent_names"][fid] = gone.get("name", "")
             return self._send(204, raw=b"")
         if not f:
             return self._send(404, {})
@@ -228,6 +239,9 @@ class _Handler(BaseHTTPRequestHandler):
             wait = S["delay"].get(fid, 0)
             if wait:
                 time.sleep(wait)
+            if f["name"] == ROSTER and S["fail_roster_get"] > 0:
+                S["fail_roster_get"] -= 1
+                return self._send(503, {"error": {"code": "store_unavailable"}})
             payload = {**_meta(f), "content": f["content"]}
             return self._send(200, {"file": payload})
         if method == "PUT":
@@ -287,12 +301,20 @@ def _tool(page, tool):
     page.wait_for_timeout(200)
 
 
-def _photo(page, names=("new.png",)):
+def _pick_photos(page, names):
     data = page.evaluate("Array.from(atob(document.createElement('canvas').toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0))")
     page.locator("#councilSnsPhotoInput").set_input_files(
         [{"name": n, "mimeType": "image/png", "buffer": bytes(data)} for n in names]
     )
-    page.wait_for_function("n => document.querySelectorAll('.council-photo-item').length === n", arg=len(names))
+
+
+def _photo(page, names=("new.png",)):
+    _pick_photos(page, names)
+    # Wait for these photos to show; a slow roster load may add its own beside them.
+    page.wait_for_function(
+        "names => { const shown = Array.from(document.querySelectorAll('.council-photo-name'))"
+        ".map(n => n.textContent); return names.every(n => shown.includes(n)); }",
+        arg=list(names))
 
 
 def _sns_generate_and_save(page, text="새 글 본문", platform="instagram"):
@@ -378,7 +400,10 @@ def test_photo_changed_and_saved_returns_on_reentry(browser):
         # no PUT on the json roster (the server refuses it with 422)
         assert all(code == 200 for _, code in state["puts"]), state["puts"]
         assert len(_roster_files()) == 1, _roster_files()
-        assert state["permanent"] and all(pid.startswith("r") for pid in state["permanent"]), state["permanent"]
+        # only rosters are permanently removed — never a photo or a saved post
+        assert state["permanent"] and all(n == ROSTER for n in state["permanent_names"].values()), (
+            state["permanent"], state["permanent_names"])
+        assert "img1" not in state["permanent"]
         # re-enter the tool in a fresh page: photo, text and platform return
         page.reload()
         page.locator("#councilAuthAction", has_text="내 계정").wait_for()
@@ -418,7 +443,7 @@ def test_two_saved_posts_open_with_their_own_photos_and_old_post_clears(browser)
         page.wait_for_function("document.querySelector('#councilSnsOutput').value === '옛 글'")
         page.wait_for_function("document.querySelector('#councilSnsPhotoCount').textContent.trim() === '0장'")
         # opening posts never deletes photos
-        assert all(fid.startswith("r") for fid in state["permanent"])
+        assert all(n == ROSTER for n in state["permanent_names"].values()), state["permanent_names"]
 
 
 def test_newest_roster_wins_and_old_version_still_opens_and_one_roster_stays(browser):
@@ -464,7 +489,7 @@ def test_roster_post_failure_shows_notice_and_retry_recovers(browser):
         assert len(_roster_files()) == 1
         assert _roster_json()["photos"] == []
         # photos and posts are never permanently deleted
-        assert all(fid.startswith("r") for fid in state["permanent"])
+        assert all(n == ROSTER for n in state["permanent_names"].values()), state["permanent_names"]
 
 
 def test_early_write_waits_for_roster_load_and_unreadable_photo_stays(browser):
@@ -541,7 +566,8 @@ def test_label_only_lines_are_removed_for_screen_copy_save_and_download(browser)
         assert text == "봄 행사 안내\n\n본문: 이 문장은 그대로예요.\n\n#봄 #행사", repr(text)
         page.locator("#councilSnsCopy").click()
         page.wait_for_timeout(200)
-        assert page.evaluate("navigator.clipboard.readText()") == text
+        # the OS clipboard line breaks differ on Windows; the text itself is the same
+        assert page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n") == text
         page.locator("#councilSnsSave").click()
         page.wait_for_function("document.querySelector('#councilSnsSave').textContent === '저장됨'")
         saved = next(f for f in state["files"].values() if f["doc_kind"] == "sns")
@@ -651,3 +677,150 @@ def test_new_post_button_layout_overflow_and_contrast(browser):
                 for b in c["buttons"]:
                     assert b["h"] >= 44, (width, style, b)
                     assert contrast(b["color"], b["bg"], b["under"]) >= 4.5, (width, style, b)
+
+
+def test_failed_file_list_keeps_previous_roster_and_shows_notice(browser):
+    files = [_img("img1", "현장.png"),
+             _roster("r1", 2, [{"fileId": "img1", "name": "현장.png", "position": "auto"}])]
+    with _open(browser, 390, files=files, fail_list=True) as (page, state):
+        _tool(page, "sns")
+        page.wait_for_timeout(500)
+        assert page.locator("#councilSnsPhotoCount").inner_text().strip() == "0장"
+        _photo(page, ["새.png"])
+        line = page.locator("#councilSnsPhotoFailure")
+        line.wait_for(state="visible")
+        assert line.inner_text().startswith("사진 구성을 저장하지 못했습니다. 다시 시도해 주세요.")
+        page.wait_for_timeout(300)
+        # a read that failed never rewrites or removes the stored composition
+        assert len(_roster_files()) == 1
+        assert [p["fileId"] for p in _roster_json()["photos"]] == ["img1"]
+        assert state["permanent"] == []
+        # once the list answers again, the retry keeps the old photo and adds the new one
+        state["fail_list"] = False
+        line.locator(".council-notice-retry").click()
+        page.wait_for_function("document.querySelector('#councilSnsPhotoFailure').hidden === true")
+        page.wait_for_timeout(500)
+        assert len(_roster_files()) == 1
+        ids = sorted(p["fileId"] for p in _roster_json()["photos"])
+        assert "img1" in ids and len(ids) == 2, ids
+
+
+def test_roster_read_failure_keeps_previous_composition_when_a_photo_is_added(browser):
+    files = [_img("img1", "하나.png"),
+             _roster("r1", 2, [{"fileId": "img1", "name": "하나.png", "position": "auto"}])]
+    with _open(browser, 390, files=files, fail_roster_get=1) as (page, state):
+        _tool(page, "sns")
+        page.wait_for_timeout(400)
+        _photo(page, ["둘.png"])
+        page.wait_for_timeout(700)
+        assert len(_roster_files()) == 1
+        ids = sorted(p["fileId"] for p in _roster_json()["photos"])
+        assert "img1" in ids and len(ids) == 2, ids
+
+
+def test_reopened_post_photo_with_unreadable_original_stays_after_save(browser):
+    files = [
+        _img("imgA", "가.png"),
+        _post("postA", "SNS_인스타그램_행사가_2026-12-27.txt", text="가 글"),
+        _roster("r1", 3, [], posts={
+            "postA": [{"fileId": "imgA", "name": "가.png", "position": "auto"}],
+        }),
+    ]
+    with _open(browser, 390, files=files) as (page, state):
+        state["fail_original"]["imgA"] = 3
+        _tool(page, "sns")
+        page.locator("#councilSnsSaved .council-saved-open").first.wait_for()
+        page.locator("#councilSnsSaved .council-saved-open", has_text="행사가").click()
+        page.wait_for_function("document.querySelector('#councilSnsOutput').value === '가 글'")
+        page.wait_for_timeout(400)
+        assert page.locator("#councilSnsPhotoCount").inner_text().strip() == "0장"
+        page.locator("#councilSnsSave").click()
+        page.locator(".council-save-overwrite").wait_for(state="visible")
+        page.locator(".council-save-overwrite").click()
+        page.wait_for_function("document.querySelector('#councilSnsSave').textContent === '저장됨'")
+        page.wait_for_timeout(500)
+        roster = _roster_json()
+        assert roster["posts"]["postA"] == [
+            {"fileId": "imgA", "name": "가.png", "position": "auto"}], roster
+
+
+def test_deleted_photo_leaves_the_composition(browser):
+    files = [_img("img1", "남은.png"),
+             _roster("r1", 2, [
+                 {"fileId": "img1", "name": "남은.png", "position": "auto"},
+                 {"fileId": "gone2", "name": "지운.png", "position": "auto"},
+             ])]
+    with _open(browser, 390, files=files) as (page, state):
+        _tool(page, "sns")
+        page.wait_for_function("document.querySelector('#councilSnsPhotoCount').textContent.trim() === '1장'")
+        assert page.locator(".council-photo-name").all_inner_texts() == ["남은.png"]
+        _photo(page, ["새.png"])
+        page.wait_for_timeout(500)
+        ids = [p["fileId"] for p in _roster_json()["photos"]]
+        assert "gone2" not in ids and "img1" in ids and len(ids) == 2, ids
+
+
+def test_new_post_during_photo_load_keeps_the_late_photos_out(browser):
+    files = [_img("img1", "하나.png"),
+             _roster("r1", 3, [{"fileId": "img1", "name": "하나.png", "position": "auto"}],
+                     draft={"text": "저장된 글", "platform": "instagram"})]
+    with _open(browser, 390, files=files) as (page, state):
+        state["delay_original"]["img1"] = 1.5
+        _tool(page, "sns")
+        page.wait_for_function("document.querySelector('#councilSnsOutput').value === '저장된 글'")
+        page.locator("#councilSnsNewPost").click()
+        page.locator("#councilSnsNewPostConfirm").get_by_role("button", name="새로 시작").click()
+        page.wait_for_timeout(2200)
+        assert page.locator("#councilSnsPhotoCount").inner_text().strip() == "0장"
+        assert page.locator("#councilSnsOutput").input_value() == ""
+        assert page.locator("#councilSnsResult").is_hidden()
+
+
+def test_shared_photo_removal_keeps_the_file_for_the_other_post(browser):
+    files = [
+        _img("imgS", "같은.png"),
+        _post("postA", "SNS_인스타그램_행사가_2026-12-27.txt", text="가 글"),
+        _post("postB", "SNS_페이스북_행사나_2026-12-27.txt", text="나 글"),
+        _roster("r1", 3, [], posts={
+            "postA": [{"fileId": "imgS", "name": "같은.png", "position": "auto"}],
+            "postB": [{"fileId": "imgS", "name": "같은.png", "position": "auto"}],
+        }),
+    ]
+    with _open(browser, 390, files=files) as (page, state):
+        _tool(page, "sns")
+        page.locator("#councilSnsSaved .council-saved-open").first.wait_for()
+        page.locator("#councilSnsSaved .council-saved-open", has_text="행사가").click()
+        page.wait_for_function("document.querySelector('#councilSnsPhotoCount').textContent.trim() === '1장'")
+        page.locator(".council-photo-remove").first.click()
+        page.locator(".council-photo-confirm-yes").click()
+        page.wait_for_function("document.querySelector('#councilSnsPhotoCount').textContent.trim() === '0장'")
+        note = page.locator(".council-photo-trash-notice")
+        note.wait_for(state="visible")
+        assert note.inner_text().strip() == "이 글에서 사진을 뺐습니다. 저장한 다른 글에는 그대로 있습니다."
+        assert note.locator(".council-photo-trash-undo").count() == 0
+        page.wait_for_timeout(500)
+        # the file stays in the project and the other post keeps it
+        assert "imgS" in state["files"] and "imgS" not in state["trash"]
+        roster = _roster_json()
+        assert roster["posts"]["postB"] == [
+            {"fileId": "imgS", "name": "같은.png", "position": "auto"}], roster
+        assert "postA" not in roster.get("posts", {}), roster
+        page.locator("#councilSnsSaved .council-saved-open", has_text="행사나").click()
+        page.wait_for_function("document.querySelector('#councilSnsPhotoCount').textContent.trim() === '1장'")
+        assert page.locator(".council-photo-name").all_inner_texts() == ["같은.png"]
+
+
+def test_partial_upload_keeps_the_uploaded_photo_and_the_failure_notice(browser):
+    with _open(browser, 390) as (page, state):
+        state["fail_upload_names"] = {"실패.png"}
+        _tool(page, "sns")
+        _pick_photos(page, ["성공.png", "실패.png"])
+        page.wait_for_function(
+            "Array.from(document.querySelectorAll('.council-photo-name')).some(n => n.textContent === '성공.png')")
+        line = page.locator("#councilSnsPhotoFailure")
+        line.wait_for(state="visible")
+        page.wait_for_timeout(700)
+        # the roster save that worked never clears the upload failure notice
+        assert line.inner_text().startswith("사진 저장 실패: 실패.png")
+        assert page.locator("#councilSnsPhotoCount").inner_text().strip() == "1장"
+        assert [p["name"] for p in _roster_json()["photos"]] == ["성공.png"]
