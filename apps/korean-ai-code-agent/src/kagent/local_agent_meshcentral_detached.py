@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 import gzip
 import hashlib
 import re
@@ -21,6 +22,7 @@ from .local_agent_meshcentral_command_port import (
     _wrap,
     parse_transcript,
 )
+from .local_agent_mesh_carried_look import WatchedJob, with_look
 from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_meshcentral_dispatch_job import checked_dispatch_id, dispatch_job_stop_ps
 from .local_agent_meshcentral_stop import MeshCentralCommandRefused
@@ -196,7 +198,11 @@ $temporary=Join-Path $PSScriptRoot 'output.tmp'
     )
 
 
-def detached_status_script(dispatch_id: str, *, stop: bool = False, system_lease: SystemShellLease | None = None) -> str:
+def detached_status_script(
+    dispatch_id: str, *, stop: bool = False, system_lease: SystemShellLease | None = None, carried: bool = False,
+) -> str:
+    """The script that looks at one job. ``carried``: at the end of another command's launch, where an
+    ended job's output comes along only when it fits in one output page (local_agent_mesh_carried_look)."""
     job = checked_dispatch_id(dispatch_id)
     files = _FILES.replace("@@ID@@", job)
     scope, expired = "", ""
@@ -207,6 +213,10 @@ def detached_status_script(dispatch_id: str, *, stop: bool = False, system_lease
     else:
         control = _STOP.replace("@@STOP_JOB@@", dispatch_job_stop_ps(job)) if stop else ""
     observe = _OBSERVE.replace("@@STOP@@", control).replace("@@SCOPE@@", scope).replace("@@EXPIRED@@", expired)
+    if carried:
+        head, ended, read = observe.rpartition("if(Test-Path -LiteralPath $stdout){")
+        observe = head + "if((Test-Path -LiteralPath $stdout) -and [IO.FileInfo]::new($stdout).Length -le " + str(
+            PAGE_MAX_BYTES) + "){" + read
     return "try {\n" + files + "} catch { 'PADIEM_DETACHED:unknown'; return }\n" + observe
 
 
@@ -387,7 +397,7 @@ def run_detached_shell(
 
     def exchange(script, kind, *, timeout_seconds=None, **options):
         # ``kind`` and ``seen`` only feed the console minute line; the exchange is unchanged.
-        with console_lock, console_exchange(kind, node_ref, user_mode) as seen:
+        with console_exchange(kind, node_ref, user_mode) as seen:
             outcome = port.run_command(
                 node_ref=node_ref, command=script, timeout_seconds=timeout_seconds,
                 phase_observer=phase_observer, keep_dispatch_ids=keep_dispatch_ids, **options,
@@ -395,6 +405,13 @@ def run_detached_shell(
             if kind == "status" and _brought_the_ending(outcome):
                 seen.kind = "output"
             return outcome
+
+    def launched_with_look(script, **options):
+        # The look is chosen when the turn has come, so it is of a job that still runs.
+        with console_lock:
+            script, take = with_look(port, node_ref, script)
+            outcome = exchange(script, "start", **options)
+            return outcome if take is None else replace(outcome, output=take(outcome.output))
 
     started, launched = b"", b""
     if not reconnect:
@@ -405,8 +422,8 @@ def run_detached_shell(
         try:
             start_options = ({"timeout_seconds": STATUS_EXCHANGE_TIMEOUT_SECONDS, "reap_idle_on_timeout": False}
                              if system_lease is not None else {})
-            started, launched = _observed(exchange(
-                launch, "start", deliver_as_file=True, dispatch_id="dsp_" + secrets.token_hex(16), **start_options,
+            started, launched = _observed(launched_with_look(
+                launch, deliver_as_file=True, dispatch_id="dsp_" + secrets.token_hex(16), **start_options,
             ))
         except MeshCentralCommandRefused:
             pass
@@ -415,6 +432,32 @@ def run_detached_shell(
         # and the console was never released, so there is nothing to hand back.
         termination, code, output = parse_transcript(launched, tag)
         return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
+    with WatchedJob(port, node_ref, lambda: detached_status_script(
+            dispatch_id, system_lease=system_lease, carried=True)) as watched:
+        return _watch(
+            watched, exchange, dispatch_id=dispatch_id, tag=tag, started=started, console_lock=console_lock,
+            on_started=on_started, cancel_probe=cancel_probe, system_lease=system_lease)
+
+
+def _carried_answer(watched, asked, tag):
+    """What a launch brought back about this job while its look waited, or None to look for itself.
+
+    Only a running job or a whole ending counts; anything else is asked again, as it always was.
+    """
+    answer = watched.answer_since(asked)
+    if answer is None:
+        return None
+    state, transcript = _observed(MeshCentralCommandOutcome("exited", 0, answer))
+    if state == b"running" or (
+            state == b"finished" and parse_transcript(transcript, tag)[0] not in ("no_reply", "bad_reply")):
+        return state, transcript
+    return None
+
+
+def _watch(watched, exchange, *, dispatch_id, tag, started, console_lock, on_started, cancel_probe,
+           system_lease) -> MeshCentralCommandOutcome:
+    """Look at the started job until it has ended, and bring its answer."""
+    job = checked_dispatch_id(dispatch_id)
     acknowledged = False
     # Until the first running response, measure from the end of the launch exchange.
     last_reply_at = time.monotonic()
@@ -430,10 +473,16 @@ def run_detached_shell(
         control = stopping or revoked
         try:
             script = detached_status_script(dispatch_id, stop=control, system_lease=system_lease)
-            state, transcript = _observed(exchange(
-                script, "control" if control else "status",
-                timeout_seconds=STATUS_EXCHANGE_TIMEOUT_SECONDS, reap_idle_on_timeout=False,
-            ))
+            asked = time.monotonic()
+            with console_lock:
+                seen = None if control else _carried_answer(watched, asked, tag)
+                if seen is None:
+                    seen = _observed(exchange(
+                        script, "control" if control else "status",
+                        timeout_seconds=STATUS_EXCHANGE_TIMEOUT_SECONDS, reap_idle_on_timeout=False,
+                    ))
+                    watched.looked_at = time.monotonic()
+            state, transcript = seen
         except MeshCentralCommandRefused:
             state, transcript = b"", b""
         if state in (b"finished", b"stopped"):
