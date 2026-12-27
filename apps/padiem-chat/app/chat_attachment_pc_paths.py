@@ -30,8 +30,9 @@ _NAMED_FILE = re.compile(r"[^\s\"'<>|,]+?" + _EXT, re.IGNORECASE)
 _ENDS_WITH_EXT = re.compile(_EXT + r"\Z", re.IGNORECASE)
 _UP_TO_EXT = re.compile(r"(.*" + _EXT + r")[^A-Za-z0-9.\\/]*\Z", re.IGNORECASE)
 _HANGUL_TAIL = re.compile(r"[\uac00-\ud7a3]+\Z")
-_FILE_PARTICLE = re.compile(
-    r"(?P<file>" + _EXT + r")(?P<tail>[\uac00-\ud7a3]+)\Z", re.IGNORECASE)
+_PARTICLE = r"(?:에다가|에다|에|으로|로)"
+_TRAILING_PARTICLE = re.compile(r"(?P<stem>.+?)" + _PARTICLE + r"\Z")
+_SPACED_WORD = re.compile(r"\s+([^\s\"'<>|,]+)(?=\s)")
 
 
 def _root_labels(roots: Any) -> list[str]:
@@ -63,25 +64,37 @@ def _written_new_names(user_text: str, spans: Sequence[tuple[int, int]]) -> list
     return names
 
 
-def _root_particle_folder(value: str, roots: Any) -> str | None:
-    """Approved root before a trailing Korean particle, or None.
-
-    Only an exact root prefix followed by Hangul is decisive, so a real folder
-    whose name ends in that syllable is never cut by a blanket rule.
-    """
-    text = value.replace("\\", "/")
+def _root_path_text(roots: Any) -> list[str]:
+    result: list[str] = []
     for root in (roots or ()):
         if not isinstance(root, Mapping):
             continue
         raw = root.get("path")
-        if not isinstance(raw, str) or not raw:
-            continue
-        base = raw.replace("\\", "/").rstrip("/")
-        if base and text.casefold().startswith(base.casefold()):
-            tail = text[len(base):]
-            if tail and _HANGUL_TAIL.fullmatch(tail):
-                return value[:len(value) - len(tail)]
-    return None
+        if isinstance(raw, str) and raw:
+            result.append(raw.replace("\\", "/").rstrip("/").casefold())
+    return result
+
+
+def _is_root_path(value: str, roots: Any) -> bool:
+    text = value.replace("\\", "/").rstrip("/").casefold()
+    return text in _root_path_text(roots)
+
+
+def _particle_stem(value: str, user_text: str, end: int) -> str | None:
+    """The path before a closed particle, only when a space follows it."""
+    if end >= len(user_text) or not user_text[end].isspace():
+        return None
+    found = _TRAILING_PARTICLE.search(value)
+    return None if found is None else found.group("stem")
+
+
+def _next_word_has_particle(user_text: str, end: int) -> bool:
+    """The folder name was split by a space before its particle."""
+    match = _SPACED_WORD.match(user_text, end)
+    if match is None:
+        return False
+    word = match.group(1)
+    return _ENDS_WITH_EXT.search(word) is None and _TRAILING_PARTICLE.search(word) is not None
 
 
 def _placed(roots: Any, candidate: str) -> tuple[str, str] | None:
@@ -94,7 +107,15 @@ def _placed(roots: Any, candidate: str) -> tuple[str, str] | None:
     return str(root), str(relative)
 
 
-def _pick_attachment_path(roots: Any, user_text: str, default_name: str) -> str | None:
+def _single_attachment_path(
+    roots: Any, user_text: str, default_name: str,
+) -> tuple[str | None, bool]:
+    """``(path, ask_anyway)`` for one attachment.
+
+    ``ask_anyway`` is set when a particle was cut away from a folder deeper
+    than an approved root: that folder may really end in the cut syllable, so
+    the destination is shown and confirmed before anything is written.
+    """
     quoted = [(m.start(), m.end(), m.group(1).strip())
               for m in _PATH_QUOTED.finditer(user_text)]
     quoted_spans = [(start, end) for start, end, _ in quoted]
@@ -103,45 +124,68 @@ def _pick_attachment_path(roots: Any, user_text: str, default_name: str) -> str 
                if not _overlaps(m.start(), quoted_spans)]
     spans = [*quoted_spans, *((start, end) for start, end, _ in windows)]
 
-    for _start, _end, value in quoted:
-        if _placed(roots, value) is not None:
-            return value
     name_written, *other_names = _written_new_names(user_text, spans) or [""]
-    for _start, _end, value in windows:
-        folder = _root_particle_folder(value, roots)
-        if folder is not None:
-            if other_names:
-                return None
-            chosen = _join_folder(folder, name_written or default_name)
-            return chosen if _placed(roots, chosen) is not None else None
-        trimmed = _FILE_PARTICLE.search(value)
-        if trimmed is not None:
-            candidate = value.removesuffix(trimmed.group("tail"))
-            if _placed(roots, candidate) is not None:
-                return candidate
-        if _HANGUL_TAIL.search(value) and name_written:
-            # A folder whose real name ends in that Hangul and the same folder
-            # with a particle attached are both possible. Ask instead of guessing.
-            return None
-        if _placed(roots, value) is not None:
-            return value
     for _start, _end, value in quoted:
-        if _placed(roots, value) is None and name_written and not other_names:
-            chosen = _join_folder(value, name_written)
-            if _placed(roots, chosen) is not None:
-                return chosen
+        # Quoted paths are verbatim: a file keeps its name, a folder holds one.
+        if _ENDS_WITH_EXT.search(value):
+            if _placed(roots, value) is not None:
+                return value, False
+            continue
+        if other_names:
+            return None, False
+        chosen = _join_folder(value, name_written or default_name)
+        return (chosen, False) if _placed(roots, chosen) is not None else (None, False)
+    for _start, end, value in windows:
+        stem = _particle_stem(value, user_text, end)
+        if stem is None and _TRAILING_PARTICLE.search(value) is not None:
+            return None, False  # A particle at the very end has no clear boundary.
+        if stem is not None:
+            if _ENDS_WITH_EXT.search(stem):
+                return (stem, False) if _placed(roots, stem) is not None else (None, False)
+            if other_names:
+                return None, False
+            chosen = _join_folder(stem, name_written or default_name)
+            if _placed(roots, chosen) is None:
+                return None, False
+            return chosen, not _is_root_path(stem, roots)
+        if _next_word_has_particle(user_text, end):
+            # A space split the folder name from its particle; do not guess.
+            return None, False
+        if _HANGUL_TAIL.search(value):
+            # An unquoted Korean folder name with no recognized particle is
+            # ambiguous only when a new name was written beside it.
+            if name_written:
+                return None, False
+        if _placed(roots, value) is not None:
+            return value, False
     labels = [label for label in _root_labels(roots) if label in user_text]
     if name_written and labels:
         if not other_names and len(labels) == 1:
             chosen = _join_folder(labels[0], name_written)
             if _placed(roots, chosen) is not None:
-                return chosen
-        return None
+                return chosen, False
+        return None, False
     for label in labels:
         chosen = label + "/" + default_name
         if _placed(roots, chosen) is not None:
-            return chosen
-    return default_name if _placed(roots, default_name) is not None else None
+            return chosen, False
+    chosen = default_name if _placed(roots, default_name) is not None else None
+    return chosen, False
+
+
+def _pick_attachment_path(roots: Any, user_text: str, default_name: str) -> str | None:
+    chosen, _ask_anyway = _single_attachment_path(roots, user_text, default_name)
+    return chosen
+
+
+def single_attachment_needs_confirmation(
+    roots: Any, user_text: str, names: Sequence[str],
+) -> bool:
+    """True when this one save must be shown and confirmed even without a grant."""
+    if len(names) != 1:
+        return False
+    _chosen, ask_anyway = _single_attachment_path(roots, user_text, names[0])
+    return ask_anyway
 
 
 def _written_values(user_text: str, names: Sequence[str]) -> list[str]:

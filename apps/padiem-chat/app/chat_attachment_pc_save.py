@@ -21,7 +21,9 @@ from .chat_pc_drive import (
     pc_write_intent,
     resolve_chat_pc_stream_context,
 )
-from .chat_attachment_pc_paths import plan_attachment_paths, plan_question
+from .chat_attachment_pc_paths import (
+    plan_attachment_paths, plan_question, single_attachment_needs_confirmation,
+)
 from .chat_attachment_pc_result import (
     ATTACHMENT_SAVE_ANSWER_FAILED,
     SAVE_TITLE_PREFIX,
@@ -539,7 +541,9 @@ async def run_chat_attachment_pc_save(
         return {"answer": plan_question(unclear), "turn_status": "needs_confirmation"}
     for entry, path in zip(entries, paths, strict=True):
         entry["path"] = path
-    if await write_confirmation_required(request, uid):
+    if (await write_confirmation_required(request, uid)
+            or single_attachment_needs_confirmation(
+                roots, user_text, [entry["name"] for entry in entries])):
         from .chat_attachment_pc_confirm import ask_attachment_save
 
         return await ask_attachment_save(
