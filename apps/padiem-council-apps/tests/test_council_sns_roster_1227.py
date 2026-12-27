@@ -796,7 +796,7 @@ def test_shared_photo_removal_keeps_the_file_for_the_other_post(browser):
         page.wait_for_function("document.querySelector('#councilSnsPhotoCount').textContent.trim() === '0장'")
         note = page.locator(".council-photo-trash-notice")
         note.wait_for(state="visible")
-        assert note.inner_text().strip() == "이 글에서 사진을 뺐습니다. 저장한 다른 글에는 그대로 있습니다."
+        assert note.inner_text().strip() == "이 글에서 사진을 뺐습니다. 저장한 글에는 그대로 있습니다."
         assert note.locator(".council-photo-trash-undo").count() == 0
         page.wait_for_timeout(500)
         # the file stays in the project and the other post keeps it
@@ -804,7 +804,7 @@ def test_shared_photo_removal_keeps_the_file_for_the_other_post(browser):
         roster = _roster_json()
         assert roster["posts"]["postB"] == [
             {"fileId": "imgS", "name": "같은.png", "position": "auto"}], roster
-        assert "postA" not in roster.get("posts", {}), roster
+        assert roster["posts"]["postA"] == [{"fileId": "imgS", "name": "같은.png", "position": "auto"}], roster
         page.locator("#councilSnsSaved .council-saved-open", has_text="행사나").click()
         page.wait_for_function("document.querySelector('#councilSnsPhotoCount').textContent.trim() === '1장'")
         assert page.locator(".council-photo-name").all_inner_texts() == ["같은.png"]
