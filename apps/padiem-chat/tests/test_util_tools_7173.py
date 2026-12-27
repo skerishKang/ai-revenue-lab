@@ -120,7 +120,7 @@ def test_the_prompt_builders_stay_verbatim_with_the_council_app() -> None:
         "축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요.",
         "다음 회의 내용을 정리해 주세요.",
         "다음 항목으로 정리해 주세요:",
-        "제목, 본문, 해시태그를 구분하여 작성해 주세요.",
+        "제목, 본문, 해시태그 순서로 쓰고 사이를 한 줄씩 띄우세요. ‘제목’, ‘본문’, ‘해시태그’라는 말은 따로 적지 마세요.",
     )
     contract_literals = js_view("util-tools-contract.js")["string_literals"]
     council_literals = council_js_view()["string_literals"]
