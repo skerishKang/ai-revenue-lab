@@ -51,3 +51,30 @@ honeypot에 값이 있으면 거절됩니다.
 - 위젯에서 테스트 의견을 한 건 보내고 운영센터 받은함에서 새 slug 칩으로
   보이는지 확인합니다.
 - origin을 등록하지 않은 상태에서는 400이 정상입니다. 등록 후 다시 보냅니다.
+
+## 글로벌 클래스룸 서버-서버 보내기
+
+글로벌 클래스룸은 공개 위젯 대신 자기 서버에서 `POST /api/site-feedback/ingest`로
+의견을 보냅니다.
+
+- 머리글
+  - `X-Site-Feedback-Site: classroom`
+  - `X-Site-Feedback-Timestamp: <밀리초 시각>`
+  - `X-Site-Feedback-Signature: sha256=<HMAC-SHA256 16진수 소문자 64자>`
+- 서명 대상은 `<시각>` + 줄바꿈 + `classroom` + 줄바꿈 + 받은 본문 바이트 그대로입니다.
+  키는 사이트마다 따로이며, 서버 설정 `site_feedback_secret_classroom`에 넣은 값을 씁니다.
+  이 값은 문서에 적지 않습니다. 키가 없으면 classroom 요청은 503으로 거절됩니다.
+- 본문은 JSON이고 아래 열 칸만 허용합니다. 칸이 빠지거나 다른 칸이 있으면 400입니다.
+  - `event`: `"new"`만
+  - `feedbackId`: 1 이상의 정수(13자리 번호도 허용)
+  - `body`: 1~2000자
+  - `status`: `"received"`
+  - `append`: `null`
+  - `isAiCustomer`: `null`, `true`, `false`
+  - `accountSubjectId`: 확인된 계정 번호
+  - `category`: `bug`, `inconvenient`, `feature`, `other` 중 하나
+  - `title`: 0~120자
+  - `createdAt`: ISO 글자(UTC)
+- 응답: 새로 받으면 201, 같은 번호·같은 내용은 200(`duplicate`), 같은 번호·다른 내용은
+  409(`feedback_conflict`). 같은 요청이 동시에 와도 한 건만 저장됩니다.
+- `isAiCustomer`가 `null`이면 운영센터 보낸 사람에 `구분 모름`으로 표시됩니다.
