@@ -25,7 +25,7 @@ def run_in_thread(factory):
     return outcome["value"]
 
 
-async def chat_route_systems(monkeypatch, *, declared, question="표로 비교해줘", stream=False):
+async def chat_route_systems(monkeypatch, *, declared, question="표로 비교해줘", stream=False, form="content"):
     import httpx
     from app import chat_routes
     from app.auto_grounding import AutoGroundingService
@@ -99,7 +99,8 @@ async def chat_route_systems(monkeypatch, *, declared, question="표로 비교�
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://test") as client:
-            response = await client.post("/api/chat/stream" if stream else "/api/chat", json=payload)
+            response = await client.post("/api/chat/stream" if stream else "/api/chat", json=payload,
+                                         headers={"X-Padiem-Card-Form": form} if form else {})
         assert response.status_code == 200, response.text
         if stream:
             assert "event: done" in response.text and "event: error" not in response.text

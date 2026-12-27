@@ -32,6 +32,7 @@ if str(HERE) not in sys.path:
 from _support.a2ui_card_routes_261224 import (  # noqa: E402
     chat_route_systems, run_in_thread,
 )
+from _support.card_guide_examples import guide_card  # noqa: E402
 
 SITE = HERE.parent / "static"
 WAIT_MS = 10000
@@ -298,27 +299,12 @@ def test_wide_table_scrolls_inside_the_card_only(browser, base, width):
 # ---- 모델 지시문: 표 안내가 메일 안내와 함께 있다 ----------------------------
 
 
-def test_guide_includes_the_table_card_in_the_same_shape_rule():
+def test_the_guide_asks_for_a_table_with_even_rows():
     from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 
-    assert "비교·표 질문" in MAIL_CARD_GUIDE
-    assert '"component": "Table"' in MAIL_CARD_GUIDE
-    assert "Table 카드 블록을 하나만 내세요" in MAIL_CARD_GUIDE
-    blocks = MAIL_CARD_GUIDE.split("```a2ui\n")[1:]
-    assert len(blocks) == 4
-
-
-def test_guide_table_example_parses_and_draws():
-    from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
-
-    block = MAIL_CARD_GUIDE.split("```a2ui\n")[2].rsplit("\n```", 1)[0]
-    message = json.loads(block)
-    surface = message["createSurface"]
-    assert message["version"] == "1.0"
-    by_id = {c["id"]: c for c in surface["components"]}
-    assert by_id["cmp_table"]["component"] == "Table"
-    assert by_id["cmp_table"]["columns"] == ["항목", "값"]
-    assert by_id["copy_button"]["action"]["functionCall"]["args"] == {"target": "cmp_table"}
+    assert guide_card("table")["columns"] == ["항목", "값"]
+    for phrase in ("비교·표 질문", "행마다 칸 수를 columns와 같게", "칸에는 글자만"):
+        assert phrase in MAIL_CARD_GUIDE, phrase
 
 
 def test_chat_route_carries_the_guide_when_declared(monkeypatch):

@@ -74,6 +74,59 @@
   const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   const fail = (code, detail) => ({ code, detail: typeof detail === "string" ? detail.slice(0, MAX_DETAIL_CHARS) : "" });
 
+  // ---- short cards ---------------------------------------------------------
+  // The model writes only what a card says, e.g. {"card": "mail", "to": …}. Buttons, labels and
+  // layout are always the same, so they are filled in here as an ordinary message. Every check
+  // below still applies, and a full message (saved conversations hold them) is never touched.
+  const SCHEDULE_COLUMNS = ["완료", "날짜", "시간", "제목"];
+  const given = (value) => typeof value === "string" && value.trim() !== "";
+
+  function fullMessage(message) {
+    if (!own(message, "card") || SURFACE_KEYS.some((key) => own(message, key))) return message;
+    const parts = [];
+    const add = (id, component, rest) => { parts.push(Object.assign({ id, component }, rest)); return id; };
+    const say = (id, text, variant) => add(id, "Text", variant ? { text, variant } : { text });
+    const press = (id, labelId, text, action, primary) => {
+      say(labelId, text);
+      return add(id, "Button", Object.assign({ child: labelId, action }, primary ? { variant: "primary" } : {}));
+    };
+    const answer = (id, labelId, name, text, primary) => press(id, labelId, text, { event: { name, userMessage: text } }, primary);
+    const copy = (target) => press("copy_button", "copy_label", "복사", { functionCall: { "@call": "copyText", args: { target } } });
+    const actions = (children) => add("actions", "Row", { children, justify: "end" });
+    const prompt = () => (given(message.text) ? [say("prompt", message.text)] : []);
+    const items = (value) => (Array.isArray(value) ? value : []);
+    const field = (key, label) => (given(message[key])
+      ? [add(key + "_row", "Row", { children: [say(key + "_label", label, "caption"), say(key + "_value", { "@path": "/mail/" + key })] })] : []);
+    const build = {
+      mail() {
+        if (!given(message.body)) return null;
+        const mail = { "@call": "openMail", args: {} };
+        for (const key of MAIL_ARG_KEYS) if (given(message[key])) mail.args[key] = { "@path": "/mail/" + key };
+        const head = field("to", "받는 사람").concat(field("subject", "제목"));
+        const buttons = [copy("mail")].concat(given(message.to)
+          ? [press("mail_button", "mail_label", MAIL_BUTTON_LABEL, { functionCall: mail }, true)] : []);
+        return [add("mail", "Column", { children: head.concat(head.length ? add("divider", "Divider") : [],
+          say("body", { "@path": "/mail/body" }), actions(buttons)) })];
+      },
+      table: () => prompt().concat(add("cmp_table", "Table", { columns: message.columns, rows: message.rows }), actions([copy("cmp_table")])),
+      schedule: () => prompt().concat(add("schedule_table", "Table", { columns: SCHEDULE_COLUMNS, rows: message.rows }), actions([copy("schedule_table")])),
+      progress: () => prompt().concat(add("progress", "Progress", { steps: message.steps })),
+      choice: () => prompt().concat(actions(items(message.options).map((text, i) =>
+        answer(`option_${i}_button`, `option_${i}_label`, "choice_" + i, text, i === 0)))),
+      input: () => prompt().concat(items(message.fields).map((one, i) => add("field_" + i, "Input",
+        isObject(one) ? { label: one.label, placeholder: one.placeholder, type: one.type, required: one.required } : {})),
+      actions([answer("submit_button", "submit_label", "input_submit", "보내기", true)])),
+      confirm: () => (given(message.text) ? prompt().concat(actions([
+        answer("yes_button", "yes_label", "confirm_yes", given(message.yes) ? message.yes : "예", true),
+        answer("no_button", "no_label", "confirm_no", given(message.no) ? message.no : "아니오")])) : null),
+    };
+    const children = own(build, message.card) ? build[message.card]() : null;
+    if (!children) return null;
+    add("root", "Card", { child: message.card === "mail" ? "mail" : add("box", "Column", { children }) });
+    return { version: PROTOCOL_VERSION, createSurface: { surfaceId: message.card + "_card", catalogId: OWN_CATALOG_ID, components: parts,
+      dataModel: { mail: { to: message.to, subject: message.subject, body: message.body } } } };
+  }
+
   // ---- input -------------------------------------------------------------
   // One message object, an array of messages, or JSON lines.
   function parse(input) {
@@ -93,7 +146,8 @@
     if (!messages.length || messages.length > MAX_MESSAGES || !messages.every(isObject)) {
       return { messages: [], error: "INVALID_ENVELOPE" };
     }
-    return { messages, error: null };
+    const full = messages.map(fullMessage);
+    return full.includes(null) ? { messages: [], error: "INVALID_CARD" } : { messages: full, error: null };
   }
 
   // ---- data model (RFC 6901 absolute pointers only) ------------------------

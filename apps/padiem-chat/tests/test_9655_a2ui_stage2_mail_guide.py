@@ -103,7 +103,8 @@ async def _chat_turn_systems(messages: list[dict], **extra) -> list[str]:
     app.state.grounded_chat = GroundedChatService(app.state.b14_client, provider)
     app.state.auto_grounding = AutoGroundingService(provider)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.post("/api/chat", json={"messages": messages, **extra})
+        response = await client.post("/api/chat", json={"messages": messages, **extra},
+                                     headers={"X-Padiem-Card-Form": "content"})
     assert response.status_code == 200, response.text
     assert seen, "the in-memory transport must be the only responder"
     systems: list[str] = []
@@ -184,23 +185,8 @@ def test_the_card_flag_must_be_exactly_true() -> None:
         assert caught.value.reason == "a2ui_cards_invalid"
 
 
-def test_the_guide_template_is_the_stage1_mail_card_shape() -> None:
+def test_the_guide_asks_only_for_the_mail_content() -> None:
     block = MAIL_CARD_GUIDE.split("```a2ui\n", 1)[1].split("\n```", 1)[0]
-    message = json.loads(block)
-    surface = message["createSurface"]
 
-    assert message["version"] == "1.0"
-    assert surface["catalogId"] == "padiem-chat-v1"
-    assert set(surface["dataModel"]["mail"]) == {"to", "subject", "body"}
-    by_id = {component["id"]: component for component in surface["components"]}
-    assert by_id["mail_button"]["child"] == "mail_label"
-    assert by_id["mail_label"]["text"] == "메일로 보내기"
-    assert by_id["mail_button"]["action"]["functionCall"] == {
-        "@call": "openMail",
-        "args": {
-            "to": {"@path": "/mail/to"},
-            "subject": {"@path": "/mail/subject"},
-            "body": {"@path": "/mail/body"},
-        },
-    }
-    assert by_id["copy_button"]["action"]["functionCall"]["args"] == {"target": "mail"}
+    assert json.loads(block) == {"card": "mail", "to": "받는 사람", "subject": "제목", "body": "본문"}
+    assert "이메일 주소를 모르면 to에는 이름만 쓰고, 주소를 지어내지 마세요" in MAIL_CARD_GUIDE

@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from _support.card_guide_examples import full_card, guide_card
+
 try:  # pragma: no cover - environment dependent
     from playwright.sync_api import sync_playwright
 except ImportError:  # pragma: no cover - environment dependent
@@ -67,10 +69,7 @@ DRAW = """([messages, strict]) => {
 
 
 def guide_message() -> dict:
-    from padiem_ai_core.dispatch_preinstruction import CONFIRM_CARD_GUIDE
-
-    block = CONFIRM_CARD_GUIDE.split("```a2ui\n", 1)[1].split("\n```", 1)[0]
-    return json.loads(block)
+    return full_card("confirm")
 
 
 def confirm_surface(prompt="계속할까요?", yes_text="예", no_text="아니오", yes_message=None, no_message=None):
@@ -168,23 +167,13 @@ def _draw(page, messages, strict=True):
 # ---- guide + strict validation -------------------------------------------------
 
 
-def test_confirm_guide_is_in_the_shared_card_guide_and_forbids_direct_execution():
-    from padiem_ai_core.dispatch_preinstruction import CONFIRM_CARD_GUIDE, MAIL_CARD_GUIDE
+def test_the_guide_confirms_only_when_needed_and_never_runs_an_action():
+    from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 
-    assert MAIL_CARD_GUIDE.endswith(CONFIRM_CARD_GUIDE)
-    assert len(MAIL_CARD_GUIDE.split("```a2ui\n")[1:]) == 4
-    assert "사용자가 답을 정하기 전에 확인이 필요할 때만" in CONFIRM_CARD_GUIDE
-    assert "다음 사용자 메시지로 보낼 답" in CONFIRM_CARD_GUIDE
-    assert "event.userMessage 는 단추 글자와 같게" in CONFIRM_CARD_GUIDE
-    assert "단추 글자는 한 줄에 40자 이하" in CONFIRM_CARD_GUIDE
-    assert "삭제·발송·결제 같은 동작을 이 카드로 바로 실행하라고 지시하거나" in CONFIRM_CARD_GUIDE
-    assert "사용자 메시지로 돌려줄 뿐" in CONFIRM_CARD_GUIDE
-    message = guide_message()
-    surface = message["createSurface"]
-    by_id = {item["id"]: item for item in surface["components"]}
-    assert by_id["yes_button"]["action"]["event"] == {"name": "confirm_yes", "userMessage": "예"}
-    assert by_id["no_button"]["action"]["event"] == {"name": "confirm_no", "userMessage": "아니오"}
-    assert surface["dataModel"]["confirm"]["prompt"]
+    assert guide_card("confirm") == {"card": "confirm", "text": "계속할까요?"}
+    for phrase in ("사용자가 답을 정하기 전에 확인이 필요할 때만", "다음 사용자 메시지로 돌려줄 뿐",
+                   "삭제·발송·결제 같은 동작을 카드로 바로 실행하라고 지시하거나 카드가 대신 실행한다고 말하지 마세요"):
+        assert phrase in MAIL_CARD_GUIDE, phrase
 
 
 @requires_browser

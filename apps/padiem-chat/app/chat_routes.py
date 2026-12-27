@@ -68,7 +68,7 @@ from .project_files import ProjectFileStore
 from .orchestration_stream import ProgressFrameBuilder
 from .public_chat import public_chat_result, public_evidence as _public_evidence
 from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_product_surface, declared_util_scope
-from .card_guides import declared_card_guide
+from .card_guides import declared_card_guide, keep_cards_for_this_screen
 from .answer_save_truth import answer_cut_short, answer_not_saved, cut_answer_fields, keep_cut_answer
 from .request_telemetry import emit_stage_event
 from .pc_dispatch_wait_window import request_language
@@ -694,6 +694,7 @@ async def _api_chat_intake(request: Request, timing: ChatStreamTiming | None = N
             return session_denial, None
         messages, skill, tool_request, attachments, conversation_id, browser_project_id, custom = await _validate_payload_async(raw, file_resolver=file_resolver(request))
         request.state.chat_product_surface = declared_product_surface(raw, request)
+        keep_cards_for_this_screen(request, raw)
         if custom is None:
             # No-tier browser clients resolve the Free product tier; an
             # explicit browser tier rides the request context.

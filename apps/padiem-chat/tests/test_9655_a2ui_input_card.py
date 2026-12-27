@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from _support.card_guide_examples import guide_card
+
 try:  # pragma: no cover - environment dependent
     from playwright.sync_api import sync_playwright
 except ImportError:  # pragma: no cover - environment dependent
@@ -179,33 +181,13 @@ def _draw(page, messages, strict=True):
 # ---- guide + strict validation -------------------------------------------------
 
 
-def test_input_guide_is_in_the_shared_card_guide_and_keeps_existing_blocks():
-    from padiem_ai_core.dispatch_preinstruction import (
-        CHOICE_CARD_GUIDE,
-        CONFIRM_CARD_GUIDE,
-        INPUT_CARD_GUIDE,
-        MAIL_CARD_GUIDE,
-    )
+def test_the_guide_asks_short_values_and_never_sensitive_ones():
+    from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 
-    assert MAIL_CARD_GUIDE.endswith(CONFIRM_CARD_GUIDE)
-    assert len(MAIL_CARD_GUIDE.split("```a2ui\n")[1:]) == 4
-    assert CHOICE_CARD_GUIDE in MAIL_CARD_GUIDE
-    assert INPUT_CARD_GUIDE in MAIL_CARD_GUIDE
-    assert "```a2ui" not in INPUT_CARD_GUIDE
-    for phrase in (
-        "입력 카드 안내",
-        "2개 이상 4개 이하",
-        "한 줄에 40자 이하",
-        "HTML 태그를 넣지 마세요",
-        "민감한 정보는 넣지 마세요",
-        "민감한 값을 묻는 칸은 만들지 말고",
-        "칸 이름: 값",
-        "다음 사용자 메시지",
-        "삭제·발송·결제",
-        "Card/Column/Text/Row/Button",
-        "input_submit",
-    ):
-        assert phrase in INPUT_CARD_GUIDE, phrase
+    assert [field["type"] for field in guide_card("input")["fields"]] == ["text", "date"]
+    for phrase in ("두 가지에서 네 가지", "text, date, number만",
+                   "비밀번호·카드번호·주민번호 같은 민감한 값은 묻지 마세요", "입력한 값을 다음 사용자 메시지로"):
+        assert phrase in MAIL_CARD_GUIDE, phrase
 
 
 @requires_browser

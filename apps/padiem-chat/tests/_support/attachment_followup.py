@@ -80,7 +80,8 @@ async def upload(world, data, name="sample.txt", media="text/plain", owner=OWNER
 
 
 async def ask(world, path, cid=None, text=FOLLOWUP, **extra):
-    status, response = await asyncio.wait_for(post(world.app, path, body(cid, text, **extra)), timeout=10)
+    status, response = await asyncio.wait_for(post(
+        world.app, path, body(cid, text, **extra), headers=[(b"x-padiem-card-form", b"content")]), timeout=10)
     assert status == 200
     if path == STREAM:
         event, result = last_sse(response)

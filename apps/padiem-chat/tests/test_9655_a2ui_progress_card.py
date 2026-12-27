@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from _support.card_guide_examples import guide_card
+
 try:  # pragma: no cover - environment dependent
     from playwright.sync_api import sync_playwright
 except ImportError:  # pragma: no cover - environment dependent
@@ -190,36 +192,12 @@ def _draw(page, messages, strict=True, labels=None, outcome=None):
 # ---- guide + strict validation -------------------------------------------------
 
 
-def test_progress_guide_is_in_the_shared_card_guide_and_keeps_existing_blocks():
-    from padiem_ai_core.dispatch_preinstruction import (
-        CHOICE_CARD_GUIDE,
-        CONFIRM_CARD_GUIDE,
-        INPUT_CARD_GUIDE,
-        MAIL_CARD_GUIDE,
-        PROGRESS_CARD_GUIDE,
-    )
+def test_the_guide_names_every_step_state_and_the_step_count():
+    from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 
-    assert MAIL_CARD_GUIDE.endswith(CONFIRM_CARD_GUIDE)
-    assert len(MAIL_CARD_GUIDE.split("```a2ui\n")[1:]) == 4
-    assert CHOICE_CARD_GUIDE in MAIL_CARD_GUIDE
-    assert INPUT_CARD_GUIDE in MAIL_CARD_GUIDE
-    assert PROGRESS_CARD_GUIDE in MAIL_CARD_GUIDE
-    assert "```a2ui" not in PROGRESS_CARD_GUIDE
-    for phrase in (
-        "진행 상황 카드 안내",
-        "2개 이상 8개 이하",
-        "한 줄에 40자 이하",
-        "HTML 태그를 넣지 마세요",
-        "pending",
-        "active",
-        "done",
-        "failed",
-        "보기 전용",
-        "Button을 넣지 마세요",
-        "삭제·발송·결제",
-        "Card/Column/Text",
-    ):
-        assert phrase in PROGRESS_CARD_GUIDE, phrase
+    assert [step["state"] for step in guide_card("progress")["steps"]] == ["done", "active"]
+    for phrase in ("단계는 2~8개", "pending(대기)", "active(진행 중)", "done(끝)", "failed(실패)", "active는 많아야 하나"):
+        assert phrase in MAIL_CARD_GUIDE, phrase
 
 
 @requires_browser

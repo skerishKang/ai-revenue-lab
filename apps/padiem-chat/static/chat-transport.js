@@ -434,6 +434,10 @@
     }
   }
 
+  // This screen fills in a card's buttons and layout itself. A page opened before that sends no
+  // such header, and the server then asks for no card, so the answer stays readable as text.
+  const CARD_FORM = Object.freeze({ "X-Padiem-Card-Form": "content" });
+
   function withCardCapability(payload) {
     if (!payload || typeof payload !== "object" || !cardCapabilityEnabled()) return payload;
     return { ...payload, a2ui_cards: true };
@@ -463,7 +467,7 @@
     const { body, contentType } = attachmentRequestBody(wire);
     const response = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": contentType, "Accept": "application/json", "Accept-Language": requestLanguage() },
+      headers: { "Content-Type": contentType, "Accept": "application/json", "Accept-Language": requestLanguage(), ...CARD_FORM },
       body,
       signal,
     });
@@ -576,7 +580,7 @@
     // 않고 같은 요청을 /api/chat/stream에 바로 보낸다.
     const response = await fetch("/api/chat/stream", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "Accept-Language": requestLanguage() },
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "Accept-Language": requestLanguage(), ...CARD_FORM },
       body: JSON.stringify(wire),
       signal,
     });

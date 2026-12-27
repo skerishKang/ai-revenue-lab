@@ -1,0 +1,557 @@
+{
+ "mail": {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "mail_card",
+   "catalogId": "padiem-chat-v1",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "child": "mail"
+    },
+    {
+     "id": "mail",
+     "component": "Column",
+     "children": [
+      "to_row",
+      "subject_row",
+      "divider",
+      "body",
+      "actions"
+     ]
+    },
+    {
+     "id": "to_row",
+     "component": "Row",
+     "children": [
+      "to_label",
+      "to_value"
+     ]
+    },
+    {
+     "id": "to_label",
+     "component": "Text",
+     "text": "받는 사람",
+     "variant": "caption"
+    },
+    {
+     "id": "to_value",
+     "component": "Text",
+     "text": {
+      "@path": "/mail/to"
+     }
+    },
+    {
+     "id": "subject_row",
+     "component": "Row",
+     "children": [
+      "subject_label",
+      "subject_value"
+     ]
+    },
+    {
+     "id": "subject_label",
+     "component": "Text",
+     "text": "제목",
+     "variant": "caption"
+    },
+    {
+     "id": "subject_value",
+     "component": "Text",
+     "text": {
+      "@path": "/mail/subject"
+     }
+    },
+    {
+     "id": "divider",
+     "component": "Divider"
+    },
+    {
+     "id": "body",
+     "component": "Text",
+     "text": {
+      "@path": "/mail/body"
+     }
+    },
+    {
+     "id": "actions",
+     "component": "Row",
+     "children": [
+      "copy_button",
+      "mail_button"
+     ],
+     "justify": "end"
+    },
+    {
+     "id": "copy_label",
+     "component": "Text",
+     "text": "복사"
+    },
+    {
+     "id": "copy_button",
+     "component": "Button",
+     "child": "copy_label",
+     "action": {
+      "functionCall": {
+       "@call": "copyText",
+       "args": {
+        "target": "mail"
+       }
+      }
+     }
+    },
+    {
+     "id": "mail_label",
+     "component": "Text",
+     "text": "메일로 보내기"
+    },
+    {
+     "id": "mail_button",
+     "component": "Button",
+     "child": "mail_label",
+     "variant": "primary",
+     "action": {
+      "functionCall": {
+       "@call": "openMail",
+       "args": {
+        "to": {
+         "@path": "/mail/to"
+        },
+        "subject": {
+         "@path": "/mail/subject"
+        },
+        "body": {
+         "@path": "/mail/body"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "dataModel": {
+    "mail": {
+     "to": "받는 사람",
+     "subject": "제목",
+     "body": "본문"
+    }
+   }
+  }
+ },
+ "table": {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "table_card",
+   "catalogId": "padiem-chat-v1",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "child": "table_card_box"
+    },
+    {
+     "id": "table_card_box",
+     "component": "Column",
+     "children": [
+      "cmp_table",
+      "actions"
+     ]
+    },
+    {
+     "id": "cmp_table",
+     "component": "Table",
+     "columns": [
+      "항목",
+      "값"
+     ],
+     "rows": [
+      [
+       "항목1",
+       "값1"
+      ],
+      [
+       "항목2",
+       "값2"
+      ]
+     ]
+    },
+    {
+     "id": "actions",
+     "component": "Row",
+     "children": [
+      "copy_button"
+     ],
+     "justify": "end"
+    },
+    {
+     "id": "copy_label",
+     "component": "Text",
+     "text": "복사"
+    },
+    {
+     "id": "copy_button",
+     "component": "Button",
+     "child": "copy_label",
+     "action": {
+      "functionCall": {
+       "@call": "copyText",
+       "args": {
+        "target": "cmp_table"
+       }
+      }
+     }
+    }
+   ],
+   "dataModel": {}
+  }
+ },
+ "schedule": {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "schedule_card",
+   "catalogId": "padiem-chat-v1",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "child": "schedule_card_box"
+    },
+    {
+     "id": "schedule_card_box",
+     "component": "Column",
+     "children": [
+      "schedule_table",
+      "actions"
+     ]
+    },
+    {
+     "id": "schedule_table",
+     "component": "Table",
+     "columns": [
+      "완료",
+      "날짜",
+      "시간",
+      "제목"
+     ],
+     "rows": [
+      [
+       "☑",
+       "2026-12-14",
+       "09:00",
+       "자료 확인"
+      ],
+      [
+       "☐",
+       "2026-12-15",
+       "",
+       "회의 준비"
+      ]
+     ]
+    },
+    {
+     "id": "actions",
+     "component": "Row",
+     "children": [
+      "copy_button"
+     ],
+     "justify": "end"
+    },
+    {
+     "id": "copy_label",
+     "component": "Text",
+     "text": "복사"
+    },
+    {
+     "id": "copy_button",
+     "component": "Button",
+     "child": "copy_label",
+     "action": {
+      "functionCall": {
+       "@call": "copyText",
+       "args": {
+        "target": "schedule_table"
+       }
+      }
+     }
+    }
+   ],
+   "dataModel": {}
+  }
+ },
+ "progress": {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "progress_card",
+   "catalogId": "padiem-chat-v1",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "child": "box"
+    },
+    {
+     "id": "box",
+     "component": "Column",
+     "children": [
+      "prompt",
+      "progress"
+     ]
+    },
+    {
+     "id": "prompt",
+     "component": "Text",
+     "text": {
+      "@path": "/progress/prompt"
+     }
+    },
+    {
+     "id": "progress",
+     "component": "Progress",
+     "steps": [
+      {
+       "label": "자료 확인",
+       "state": "done"
+      },
+      {
+       "label": "초안 작성",
+       "state": "active"
+      }
+     ]
+    }
+   ],
+   "dataModel": {
+    "progress": {
+     "prompt": "진행 상황입니다."
+    }
+   }
+  }
+ },
+ "choice": {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "choice_card",
+   "catalogId": "padiem-chat-v1",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "child": "box"
+    },
+    {
+     "id": "box",
+     "component": "Column",
+     "children": [
+      "prompt",
+      "actions"
+     ]
+    },
+    {
+     "id": "prompt",
+     "component": "Text",
+     "text": {
+      "@path": "/choice/prompt"
+     }
+    },
+    {
+     "id": "actions",
+     "component": "Row",
+     "children": [
+      "option_0_button",
+      "option_1_button"
+     ],
+     "justify": "end"
+    },
+    {
+     "id": "option_0_label",
+     "component": "Text",
+     "text": "A"
+    },
+    {
+     "id": "option_0_button",
+     "component": "Button",
+     "child": "option_0_label",
+     "variant": "primary",
+     "action": {
+      "event": {
+       "name": "choice_0",
+       "userMessage": "A"
+      }
+     }
+    },
+    {
+     "id": "option_1_label",
+     "component": "Text",
+     "text": "B"
+    },
+    {
+     "id": "option_1_button",
+     "component": "Button",
+     "child": "option_1_label",
+     "action": {
+      "event": {
+       "name": "choice_1",
+       "userMessage": "B"
+      }
+     }
+    }
+   ],
+   "dataModel": {
+    "choice": {
+     "prompt": "무엇으로 할까요?"
+    }
+   }
+  }
+ },
+ "input": {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "input_card",
+   "catalogId": "padiem-chat-v1",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "child": "box"
+    },
+    {
+     "id": "box",
+     "component": "Column",
+     "children": [
+      "prompt",
+      "field_0",
+      "field_1",
+      "actions"
+     ]
+    },
+    {
+     "id": "prompt",
+     "component": "Text",
+     "text": {
+      "@path": "/input/prompt"
+     }
+    },
+    {
+     "id": "field_0",
+     "component": "Input",
+     "label": "이름",
+     "placeholder": "홍길동",
+     "type": "text",
+     "required": true
+    },
+    {
+     "id": "field_1",
+     "component": "Input",
+     "label": "날짜",
+     "type": "date",
+     "required": false
+    },
+    {
+     "id": "actions",
+     "component": "Row",
+     "children": [
+      "submit_button"
+     ],
+     "justify": "end"
+    },
+    {
+     "id": "submit_label",
+     "component": "Text",
+     "text": "보내기"
+    },
+    {
+     "id": "submit_button",
+     "component": "Button",
+     "child": "submit_label",
+     "variant": "primary",
+     "action": {
+      "event": {
+       "name": "input_submit",
+       "userMessage": "보내기"
+      }
+     }
+    }
+   ],
+   "dataModel": {
+    "input": {
+     "prompt": "알려 주세요."
+    }
+   }
+  }
+ },
+ "confirm": {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "confirm_card",
+   "catalogId": "padiem-chat-v1",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "child": "confirm_box"
+    },
+    {
+     "id": "confirm_box",
+     "component": "Column",
+     "children": [
+      "confirm_text",
+      "actions"
+     ]
+    },
+    {
+     "id": "confirm_text",
+     "component": "Text",
+     "text": {
+      "@path": "/confirm/prompt"
+     }
+    },
+    {
+     "id": "actions",
+     "component": "Row",
+     "children": [
+      "yes_button",
+      "no_button"
+     ],
+     "justify": "end"
+    },
+    {
+     "id": "yes_label",
+     "component": "Text",
+     "text": "예"
+    },
+    {
+     "id": "yes_button",
+     "component": "Button",
+     "child": "yes_label",
+     "variant": "primary",
+     "action": {
+      "event": {
+       "name": "confirm_yes",
+       "userMessage": "예"
+      }
+     }
+    },
+    {
+     "id": "no_label",
+     "component": "Text",
+     "text": "아니오"
+    },
+    {
+     "id": "no_button",
+     "component": "Button",
+     "child": "no_label",
+     "action": {
+      "event": {
+       "name": "confirm_no",
+       "userMessage": "아니오"
+      }
+     }
+    }
+   ],
+   "dataModel": {
+    "confirm": {
+     "prompt": "계속할까요?"
+    }
+   }
+  }
+ }
+}
