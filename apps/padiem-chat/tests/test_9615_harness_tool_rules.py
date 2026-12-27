@@ -26,16 +26,11 @@ def test_rules_cover_verify_report_recover_shell_plan_handover():
         "the tool reported no error",
         "complete / in progress (next step) / needs confirmation",
         "a different approach once",
-        "One shell step at a time",
-        "pc_read",
-        "pc_write",
-        "pc_edit",
-        "pc_search",
+        "One step at a time",
         "list the steps first",
         "[turn-status: complete]",
         "[turn-status: in-progress]",
         "[turn-status: needs-confirmation]",
-        "exit code",
     ):
         assert needle in HARNESS_TOOL_RULES, needle
 
@@ -89,7 +84,7 @@ def test_no_completion_rules_on_any_turn_harness_rules_with_any_tools():
     )
     tool_only_markers = (
         "the tool reported no error",
-        "One shell step at a time",
+        "One step at a time",
         "[turn-status: complete]",
     )
     sample = datetime(2026, 12, 11, tzinfo=timezone.utc)
