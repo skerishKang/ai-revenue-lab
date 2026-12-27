@@ -302,6 +302,9 @@ async def _active_owner_link_node(
     row names no PC, so a token-pinned device must travel to the linked node
     instead of the row's placeholder ref.
     """
+    from .pc_links_once import stop_preparing
+
+    stop_preparing(request)  # 명령을 보내기 바로 앞이다. 연결이 그대로인지 새로 읽는다.
     if not isinstance(user_id, str) or not user_id:
         return None
     if require_owner_row:

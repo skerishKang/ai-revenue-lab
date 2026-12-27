@@ -271,6 +271,9 @@ async def dispatch_chat_pc_command(
     from .history import HistoryForbidden
     from .claw_general_pc_intent import natural_pc_query_is_read_only
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
+    from .pc_links_once import stop_preparing
+
+    stop_preparing(request)
 
     begin = getattr(store, "begin_chat_stream_turn", None)
     if not callable(begin):

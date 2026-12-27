@@ -62,8 +62,11 @@ class Changing(external.ExternalAi):
         self.presence.on.add(LAPTOP)
         chosen = tool_of(change)
 
-        async def stream_text_auto(_messages, *, tools=(), **_options):
+        self.pressed = []
+
+        async def stream_text_auto(_messages, *, tools=(), tool_choice=None, **_options):
             self.offered.append([tool.name for tool in tools])
+            self.pressed.append(tool_choice == "required")
             self.model.choice = (chosen, {})
             if chosen in self.offered[-1] and not self.talks:
                 yield _call(chosen)
@@ -74,8 +77,9 @@ class Changing(external.ExternalAi):
         self.model.stream_text_auto = stream_text_auto
 
     async def ask(self, text, conversation=None, *, device_id=DESK):
-        """(답, 끝 신호의 값). 화면은 고른 PC를 늘 함께 보낸다."""
-        return await self.say(text, conversation=conversation, device_id=device_id)
+        """(답, 끝 신호의 값). 화면은 고른 PC를 늘 함께 보낸다. 질문 끝의 PC 이름은 test_261227_named_pc가 본다."""
+        said, last = await self.say(text, conversation=conversation, device_id=device_id)
+        return said and said.split("\n\n작업할 PC: ")[0], last
 
     def folder(self):
         return {path.name: path.read_text(encoding="utf-8-sig") if path.is_file() else None
