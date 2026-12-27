@@ -177,6 +177,9 @@ def _account_position(page):
 
 
 def _generate_book(page):
+    # #10580: records and the draft live in the 활동집 tab.
+    if page.locator("#councilMeetingTabBook").get_attribute("aria-selected") != "true":
+        page.locator("#councilMeetingTabBook").click()
     for checkbox in page.locator(".council-book-check").all():
         checkbox.check()
     page.locator("#councilBookGenerate").click()

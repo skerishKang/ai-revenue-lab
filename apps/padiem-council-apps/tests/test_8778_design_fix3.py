@@ -181,6 +181,9 @@ def test_C_activity_book_selection_period_grid_accent_and_reorder_feedback(url):
             ctx,page=open_case(browser,url,width=width,files=records)
             try:
                 open_tool(page,'meeting')
+                # #10580: the records and the period fold live in the 활동집 tab.
+                page.locator('#councilMeetingTabBook').click()
+                page.locator('#councilBookPeriodMore summary').click()
                 quick=page.locator('.council-book-quick')
                 assert quick.count()==4
                 coords=quick.evaluate_all("""items=>items.map(e=>{let r=e.getBoundingClientRect();
@@ -414,6 +417,7 @@ def test_CTO_8965_activity_book_disabled_is_visibly_different(url):
         ctx,page = open_case(browser, url, width=390, files=fake_files('meeting',4))
         try:
             open_tool(page,'meeting')
+            page.locator('#councilMeetingTabBook').click()  # #10580: 활동집 tab
             generate=page.locator('#councilBookGenerate')
             assert generate.is_disabled()
             assert generate.get_attribute('disabled') is not None

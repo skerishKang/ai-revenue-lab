@@ -314,6 +314,7 @@ def test_archive_move_arrows_centered_390_and_1280_five_styles(url):
                     ctx, page = open_case(browser, url, width=width, files=fake_files("meeting", 4))
                     try:
                         open_tool(page, "meeting")
+                        page.locator("#councilMeetingTabBook").click()  # #10580: 활동집 tab
                         set_style(page, style)
                         page.locator(".council-archive-item .council-record-move").first.wait_for(state="visible")
                         page.wait_for_timeout(80)

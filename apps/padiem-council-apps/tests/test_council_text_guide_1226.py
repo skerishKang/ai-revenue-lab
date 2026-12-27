@@ -192,7 +192,21 @@ def _tool(page, tool):
     page.locator(f'html[data-active-tool="{tool}"] #councilBack').wait_for()
 
 
+def _book_tab(page):
+    # #10580: records, draft, checks and dates live in the 활동집 tab.
+    if page.locator("#councilMeetingTabBook").get_attribute("aria-selected") != "true":
+        page.locator("#councilMeetingTabBook").click()
+        page.wait_for_function("() => document.querySelector('#councilMeetingTabBook').getAttribute('aria-selected') === 'true'")
+
+
+def _notes_tab(page):
+    if page.locator("#councilMeetingTabNotes").get_attribute("aria-selected") != "true":
+        page.locator("#councilMeetingTabNotes").click()
+        page.wait_for_function("() => document.querySelector('#councilMeetingTabNotes').getAttribute('aria-selected') === 'true'")
+
+
 def _generate_book(page):
+    _book_tab(page)
     for checkbox in page.locator(".council-book-check").all():
         checkbox.check()
     page.locator("#councilBookGenerate").click()
@@ -225,17 +239,22 @@ def _selection(page):
 
 def _book_then_save_meeting(page):
     _tool(page, "meeting")
+    _book_tab(page)
     page.get_by_role("button", name="프로그램 회의.txt 위로", exact=True).click()
     _generate_book(page)
     field = page.locator("#councilBookOutput")
     field.fill(field.input_value() + "\n\n직접 추가한 내용입니다.")
+    # #10580 3: the date range folds under 기간으로 고르기.
+    page.locator("#councilBookPeriodMore summary").click()
     page.locator("#councilBookStart").fill("2026-12-01")
     page.evaluate("window.initialBook = document.querySelector('#councilBookOutput')")
-    _meeting(page)
     original = _book_state(page)
+    _notes_tab(page)
+    _meeting(page)
     assert _selection(page) == [["m2", True], ["m1", True]]
     page.locator("#councilMeetingSave").click()
-    page.locator(".council-archive-name", has_text="겨울 독서 행사").wait_for()
+    page.locator(".council-archive-name", has_text="겨울 독서 행사").wait_for(state="attached")
+    _book_tab(page)
     return original
 
 
@@ -283,7 +302,8 @@ def test_meeting_display_copy_text_save_and_prompt(browser):
         copied = page.evaluate("navigator.clipboard.readText()")
         text = _download(page, "").decode("utf-8-sig")
         page.locator("#councilMeetingSave").click()
-        page.locator(".council-archive-name", has_text="겨울 독서 행사").wait_for()
+        # #10580: the saved record is drawn at once; it is read in the 활동집 tab.
+        page.locator(".council-archive-name", has_text="겨울 독서 행사").wait_for(state="attached")
         assert page.locator("#councilMeetingOutput").input_value() == PLAIN
         assert copied.replace("\r\n", "\n") == text == state["saves"][0]["text"] == PLAIN
         assert MEETING_LINE in state["requests"][0]
@@ -411,7 +431,12 @@ def test_save_status_keeps_actual_name_after_button_resets(browser, tool):
         button.filter(has_text="내 기록에 저장").wait_for()
         line = page.get_by_role("status").filter(has_text="내 기록에 저장했습니다 —")
         assert line.count() == 1 and line.is_visible()
-        assert line.inner_text() == "내 기록에 저장했습니다 — 겨울 독서 행사 (2)"
+        if tool == "Meeting":
+            # #10580 4: the saved meeting notice also offers '활동집 만들기'.
+            assert line.inner_text().startswith("내 기록에 저장했습니다 — 겨울 독서 행사 (2)")
+            assert page.locator("#councilMeetingBookGo").inner_text().strip() == "활동집 만들기"
+        else:
+            assert line.inner_text() == "내 기록에 저장했습니다 — 겨울 독서 행사 (2)"
         _in_view(line)
 
 
@@ -471,6 +496,7 @@ def test_no_native_alerts():
 
 def _begin_book(page, state):
     _tool(page, "meeting")
+    _book_tab(page)
     page.locator(".council-book-check").first.check()
     state["hold"] = True
     with page.expect_request("**/api/chat/stream"):
