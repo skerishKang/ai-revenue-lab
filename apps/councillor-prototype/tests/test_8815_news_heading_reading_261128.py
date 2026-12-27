@@ -99,17 +99,16 @@ def test_news_text_at_most_40em_but_card_and_header_unchanged(site,large):
           const item=document.querySelector('.site-change');
           const li=item.querySelector('li');
           const title=item.querySelector('h2');
-          const date=item.querySelector('time');
           const box=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};};
           const cs=getComputedStyle(li);
-          return {card:box(item),line:box(li),title:box(title),date:box(date),
+          return {card:box(item),line:box(li),title:box(title),hasTime:!!item.querySelector('time'),
             lineFont:parseFloat(cs.fontSize),lineLimit:cs.maxWidth,
             horizontalOverflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
         }""")
         assert m["lineLimit"]!="none",m
         assert m["line"]["width"]<=40*m["lineFont"]+1,m
         assert m["card"]["width"]>=800,m
-        assert m["title"]["width"]>0 and m["date"]["width"]>0,m
+        assert m["title"]["width"]>0 and m["hasTime"] is False,m
         assert m["horizontalOverflow"]<=1,m
     finally:
         page.close()
