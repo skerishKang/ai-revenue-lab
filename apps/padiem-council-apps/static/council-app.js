@@ -3053,7 +3053,7 @@
           const b = snsTabs[key];
           if (!b) return;
           const has = !!String(snsPosts[key].text || "").trim();
-          b.classList.toggle("has-post", has);
+          if (has) b.classList.add("has-post"); else b.classList.remove("has-post");
           const old = b.querySelector(".council-sns-tab-check");
           if (has && !old) {
             const check = el("span", "council-sns-tab-check", "✓");
@@ -3073,7 +3073,7 @@
         platform = key;
         Object.keys(snsTabs).forEach((k) => {
           const on = k === key;
-          snsTabs[k].classList.toggle("active", on);
+          if (on) snsTabs[k].classList.add("active"); else snsTabs[k].classList.remove("active");
           snsTabs[k].setAttribute("aria-pressed", on ? "true" : "false");
         });
         title.textContent = tabNames[key] + " 게시글";
@@ -3210,7 +3210,7 @@
       // #10578 1: a next post starts from a blank form — the previous post's
       // photos and text never leak into it. Saved posts and photos stay.
       // #10579 뒤처리 나: 옆의 '고치기'와 같은 테두리·바탕을 쓴다(다섯 모양 모두).
-      const newPostBtn = el("button", "council-sns-edit council-result-action", "새 글 시작");
+      const newPostBtn = el("button", "council-sns-edit", "새 글 시작");
       newPostBtn.type = "button";
       newPostBtn.id = "councilSnsNewPost";
       const newPostConfirm = el("div", "council-sns-newpost-confirm");
