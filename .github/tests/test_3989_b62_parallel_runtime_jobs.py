@@ -360,7 +360,8 @@ class ParallelB62JobsContract(unittest.TestCase):
         # file lands in exactly one shard (test_b62_chat_pytest_shards.py).
         self.assertIn('b62_chat_pytest_shards.py --shards "$SHARDS" --shard "$SHARD"', chat_job)
         self.assertIn('test "${#mine[@]}" -gt 0', chat_job)
-        self.assertIn('"${mine[@]}"', chat_job)
+        self.assertIn('B62_CHAT_SHARD_LIST="$RUNNER_TEMP/b62-chat-shard-files.txt"', chat_job)
+        self.assertIn("-p b62_shard_select tests", chat_job)
         self.assertIn("chat_source_changed: ${{ steps.classify-b62.outputs.chat_source_changed }}", self.plan)
         self.assertIn("needs.b62-chat-pytest.result", self.aggregate)
         self.assertIn('test "$CHAT_RESULT" = success', self.aggregate)
