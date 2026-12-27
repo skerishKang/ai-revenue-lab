@@ -9,7 +9,7 @@ expired rows and releases claims on failure.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from padiem_ai_core.pc_tool_limits import limits_for_admin
@@ -110,11 +110,14 @@ def test_restore_refuses_expired_and_purging_trash(world):
     sid = skill["skill_id"]
     assert world.request("DELETE", "/" + sid).status_code == 200
     store = AccountSkillStore(world.db)
-    world.conn.execute("UPDATE claw_account_skills SET deleted_at=? WHERE id=?", (OLD, sid))
+    now = datetime.now(timezone.utc)
+    expired = (now - timedelta(days=31)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.conn.execute("UPDATE claw_account_skills SET deleted_at=? WHERE id=?", (expired, sid))
     assert asyncio.run(store.restore(OWNER, sid)) is False
     assert world.request("POST", "/" + sid + "/restore").status_code == 404
-    assert _scalar(world, "SELECT deleted_at FROM claw_account_skills WHERE id=?", sid) == OLD
-    world.conn.execute("UPDATE claw_account_skills SET deleted_at=? WHERE id=?", (RECENT, sid))
+    assert _scalar(world, "SELECT deleted_at FROM claw_account_skills WHERE id=?", sid) == expired
+    world.conn.execute("UPDATE claw_account_skills SET deleted_at=? WHERE id=?", (recent, sid))
     assert asyncio.run(store.mark_skill_purging(OWNER, sid)) is not None
     assert asyncio.run(store.restore(OWNER, sid)) is False
     assert world.request("POST", "/" + sid + "/restore").status_code == 404

@@ -1,5 +1,6 @@
 import asyncio
-from datetime import date
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from contextlib import contextmanager
@@ -57,11 +58,12 @@ def _patch(monkeypatch):
 async def _appointments(app):
     owner = SIGNED_IN_USER_ID
     store = app.state.calendar_store
+    today = datetime.now(ZoneInfo("Asia/Seoul")).date()
     return await store.list_appointments(
         "workspace-" + owner,
         owner_id=owner,
-        start_date=date(2026, 1, 1),
-        end_date=date(2026, 12, 31),
+        start_date=today - timedelta(days=1),
+        end_date=today + timedelta(days=2),
         limit=100,
     )
 

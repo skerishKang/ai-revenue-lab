@@ -12,6 +12,8 @@ that waited while the launch ran is answered by it and is not sent.
   brings no such line answers nobody, and every job asks for itself as before.
 * A launch carries one look: the job that was looked at longest ago. The others ask for themselves.
 * A stop is never carried and never skipped.
+* Jobs are kept by PC, like the console line itself. Every worker of the pool has a command port of its
+  own, and the worker that starts a command is often not the one that watches the running job.
 """
 from __future__ import annotations
 
@@ -25,29 +27,29 @@ from typing import Any, Callable, Optional
 
 _PREFIX = "PADIEM_LOOK:"
 _guard = threading.Lock()
-_watched: dict[tuple[int, str], list["WatchedJob"]] = {}
+_watched: dict[str, list["WatchedJob"]] = {}
 
 
 class WatchedJob:
     """One detached job that is being looked at, for as long as the ``with`` lasts."""
 
-    def __init__(self, port: Any, node_ref: str, look: Callable[[], str]) -> None:
-        self._key = (id(port), node_ref)
+    def __init__(self, node_ref: str, look: Callable[[], str]) -> None:
+        self._node = node_ref
         self.look = look
         self.looked_at = time.monotonic()
         self._answer: Optional[tuple[float, bytes]] = None
 
     def __enter__(self) -> "WatchedJob":
         with _guard:
-            _watched.setdefault(self._key, []).append(self)
+            _watched.setdefault(self._node, []).append(self)
         return self
 
     def __exit__(self, *_exc: Any) -> None:
         with _guard:
-            jobs = _watched[self._key]
+            jobs = _watched[self._node]
             jobs.remove(self)
             if not jobs:
-                del _watched[self._key]
+                del _watched[self._node]
 
     def answered(self, output: bytes) -> None:
         self.looked_at = time.monotonic()
@@ -59,13 +61,13 @@ class WatchedJob:
         return answer[1] if answer is not None and answer[0] >= asked else None
 
 
-def with_look(port: Any, node_ref: str, launch: str) -> tuple[str, Optional[Callable[[bytes], bytes]]]:
+def with_look(node_ref: str, launch: str) -> tuple[str, Optional[Callable[[bytes], bytes]]]:
     """The launch with one job's look at its end, and what takes that look out of the answer.
 
     With no other job to look at, the launch is exactly what it was and there is nothing to take out.
     """
     with _guard:
-        job = min(_watched.get((id(port), node_ref), ()), key=lambda one: one.looked_at, default=None)
+        job = min(_watched.get(node_ref, ()), key=lambda one: one.looked_at, default=None)
     if job is None:
         return launch, None
     mark = _PREFIX + secrets.token_hex(16) + ":"

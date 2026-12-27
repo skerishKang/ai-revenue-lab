@@ -586,6 +586,7 @@ class Settings:
     # 읽고, 값은 만들지 않는다(CTO가 채팅·러브트리 양쪽 서버에 같은 값을 넣는다).
     # 교체 기간 24시간 동안 이전 키를 함께 받아들인다.
     site_feedback_secret_lovetree: str | None = field(default=None, repr=False)
+    site_feedback_secret_classroom: str | None = field(default=None, repr=False)
     site_feedback_secret_lovetree_previous: str | None = field(default=None, repr=False)
     # #7690 역방향: 운영센터 답글·상태를 러브트리로 보낸다. 값은 CTO가 넣어 준다.
     site_feedback_reply_secret_lovetree: str | None = field(default=None, repr=False)
@@ -715,6 +716,7 @@ class Settings:
         feedback_max_chars: object = "4000",
         site_feedback_daily_limit: object = "200",
         site_feedback_secret_lovetree: object = None,
+        site_feedback_secret_classroom: object = None,
         site_feedback_secret_lovetree_previous: object = None,
         site_feedback_reply_secret_lovetree: object = None,
         site_feedback_reply_url_lovetree: object = None,
@@ -833,6 +835,7 @@ class Settings:
             feedback_max_chars=_bounded_int(feedback_max_chars, name="PADIEM_CHAT_FEEDBACK_MAX_CHARS"),
             site_feedback_daily_limit=_bounded_int(site_feedback_daily_limit, name="PADIEM_CHAT_SITE_FEEDBACK_DAILY_LIMIT"),
             site_feedback_secret_lovetree=_optional_secret(site_feedback_secret_lovetree, name="PADIEM_SITE_FEEDBACK_SECRET_LOVETREE"),
+            site_feedback_secret_classroom=_optional_secret(site_feedback_secret_classroom, name="PADIEM_SITE_FEEDBACK_SECRET_CLASSROOM"),
             site_feedback_secret_lovetree_previous=_optional_secret(site_feedback_secret_lovetree_previous, name="PADIEM_SITE_FEEDBACK_SECRET_LOVETREE_PREVIOUS"),
             # #7690 역방향: 러브트리 ingest 주소는 HTTPS만 받고, 비밀은 없으면 None이다.
             site_feedback_reply_secret_lovetree=_optional_secret(site_feedback_reply_secret_lovetree, name="PADIEM_SITE_FEEDBACK_REPLY_SECRET_LOVETREE"),
@@ -977,6 +980,7 @@ feedback_daily_limit=os.getenv("PADIEM_CHAT_FEEDBACK_DAILY_LIMIT", "10"),
              feedback_max_chars=os.getenv("PADIEM_CHAT_FEEDBACK_MAX_CHARS", "4000"),
              site_feedback_daily_limit=os.getenv("PADIEM_CHAT_SITE_FEEDBACK_DAILY_LIMIT", "200"),
              site_feedback_secret_lovetree=os.getenv("PADIEM_SITE_FEEDBACK_SECRET_LOVETREE"),
+             site_feedback_secret_classroom=os.getenv("PADIEM_SITE_FEEDBACK_SECRET_CLASSROOM"),
              site_feedback_secret_lovetree_previous=os.getenv("PADIEM_SITE_FEEDBACK_SECRET_LOVETREE_PREVIOUS"),
              site_feedback_reply_secret_lovetree=os.getenv("PADIEM_SITE_FEEDBACK_REPLY_SECRET_LOVETREE"),
              site_feedback_reply_url_lovetree=os.getenv("PADIEM_SITE_FEEDBACK_REPLY_URL_LOVETREE"),
