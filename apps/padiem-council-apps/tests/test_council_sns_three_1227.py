@@ -262,6 +262,127 @@ class _Handler(BaseHTTPRequestHandler):
             S["puts"].append([fid, 200])
 
 
+            return self._send(200, {"file": _meta(f), "previous": None})
+        return self._send(405)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            instance = pw.chromium.launch(headless=True)
+            try:
+                yield instance
+            finally:
+                instance.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@contextmanager
+def _open(browser, width=390, style="light", files=None, **extra):
+    _reset(files, **extra)
+    ctx = browser.new_context(viewport={"width": width, "height": HEIGHTS[width]}, locale="ko-KR",
+                              timezone_id="Asia/Seoul", reduced_motion="reduce")
+    ctx.set_default_timeout(8000)
+    ctx.add_init_script(
+        "localStorage.removeItem('padiem-council-tool');"
+        + "localStorage.setItem('padiem-council-style', '%s');" % style
+    )
+    try:
+        page = ctx.new_page()
+        page.goto(BASE)
+        page.locator("#councilAuthAction", has_text="내 계정").wait_for()
+        yield page, S
+    finally:
+        ctx.close()
+
+
+def _tool(page, tool):
+    page.locator(f'button.council-card-select[data-tool="{tool}"]').first.click()
+    page.locator(f'html[data-active-tool="{tool}"] #councilBack').wait_for()
+    page.wait_for_timeout(200)
+
+
+def _pick_photos(page, names):
+    data = page.evaluate(
+        "Array.from(atob(document.createElement('canvas').toDataURL('image/png').split(',')[1]),"
+        " c => c.charCodeAt(0))")
+    page.locator("#councilSnsPhotoInput").set_input_files(
+        [{"name": n, "mimeType": "image/png", "buffer": bytes(data)} for n in names]
+    )
+
+
+def _photo(page, names=("new.png",)):
+    _pick_photos(page, names)
+    page.wait_for_function(
+        "names => { const shown = Array.from(document.querySelectorAll('.council-photo-name'))"
+        ".map(n => n.textContent); return names.every(n => shown.includes(n)); }",
+        arg=list(names))
+
+
+def _fill(page, event="주민 정원 사업 설명회", content="정원 사업 신청 방법 안내"):
+    page.locator("#councilSnsForm [name=event]").fill(event)
+    page.locator("#councilSnsForm [name=content]").fill(content)
+
+
+def _tab(page, key):
+    page.locator(f'.council-sns-tab[data-platform="{key}"]').click()
+
+
+def _output(page):
+    return page.locator("#councilSnsOutput").input_value()
+
+
+def _batch_done(page):
+    page.wait_for_function(
+        "() => !document.querySelector('#councilSnsGenerateAll').disabled"
+        " && !document.querySelector('#councilSnsGenerate').disabled", timeout=15000)
+
+
+def _batch(page):
+    page.locator("#councilSnsGenerateAll").click()
+    _batch_done(page)
+
+
+def _roster_files():
+    return [f for f in S["files"].values() if f["name"] == ROSTER]
+
+
+def _roster_json(f=None):
+    f = f or _roster_files()[0]
+    return json.loads(f["content"])
+
+
+def rgba(value):
+    value = value.strip().lower()
+    if value == "transparent":
+        return [0, 0, 0, 0]
+    vals = [float(v) for v in re.findall(r"[-+]?(?:\d*\.)?\d+", value)]
+    if value.startswith("color(srgb"):
+        return [*vals[:3], vals[3] if len(vals) > 3 else 1]
+    return [*[v / 255 for v in vals[:3]], vals[3] if len(vals) > 3 else 1]
+
+
+def contrast(ink, surface, under="rgb(255, 255, 255)"):
+    def comp(a, b):
+        return [a[i] * a[3] + b[i] * (1 - a[3]) for i in range(3)]
+
+    def lum(rgb):
+        def ch(v):
+            return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+        return sum(c * ch(v) for c, v in zip((.2126, .7152, .0722), rgb))
+
+    bg = comp(rgba(surface), comp(rgba(under), [1, 1, 1]))
+    fg = comp(rgba(ink), bg)
+    x, y = lum(fg), lum(bg)
+    return (max(x, y) + .05) / (min(x, y) + .05)
+
+
 def test_one_press_builds_three_in_order_and_each_tab_keeps_its_own(browser):
     with _open(browser, 390, chat_delay={"blog": 0.8}) as (page, state):
         _tool(page, "sns")
