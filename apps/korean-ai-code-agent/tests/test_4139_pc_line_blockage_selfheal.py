@@ -30,6 +30,7 @@ from kagent.local_agent_meshcentral_command_port import (
     SWEEP_SENTINEL, MeshCentralCliCommandPort, MeshCentralCommandRefused,
     MeshCentralCommandOutcome, _wrap, parse_sweep_reply, sweep_script,
 )
+from kagent.local_agent_meshcentral_dispatch_job import own_start_time_ps
 
 NODE = "wYx8HR9Ou4C96Ys63dY8lYktUiTPf7PwRM8lclcOvW3V4KTM1Auk@Dd2cdXxSOwp"
 MESHCTRL = "/opt/meshcentral/meshctrl.js"
@@ -597,7 +598,7 @@ class TestTheSweepAnswerIsReadFromThePcAlone(unittest.TestCase):
         self.assertNotIn("Add-Content -LiteralPath $__padiem_pidfile -Value '",
                       _wrap("Get-ChildItem C:/x", OURS))
         # #7564: the start-time line is always present, tag or no tag.
-        self.assertIn("-Value $__padiem_dt.ToFileTime()",
+        self.assertIn(own_start_time_ps("$__padiem_pidfile"),
                       _wrap("Get-ChildItem C:/x", OURS))
 
     def test_the_pre_flight_scope_only_reaches_this_hosts_own_leftovers(self):
