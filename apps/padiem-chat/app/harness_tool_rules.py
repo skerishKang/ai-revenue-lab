@@ -17,8 +17,8 @@ HARNESS_RULES_VERSION = "padiem-harness-tool-rules.v1"
 # Short, explicit rules in one language only. The wire status form is the
 # English one; the Korean form stays readable for older answers.
 # #9615: verify-after-edit, final-report and handover wording lives in the
-# shared dispatch pre-instruction now (a turn that must call a PC tool asks for
-# it, #10585); it is not repeated here.
+# shared dispatch pre-instruction and only travels when a caller asks for it.
+# Chat never does (#10585): its call either answers or picks one tool.
 HARNESS_TOOL_RULES = (
     "[Tool rules]\n"
     "1. If you could not verify, say so ('not verified'). "

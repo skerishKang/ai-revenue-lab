@@ -184,6 +184,6 @@ def test_the_engine_hears_about_cards_and_its_card_reaches_the_screen_unchanged(
         assert (await member.say(ASK, cards=False))[0] == card
 
     play(member, scene)
-    told = ["선택지 카드 안내" in prompt for prompt in member.prompts]
+    told = ['"card": "choice"' in prompt for prompt in member.prompts]
     assert told == [True, True, False, False]
     assert member.answers()[-1] == card

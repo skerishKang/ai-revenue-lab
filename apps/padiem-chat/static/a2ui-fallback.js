@@ -61,9 +61,24 @@
     return "";
   }
 
+  // A short card holds only its content, so its words are read straight from it.
+  // Input labels stay out: a refused input card may name something it must not ask.
+  function shortParts(card) {
+    const list = (value) => (Array.isArray(value) ? value : []);
+    const cells = (row) => list(row).map(toText).join(" | ");
+    const steps = list(card.steps).map((step) => (isObject(step) ? toText(step.label) : ""));
+    const lines = [card.text, card.to, card.subject, card.body, cells(card.columns), ...list(card.rows).map(cells), ...steps];
+    return { lines: lines.map(toText).filter((line) => line.trim()), options: list(card.options).map(toText).filter((option) => option.trim()) };
+  }
+
   function parts(input) {
     const messages = parse(input);
     if (!messages) return null;
+    if (messages.some((message) => own(message, "card"))) {
+      const shown = messages.map(shortParts);
+      const found = { lines: shown.flatMap((one) => one.lines), options: shown.flatMap((one) => one.options) };
+      return found.lines.length || found.options.length ? found : null;
+    }
     const surfaces = new Map();
     for (const message of messages) {
       const created = message.createSurface;

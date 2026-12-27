@@ -85,6 +85,17 @@ def _line_wants_chart(line: str, *, attached: bool) -> bool:
     return bool(_PERIOD.search(asked)) and (attached or bool(_NUMBERS.search(asked)))
 
 
+def keep_cards_for_this_screen(request: Any, raw: dict[str, Any]) -> None:
+    """Drop the card declaration of a page that cannot draw the short card form.
+
+    The guides ask the model for a card's content only, and the screen adds the rest. A page
+    opened before that shipped sends no form header; it gets a plain text answer, not a card
+    it cannot draw.
+    """
+    if request.headers.get("x-padiem-card-form") != "content":
+        raw.pop("a2ui_cards", None)
+
+
 def _latest_user_text(raw: Mapping[str, Any]) -> Any:
     messages = raw.get("messages")
     if not isinstance(messages, list):
@@ -106,4 +117,4 @@ def declared_card_guide(raw: Any, user_text: str | None = None) -> str:
     return MAIL_CARD_GUIDE + "\n" + CHART_CARD_GUIDE
 
 
-__all__ = ["declared_card_guide", "wants_chart"]
+__all__ = ["declared_card_guide", "keep_cards_for_this_screen", "wants_chart"]

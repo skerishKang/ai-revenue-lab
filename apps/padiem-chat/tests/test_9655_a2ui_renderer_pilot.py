@@ -19,6 +19,8 @@ from urllib.parse import quote
 
 import pytest
 
+from _support.card_guide_examples import full_card
+
 try:  # pragma: no cover - environment dependent
     from playwright.sync_api import sync_playwright
 except ImportError:  # pragma: no cover - environment dependent
@@ -478,10 +480,7 @@ def test_an_invalid_mail_button_draws_nothing_in_strict_mode(browser, base):
 
 @requires_browser
 def test_the_guide_template_renders_and_its_mail_button_links(browser, base):
-    from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
-
-    block = MAIL_CARD_GUIDE.split("```a2ui\n", 1)[1].split("\n```", 1)[0]
-    message = json.loads(block)
+    message = full_card("mail")
     mail = {"to": "홍길동@example.com", "subject": "답장 & 확인", "body": "안녕하세요?\n확인 부탁드립니다."}
     message["createSurface"]["dataModel"]["mail"] = mail
     page = _open(browser, base)

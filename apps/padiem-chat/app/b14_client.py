@@ -829,9 +829,6 @@ def _execution_request(
         # #5573: an absent declaration keeps the request exactly as before.
         **({"tools": tools} if tools else {}),
         **({"tool_choice": tool_choice} if tool_choice is not None else {}),
-        # #10585: PC tools ride along with every question once a PC is connected, so having tools
-        # does not make a turn work. The turn that must call one is the PC work turn.
-        completion_rules=tool_choice == "required",
     )
 
 

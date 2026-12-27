@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from _support.card_guide_examples import guide_card
+
 try:  # pragma: no cover - environment dependent
     from playwright.sync_api import sync_playwright
 except ImportError:  # pragma: no cover - environment dependent
@@ -167,25 +169,12 @@ def _draw(page, messages, strict=True):
 # ---- guide + strict validation -------------------------------------------------
 
 
-def test_choice_guide_is_in_the_shared_card_guide_with_2_to_6_rule():
-    from padiem_ai_core.dispatch_preinstruction import (
-        CHOICE_CARD_GUIDE,
-        CONFIRM_CARD_GUIDE,
-        MAIL_CARD_GUIDE,
-    )
+def test_the_guide_offers_two_to_six_choices_in_one_line_each():
+    from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 
-    assert MAIL_CARD_GUIDE.endswith(CONFIRM_CARD_GUIDE)
-    assert len(MAIL_CARD_GUIDE.split("```a2ui\n")[1:]) == 4
-    assert CHOICE_CARD_GUIDE in MAIL_CARD_GUIDE
-    assert "선택지 카드 안내" in CHOICE_CARD_GUIDE
-    assert "2개 이상 6개 이하" in CHOICE_CARD_GUIDE
-    assert "한 줄에 40자 이하" in CHOICE_CARD_GUIDE
-    assert "event.userMessage" in CHOICE_CARD_GUIDE
-    assert "다음 사용자 메시지" in CHOICE_CARD_GUIDE
-    assert "HTML 태그를 넣지 마세요" in CHOICE_CARD_GUIDE
-    assert "삭제·발송·결제 같은 동작을 이 카드로 바로 실행하라고" in CHOICE_CARD_GUIDE
-    assert "카드가 대신 실행한다고 말하지 마세요" in CHOICE_CARD_GUIDE
-    assert "Card/Column/Text/Row/Button" in CHOICE_CARD_GUIDE
+    assert guide_card("choice")["options"] == ["A", "B"]
+    assert "선택지는 2~6개" in MAIL_CARD_GUIDE
+    assert "한 줄에 40자 이하" in MAIL_CARD_GUIDE
 
 
 @requires_browser

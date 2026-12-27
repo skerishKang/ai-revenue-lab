@@ -114,7 +114,8 @@ class Member(loopback.Turn):
 
         response = await chat_routes.api_chat_stream(Request({
             "type": "http", "method": "POST", "path": "/api/chat/stream", "query_string": b"", "app": self.app, "state": {},
-            "headers": [(b"content-type", b"application/json"), (b"accept-language", language.encode())]}, receive))
+            "headers": [(b"content-type", b"application/json"), (b"accept-language", language.encode()),
+                        (b"x-padiem-card-form", b"content")]}, receive))
         if not hasattr(response, "body_iterator"):
             return None, json.loads(response.body)
         said, last = "", {}

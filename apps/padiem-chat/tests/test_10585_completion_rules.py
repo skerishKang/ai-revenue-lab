@@ -1,4 +1,4 @@
-"""#10585: 완료 규칙은 PC 일을 시킨 차례에만 붙는다. 묻고 답하는 차례에는 어느 길에서도 붙지 않는다.
+"""#10585: 채팅이 모델에 보내는 글에는 완료 규칙이 붙지 않는다. PC 일의 첫 호출도 도구를 고르기만 하므로 같다.
 
 채팅 주소로 보내고, 실제 클라이언트와 Core가 만든 요청을 모델로 나가는 마지막 자리에서 읽는다. 모델은 대역이다.
 """
@@ -120,11 +120,11 @@ async def test_an_ordinary_question_with_a_connected_pc_carries_tools_but_no_rul
     assert sent.calls[0]["tool_choice"] == "auto"
 
 
-async def test_work_on_the_pc_carries_each_rule_once(sent):
+async def test_the_call_that_only_picks_a_pc_tool_carries_no_rules(sent):
     sent.pc = True
     await post(sent.world.app, STREAM, body(text=WORK))
-    assert len(sent.calls) == 1 and sent.calls[0]["tool_choice"] == "required"
-    assert rules_in(sent.calls[0]) == [1, 1, 1]
+    assert_no_rules(sent)
+    assert sent.calls[0]["tool_choice"] == "required"
 
 
 @pytest.mark.parametrize("path", [CHAT, STREAM])

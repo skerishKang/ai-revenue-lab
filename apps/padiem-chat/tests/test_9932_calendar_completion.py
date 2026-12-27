@@ -95,7 +95,7 @@ def test_completion_scope_and_validation(monkeypatch):
 def test_schedule_guide_carries_item_id_instruction():
     from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 
-    assert "일정 카드 안내" in MAIL_CARD_GUIDE
+    assert '"card": "schedule"' in MAIL_CARD_GUIDE
     assert "appointment:" in MAIL_CARD_GUIDE
     assert "work_log:" in MAIL_CARD_GUIDE
-    assert "id를 모르면 글자만 쓰세요" in MAIL_CARD_GUIDE
+    assert "모르면 글자만 쓰세요" in MAIL_CARD_GUIDE
