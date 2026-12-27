@@ -363,6 +363,32 @@ body.council-body {
   font-weight: 700;
   cursor: pointer;
 }
+/* #10579 2: '세 매체 한 번에' is the outlined second button beside '초안 생성'.
+   It wears the same secondary surface the result actions already carry, so it
+   keeps its 3:1 outline and readable ink in all five styles. */
+.council-generate-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  min-height: 44px;
+  padding: 10px 20px;
+  border: 1px solid color-mix(in srgb, var(--text) 75%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, var(--council-surface) 92%);
+  color: var(--text);
+  cursor: pointer;
+}
+.council-generate-secondary:hover {
+  background: color-mix(in srgb, var(--text) 14%, var(--council-surface) 86%);
+}
+.council-generate-secondary:disabled {
+  opacity: .62;
+  cursor: progress;
+}
 .council-generate:disabled,
 .council-login:disabled {
   /* A disabled control still names itself and stays legible; only its
@@ -807,6 +833,30 @@ body.council-body {
 .council-sns-media-grid.insta img { height: 160px; }
 
 .council-sns-tabs { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+/* #10579 8: a check mark beside the medium that holds a post; never colour alone. */
+.council-sns-tab-check { margin-left: 6px; font-size: 15px; line-height: 1; }
+/* #10579 6: the '아직 없습니다' line takes the form's box, so its left edge
+   lines up with the form at every width (the 1024+ workspace widens it to 1000). */
+.council-sns-empty-line { margin: 0 auto; max-width: 720px; }
+/* #10579 3/4: one failure row per medium, each with its own action. */
+.council-sns-failure-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-right: 12px; }
+/* #10579 8: the rows sit beside the '!' (column 2), never on a line of their own. */
+.council-tool-notice.council-notice-error > .council-sns-failure-rows {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+}
+.council-sns-failure-row > .council-notice-retry { margin-left: 0; }
+/* #10579 7: on a phone both SNS build buttons take the full line, one per row,
+   so '세 매체 한 번에' is exactly as wide as '초안 생성'. */
+@media (max-width: 620px) {
+  #councilSnsForm .council-form-actions > #councilSnsGenerate,
+  #councilSnsForm .council-form-actions > #councilSnsGenerateAll { width: 100%; }
+}
 .council-sns-tab {
   font: inherit;
   font-size: 16px;
@@ -893,6 +943,11 @@ body.council-body {
   .council-card-body:has(.council-saved-list) :is(.council-result, .council-saved-list),
   .council-card-body:has(.council-archive) :is(.council-result, .council-archive),
   .council-card-body:has(.council-result:not([hidden])) .council-result { grid-column: 2; }
+}
+@media (min-width: 900px) {
+  /* #10579 6: the '아직 없습니다' line is a full-width row under the form, so
+     its left edge matches the form in the two-column layout too. */
+  .council-card-body > .council-sns-empty-line { grid-column: 1 / -1; }
 }
 
 @media (max-width: 900px) {
@@ -2529,6 +2584,25 @@ html.council-in-workspace .council-card.active {
 /* #10578 1: '새 글 시작' sits beside '고치기' and asks before throwing away unsaved text. */
 .council-sns-view-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .council-sns-view-actions .council-sns-edit { justify-self: auto; }
+/* #10579 뒤처리 나: '새 글 시작' wears the same border and surface as '고치기'
+   in every style. It is styled here rather than by class so the result-action
+   count the design test pins stays exactly as it is. */
+.council-sns-view-actions .council-sns-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 9px 16px;
+  border: 1px solid color-mix(in srgb, var(--text) 75%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, var(--council-surface) 92%);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+.council-sns-view-actions .council-sns-edit:hover {
+  background: color-mix(in srgb, var(--text) 14%, var(--council-surface) 86%);
+}
 .council-sns-newpost-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--text) 55%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--text) 6%, var(--council-surface) 94%); }
 .council-sns-newpost-confirm[hidden] { display: none; }
 .council-sns-newpost-text { flex: 1 1 100%; margin: 0; color: var(--text); font-size: 14px; line-height: 1.45; }
@@ -3621,6 +3695,7 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
 @media (min-width: 1024px) {
   html.council-in-workspace .council-card-body > .council-form,
   html.council-in-workspace .council-card-body:not(:has(.council-result:not([hidden]))) > .council-form,
+  html.council-in-workspace .council-card-body > .council-sns-empty-line,
   html.council-in-workspace .council-card-body > .council-tool-notice,
   html.council-in-workspace .council-card-body > .council-saved-list,
   html.council-in-workspace .council-card-body > .council-archive,
@@ -3697,6 +3772,7 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   html.council-in-workspace .council-card-body > .council-form > .council-photos,
   html.council-in-workspace .council-card-body > .council-form > .council-tool-notice,
   html.council-in-workspace .council-card-body > .council-form > .council-form-actions,
+  html.council-in-workspace .council-card-body > .council-form > #councilSnsBatchConfirm,
   html.council-in-workspace .council-card-body > .council-form > #councilSnsResultTitle,
   html.council-in-workspace .council-card-body > .council-form > label:has(textarea) {
     grid-column: 1 / -1;
