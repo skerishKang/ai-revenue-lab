@@ -83,6 +83,7 @@ from kagent.pc_query_adapter import (
     pc_write_file_tool_spec,
 )
 
+from app.pc_read_coverage import SHORTENED_NOTE, coverage_note, unfinished_observation, unread
 from app.tool_projection import EngineToolBinding, TrustedToolAuthority
 
 from .pc_file_common import (
@@ -268,6 +269,14 @@ def _model_step_payload(answer: str) -> Any:
     )
 
 
+def _summary_text(answer: str) -> str:
+    """A summary wrapped in a Markdown fence or a sentence is the same summary; the compactor still checks it."""
+    try:
+        return json.dumps(_model_step_payload(answer), ensure_ascii=False)
+    except ValueError:
+        return answer
+
+
 def _scope_allowed_tool_ids(tool_arguments: Any) -> frozenset[str] | None:
     """The execution scope carried by the trusted plan hint (#5573).
 
@@ -435,6 +444,9 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
                 # Nothing was read: the place asked for is not open to this turn. The model's own
                 # account of that is no result.
                 return self._finish(_PC_FORBIDDEN_TEXTS["read"], "forbidden")
+            notes = getattr(self, "reading_notes", None)
+            if callable(notes) and not needs_info:
+                selected = "\n\n".join([selected, *notes(observations)])
             return self._finish(selected, "needs_info" if needs_info else "completed")
         if required == "write":
             return self._verified_write_answer(selected, observations, needs_info=needs_info)
@@ -803,7 +815,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                                "fixed_context": fixed_context}, ensure_ascii=False)
         async def summarize_native(parts):
             sources = json.loads(parts[-1]["content"])
-            return await call_model(parts, tuple(m for m in sources if m.get("role") in {"tool", "tool_result"}))
+            return _summary_text(await call_model(
+                parts, tuple(m for m in sources if m.get("role") in {"tool", "tool_result"})))
         prepared = await compactor.prepare(
             input_text=latest_user, observations=(), owner_scope=owner_scope,
             token_budget=await resolve_compaction_budget(), render=render_native, summarize=summarize_native,
@@ -1007,7 +1020,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             return prompt_prefix + json.dumps(messages, ensure_ascii=False)
         async def summarize_context(messages):
             sources = json.loads(messages[-1]["content"])
-            return await call_model(messages, tuple(m for m in sources if m.get("role") == "tool_result"))
+            return _summary_text(await call_model(
+                messages, tuple(m for m in sources if m.get("role") == "tool_result")))
         try:
             prepared = await compactor.prepare(
                 input_text=context.input_text, observations=observations,
@@ -1052,7 +1066,10 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             except Exception:
                 print("pc_work_metrics_compaction_failed", flush=True)
         from app.pc_answer_stream import sink_for
-        sink = sink_for(driver, observations) if b14_stream_client is not None else None
+        left = unread(observations)
+        # A document with a part still unread, or already shortened, may gain a line after the answer.
+        sink = (sink_for(driver, observations)
+                if b14_stream_client is not None and left is None and not compactor.shortened else None)
         answer = await call_model(({"role": "user", "content": prompt},), observed_for_metrics, sink)
         try:
             decision = _model_step_payload(answer)
@@ -1064,6 +1081,13 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                     observations, answer, user_text=context.input_text,
                     reason="model_step_not_object",
                 )}
+            if (left is not None and isinstance(decision, Mapping) and decision.get("action") == "complete"
+                    and decision.get("needs_info") is not True and driver.asked_to_go_on != left):
+                # Asked again only when more was read since: a member who wanted one part gets it now.
+                driver.asked_to_go_on = left
+                print("pc_step_select unfinished_document=1", flush=True)
+                return await select_step(context=context, compiled_profile=compiled_profile,
+                                         observations=tuple(observations) + (unfinished_observation(left),))
             compactor.record_decision(decision)
             return decision
         except ValueError as exc:
@@ -1090,6 +1114,9 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
     driver.configure_messages = lambda messages: compactor.configure_messages(messages)
     driver.prepare_native_messages = prepare_native_messages
     driver.get_compaction_context = lambda: compactor
+    driver.asked_to_go_on = None
+    driver.reading_notes = lambda observations: [note for note in (
+        coverage_note(observations), SHORTENED_NOTE if compactor.shortened else "") if note]
     driver.adopt_compaction_context = adopt_compaction_context
     driver.adopt_compaction_budget = adopt_compaction_budget
     driver.recall_context = lambda arguments: compactor.recall(arguments, owner_scope=_PC_QUERY_OWNER.get())

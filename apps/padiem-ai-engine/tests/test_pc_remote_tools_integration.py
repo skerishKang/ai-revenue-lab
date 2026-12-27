@@ -42,10 +42,10 @@ class Endpoint(_WritePcEndpoint):
                 assert data["source"] == "pc_batch" and data["tool_call_ref"]
                 result = self.store.store(data["output"], owner="batch-owner", source="pc_batch")
             elif mode == "read_output":
-                result = {"content": self.store.read(self.saved["handle"], owner=self.owner,
-                    offset=data["offset"], length=data["length"])}
+                result = {"handle": self.saved["handle"], "length": data["length"], **self.store.read_page(
+                    self.saved["handle"], owner=self.owner, offset=data["offset"], length=data["length"])}
             elif mode == "search_output":
-                result = {"hits": self.store.search(self.saved["handle"], owner=self.owner,
+                result = {"handle": self.saved["handle"], "hits": self.store.search(self.saved["handle"], owner=self.owner,
                     pattern=data["query"], max_hits=20)}
             elif mode == "job_start":
                 assert data["operation"]["op"] in {"list", "read", "write", "move", "delete"}

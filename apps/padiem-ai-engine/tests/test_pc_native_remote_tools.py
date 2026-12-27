@@ -55,9 +55,12 @@ def test_native_file_read_then_structured_handle_read_uses_actual_core_binding(t
     pc = Endpoint(tmp_path)
     response, followup, native, _ = run_native(pc, "files", {"path": "notes.txt"}, [
         lambda pc: tool("read_output", handle=pc.saved["handle"], offset=0, length=12),
+        {"action": "complete", "answer": "Only the first words."},  # told once that the document goes on
     ])
     assert response.status_code == 200, response.body
-    assert response.body["orchestration"]["execution"]["answer"] == "Verified native result."
+    answer = response.body["orchestration"]["execution"]["answer"]
+    assert answer.startswith("Verified native result.") and answer.endswith("나머지는 읽지 않았습니다.")
+    assert "pc_document_unfinished" in followup.prompts[-1]
     assert pc.ops == ["read"]
     assert [r["mode"] for r in pc.remote] == ["read_output"]
     assert "first needle" in followup.prompts[-1]
