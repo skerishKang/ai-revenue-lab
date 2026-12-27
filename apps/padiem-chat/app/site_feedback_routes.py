@@ -18,7 +18,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .central_model_control_routes import _central_admin
 from .feedback_store import FeedbackDailyLimit, FeedbackUnavailable
 from .site_feedback_store import (ACCOUNT_NAME_CHARS, BODY_CHARS, EXTERNAL_CATEGORIES, EXTERNAL_STATUSES,
-                                 INGEST_EVENTS, SITE_FEEDBACK_ID, SITE_KEYS, STATUSES)
+                                 INGEST_EVENTS, SITE_FEEDBACK_ID, SITE_KEYS, STATUSES, FeedbackConflict)
 from .lovetree_ops_outbox import (CHAT_STATUS_TO_EXTERNAL, outbox_state,
                                   reply_config, schedule_dispatch)
 from .view_only_privacy import view_only_masked
@@ -302,8 +302,122 @@ def _ingest_payload_valid(value):
     return _ingest_text(value['createdAt'], 64)
 
 
+def _classroom_ingest_secrets(request):
+    settings = getattr(request.app.state, 'settings', None)
+    value = getattr(settings, 'site_feedback_secret_classroom', None)
+    return (value,) if isinstance(value, str) and value else ()
+
+
+def _classroom_payload_valid(value):
+    if not isinstance(value, dict) or set(value) != _INGEST_FIELDS:
+        return False
+    if value['event'] != 'new' or value['status'] != 'received' or value['append'] is not None:
+        return False
+    if type(value['feedbackId']) is not int or value['feedbackId'] < 1:
+        return False
+    if not _ingest_text(value['body'], BODY_CHARS):
+        return False
+    if value['isAiCustomer'] not in (None, True, False):
+        return False
+    if not _ingest_text(value['accountSubjectId'], 256):
+        return False
+    if value['category'] not in EXTERNAL_CATEGORIES:
+        return False
+    if not _ingest_text(value['title'], 120, allow_empty=True):
+        return False
+    created = value['createdAt']
+    if not _ingest_text(created, 64):
+        return False
+    try:
+        stamp = datetime.fromisoformat(created.replace('Z', '+00:00'))
+    except ValueError:
+        return False
+    return stamp.tzinfo is not None and stamp.utcoffset() == timedelta(0)
+
+
+async def _classroom_feedback_ingest(request, store):
+    site = request.headers.get('x-site-feedback-site', '')
+    if site != 'classroom':
+        _journal_rejected(site, 'feedback_invalid_request')
+        return _error('feedback_invalid_request', 400)
+    timestamp = request.headers.get('x-site-feedback-timestamp', '')
+    signature = request.headers.get('x-site-feedback-signature', '')
+    if not _TIMESTAMP.fullmatch(timestamp or '') or not signature:
+        _journal_rejected(site, 'feedback_invalid_request')
+        return _error('feedback_invalid_request', 400)
+    secrets = _classroom_ingest_secrets(request)
+    if not secrets:
+        _journal_rejected(site, 'feedback_unavailable')
+        return _error('feedback_unavailable', 503)
+    if abs(_now_ms() - int(timestamp)) > _SIGNATURE_WINDOW_MS:
+        _journal_rejected(site, 'feedback_invalid_signature')
+        return _error('feedback_invalid_signature', 401)
+    if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/json':
+        _journal_rejected(site, 'feedback_invalid_request')
+        return _error('feedback_invalid_request', 415)
+    try:
+        raw = await read_bounded_request_body(request, max_bytes=_INGEST_MAX_BYTES)
+    except RequestBodyTooLarge:
+        return _error('feedback_too_large', 413)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="site_feedback_routes",
+            stage="site_feedback_ingest_body", exc=exc)
+        return _error('feedback_invalid_request', 400)
+    if not _SIGNATURE.fullmatch(signature):
+        _journal_rejected(site, 'feedback_invalid_signature')
+        return _error('feedback_invalid_signature', 401)
+    presented = signature[len('sha256='):]
+    message = timestamp.encode('utf-8') + b'\n' + site.encode('utf-8') + b'\n' + raw
+    if not any(hmac.compare_digest(
+            hmac.new(secret.encode('utf-8'), message, hashlib.sha256).hexdigest(), presented)
+            for secret in secrets):
+        _journal_rejected(site, 'feedback_invalid_signature')
+        return _error('feedback_invalid_signature', 401)
+    try:
+        value = json.loads(raw.decode('utf-8'))
+    except Exception:
+        _journal_rejected(site, 'feedback_invalid_request')
+        return _error('feedback_invalid_request', 400)
+    if not _classroom_payload_valid(value):
+        _journal_rejected(site, 'feedback_invalid_request')
+        return _error('feedback_invalid_request', 400)
+    try:
+        result = await store.ingest_classroom(
+            external_feedback_id=value['feedbackId'], body=value['body'], status=value['status'],
+            append=value['append'], is_ai_customer=value['isAiCustomer'],
+            account_subject_id=value['accountSubjectId'], category=value['category'],
+            title=value['title'], created_at=value['createdAt'], now=_now_iso())
+    except FeedbackConflict:
+        _journal_rejected(site, 'feedback_conflict')
+        return _error('feedback_conflict', 409)
+    except FeedbackUnavailable:
+        _journal_rejected(site, 'feedback_unavailable')
+        return _error('feedback_unavailable', 503)
+    except ValueError:
+        _journal_rejected(site, 'feedback_invalid_request')
+        return _error('feedback_invalid_request', 400)
+    record, created, duplicate = result
+    public = record.public(admin=True)
+    if created:
+        _journal_received(site, public['id'])
+        from .ops_alert_delivery import enqueue_and_deliver
+        await enqueue_and_deliver(request, kind='site_feedback',
+                                  target_id=public['id'], label=site)
+        return _response({'ok': True, 'feedback': public}, 201)
+    payload = {'ok': True, 'feedback': public}
+    if duplicate:
+        payload['duplicate'] = True
+    return _response(payload, 200)
+
+
 async def site_feedback_ingest(request):
     """#7690: Lovetree 서버-서버 수신. 브라우저 CORS·공개 origin 없이 HMAC만 본다."""
+    if request.headers.get('x-site-feedback-site') is not None:
+        store = _store(request)
+        if store is None:
+            return _error('feedback_unavailable', 503)
+        return await _classroom_feedback_ingest(request, store)
     store = _store(request)
     if store is None:
         return _error('feedback_unavailable', 503)

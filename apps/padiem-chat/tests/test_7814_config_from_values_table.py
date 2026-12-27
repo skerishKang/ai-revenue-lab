@@ -37,6 +37,7 @@ SECRET_FIELDS = frozenset({
     "auth_admin_secret",
     "voice_rpc_secret",
     "site_feedback_secret_lovetree",
+    "site_feedback_secret_classroom",
     "site_feedback_secret_lovetree_previous",
 })
 

@@ -236,7 +236,9 @@ def _compose_system_instruction(
     # #9672: a runtime may be built with its own clock (a test seam, or a product that owns one);
     # the sample is still taken once, here, per dispatch. No other layer adds this text.
     sample = (wall_clock or server_wall_clock)()
-    parts: list[str] = [render_dispatch_preinstruction(sample)]
+    # #10585: the caller says whether this dispatch is work; a request type without the field never is.
+    parts: list[str] = [render_dispatch_preinstruction(
+        sample, completion_rules=getattr(request, "completion_rules", False) is True)]
     if request.agent.system_instruction is not None:
         parts.append(request.agent.system_instruction)
     if request.additional_system_context is not None:
@@ -392,10 +394,15 @@ class ExecutionRequest:
     # They travel back to the model as tool messages, so the model can answer
     # from the tool's outcome instead of from the call alone.
     tool_results: tuple[ToolResult, ...] = ()
+    # #10585: set only by a caller that sends the model to change files or run
+    # commands. Offering tools is not enough: an ordinary question carries them too.
+    completion_rules: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.agent, AgentProfile):
             raise ValueError("agent must be AgentProfile")
+        if not isinstance(self.completion_rules, bool):
+            raise ValueError("completion_rules must be a bool")
         object.__setattr__(self, "messages", _normalize_messages(self.messages))
         if self.session_id is not None:
             object.__setattr__(

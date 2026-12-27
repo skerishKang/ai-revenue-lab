@@ -43,7 +43,7 @@ from padiem_ai_core.dispatch_preinstruction import (
 )
 
 from .attachments import ImageAttachment
-from .harness_tool_rules import HARNESS_TOOL_RULES
+from .harness_tool_rules import harness_tool_rules
 from .request_telemetry import current_product, emit_stage_event
 from .config import Settings
 from .feature_usage import ai_tier_label, ai_work_type_label, classify_ai_error
@@ -810,7 +810,8 @@ def _execution_request(
     # #9615: a turn that carries tools also carries the tool-use rules. A turn
     # without tools keeps its previous context bytes exactly.
     if tools:
-        context = f"{context}\n\n{HARNESS_TOOL_RULES}" if context else HARNESS_TOOL_RULES
+        rules = harness_tool_rules(tool.name for tool in tools)
+        context = f"{context}\n\n{rules}" if context else rules
     return ExecutionRequest(
         agent=_agent_profile(
             skill=skill,
@@ -828,6 +829,9 @@ def _execution_request(
         # #5573: an absent declaration keeps the request exactly as before.
         **({"tools": tools} if tools else {}),
         **({"tool_choice": tool_choice} if tool_choice is not None else {}),
+        # #10585: PC tools ride along with every question once a PC is connected, so having tools
+        # does not make a turn work. The turn that must call one is the PC work turn.
+        completion_rules=tool_choice == "required",
     )
 
 

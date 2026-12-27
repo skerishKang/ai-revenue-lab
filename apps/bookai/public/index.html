@@ -4913,7 +4913,7 @@ function restoreCurrentAnnotations(){
 }
 
 function renderReaderPage(direction=0){return window.StoryMemoryReaderViewRuntimeV1.renderReaderPage.apply(this,arguments);}
-function renderFlowReader(arguments_){return window.StoryMemoryReaderViewRuntimeV1.renderFlowReader.apply(this,arguments_);}
+function renderFlowReader(){return window.StoryMemoryReaderViewRuntimeV1.renderFlowReader.apply(this,arguments);}
 /* #8804: 본문을 불러오지 못했을 때 빈 장 대신 안내·다시 시도·서재로를 보인다. */
 var __smLastReaderCtx=null;
 const __smSetReaderCtxForFailure=setReaderContext;
@@ -7109,7 +7109,8 @@ function storyMemoryResolveResumePage(record){
 
 const __smV326SaveReaderProgress=saveReaderProgress;
 saveReaderProgress=function(extra={}){
-  if(__smExactResumeBinding)return;
+  if(__smExactResumeBinding||__smFlowResumePending||__smPageResumePending)return;
+  extra=storyMemoryFlowResumePreserveExtra(extra);
   /* #1706 · Boot preloads the default demo context behind the library screen; a save while the
      reader is not open is a pre-render artifact, never a user read. It must not seed the master
      resume (S1) and its legacy row is written as non-authoritative so infer cannot mistake it
@@ -7133,7 +7134,16 @@ let __smReaderSessionOpened=false;
 const __smV326CurrentSessionSnapshot=currentSessionSnapshot;
 currentSessionSnapshot=function(){
   const base=__smV326CurrentSessionSnapshot();
-  const exact=storyMemoryExactResumeSnapshot();
+  let exact=storyMemoryExactResumeSnapshot();
+  const readerActive=!!document.getElementById('reader')?.classList.contains('active');
+  if(!readerActive&&__smReaderSessionOpened){
+    try{
+      const content=storyMemoryResumeContent();
+      const volume=content?.kind==='bible'?(String(__smCurrentReaderLabel||'').match(/^(.+?)\s+\d+장$/)?.[1]||null):null;
+      const saved=content?storyMemoryInferResumeRecord(content,volume):null;
+      if(saved&&saved.authoritative===true&&saved.mode===exact.mode)exact={...saved};
+    }catch(_){}
+  }
   if(!__smReaderSessionOpened&&exact&&/^bible:/.test(String(exact.contentId||'')))exact.authoritative=false;
   return {...base,exactResume:exact};
 };
@@ -7150,6 +7160,9 @@ restoreSessionFromUnifiedStore=function(options={}){
 
 const __smV326SetReaderContextForResume=setReaderContext;
 setReaderContext=function(ctx={}){
+  if(!__smFlowResumeInternalContext&&(__smFlowResumePending||__smFlowResumePreserve||__smPageResumePending)){
+    __smFlowResumePending=null;__smFlowResumePreserve=null;__smPageResumePending=null;__smExplicitOpenTarget=null;window.__smPageResumeHold=null;
+  }
   let next={...ctx};
   if((next.kind||'book')==='book'&&!Number.isFinite(Number(next.unitOrdinal))){
     const content=storyMemoryReaderContentForContext(next);
@@ -7163,6 +7176,35 @@ setReaderContext=function(ctx={}){
    같은 장의 '마지막으로 보던 쪽' 복원이 명시적 목표를 덮어쓰지 않게 바인딩 뒤에 적용한다. */
 let __smExplicitOpenTarget=null;
 let __smExplicitOpenTargetSeq=0;
+let __smFlowResumePending=null;
+let __smFlowResumePreserve=null;
+let __smPageResumePending=null;
+let __smFlowResumeInternalContext=false;
+let __smFlowResumeSeq=0;
+function storyMemoryBeginFlowResume(record,content){
+  const ratio=Number(record?.scrollRatio);
+  if(!content||!Number.isFinite(ratio))return null;
+  const clamped=Math.max(0,Math.min(1,ratio));
+  const token={seq:++__smFlowResumeSeq,contentId:content.id,ratio:clamped,record:{...record}};
+  __smFlowResumePending=token;
+  __smFlowResumePreserve={contentId:content.id,ratio:clamped,canonicalLocator:String(record.canonicalLocator||record.locator||record.canonical_locator||''),sourcePassageId:record.sourcePassageId??null,sourceSequence:Number(record.sourceSequence)};
+  return token;
+}
+function storyMemoryFlowResumePreserveExtra(extra={}){
+  const preserve=__smFlowResumePreserve;
+  if(!preserve)return extra;
+  try{
+    const content=storyMemoryResumeContent();
+    if(!content||content.id!==preserve.contentId){__smFlowResumePreserve=null;return extra;}
+  }catch(_){return extra;}
+  const ratio=Number(extra.scrollRatio);
+  if(!Number.isFinite(ratio)||Math.abs(ratio-preserve.ratio)>0.0005){__smFlowResumePreserve=null;return extra;}
+  const out={...extra};
+  if(preserve.canonicalLocator&&!out.canonicalLocator)out.canonicalLocator=preserve.canonicalLocator;
+  if(preserve.sourcePassageId!=null&&(out.sourcePassageId==null||out.sourcePassageId===''))out.sourcePassageId=preserve.sourcePassageId;
+  if(Number.isFinite(preserve.sourceSequence)&&!Number.isFinite(Number(out.sourceSequence)))out.sourceSequence=preserve.sourceSequence;
+  return out;
+}
 function storyMemoryLocateExactPage(record,groups=__smDynamicReaderState?.pagePassages||[]){
   if(!record||!Array.isArray(groups)||!groups.length)return -1;
   const wantedId=record.sourcePassageId==null?'':String(record.sourcePassageId);
@@ -7209,7 +7251,7 @@ function storyMemoryCreateExplicitTarget(record,content,extra={}){
       if(pos.chapter)rec.bibleChapter=rec.bibleChapter||pos.chapter;
     }catch(_){}
   }
-  return {seq:++__smExplicitOpenTargetSeq,record:rec,contentId:content.id,mode:extra.mode||rec.mode||null,onRendered:typeof extra.onRendered==='function'?extra.onRendered:null,appliedByBind:false};
+  return {seq:++__smExplicitOpenTargetSeq,record:rec,contentId:content.id,mode:extra.mode||rec.mode||null,onRendered:typeof extra.onRendered==='function'?extra.onRendered:null,restoreFlowRatio:extra.restoreFlowRatio===true,restorePageTarget:extra.restorePageTarget===true,appliedByBind:false};
 }
 function storyMemoryArmExplicitTarget(record,content,extra={}){
   const target=storyMemoryCreateExplicitTarget(record,content,extra);
@@ -7237,18 +7279,66 @@ storyMemoryBindReaderContext=async function(ctx={},options={}){
   const pending=__smExplicitOpenTarget;
   if(pending&&pending===pendingAtStart&&storyMemoryExplicitTargetMatches(pending,ctx,content)){
     __smExplicitOpenTarget=null;
-    if(!result?.applied||!storyMemoryIsAuthoritativeReaderMode())return result;
+    if(!result?.applied||!storyMemoryIsAuthoritativeReaderMode()){
+      if(__smFlowResumePending&&__smFlowResumePending.contentId===content?.id){__smFlowResumePending=null;__smFlowResumePreserve=null;}
+      if(__smPageResumePending&&__smPageResumePending.contentId===content?.id)__smPageResumePending=null;
+      return result;
+    }
     const foundPage=storyMemoryLocateExactPage(pending.record,__smDynamicReaderState.pagePassages||[]);
     const fallbackPage=Math.max(0,Math.min(READER_PAGES.length-1,Number(pending.record.page)||0));
     const targetPage=foundPage>=0?foundPage:fallbackPage;
     pending.appliedByBind=true;
     readerPageIndex=targetPage;
     readerViewMode=(pending.mode||pending.record.mode)==='flow'?'flow':'page';
+    const restoreRatio=Number(pending.record.scrollRatio);
+    if(pending.restoreFlowRatio&&readerViewMode==='flow'&&Number.isFinite(restoreRatio)){
+      const pendingToken=__smFlowResumePending;
+      const ratio=Math.max(0,Math.min(1,restoreRatio));
+      applyReaderViewMode('flow',{restore:true,restoreRatio:ratio,onRestored:()=>{
+        if(__smFlowResumePending===pendingToken)__smFlowResumePending=null;
+        const contentNow=storyMemoryResumeContent();
+        if(!contentNow||contentNow.id!==pending.contentId)return;
+        const saved=pending.record||{};
+        const finalExtra={mode:'flow',scrollRatio:ratio};
+        const canonical=saved.canonicalLocator||saved.locator||saved.canonical_locator;
+        if(canonical)finalExtra.canonicalLocator=canonical;
+        if(saved.sourcePassageId!=null)finalExtra.sourcePassageId=saved.sourcePassageId;
+        if(Number.isFinite(Number(saved.sourceSequence)))finalExtra.sourceSequence=Number(saved.sourceSequence);
+        try{saveReaderProgress(finalExtra)}catch(_){}
+      }});
+      return {...result,resumeApplied:false,resumeMatch:foundPage>=0?'explicit-target':'explicit-page',explicitTarget:true,explicitPage:targetPage,resumePage:readerPageIndex,resumeSourcePassageId:pending.record.sourcePassageId||null,resumeCanonicalLocator:pending.record.canonicalLocator||pending.record.locator||null};
+    }
+    if(pending.restorePageTarget&&readerViewMode==='page'){
+      const pageToken=__smPageResumePending;
+      applyReaderViewMode('page',{restore:false});
+      const wantedPage=Math.max(0,Math.min(READER_PAGES.length-1,Number(pending.record.page)||0));
+      if(wantedPage!==readerPageIndex){
+        readerPageIndex=wantedPage;
+        renderReaderPage(0);
+      }
+      window.__smPageResumeHold={contentId:pending.contentId,page:wantedPage};
+      if(__smPageResumePending===pageToken)__smPageResumePending=null;
+      const contentNow=storyMemoryResumeContent();
+      if(contentNow&&contentNow.id===pending.contentId){
+        const saved=pending.record||{};
+        const finalExtra={mode:'page',page:readerPageIndex};
+        const canonical=saved.canonicalLocator||saved.locator||saved.canonical_locator;
+        if(canonical)finalExtra.canonicalLocator=canonical;
+        if(saved.sourcePassageId!=null)finalExtra.sourcePassageId=saved.sourcePassageId;
+        if(Number.isFinite(Number(saved.sourceSequence)))finalExtra.sourceSequence=Number(saved.sourceSequence);
+        try{saveReaderProgress(finalExtra)}catch(_){}
+      }
+      return {...result,resumeApplied:false,resumeMatch:foundPage>=0?'explicit-target':'explicit-page',explicitTarget:true,explicitPage:targetPage,resumePage:readerPageIndex,resumeSourcePassageId:pending.record.sourcePassageId||null,resumeCanonicalLocator:pending.record.canonicalLocator||pending.record.locator||null};
+    }
     applyReaderViewMode(readerViewMode,{restore:false});
     setTimeout(()=>storyMemoryFireExplicitTargetRendered(pending,readerPageIndex),100);
     return {...result,resumeApplied:false,resumeMatch:foundPage>=0?'explicit-target':'explicit-page',explicitTarget:true,explicitPage:targetPage,resumePage:targetPage,resumeSourcePassageId:pending.record.sourcePassageId||null,resumeCanonicalLocator:pending.record.canonicalLocator||pending.record.locator||null};
   }
-  if(!result?.applied||!storyMemoryIsAuthoritativeReaderMode())return result;
+  if(!result?.applied||!storyMemoryIsAuthoritativeReaderMode()){
+    if(__smFlowResumePending&&__smFlowResumePending.contentId===content?.id){__smFlowResumePending=null;__smFlowResumePreserve=null;}
+    if(__smPageResumePending&&__smPageResumePending.contentId===content?.id)__smPageResumePending=null;
+    return result;
+  }
   const currentUnit=Math.max(1,Number(__smDynamicReaderState.unitOrdinal)||1);
   const masterMatches=masterBefore&&Math.max(1,Number(masterBefore.unitOrdinal)||1)===currentUnit;
   const unitMatches=unitBefore&&(!Number.isFinite(Number(unitBefore.unitOrdinal))||Math.max(1,Number(unitBefore.unitOrdinal)||1)===currentUnit);
@@ -7355,6 +7445,11 @@ function storyMemoryResumeLocatorLabel(record={}){
   const verse=loc.match(/:(?:verse|v):(\d+[a-z]?)/i)?.[1];
   if(row)return `문단 ${String(Number(row)||row).padStart(3,'0')}`;
   if(verse)return `${verse}절`;
+  if(record.mode==='flow'&&/^bible:/i.test(loc)){
+    const parts=loc.split(':');
+    const last=parts[parts.length-1]||'',prev=parts[parts.length-2]||'';
+    if(/^\d+[a-z]?$/i.test(last)&&/^\d+$/.test(prev))return `${last}절`;
+  }
   const tail=loc.split(':').filter(Boolean).slice(-2).join(' · ');
   return tail?tail.toUpperCase():'CANONICAL POSITION';
 }
@@ -7424,17 +7519,27 @@ async function storyMemoryOpenExactResume(input,{onReady=null,onRendered=null}={
   /* #10538: 이 기록이 가리키는 쪽을 명시적 목표로 고정한다. 기록에 보기 방식이 없으면
      지금 읽고 있는 보기 방식(쪽/이어 보기)을 지킨다. */
   const preferredMode=record.mode||(typeof readerViewMode==='string'&&readerViewMode==='flow'?'flow':'page');
-  const target=storyMemoryArmExplicitTarget(record,content,{mode:preferredMode,onRendered});
-  if(content.kind==='bible'){
-    /* #7573: master record 는 장 번호 없이 canonicalLocator 만 갖을 수 있으므로
-       bible:web:1CO:3:7 에서 권과 장을 읽어 저장 위치로 바로 간다. */
-    const position=storyMemoryBiblePosition(record);
-    const volume=position.volume||content.title||'고린도전서';
-    const chapter=position.chapter;
-    setReaderContext({kind:'bible',book:'성경',volume,chapter,chapterCount:VOLUME_CHAPTERS[volume]||16});
-  }else{
-    setReaderContext({kind:'book',book:content.title,note:'정확한 읽던 위치 복원',unitOrdinal:Math.max(1,Number(record.unitOrdinal)||1)});
-  }
+  __smFlowResumePending=null;__smFlowResumePreserve=null;__smPageResumePending=null;
+  window.__smPageResumeHold=null;
+  const flowReadingResume=preferredMode==='flow'&&typeof onRendered!=='function'&&Number.isFinite(Number(record.scrollRatio));
+  const flowResumeRatio=flowReadingResume?Math.max(0,Math.min(1,Number(record.scrollRatio))):null;
+  if(flowReadingResume)storyMemoryBeginFlowResume(record,content);
+  const pageReadingResume=!flowReadingResume&&preferredMode==='page'&&record.mode==='page'&&typeof onRendered!=='function'&&Number.isFinite(Number(record.page));
+  if(pageReadingResume)__smPageResumePending={seq:++__smFlowResumeSeq,contentId:content.id,record:{...record}};
+  const target=storyMemoryArmExplicitTarget(record,content,{mode:preferredMode,onRendered,restoreFlowRatio:flowReadingResume,restorePageTarget:pageReadingResume});
+  __smFlowResumeInternalContext=true;
+  try{
+    if(content.kind==='bible'){
+      /* #7573: master record 는 장 번호 없이 canonicalLocator 만 갖을 수 있으므로
+         bible:web:1CO:3:7 에서 권과 장을 읽어 저장 위치로 바로 간다. */
+      const position=storyMemoryBiblePosition(record);
+      const volume=position.volume||content.title||'고린도전서';
+      const chapter=position.chapter;
+      setReaderContext({kind:'bible',book:'성경',volume,chapter,chapterCount:VOLUME_CHAPTERS[volume]||16});
+    }else{
+      setReaderContext({kind:'book',book:content.title,note:'정확한 읽던 위치 복원',unitOrdinal:Math.max(1,Number(record.unitOrdinal)||1)});
+    }
+  }finally{__smFlowResumeInternalContext=false;}
   showScreen('reader');
   applyMemoryScope?.('current');
   // Remote bind applies exact canonical restore asynchronously. Prototype fallback still restores semantic page.
@@ -7442,14 +7547,17 @@ async function storyMemoryOpenExactResume(input,{onReady=null,onRendered=null}={
     const wantedMode=preferredMode==='flow'?'flow':'page';
     readerViewMode=wantedMode;
     readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,Number(record.page)||0));
-    if(wantedMode==='flow')applyReaderViewMode('flow',{restore:false});
+    if(wantedMode==='flow'){
+      if(flowReadingResume)applyReaderViewMode('flow',{restore:true,restoreRatio:flowResumeRatio});
+      else applyReaderViewMode('flow',{restore:false});
+    }
     else renderReaderPage?.(0);
     if(target&&typeof target.onRendered==='function')setTimeout(()=>{
       if(target.appliedByBind)return;
       storyMemoryFireExplicitTargetRendered(target,readerPageIndex);
     },700);
   }
-  if(target)setTimeout(()=>{if(__smExplicitOpenTarget===target)__smExplicitOpenTarget=null},8000);
+  if(target)setTimeout(()=>{if(__smExplicitOpenTarget===target){__smExplicitOpenTarget=null;if(__smFlowResumePending&&__smFlowResumePending.contentId===target.contentId){__smFlowResumePending=null;__smFlowResumePreserve=null;}if(__smPageResumePending&&__smPageResumePending.contentId===target.contentId)__smPageResumePending=null;}},8000);
   setTimeout(()=>onReady?.(),140);
   return {applied:true,contentId:content.id,unitOrdinal:record.unitOrdinal||1,canonicalLocator:record.canonicalLocator||null};
 }
@@ -7581,6 +7689,10 @@ storyMemorySyncBibleIndexResume();
 const __smV328ShowScreenForIndexResume=showScreen;
 showScreen=function(id){
   if(id==='reader')__smReaderSessionOpened=true;
+  else{
+    __smFlowResumePending=null;__smFlowResumePreserve=null;__smPageResumePending=null;window.__smPageResumeHold=null;
+    if(__smExplicitOpenTarget)__smExplicitOpenTarget=null;
+  }
   const result=__smV328ShowScreenForIndexResume(id);
   if(id==='index'){
     const resume=storyMemorySyncBibleIndexResume();
@@ -8297,6 +8409,8 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
     if(anchorRef){
       for(var j=0;j<pages.length;j++){if((refs[j]||[]).indexOf(anchorRef)>=0){idx=j;break;}}
     }
+    var resumeHold=window.__smPageResumeHold||null;
+    if(resumeHold&&st.content&&String(st.content.id)===String(resumeHold.contentId))idx=Math.max(0,Math.min(pages.length-1,Number(resumeHold.page)||0));
     readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,idx));
     return true;
   }
