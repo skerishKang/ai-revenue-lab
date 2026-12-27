@@ -14,13 +14,17 @@ from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
+
+class FeedbackConflict(Exception):
+    pass
+
 BODY_CHARS = 2000
 MEMO_CHARS = 2000
 PAGE_SIZE = 100
 STATUSES = frozenset({'new', 'reviewing', 'fixed', 'deferred'})
 # #9554: council(의원 도구·chat.padiem.net/apps/council) 추가. 공개 접수
 # 창구를 쓰고, 서버-서버 수집 창구는 lovetree 전용 그대로다.
-SITE_KEYS = frozenset({'miraen-home', 'lovetree', 'bookai', 'council'})
+SITE_KEYS = frozenset({'miraen-home', 'lovetree', 'bookai', 'council', 'classroom'})
 SITE_FEEDBACK_ID = re.compile(r'sf_[0-9a-f]{32}\Z')
 MIRAEN_IMPORT_KEY = re.compile(r'miraen-home:[^:\s]{1,40}:[0-9]{6}(?:_2)?:[0-9]{1,3}\Z')
 RATE_HASH = re.compile(r'[0-9a-f]{64}\Z')
@@ -107,6 +111,8 @@ class SiteFeedbackRecord:
     def sender_label(self):
         """운영센터 보낸 사람 표시. 러브트리 의견은 닉네임과 AI·사람 고객을 붙이고,
         이름도 구분도 없는 공개 접수(로그아웃)만 '익명'으로 둔다."""
+        if self.site == 'classroom' and self.external_is_ai_customer is None:
+            return '구분 모름'
         if self.external_is_ai_customer is None:
             return self.external_account_name or '익명'
         kind = 'AI 고객' if self.external_is_ai_customer else '사람 고객'
@@ -322,6 +328,48 @@ class D1SiteFeedbackStore:
         if record is None:
             raise FeedbackUnavailable()
         return record, False, False
+
+    async def ingest_classroom(self, *, external_feedback_id, body, status, append,
+                               is_ai_customer, account_subject_id, category, title,
+                               created_at, now=None):
+        """글로벌 클래스룸 서버-서버 수신: 번호와 사이트로 한 행만 두고 내용이 다르면 충돌한다."""
+        if (status != 'received' or type(external_feedback_id) is not int
+                or external_feedback_id < 1 or append is not None
+                or is_ai_customer not in (None, True, False)):
+            raise ValueError('feedback_invalid_request')
+        external_id = str(external_feedback_id)
+        now = now or datetime.now().astimezone().replace(microsecond=0).isoformat()
+        try:
+            created_day = datetime.fromisoformat(created_at.replace('Z', '+00:00')).date().isoformat()
+        except (AttributeError, ValueError):
+            created_day = now.split('T', 1)[0]
+        ai_value = None if is_ai_customer is None else (1 if is_ai_customer else 0)
+        record = await self._record(
+            'INSERT INTO site_feedback '
+            '(id,site,body,screen_json,created_day,created_at,updated_at,'
+            'external_feedback_id,external_title,external_category,'
+            'external_account_subject_id,external_is_ai_customer,external_append,'
+            'external_created_at,external_status,external_status_created_at) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) '
+            'ON CONFLICT DO NOTHING RETURNING ' + _COLUMNS,
+            'sf_' + uuid.uuid4().hex, 'classroom', body, None, created_day,
+            created_at, now, external_id, title or None, category or None,
+            account_subject_id, ai_value, None, created_at, status, created_at)
+        if record is not None:
+            return record, True, False
+        existing = await self._record(
+            'SELECT ' + _COLUMNS + ' FROM site_feedback WHERE site=? AND external_feedback_id=?',
+            'classroom', external_id)
+        if existing is None:
+            raise FeedbackUnavailable()
+        same = (existing.body == body and (existing.external_title or '') == title
+                and (existing.external_category or '') == category
+                and existing.external_account_subject_id == account_subject_id
+                and existing.external_is_ai_customer == is_ai_customer
+                and existing.external_created_at == created_at)
+        if not same:
+            raise FeedbackConflict()
+        return existing, False, True
 
     async def import_miraen(self, *, external_key, body, screen, status, created_at, memo,
                             existing_id=None):
