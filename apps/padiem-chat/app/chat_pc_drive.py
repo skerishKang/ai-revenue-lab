@@ -1955,11 +1955,9 @@ async def _execute_chat_pc_files_lane(
         for step in agent_plan.get("steps", ())
     )
     try:
-        claim = getattr(store, "claim_new_chat_pc_run", None)
-        if callable(claim):
-            await claim(user_id=uid, run_id=lane_run_id, workspace_id=workspace_id)
         staged_conversation_id = await store.record_chat_pc_drive_run(
             user_id=uid, run_id=lane_run_id, workspace_id=workspace_id,
+            new_run_only=True,
             user_text=user_text, conversation_id=conversation_id,
             # A turn that began with the drives may go on to list one, so its run holds several commands.
             action="pc_browser_query" if browser_only else "pc_files_query",

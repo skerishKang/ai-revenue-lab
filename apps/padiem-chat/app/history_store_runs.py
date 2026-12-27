@@ -39,6 +39,7 @@ from .history_ids import (
     validate_conversation_id,
 )
 from .history_rows import _changed_rows, _run_history_public
+from .history_pc_run_insert import pc_run_insert
 from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, RUN_TEXT_CLEARED, is_listed_run
 from .history_text import (
     _bounded_text,
@@ -271,6 +272,7 @@ class RunStore(StoreCore):
         stage_run: bool = True, user_message_id: str | None = None,
         connector_scope_key: str | None = None, connector_day: str = "",
         connector_title: str = "", retain_shell_receipt: bool = False,
+        new_run_only: bool = False,
     ) -> str:
         """Stage a real b62 Chat owner conversation + pending PC tool run.
 
@@ -331,6 +333,8 @@ class RunStore(StoreCore):
             # message and the conversation touch are one write sequence, so a
             # busy lane sends one batch instead of three separate writes.
             statements: list[tuple[str, tuple]] = []
+            if stage_run and new_run_only:
+                statements.append(pc_run_insert(user_id=user_id, run_id=run_id, action=action, title=(title_prefix + content)[:MAX_HISTORY_TITLE_CHARS], conversation_id=cid, workspace_id=workspace, now=now))
             if creating:
                 statements.append((
                     "INSERT INTO conversations (id,user_id,project_id,title,created_at,updated_at,product_scope) "
@@ -345,7 +349,7 @@ class RunStore(StoreCore):
             ))
             await self._batch_run(statements)
             persisted = True
-            if stage_run:
+            if stage_run and not new_run_only:
                 await self.record_claw_run(
                     user_id=user_id, run_id=run_id, channel="web",
                     action=action, title=(title_prefix + content)[:MAX_HISTORY_TITLE_CHARS],

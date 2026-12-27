@@ -293,7 +293,7 @@ class _MirrorHistoryStore:
 
     async def record_chat_pc_drive_run(
         self, *, user_id, run_id, workspace_id, user_text, conversation_id,
-        action="pc_files_query", title_prefix=None,
+        action="pc_files_query", title_prefix=None, **extra,
     ):
         assert isinstance(run_id, str) and run_id
         assert isinstance(workspace_id, str) and workspace_id

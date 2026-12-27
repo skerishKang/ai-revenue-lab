@@ -12,15 +12,14 @@ from typing import Any
 
 from .history_append_reason import APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME, refused as _refused, stored as _stored
 from .history_constants import CONNECTOR_RUN_TITLE_PREFIX
-from .history_errors import HistoryConflict, HistoryError, HistoryForbidden, HistoryRunTerminal
-from .history_ids import _message_id, _run_history_id
+from .history_errors import HistoryError, HistoryForbidden, HistoryRunTerminal
+from .history_ids import _message_id
 from .history_rows import _batch_returned_row, _changed_rows
 from .history_store_core import _original_key_message_id
 from .history_text import _bounded_text, _now_iso
 from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, RUN_TEXT_CLEARED, _merge_run_result_summaries
 from .history_sources import conversation_log_ref, dump_assistant_sources, sources_column_missing
 from .history_store_core import StoreCore
-from .workspace_storage import _safe_identifier
 
 _LOG = logging.getLogger(__name__)
 
@@ -63,27 +62,6 @@ async def _batch_with_original(
 
 class RunEventStore(StoreCore):
     """명령 결과·로컬 작업 상관관계 (O구역 나머지)."""
-
-    async def claim_new_chat_pc_run(
-        self, *, user_id: str, run_id: str, workspace_id: str,
-    ) -> None:
-        """Atomically claim one new Chat PC run id before staging its turn.
-
-        Two screens sending the same choice at once share one deterministic run id.
-        The unique run id lets exactly one request create the pending row; the other
-        raises HistoryConflict and answers that the choice was already sent.
-        """
-        workspace = _safe_identifier("workspace_id", workspace_id)
-        now = _now_iso()
-        result = await self._run(
-            "INSERT INTO claw_run_history "
-            "(id,user_id,run_id,channel,action,title,status,created_at,updated_at,workspace_id) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO NOTHING",
-            _run_history_id(), user_id, run_id, "web", "pc_files_query", "PC 작업",
-            "pending", now, now, workspace,
-        )
-        if _changed_rows(result) != 1:
-            raise HistoryConflict("PC run already exists")
 
     async def append_command_result(
         self,
