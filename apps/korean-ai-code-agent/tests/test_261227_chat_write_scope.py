@@ -14,14 +14,15 @@ from kagent.pc_query_adapter import (
     PC_REQUEST_SCOPE_TOOLS,
     PC_SEARCH_FILES_TOOL_ID,
     PC_WRITE_FILE_TOOL_ID,
+    PC_WRITE_SCOPE_MISMATCH_ANSWER,
     StructuredPCQueryStepDriver,
 )
 
 
 class _Authorization:
-    def __init__(self, app_id=CHAT_APP_ID, *, allow_reads=True):
+    def __init__(self, app_id=CHAT_APP_ID, *, allow_reads=True, allow_writes=True):
         self.app_id = app_id
-        write = tuple(sorted(PC_REQUEST_SCOPE_TOOLS["files_write"]))
+        write = tuple(sorted(PC_REQUEST_SCOPE_TOOLS["files_write"])) if allow_writes else ()
         reads = tuple(sorted(PC_REQUEST_SCOPE_TOOLS["files"]
                             | PC_REQUEST_SCOPE_TOOLS["files_list"]))
         self.granted_auth_scopes = write + (reads if allow_reads else ())
@@ -34,7 +35,8 @@ def _context(text: str) -> AgentStepContext:
     )
 
 
-def _driver(decisions, *, app_id=CHAT_APP_ID, declared_plan, ceiling, allow_reads=True):
+def _driver(decisions, *, app_id=CHAT_APP_ID, declared_plan, ceiling,
+            allow_reads=True, allow_writes=True):
     steps = iter(decisions)
 
     async def select_step(**kwargs):
@@ -42,7 +44,7 @@ def _driver(decisions, *, app_id=CHAT_APP_ID, declared_plan, ceiling, allow_read
 
     driver = StructuredPCQueryStepDriver(select_step=select_step)
     driver.configure_request_scope(
-        _Authorization(app_id, allow_reads=allow_reads),
+        _Authorization(app_id, allow_reads=allow_reads, allow_writes=allow_writes),
         declared_plan=declared_plan, ceiling_tool_ids=ceiling,
     )
     return driver
@@ -156,3 +158,38 @@ def test_name_search_is_admitted_on_a_chat_write_turn():
     decision = asyncio.run(driver.next_step(_context("견적서를 그 폴더로 옮겨 줘"), object()))
     assert decision.invocation.tool_id == PC_SEARCH_FILES_TOOL_ID
     assert "search_name" in driver.scope_state["claim"]["ops"]
+
+
+def test_read_plan_with_engine_write_declaration_says_nothing_changed():
+    for decision in (
+        {"action": "tool", "tool_id": PC_MOVE_FILE_TOOL_ID,
+         "arguments": {"path": "C:/work/견적서.txt",
+                       "destination": "C:/work/1월자료/견적서.txt"}},
+        {"plan": "files_write", "action": "tool", "tool_id": PC_MOVE_FILE_TOOL_ID,
+         "arguments": {"path": "C:/work/견적서.txt",
+                       "destination": "C:/work/1월자료/견적서.txt"}},
+    ):
+        driver = _driver(
+            [decision, {"action": "complete", "answer": "옮길 파일을 다시 알려 주세요."}],
+            declared_plan=None, ceiling=PC_REQUEST_SCOPE_TOOLS["files"],
+        )
+        answer = asyncio.run(driver.next_step(_context("견적서를 그 폴더로 옮겨 줘"), object()))
+        assert driver.scope_state["claim"]["admitted"] == "none"
+        assert driver.scope_state["claim"]["requested"] == "files_write"
+        assert driver.pc_outcome == "forbidden"
+        assert answer.answer == PC_WRITE_SCOPE_MISMATCH_ANSWER
+        assert "권한이 없어요" not in answer.answer
+
+
+def test_read_plan_without_write_grant_keeps_the_permission_refusal():
+    driver = _driver(
+        [{"action": "tool", "tool_id": PC_MOVE_FILE_TOOL_ID,
+          "arguments": {"path": "C:/work/견적서.txt",
+                        "destination": "C:/work/1월자료/견적서.txt"}},
+         {"action": "complete", "answer": "옮길 파일을 다시 알려 주세요."}],
+        declared_plan=None, ceiling=PC_REQUEST_SCOPE_TOOLS["files"], allow_writes=False,
+    )
+    answer = asyncio.run(driver.next_step(_context("견적서를 그 폴더로 옮겨 줘"), object()))
+    assert driver.scope_state["claim"]["admitted"] == "none"
+    assert driver.pc_outcome == "forbidden"
+    assert answer.answer == "이 PC 작업을 할 권한이 없어요."

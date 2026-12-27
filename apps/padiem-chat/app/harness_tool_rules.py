@@ -39,9 +39,9 @@ HARNESS_TOOL_RULES = (
 # Only the tools this turn really offers are named; a name the model was not given
 # sends it to a tool that does not exist. A Chat turn has no shell tool.
 _FILE_TOOLS = (
-    ("files_list", "to see what is in a folder"),
-    ("files", "to find and read files"),
-    ("files_write", "to save, move or delete a file"),
+    ("files_list", "to see what is in a folder (choose files_write if the request ends with changing a file)"),
+    ("files", "to find and read files (choose files_write if the request ends with changing a file)"),
+    ("files_write", "to save, rename, move or delete a file, finding or reading it first if needed"),
     ("files_edit", "to change part of a file"),
 )
 

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -11,7 +12,8 @@ from types import SimpleNamespace
 
 from app import oracle_mesh_read_return_routes as routes
 from app.chat_pc_drive import (
-    _declared_plan_for_tool, build_chat_pc_files_agent_plan,
+    PC_WRITE_TOOL_DEFINITION, _declared_plan_for_tool, _pc_failure_answer,
+    _pc_lane_verdict, _pc_required_action, build_chat_pc_files_agent_plan,
     build_chat_pc_files_edit_agent_plan, build_chat_pc_files_mkdir_agent_plan,
     build_chat_pc_files_write_agent_plan, build_chat_pc_search_files_agent_plan,
     pc_tools_for_turn,
@@ -24,6 +26,15 @@ WRITE_PLAN = build_chat_pc_files_write_agent_plan()
 READ_PLAN = build_chat_pc_files_agent_plan(list_only=False)
 NAME_SEARCH_PLAN = build_chat_pc_search_files_agent_plan()
 MKDIR_PLAN = build_chat_pc_files_mkdir_agent_plan()
+READ_SENTENCES = (
+    "저장된 견적서 읽어 줘",
+    "어제 작성한 보고서 내용 알려 줘",
+    "수정한 날짜가 언제야?",
+    "최근에 수정된 파일 보여 줘",
+    "삭제된 파일 있어?",
+    "C:\\이동\\메모.txt 읽어 줘",
+    "변경 이력 파일 열어 줘",
+)
 
 
 def _claim_request(claim, *, product="chat", raw=b'{"mode":"context"}'):
@@ -50,28 +61,36 @@ def _claim(ops, *, product="chat", admitted="files_write"):
     }
 
 
-def test_write_intent_opens_the_write_plan_even_when_the_first_tool_is_read():
-    offered = ("files", "files_write")
-    assert _declared_plan_for_tool("files", READ_PLAN,
-                                   user_text="그 안내문을 같은 폴더에 안내문.txt로 저장해 줘",
-                                   offered_tools=offered) == WRITE_PLAN
-    assert _declared_plan_for_tool("files_list", NAME_SEARCH_PLAN,
-                                   user_text="견적서를 그 폴더로 옮겨 줘",
-                                   offered_tools=offered) == WRITE_PLAN
-    # 읽기만 부탁한 차례, "바꾸지 마" 차례, 쓰기 도구가 제공되지 않은 차례는 그대로.
-    assert _declared_plan_for_tool("files", READ_PLAN, user_text="작은메모.txt 읽어 줘",
-                                   offered_tools=offered) == READ_PLAN
-    assert _declared_plan_for_tool("files", READ_PLAN, user_text="파일을 바꾸지 마",
-                                   offered_tools=offered) == READ_PLAN
-    assert _declared_plan_for_tool("files", READ_PLAN, user_text="안내문.txt로 저장해 줘",
-                                   offered_tools=("files",)) == READ_PLAN
+def test_read_sentences_keep_the_read_plan_and_demand_no_write_result():
+    list_plan = build_chat_pc_files_agent_plan(list_only=True)
+    for sentence in READ_SENTENCES:
+        # 첫 모델이 files를 골라도 읽기 계획 그대로이고, 쓰기 결과를 요구하지 않는다.
+        assert _declared_plan_for_tool("files", READ_PLAN) == READ_PLAN
+        assert _declared_plan_for_tool("files_list", NAME_SEARCH_PLAN) == list_plan
+        assert _pc_required_action(READ_PLAN) is None
+    assert _pc_required_action(WRITE_PLAN) == "write"
+    # "바꾸지 마"처럼 부정한 차례는 쓰기 도구조차 건네지 않는다.
+    assert "files_write" not in {tool.name for tool in pc_tools_for_turn("파일을 바꾸지 마")}
+
+
+def test_write_requests_offer_the_write_tool_with_consistent_descriptions():
+    context = {"pc_tools": {"allowed_scopes": ["files", "files_list", "files_write"],
+                            "device_id": "dev_a"}}
+    for sentence in ("그 안내문을 같은 폴더에 안내문.txt로 저장해 줘",
+                     "견적서를 그 폴더로 옮겨 줘"):
+        assert "files_write" in {tool.name for tool in pc_tools_for_turn(sentence)}
+        assert "files_write" in {tool.name for tool in pc_tools_for_context(context, sentence)}
+        assert _declared_plan_for_tool("files_write", WRITE_PLAN) == WRITE_PLAN
+    tools = {tool.name: tool.description for tool in pc_tools_for_turn("견적서를 그 폴더로 옮겨 줘")}
+    assert "found or read first" in PC_WRITE_TOOL_DEFINITION.description
+    assert "read-only" in PC_WRITE_TOOL_DEFINITION.description
+    assert "choose files_write" in tools["files"]
+    assert "choose files_write" in tools["files_list"]
+    assert tools["files_write"] == PC_WRITE_TOOL_DEFINITION.description
     # 편집 전용·폴더 만들기 전용 계획은 그대로.
     edit_plan = build_chat_pc_files_edit_agent_plan()
-    assert _declared_plan_for_tool("files_edit", edit_plan,
-                                   user_text="한 줄 바꿔 줘", offered_tools=offered) == edit_plan
-    assert _declared_plan_for_tool("files_mkdir", MKDIR_PLAN,
-                                   user_text="1월자료 폴더 만들어 줘",
-                                   offered_tools=offered) == MKDIR_PLAN
+    assert _declared_plan_for_tool("files_edit", edit_plan) == edit_plan
+    assert _declared_plan_for_tool("files_mkdir", MKDIR_PLAN) == MKDIR_PLAN
 
 
 def test_read_only_and_denied_turns_never_offer_a_write_tool():
@@ -85,6 +104,14 @@ def test_read_only_and_denied_turns_never_offer_a_write_tool():
     request = SimpleNamespace(state=SimpleNamespace(pc_confirmation_text=None, used_pc_card=False))
     tools, choice = pressed_pc_tools(request, (), "파일을 바꾸지 마", other_tools=())
     assert tools == () and choice != "required"
+
+
+def test_only_searching_on_a_write_turn_is_not_counted_as_changed():
+    verdict = asyncio.run(_pc_lane_verdict(
+        SimpleNamespace(), uid="u", run_id="r", agent_plan=WRITE_PLAN, pc_outcome="completed"))
+    assert verdict == "failed"
+    failure = _pc_failure_answer(WRITE_PLAN)
+    assert "했습니다" not in failure and "바꿨" not in failure
 
 
 def test_chat_signed_claim_and_pre_dispatch_verifier_agree():

@@ -254,6 +254,11 @@ PC_CHAT_REQUEST_SCOPE_TOOLS = {
     **PC_REQUEST_SCOPE_TOOLS,
     "files_write": PC_CHAT_WRITE_TOOL_IDS,
 }
+#: A read-scoped run whose step asked to change a file changed nothing: the
+#: owner's request was not a permission refusal, it just needs saying again.
+PC_WRITE_SCOPE_MISMATCH_ANSWER = (
+    "아직 바꾸지 않았어요. 무엇을 어디로 옮길지(또는 저장할지) 다시 한 번 말해 주세요."
+)
 
 
 # #5015: the closed set of PC step details this product may name. Core keeps
@@ -934,6 +939,8 @@ class StructuredPCQueryStepDriver:
         # Legacy drive/list calls may omit it; a read requires an admitted ceiling.
         self._allowed_tool_ids = allowed_tool_ids
         self._scope_table = PC_REQUEST_SCOPE_TOOLS
+        self._write_granted = False
+        self._read_only_ceiling = False
         self._request_scope_enabled = False
         self._names_only = False
         self._remote_tool_ids = frozenset()
@@ -980,6 +987,10 @@ class StructuredPCQueryStepDriver:
         self._remote_tool_ids = REMOTE_TOOL_IDS & grants
         ceiling = ceiling_tool_ids if ceiling_tool_ids is not None else self._allowed_tool_ids
         self._allowed_tool_ids = frozenset(ceiling or ()) & grants
+        self._write_granted = bool(grants & PC_FILE_WRITE_TOOL_IDS)
+        self._read_only_ceiling = bool(ceiling) and not (
+            frozenset(ceiling) & (PC_FILE_WRITE_TOOL_IDS | PC_FILE_EDIT_TOOL_IDS | PC_BROWSER_TOOL_IDS)
+        )
         self._names_only = self._allowed_tool_ids == PC_NAMES_TOOL_IDS
         # A standalone content search omits the whole-file step, but still
         # needs the backing read grant in addition to the search grant.
@@ -994,6 +1005,13 @@ class StructuredPCQueryStepDriver:
         existing = self.scope_state.get("claim")
         if isinstance(existing, dict):
             self._allowed_tool_ids &= self._admitted_tool_ids(existing.get("admitted"))
+
+    def _out_of_scope_answer(self, claim: Mapping[str, Any]) -> str:
+        if (self._read_only_ceiling and self._write_granted
+                and claim.get("admitted") == "none" and claim.get("requested") == "files_write"
+                and claim.get("source") in ("decision", "declared")):
+            return PC_WRITE_SCOPE_MISMATCH_ANSWER
+        return "이 PC 작업을 할 권한이 없어요."
 
     def _admitted_tool_ids(self, admitted: Any) -> frozenset[str]:
         if self._names_only and admitted == "files_list":
@@ -1108,7 +1126,7 @@ class StructuredPCQueryStepDriver:
                         # the model says about it now is not a result, and a missing permission is not
                         # a question for the member.
                         if refused.out_of_scope:
-                            return self._finish("이 PC 작업을 할 권한이 없어요.", "forbidden")
+                            return self._finish(self._out_of_scope_answer(claim), "forbidden")
                         if self.pc_outcome == "completed":
                             return self._finish(
                                 PC_WORK_FAILURE_ANSWERS["step_invalid"], "failed", "step_invalid")
@@ -1118,7 +1136,7 @@ class StructuredPCQueryStepDriver:
                         return self._finish(self._checkpoint_answer(
                             observations, reason="model_step_invalid"), "completed")
                     if exc.out_of_scope:
-                        return self._finish("이 PC 작업을 할 권한이 없어요.", "forbidden")
+                        return self._finish(self._out_of_scope_answer(claim), "forbidden")
                     return self._finish(
                         PC_WORK_FAILURE_ANSWERS["step_invalid"], "failed", "step_invalid")
         try:

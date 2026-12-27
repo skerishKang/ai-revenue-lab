@@ -363,7 +363,8 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
         name="files_list",
         description=(
             "List the files and folders inside one drive or one folder on the "
-            "user's verified PC when the user only asks what is there."
+            "user's verified PC when the user only asks what is there. "
+            "If the request ends with changing a file, choose files_write."
         ),
         parameters=FOLDER_PARAMETERS,
     ),
@@ -371,7 +372,8 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
         name="files",
         description=(
             "Find, list or read text files on the user's verified PC when the "
-            "user asks about a file's content."
+            "user asks about a file's content. "
+            "If the request ends with changing a file, choose files_write."
         ),
         parameters=FILE_PARAMETERS,
     ),
@@ -392,10 +394,10 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
 PC_WRITE_TOOL_DEFINITION = ToolDefinition(
     name="files_write",
     description=(
-        "Save, change, fix, move, rename or delete a file, or create a folder, "
-        "on the user's verified PC when the user asks for it. The previous contents "
-        "are kept as a backup, and the answer says which file changed and "
-        "where the backup is."
+        "Save, rename, move or delete a file, or create a folder, on the user's "
+        "verified PC when the request changes a file. Use it even if the file must "
+        "be found or read first. Do not use it for read-only requests. Previous "
+        "contents are backed up."
     ),
 )
 
@@ -706,23 +708,17 @@ def chat_pc_plan_for_tool(tool_name: str) -> dict[str, Any] | None:
 
 
 def _declared_plan_for_tool(
-    tool_name: str, declared_plan: Any, *,
-    user_text: Any = None, offered_tools: Any = (),
+    tool_name: str, declared_plan: Any,
 ) -> dict[str, Any] | None:
     """The tool-derived plan, optionally narrowed to list-only.
 
     A supplied plan is not authority: it may only drop the read step of the
-    ``files`` plan. On a turn whose own words ask for a change, a read tool
-    opens the write plan when that tool was offered, because finding the named
-    file is part of the same admitted write scope.
+    ``files`` plan. Every other value falls back to the exact plan the tool
+    name selects, so no caller can widen the Engine's scope.
     """
     derived = chat_pc_plan_for_tool(tool_name)
     if derived is None:
         return None
-    if (tool_name in ("files", "files_list")
-            and isinstance(user_text, str) and "files_write" in offered_tools
-            and pc_write_intent(user_text)):
-        return build_chat_pc_files_write_agent_plan()
     if not isinstance(declared_plan, Mapping):
         return derived
     if dict(declared_plan) == derived:
@@ -1732,14 +1728,10 @@ async def execute_chat_pc_drive_lane(
     selected = selected_tool if isinstance(selected_tool, str) else None
     if selected is None:
         return None
-    offered = getattr(getattr(request, "state", None), "offered_pc_tools", ())
-    agent_plan = _declared_plan_for_tool(
-        selected, declared_plan, user_text=execution_text,
-        offered_tools=tuple(offered) if isinstance(offered, (set, frozenset, list, tuple)) else (),
-    )
+    agent_plan = _declared_plan_for_tool(selected, declared_plan)
     if agent_plan is None:
         return None
-    files_only = selected in ("files_list", "files") and _pc_required_action(agent_plan) != "write"
+    files_only = selected in ("files_list", "files")
     client_run_id = _client_lane_run_id(run_id)
     store: HistoryStore | None = getattr(request.app.state, "history_store", None)
     if store is None:
