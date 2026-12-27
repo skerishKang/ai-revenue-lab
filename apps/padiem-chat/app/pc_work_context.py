@@ -1191,7 +1191,9 @@ def _broker_lines(context: PcWorkContext) -> list[str]:
         more = len(context.devices) - len(shown)
         suffix = f" 외 {more}대" if more > 0 else ""
         lines = [f"등록 기기 목록: {len(context.devices)}대 · {labels}{suffix}."]
-        if context.usable_count > 1:
+        # Once the server has settled which PC this turn uses, asking again would stop the work.
+        settled = context.selected_device_id is not None and context.mapping == _MAPPING_CONFIRMED
+        if context.usable_count > 1 and not settled:
             lines.append(
                 "온라인 PC가 여러 대입니다. 임의로 하나를 고르지 말고, 사용자에게 "
                 "작업 대상을 먼저 확인하세요."

@@ -46,14 +46,14 @@ def tool_of(change):
 
 
 class Changing(external.ExternalAi):
-    """PC 두 대가 켜진 회원. 첫 모델은 건네받은 도구만 부르고, 없으면 글로 답한다."""
+    """PC 두 대가 켜진 회원. 첫 모델은 건네받은 도구만 부르고, 없거나 ``talks``이면 글로 답한다."""
 
     def __init__(self, monkeypatch, tmp_path, change, steps):
         super().__init__(monkeypatch, tmp_path)
         if external.SHELL is None:
             monkeypatch.setattr(external, "_stand_in", _stand_in)
         (self.disk / "메모.txt").write_text(BEFORE, encoding="utf-8")
-        self.steps, self.offered, self.text = steps, [], ANSWER
+        self.steps, self.offered, self.text, self.talks = steps, [], ANSWER, False
         home = link(LAPTOP)
         root = {"root_ref": "root-" + FOLDER, "label": FOLDER, "state": "active",
                 "path": str(self.disk) if external.SHELL else "C:\\disk"}
@@ -65,7 +65,7 @@ class Changing(external.ExternalAi):
         async def stream_text_auto(_messages, *, tools=(), **_options):
             self.offered.append([tool.name for tool in tools])
             self.model.choice = (chosen, {})
-            if chosen in self.offered[-1]:
+            if chosen in self.offered[-1] and not self.talks:
                 yield _call(chosen)
                 return
             yield event(delta_content=self.text)
@@ -74,8 +74,9 @@ class Changing(external.ExternalAi):
         self.model.stream_text_auto = stream_text_auto
 
     async def ask(self, text, conversation=None, *, device_id=DESK):
-        """(답, 끝 신호의 값). 화면은 고른 PC를 늘 함께 보낸다."""
-        return await self.say(text, conversation=conversation, device_id=device_id)
+        """(답, 끝 신호의 값). 화면은 고른 PC를 늘 함께 보낸다. 질문 끝의 PC 이름은 test_261227_named_pc가 본다."""
+        said, last = await self.say(text, conversation=conversation, device_id=device_id)
+        return said and said.split("\n\n작업할 PC: ")[0], last
 
     def folder(self):
         return {path.name: path.read_text(encoding="utf-8-sig") if path.is_file() else None

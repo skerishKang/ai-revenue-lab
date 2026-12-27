@@ -1769,7 +1769,10 @@ async def execute_chat_pc_drive_lane(
     changes_files = _pc_required_action(agent_plan) == "write"
     asked = getattr(getattr(request.state, "pc_turn", None), "asked", None) if changes_files else None
     linked = await linked_pc_targets(request, uid)
-    if linked:
+    picked = getattr(getattr(request, "state", None), "pc_turn", None)
+    if picked is not None and picked.said is not None and picked.device_id is not None:
+        named_device_id = picked.device_id  # 서버가 어느 PC인지 물었고 회원이 고른 PC다.
+    elif linked:
         named_device_id = link_named_in(execution_user_text or user_text, linked)
     if named_device_id is None and asked is not None:
         named_device_id = asked.device_id  # "네"는 질문한 그 PC에서 하라는 말이다.
@@ -2125,9 +2128,12 @@ async def settle_pc_lane_result(
     )
     if verdict in {"needs_confirmation", "needs_info"}:
         if answer and answer.strip():
+            from .chat_pc_choice import pc_name_line
             from .pc_yes_answer import question_summary
 
             composed = answer.strip()
+            if _pc_required_action(agent_plan) == "write":
+                composed += await pc_name_line(request, uid=uid, device_id=device_id, done=False)
             await _save_pc_followup_answer(
                 request, store, uid=uid, run_id=lane_run_id,
                 answer=composed, run_status="waiting_approval",
@@ -2171,6 +2177,10 @@ async def settle_pc_lane_result(
             502,
         )
     composed = answer.strip()
+    if _pc_required_action(agent_plan) == "write":
+        from .chat_pc_choice import pc_name_line
+
+        composed += await pc_name_line(request, uid=uid, device_id=device_id, done=True)
     from .pc_dispatch_wait_window import dispatch_state
 
     try:

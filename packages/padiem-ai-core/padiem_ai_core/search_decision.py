@@ -47,7 +47,7 @@ class SearchDecision:
 #     "예약어" and "대통령실" are other words. The left edge stays open: "서울날씨" is a compound.
 #   * "noun_strict" is "noun" with a closed left edge, for time words ("오늘" is not in "오늘날").
 _HANGUL = "가-힣"
-_NOUN_PARTICLES = (
+NOUN_PARTICLES = (
     "에서는", "에서도", "에서", "에게", "으로", "이랑", "이나", "까지", "부터", "보다", "처럼", "이란", "이라",
     "입니다", "이에요", "예요", "에요", "이다", "인가요", "인가", "인지", "이죠", "이고", "이며", "죠",
     "은", "는", "이", "가", "을", "를", "도", "만", "의", "에", "로", "과", "와", "랑", "나", "란", "야", "요",
@@ -61,7 +61,7 @@ _NOUN_COMPOUNDS = (
 )
 _NOUN_TAIL = (
     rf"(?:(?:하|해|했|합|할|한|되|된|됐|돼)[{_HANGUL}]*"
-    rf"|(?:{'|'.join(_NOUN_COMPOUNDS)})?(?:{'|'.join(_NOUN_PARTICLES)})*(?![{_HANGUL}]))"
+    rf"|(?:{'|'.join(_NOUN_COMPOUNDS)})?(?:{'|'.join(NOUN_PARTICLES)})*(?![{_HANGUL}]))"
 )
 
 

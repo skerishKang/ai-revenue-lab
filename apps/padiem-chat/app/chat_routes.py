@@ -908,14 +908,17 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
         return _api_chat_stream_response(custom_timing_iterator())
     return None
 
-async def _pc_work_context_preflight(request, uid):
+async def _pc_work_context_preflight(request, uid, user_text=None):
     """Best-effort PC work context for a chat preflight; failure is logged."""
     if uid is None:
         return None
-    from .pc_work_context import build_pc_work_context_text
+    from .pc_device_pairing_store import link_named_in
+    from .pc_work_context import build_pc_work_context_text, linked_pc_targets
 
     try:
-        result = await build_pc_work_context_text(request, owner_id=uid)
+        # The PC this turn's own words name is the one the model hears about, not the one on the screen.
+        named = link_named_in(user_text, await linked_pc_targets(request, uid)) if user_text else None
+        result = await build_pc_work_context_text(request, owner_id=uid, **({"selected_device_id": named} if named else {}))
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="chat_routes", stage="pc_preflight", exc=exc)
@@ -956,7 +959,7 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
             return (response if timing is None else _as_chat_stream(response, timing)), None
 
     # Stream charges in parallel. JSON rejects Drive errors before charging.
-    checks = [_drive_preflight(), _pc_work_context_preflight(request, uid)]
+    checks = [_drive_preflight(), _pc_work_context_preflight(request, uid, latest_user_text)]
     if timing is not None:
         checks.append(_usage_preflight())
     drive_result, pc_work_result, *usage = await asyncio.gather(*checks, return_exceptions=True)
@@ -1381,7 +1384,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             ended_in_error(timing, "tool_not_offered")
                             yield _public_sse("error", await _fail("chat_pc_tool_unsupported", started=bool(answer_parts), message="요청한 PC 도구를 실행할 수 없습니다."))
                             return
-                        if (asked := pending_question(request)) is not None:
+                        if (asked := pending_question(request, tool=selected_tool)) is not None:
                             # 어느 PC인지 정해지지 않았다. PC 일을 시작하지 않고 묻는다.
                             timing.set_outcome("completed")
                             yield _public_sse("delta", {"delta": asked})
