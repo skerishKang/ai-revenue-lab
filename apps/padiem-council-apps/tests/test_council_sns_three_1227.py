@@ -708,49 +708,42 @@ def test_photo_a_saved_post_still_names_stays_in_the_project(browser):
         assert new_id in state["trash"] and new_id not in state["files"]
 
 
+_LAYOUT_SHAPE = """() => {
+    const bg = (node) => { let n = node; while (n && n.nodeType === 1) {
+        const v = getComputedStyle(n).backgroundColor;
+        if (v && v !== 'transparent' && v !== 'rgba(0, 0, 0, 0)') return v;
+        n = n.parentElement; } return 'rgb(255, 255, 255)'; };
+    const pick = (id) => { const b = document.getElementById(id), cs = getComputedStyle(b), r = b.getBoundingClientRect();
+        return {h: r.height, w: r.width, color: cs.color, bg: cs.backgroundColor,
+                border: parseFloat(cs.borderTopWidth), under: bg(b.parentElement)}; };
+    const np = document.getElementById('councilSnsNewPost'), ed = document.getElementById('councilSnsEdit');
+    return {overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        buttons: ['councilSnsGenerate', 'councilSnsGenerateAll', 'councilSnsSaveAll',
+                  'councilSnsNewPost', 'councilSnsEdit'].map(pick),
+        same: getComputedStyle(np).backgroundColor === getComputedStyle(ed).backgroundColor
+              && getComputedStyle(np).borderTopColor === getComputedStyle(ed).borderTopColor};
+}"""
+
+
 def test_new_buttons_clear_layout_and_contrast_in_five_styles(browser):
     for width in (360, 390, 820, 1280):
-        for style in STYLES:
-            with _open(browser, width, style=style) as (page, state):
-                _tool(page, "sns")
-                _fill(page)
-                page.locator("#councilSnsGenerateAll").click()
-                _batch_done(page)
-                page.wait_for_timeout(200)
-                m = page.evaluate("""() => {
-                    const underOf = (node) => {
-                        let n = node;
-                        while (n && n.nodeType === 1) {
-                            const bg = getComputedStyle(n).backgroundColor;
-                            if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return bg;
-                            n = n.parentElement;
-                        }
-                        return 'rgb(255, 255, 255)';
-                    };
-                    const pick = (id) => {
-                        const b = document.getElementById(id);
-                        const cs = getComputedStyle(b);
-                        const r = b.getBoundingClientRect();
-                        return {h: r.height, w: r.width, color: cs.color, bg: cs.backgroundColor,
-                                border: parseFloat(cs.borderTopWidth), under: underOf(b.parentElement)};
-                    };
-                    const newPost = document.getElementById('councilSnsNewPost');
-                    const edit = document.getElementById('councilSnsEdit');
-                    return {
-                        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-                        buttons: [pick('councilSnsGenerate'), pick('councilSnsGenerateAll'),
-                                  pick('councilSnsSaveAll'), pick('councilSnsNewPost'), pick('councilSnsEdit')],
-                        same: getComputedStyle(newPost).backgroundColor === getComputedStyle(edit).backgroundColor
-                              && getComputedStyle(newPost).borderTopColor === getComputedStyle(edit).borderTopColor,
-                    };
-                }""")
+        # The five styles are one html[data-style] switch, so one opened page
+        # covers all of them instead of loading the app twenty times.
+        with _open(browser, width, style=STYLES[0]) as (page, state):
+            _tool(page, "sns")
+            _fill(page)
+            page.locator("#councilSnsGenerateAll").click()
+            _batch_done(page)
+            for style in STYLES:
+                page.evaluate("s => { document.documentElement.dataset.style = s; }", style)
+                page.wait_for_timeout(60)
+                m = page.evaluate(_LAYOUT_SHAPE)
                 assert m["overflow"] <= 0, (width, style, m)
                 for b in m["buttons"]:
                     assert b["h"] >= 44, (width, style, b)
                     assert contrast(b["color"], b["bg"], b["under"]) >= 4.5, (width, style, b)
                 assert m["buttons"][1]["border"] >= 1, (width, style, m["buttons"][1])
                 assert m["same"], (width, style)
-
 # ── #10579 review: the eight findings, one test per behaviour ───────────────
 
 _SHAPE = """() => { const p = document.querySelector('#councilSnsPreview'), b = document.querySelector('#councilSnsOutput');
@@ -783,11 +776,11 @@ def test_batch_result_shows_preview_with_photo_and_button_names_match(browser):
             assert ANSWER[key] in seen["text"] and seen["photos"] == ["현장.png"], (key, seen)
         # 고치기 keeps every tab in the edit screen, and the button says so
         page.locator("#councilSnsEdit").click()
-        assert page.locator("#councilSnsOutput").is_visible() and page.locator("#councilSnsPreview").is_hidden()
         assert page.locator("#councilSnsEdit").inner_text().strip() == "미리보기로"
-        _tab(page, "blog")
-        assert page.locator("#councilSnsOutput").is_visible() and page.locator("#councilSnsPreview").is_hidden()
-        assert page.locator("#councilSnsEdit").inner_text().strip() == "미리보기로"
+        for key in ("instagram", "blog"):
+            _tab(page, key)
+            assert page.locator("#councilSnsOutput").is_visible() and page.locator("#councilSnsPreview").is_hidden()
+            assert page.locator("#councilSnsEdit").inner_text().strip() == "미리보기로"
         assert _output(page).startswith("블로그 제목")
 
 def test_new_batch_clears_old_posts_and_a_failed_medium_is_not_saved(browser):
@@ -929,10 +922,8 @@ def test_each_failure_row_retries_only_its_own_medium(browser):
         _fill(page, event="겨울 행사", content="행사 내용")
         _batch(page)
         page.wait_for_timeout(150)
-        today = page.evaluate("() => { const d = new Date(), p = n => n < 10 ? '0' + n : String(n);"
-                              " return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }")
-        state["fail_post_names"].update(["SNS_블로그_겨울 행사_" + today + ".txt",
-                                         "SNS_인스타그램_겨울 행사_" + today + ".txt"])
+        today = page.evaluate("() => { const d = new Date(), p = n => n < 10 ? '0' + n : String(n); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }")
+        state["fail_post_names"].update(["SNS_블로그_겨울 행사_" + today + ".txt", "SNS_인스타그램_겨울 행사_" + today + ".txt"])
         page.locator("#councilSnsSaveAll").click()
         page.wait_for_function("() => document.querySelectorAll('#councilSnsNotice .council-sns-failure-row').length === 2")
         state["fail_post_names"].clear()
@@ -946,9 +937,16 @@ def test_each_failure_row_retries_only_its_own_medium(browser):
         assert len([f for f in state["files"].values() if f["doc_kind"] == "sns"]) == 3
 
 def test_empty_line_shows_only_between_media_and_lines_up_with_the_form(browser):
-    for width in (390, 1280):
-        with _open(browser, width, fail_chat={"facebook": 1}, chat_delay={"blog": 0.8}) as (page, state):
-            _tool(page, "sns")
+    with _open(browser, 390, fail_chat={"facebook": 1}, chat_delay={"blog": 0.8}) as (page, state):
+        _tool(page, "sns")
+        for width in (390, 1280):
+            if width != 390:
+                # same tab, wider window: the second width needs no second browser.
+                _reset(fail_chat={"facebook": 1}, chat_delay={"blog": 0.8})
+                page.set_viewport_size({"width": width, "height": HEIGHTS[width]})
+                page.goto(BASE)
+                page.locator("#councilAuthAction", has_text="내 계정").wait_for()
+                _tool(page, "sns")
             line = page.locator("#councilSnsEmptyLine")
             assert line.is_hidden(), width
             _fill(page)
@@ -966,17 +964,20 @@ def test_empty_line_shows_only_between_media_and_lines_up_with_the_form(browser)
             assert line.is_hidden(), width
 
 def test_phone_buttons_share_the_line_and_only_the_pressed_one_says_busy(browser):
-    for width in (360, 390, PHONE_MAX):
-        with _open(browser, width) as (page, state):
-            _tool(page, "sns")
-            m = page.evaluate("() => { const g = document.querySelector('#councilSnsGenerate').getBoundingClientRect(),"
-                              " a = document.querySelector('#councilSnsGenerateAll').getBoundingClientRect(),"
-                              " f = document.querySelector('#councilSnsForm .council-form-actions').getBoundingClientRect();"
-                              " return {gw: g.width, aw: a.width, fw: f.width, gbottom: g.bottom, atop: a.top}; }")
+    _PHONE_JS = ("() => { const g = document.querySelector('#councilSnsGenerate').getBoundingClientRect(),"
+                 " a = document.querySelector('#councilSnsGenerateAll').getBoundingClientRect(),"
+                 " f = document.querySelector('#councilSnsForm .council-form-actions').getBoundingClientRect();"
+                 " return {gw: g.width, aw: a.width, fw: f.width, gbottom: g.bottom, atop: a.top}; }")
+    with _open(browser, 390) as (page, state):
+        _tool(page, "sns")
+        for width in (360, 390, PHONE_MAX):
+            page.set_viewport_size({"width": width, "height": HEIGHTS[width]})
+            page.wait_for_timeout(60)
+            m = page.evaluate(_PHONE_JS)
             assert abs(m["gw"] - m["aw"]) <= EDGE_TOLERANCE and abs(m["aw"] - m["fw"]) <= EDGE_TOLERANCE, (width, m)
             assert m["atop"] >= m["gbottom"] - EDGE_TOLERANCE, (width, m)
-    with _open(browser, 390, chat_delay={"blog": 0.8}) as (page, state):
-        _tool(page, "sns")
+        page.set_viewport_size({"width": 390, "height": HEIGHTS[390]})
+        state["chat_delay"]["blog"] = 0.8
         _fill(page)
         page.locator("#councilSnsGenerate").click()
         page.wait_for_function("() => document.querySelector('#councilSnsGenerate').textContent.indexOf('생성 중') === 0")
