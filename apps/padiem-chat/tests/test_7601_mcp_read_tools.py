@@ -58,11 +58,11 @@ def harness(monkeypatch):
     async def folders(request, **kwargs):
         return [{"name": "work", "path": r"E:\work"}]
 
-    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
     monkeypatch.setattr(execution, "load_pc_delegation", delegation)
-    monkeypatch.setattr(execution, "_append_lane_notice", notice)
+    monkeypatch.setitem(vars(execution), "_append_lane_notice", notice)
     monkeypatch.setattr(execution, "_registered_pc_folders", folders)
     transport, history = RecordingTransport(), History()
     bridge = B62EngineOrchestrationBridge(client=PadiemAiEngineClient(transport=transport,
@@ -236,7 +236,7 @@ def test_a_token_without_the_pc_grant_is_refused_before_any_dispatch(monkeypatch
     async def grant(request, session, **kwargs):
         return False
 
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
     for name, args in (("pc_search_contents", {"path": "docs", "query": "x"}),
                        ("pc_file_info", {"path": "docs"}),
                        ("pc_read", {"path": "big.log", "offset": 0, "length": 100})):

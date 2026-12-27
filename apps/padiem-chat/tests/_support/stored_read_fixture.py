@@ -165,7 +165,7 @@ class _World:
         monkeypatch.setattr(member_grade_access, "verified_pc_tool_limits", _returns(limits))
         monkeypatch.setattr(execution, "load_pc_delegation", _returns({"version": 1, "rules": []}))
         monkeypatch.setattr(execution, "_settle_tool_run", _returns(None))
-        monkeypatch.setattr(execution, "_append_lane_notice", _returns(True), raising=False)
+        monkeypatch.setitem(vars(execution), "_append_lane_notice", _returns(True))
         monkeypatch.setattr(shell, "_authorize_job", _returns(dict(self.queue.private)))
         monkeypatch.setattr(shell, "_settle_job_run", _returns(None))
         # The staging step reads the same clock the parts are charged on.

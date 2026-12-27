@@ -221,7 +221,7 @@ def test_execution_adapter_routes_all_session_tools_without_normal_command_fallb
     from app import mcp_gateway_execution as execution
     async def owner(*args):
         return SimpleNamespace(session_id="session_fixture", tenant_id="workspace"), "subject_fixture", "workspace"
-    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", owner)
     principal = {"owner_id": UID, "token_id": IDENTITY["token_id"], "device_id": DEVICE}
     def execute(tool, arguments):
         return asyncio.run(execution.execute_mcp_pc_tool(rig[0], principal, tool, arguments))

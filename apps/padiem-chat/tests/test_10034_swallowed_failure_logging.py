@@ -375,11 +375,11 @@ def _mcp_harness(monkeypatch, *, target):
     async def notice(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
     monkeypatch.setattr(execution, "load_pc_delegation", delegation)
-    monkeypatch.setattr(execution, "_append_lane_notice", notice)
+    monkeypatch.setitem(vars(execution), "_append_lane_notice", notice)
     monkeypatch.setattr(read_return_routes, "_engine_pc_files_target", target)
     recorder = _McpRecordingTransport()
     bridge = B62EngineOrchestrationBridge(

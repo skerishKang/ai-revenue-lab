@@ -375,7 +375,7 @@ def test_unavailable_or_undelegated_pc_never_creates_a_common_dispatch(monkeypat
                                         "device_id": DEVICE}})
 
     monkeypatch.setattr(execution, "resolve_pc_work_context", selected_context)
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
     monkeypatch.setattr(shell, "_dispatch_command", dispatch)
     principal = {"owner_id": UID, "device_id": DEVICE, "token_id": TOKEN}
     if denial == "selection":

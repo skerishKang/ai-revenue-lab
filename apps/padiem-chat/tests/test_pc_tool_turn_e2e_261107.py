@@ -303,11 +303,11 @@ def _install_owner_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
     async def notice(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
-    monkeypatch.setattr(execution, "_new_lane_run_id", run_id)
-    monkeypatch.setattr(execution, "_append_lane_notice", notice)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_new_lane_run_id", run_id)
+    monkeypatch.setitem(vars(execution), "_append_lane_notice", notice)
 
 
 def _app(monkeypatch: pytest.MonkeyPatch, *, user_mode: bool, complete_after: int,
@@ -729,7 +729,7 @@ def test_active_member_pairing_never_promotes_to_system(
     )
     # _app stubs the final grant for unrelated tests; use the actual pairing
     # authorization here so the member reaches exactly the new #9214 path.
-    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
 
     with TestClient(app) as client:
         response = _call(
@@ -776,7 +776,7 @@ def test_member_pairing_alone_refuses_both_system_shell_entrypoints(
             }] if user_id == OWNER else [])
 
     app.state.pc_device_pairing_store = PairedOnly(managed=False)
-    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
     with TestClient(app) as client:
         response = _call(client, tool, arguments)
     assert response.status_code == 200, response.text
@@ -830,7 +830,7 @@ def test_active_pairing_runs_user_shell_without_connector_subject(
             "received_at": datetime.now(timezone.utc).isoformat(),
         },
     )
-    monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
 
     with TestClient(app) as client:
         response = _call(

@@ -135,7 +135,7 @@ def test_execute_carries_the_denial_reason_on_the_error(monkeypatch):
     async def context(request, **kwargs):
         return SimpleNamespace(selected_confirmed=True, tool_available=True,
                                execution_device_id=NODE)
-    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
 
     with pytest.raises(ChatPCDriveError) as refused:
