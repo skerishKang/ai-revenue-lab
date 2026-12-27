@@ -142,7 +142,7 @@ def rig(monkeypatch):
         return SimpleNamespace(status_code=200, body=json.dumps({"dispatch": row}).encode())
 
     monkeypatch.setattr(pc_work_context, "resolve_pc_work_context", context)
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
     monkeypatch.setattr(routes, "dispatch_oracle_mesh_command_intent", dispatch)
     return request, history, helper, queue
 

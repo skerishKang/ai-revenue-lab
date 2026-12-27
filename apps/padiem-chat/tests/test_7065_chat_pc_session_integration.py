@@ -140,7 +140,7 @@ def test_real_queue_private_row_binds_real_app_run_and_rejects_mcp_origin(tmp_pa
     async def grant(*args, **kwargs):
         return True
     monkeypatch.setattr(pc_work_context, "resolve_pc_work_context", context)
-    monkeypatch.setattr(mcp_gateway_execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(mcp_gateway_execution), "_check_mesh_grant", grant)
     asyncio.run(scenario())
 
 

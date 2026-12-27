@@ -54,11 +54,11 @@ def harness(monkeypatch, *, matching=True):
     async def notice(*args, **kwargs):
         calls.append(("notice", kwargs))
         return True
-    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
     monkeypatch.setattr(execution, "load_pc_delegation", delegation)
-    monkeypatch.setattr(execution, "_append_lane_notice", notice)
+    monkeypatch.setitem(vars(execution), "_append_lane_notice", notice)
     transport, history = RecordingTransport(), History()
     bridge = B62EngineOrchestrationBridge(client=PadiemAiEngineClient(transport=transport,
         app_id="padiem-chat", caller_id="padiem-chat", credential="fixture" * 8), store=object())
