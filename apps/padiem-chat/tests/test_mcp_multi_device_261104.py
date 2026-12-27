@@ -278,9 +278,9 @@ def _patch_lane(monkeypatch, *, offline, selected_device_id):
             execution_device_id=kwargs.get("selected_device_id"),
         )
 
-    monkeypatch.setattr(execution, "ChatPCDriveError", _FakeChatPCDriveError)
-    monkeypatch.setattr(execution, "_resolve_chat_owner", fake_resolve_owner)
-    monkeypatch.setattr(execution, "_check_mesh_grant", fake_check_grant)
+    monkeypatch.setitem(vars(execution), "ChatPCDriveError", _FakeChatPCDriveError)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", fake_resolve_owner)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", fake_check_grant)
     monkeypatch.setattr(execution, "resolve_pc_work_context", fake_context)
 
 
@@ -655,11 +655,11 @@ def test_the_saved_screen_selection_does_not_block_a_chosen_device(monkeypatch):
     async def notice(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(execution_module, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution_module), "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution_module, "resolve_pc_work_context", fake_context)
-    monkeypatch.setattr(execution_module, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution_module), "_check_mesh_grant", grant)
     monkeypatch.setattr(execution_module, "load_pc_delegation", delegation)
-    monkeypatch.setattr(execution_module, "_append_lane_notice", notice)
+    monkeypatch.setitem(vars(execution_module), "_append_lane_notice", notice)
     transport = RecordingTransport()
     bridge = B62EngineOrchestrationBridge(client=PadiemAiEngineClient(
         transport=transport, app_id="padiem-chat", caller_id="padiem-chat",

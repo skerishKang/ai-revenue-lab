@@ -143,7 +143,7 @@ def _chat_app(monkeypatch, history, after_dispatch, token_store, *, admin=True):
     async def is_admin(*, user_id):
         return admin and user_id == OWNER
 
-    monkeypatch.setattr(mcp_gateway_execution, "_resolve_chat_owner", public_owner)
+    monkeypatch.setitem(vars(mcp_gateway_execution), "_resolve_chat_owner", public_owner)
     state.pc_device_pairing_store.link_for = link_for
     app = Starlette(routes=[
         Route(MCP_GATEWAY_PATH, mcp_gateway_endpoint, methods=["POST"]),

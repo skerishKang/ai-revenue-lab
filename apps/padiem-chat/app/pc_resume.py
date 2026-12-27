@@ -29,8 +29,8 @@ NO_ANSWER_TEXT = "PC 작업은 끝났지만 답을 정리하지 못했습니다.
 _RUNNING: set[asyncio.Task] = set()
 
 
-async def finish_even_if_left(work: Awaitable[Any]) -> Any:
-    """요청이 끊겨도 ``work``는 끝까지 한다. 끊김은 그대로 올린다."""
+def keep_working(work: Awaitable[Any]) -> asyncio.Task:
+    """요청이 끝난 뒤에도 ``work``를 끝까지 한다."""
     task = asyncio.ensure_future(work)
     _RUNNING.add(task)
     task.add_done_callback(_finished)
@@ -42,7 +42,12 @@ async def finish_even_if_left(work: Awaitable[Any]) -> Any:
         except Exception as exc:
             waiting.close()
             log_swallowed_failure(_LOG, event="pc_resume", stage="keep_alive", exc=exc)
-    return await asyncio.shield(task)
+    return task
+
+
+async def finish_even_if_left(work: Awaitable[Any]) -> Any:
+    """요청이 끊겨도 ``work``는 끝까지 한다. 끊김은 그대로 올린다."""
+    return await asyncio.shield(keep_working(work))
 
 
 async def _until_done(task: asyncio.Task) -> None:
@@ -195,4 +200,4 @@ class ResumedPcRun:
         return state if isinstance(state, dict) else {}
 
 
-__all__ = ["NO_ANSWER_TEXT", "ResumedPcRun", "finish_even_if_left"]
+__all__ = ["NO_ANSWER_TEXT", "ResumedPcRun", "finish_even_if_left", "keep_working"]

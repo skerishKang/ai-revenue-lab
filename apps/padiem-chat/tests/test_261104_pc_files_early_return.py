@@ -130,11 +130,11 @@ def _harness(monkeypatch, *, row, run=None, owned=True, answer=None):
     async def notice(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
     monkeypatch.setattr(execution, "load_pc_delegation", delegation)
-    monkeypatch.setattr(execution, "_append_lane_notice", notice)
+    monkeypatch.setitem(vars(execution), "_append_lane_notice", notice)
     # The real plan and target hint are used: a continuation must reach the
     # Engine through the same canonical plan the first call used.
     engine, history = _Transport(answer), _History(row=row, run=run)

@@ -1,4 +1,4 @@
-"""승인한 PC 일이 답을 보낸 뒤에 끝나도, 그 결과가 화면에 저절로 나온다.
+"""승인한 PC 일이 답을 보낸 뒤에 끝나도, 어떻게 끝났는지가 화면에 저절로 나온다.
 
 채팅 길의 멈춤 신호, 승인 뒤의 답, 결과 묻기의 답은 모두 실제 서버 코드가 만든 것이다.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from _support.pc_tool_lanes import ASK, LISTED, PAUSE, PcLanes, RUN
+from _support.pc_tool_lanes import ASK, PAUSE, PcLanes, RUN
 from padiem_ai_engine_client import PadiemAiEngineClientError
 
 try:
@@ -51,11 +51,14 @@ def server_replies(monkeypatch, *, ended):
         _status, resumed = await lanes.decide()
         waiting = await lanes.look_up()
         await lanes.finish_late(status=ended)
+        lanes.db.execute("UPDATE oracle_mesh_dispatch SET expires_at='2026-01-01T00:00:00.000Z'")
+        await lanes.look_up()  # 이 차례의 시간이 끝나 일이 닫힌다
         return frames[-1], resumed, waiting, await lanes.look_up()
 
     (name, pause), resumed, waiting, finished = asyncio.run(scenario())
     assert (name, resumed["pc_pending"], resumed["run_id"]) == ("orchestration_pause", True, RUN)
-    assert waiting["status"] in ("pending", "running") and finished["status"] == ended
+    assert waiting["status"] in ("pending", "running") and finished["status"] == "failed"
+    assert "답은 만들지 못했어요" in finished["answer"] and "출력" not in finished["answer"]
     return pause, resumed, waiting, finished
 
 
@@ -147,10 +150,10 @@ def test_a_result_that_arrives_after_the_approval_shows_by_itself(monkeypatch, p
         expect(article.get_by_text(still_working, exact=True)).to_be_visible()
         expect(article).to_have_attribute("data-lifecycle", "streaming")  # 아직 끝났다고 하지 않는다
         assert screen.button.count() == 0 and "확인 대기 중" not in article.inner_text()
-        expect(article).to_have_attribute("data-lifecycle", ended, timeout=15000)
-        if ended == "completed":
-            expect(article.get_by_text(LISTED, exact=True)).to_be_visible()
-            assert article.get_by_text(still_working, exact=True).count() == 0
+        # 엔진의 답은 오지 않았다. PC의 원문 대신 어디까지 했는지가 나온다.
+        expect(article).to_have_attribute("data-lifecycle", "failed", timeout=15000)
+        expect(article.get_by_text(screen.finished["answer"], exact=True)).to_be_visible()
+        assert article.get_by_text(still_working, exact=True).count() == 0
         assert (screen.errors, screen.asked) == ([], [*SENT, "look", "look"])
 
 

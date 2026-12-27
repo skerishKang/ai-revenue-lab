@@ -213,11 +213,11 @@ def test_connector_stages_the_share_address_for_a_mapped_drive(monkeypatch, tmp_
     async def folders(request, **kwargs):
         return [{"name": "sharename", "path": SHARE, "mapped_drive": "Z:"}]
 
-    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setitem(vars(execution), "_resolve_chat_owner", owner)
     monkeypatch.setattr(execution, "resolve_pc_work_context", context)
-    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setitem(vars(execution), "_check_mesh_grant", grant)
     monkeypatch.setattr(execution, "load_pc_delegation", delegation)
-    monkeypatch.setattr(execution, "_append_lane_notice", notice)
+    monkeypatch.setitem(vars(execution), "_append_lane_notice", notice)
     monkeypatch.setattr(execution, "_registered_pc_folders", folders)
     transport = _Transport()
     bridge = execution.B62EngineOrchestrationBridge(

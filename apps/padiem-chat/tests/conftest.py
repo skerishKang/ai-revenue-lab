@@ -84,6 +84,24 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         item.add_marker(getattr(pytest.mark, _MODEL_PATH_MARKERS.get(module, _DEFAULT_MODEL_PATH_MARKER)))
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown():
+    """Forget the lazily resolved names a test replaced on the connector lane.
+
+    ``app.mcp_gateway_execution`` answers ``_PC_LANE_NAMES`` through a module
+    ``__getattr__``. Undoing a ``monkeypatch`` of such a name writes the value it
+    read into the module (pytest before 9.2), so the module stops asking the lane
+    for the rest of the run. Whoever comes next then depends on which file ran
+    before it. This runs after every fixture of the test is undone.
+    """
+    try:
+        return (yield)
+    finally:
+        lane = _sys.modules.get("app.mcp_gateway_execution")
+        for name in getattr(lane, "_PC_LANE_NAMES", ()):
+            vars(lane).pop(name, None)
+
+
 @pytest.fixture(autouse=True)
 def _restore_process_environment() -> Iterator[None]:
     """Undo every direct ``os.environ`` write a test leaves behind.

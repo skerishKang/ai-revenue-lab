@@ -191,10 +191,15 @@ test('#10586-1 다른 책 화면 책 이름으로 고르기 · 창세기 2장에
       const vp={w:innerWidth,h:innerHeight};
       const rects=bs.map(b=>{const r=b.getBoundingClientRect();return {t:b.textContent,x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}});
       const card=document.querySelector('.sm7573-books-card').getBoundingClientRect();
+      const bodyEl=document.querySelector('.sm7573-books-body');
+      const bodyRect=bodyEl?bodyEl.getBoundingClientRect():card;
       return {count:bs.length,labels:[...document.querySelectorAll('.sm7573-books-label')].map(x=>x.textContent.trim()),
         minH:Math.min(...rects.map(r=>r.h)),minW:Math.min(...rects.map(r=>r.w)),
         textOverflow:bs.filter(b=>b.scrollWidth>b.clientWidth+1).length,
         outside:rects.filter(r=>r.x<-0.5||r.y<-0.5||r.right>vp.w+0.5||r.bottom>vp.h+0.5).length,
+        /* #10601: 390×844 에서 66권이 한 화면에 안 들어가면 카드 안에서 스크롤한다(이슈 지시). */
+        outsideCard:rects.filter(r=>r.x<bodyRect.left-0.5||r.right>bodyRect.right+0.5).length,
+        bodyScrolls:!!bodyEl&&bodyEl.scrollHeight>bodyEl.clientHeight+1,
         card:{top:card.top,bottom:card.bottom,left:card.left,right:card.right,height:card.height,width:card.width},viewport:vp};
     });
     METRICS[v.name].bookPicker=picker;
@@ -204,7 +209,9 @@ test('#10586-1 다른 책 화면 책 이름으로 고르기 · 창세기 2장에
     assert.deepEqual(picker.labels,['구약 39권','신약 27권'],`${v.name} 구약·신약 묶음`);
     assert.ok(picker.minH>=44,`${v.name} 책 단추 최소 높이 ${picker.minH}`);
     assert.equal(picker.textOverflow,0,`${v.name} 책 이름 넘침`);
-    assert.equal(picker.outside,0,`${v.name} 화면 밖 책 단추`);
+    assert.equal(picker.outsideCard,0,`${v.name} 카드 밖 책 단추`);
+    if(picker.outside>0)assert.equal(picker.bodyScrolls,true,`${v.name} 화면 밖 단추는 카드 안 스크롤로 닿을 수 있어야 한다`);
+    else assert.equal(picker.outside,0,`${v.name} 화면 밖 책 단추`);
     assert.ok(picker.card.top>=-0.5&&picker.card.bottom<=v.height+0.5,`${v.name} 책 고르기 카드가 한 화면 안 ${JSON.stringify(picker.card)}`);
     const psalmBtn=p.locator('.sm7573-book-btn',{hasText:/^시편$/});
     await psalmBtn.scrollIntoViewIfNeeded();

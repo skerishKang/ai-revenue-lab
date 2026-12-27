@@ -121,6 +121,8 @@ from .history import (
     validate_conversation_id,
 )
 from .history_conversation_page import CONVERSATION_PAGE_MAX
+from .history_pc_answer import answer_coming
+from .pc_dispatch_wait_window import request_language
 from .usage_gate import UsageGate
 from kagent.document_export import (
     DocumentExportError,
@@ -2027,7 +2029,7 @@ async def claw_pending_result(request: Request) -> JSONResponse:
         # project those facts as *unconfirmed*, never as a final PC failure:
         # a late verified completion may still arrive.
         uncertainty = None
-        if status in ("pending", "running") and row.get("action") in (
+        if status in ("pending", "running") and not answer_coming(row) and row.get("action") in (
             "pc_drive_query", "pc_files_query", "pc_browser_query",
         ):
             queue_state_reader = getattr(history, "get_oracle_mesh_run_open_state", None)
@@ -2056,6 +2058,12 @@ async def claw_pending_result(request: Request) -> JSONResponse:
                 )
             elif uncertainty is not None:
                 status = "result_unconfirmed"
+        reader = run_result_reader(history, language=request_language(request))
+        if status == "waiting_approval" and callable(reader):
+            # A question to the member is this turn's answer, however late it came.
+            asked = await reader(uid, run_id, cid)
+            if isinstance(asked, dict) and not asked.get("unfinished"):
+                status = "completed"
         result = {"run_id": run_id, "conversation_id": cid, "status": status}
         if uncertainty is not None:
             result["reason"] = uncertainty
@@ -2084,7 +2092,6 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             # conversation scope. A model reply is reported as a model reply;
             # it is never presented as a verified PC execution result, and an
             # unverified run keeps the truthful unavailable state.
-            reader = run_result_reader(history)
             resolved: object = None
             if callable(reader):
                 resolved = await reader(uid, run_id, cid)
@@ -2099,6 +2106,8 @@ async def claw_pending_result(request: Request) -> JSONResponse:
                 return _error(503, "run_result_unavailable", "Result unavailable")
             source = resolved.get("answer_source")
             result["answer"] = resolved["answer"]
+            if resolved.get("unfinished"):
+                result["status"] = "failed"  # the commands ended, the question was not answered
             result["answer_source"] = (
                 source if source in ("pc_command_result", "model_reply") else "unknown"
             )
@@ -2107,7 +2116,6 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             # run's own conversation message (for example not_executed). Show
             # that receipt instead of leaving only a bare failure; a missing
             # read never turns the failure into a 503.
-            reader = run_result_reader(history)
             resolved = None
             if callable(reader):
                 try:

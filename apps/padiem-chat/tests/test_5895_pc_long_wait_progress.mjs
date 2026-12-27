@@ -298,9 +298,19 @@ test("with no unanswered question, or more than one, the place is not guessed", 
   }
 });
 
+test("work that ended without an answer is read again where its own words are", async () => {
+  const harness = appHarness({
+    runs: [runRow()], result: { kind: "failed", conversationId: CONVERSATION_ID, status: "failed" },
+  });
+  await harness.resume();
+  await harness.resume();
+  assert.deepEqual(harness.reopened, [CONVERSATION_ID]);
+  assert.equal(harness.handles.length, 1);
+});
+
 test("a terminal verdict that is not an answer stops claiming work is running", async () => {
   for (const verdict of [
-    { kind: "failed", conversationId: CONVERSATION_ID, status: "failed" },
+    { kind: "failed", conversationId: "chat_" + "e".repeat(32), status: "failed" },
     { kind: "rejected" },
     { kind: "unavailable", status: 503 },
   ]) {
