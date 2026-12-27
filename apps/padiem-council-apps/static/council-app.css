@@ -943,6 +943,8 @@ body.council-body {
   .council-card-body:has(.council-saved-list) :is(.council-result, .council-saved-list),
   .council-card-body:has(.council-archive) :is(.council-result, .council-archive),
   .council-card-body:has(.council-result:not([hidden])) .council-result { grid-column: 2; }
+}
+@media (min-width: 900px) {
   /* #10579 6: the '아직 없습니다' line is a full-width row under the form, so
      its left edge matches the form in the two-column layout too. */
   .council-card-body > .council-sns-empty-line { grid-column: 1 / -1; }
