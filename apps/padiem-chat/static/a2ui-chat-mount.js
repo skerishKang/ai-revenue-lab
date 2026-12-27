@@ -32,6 +32,13 @@
     en: Object.freeze({ pending: "Pending", active: "In progress", done: "Done", failed: "Failed", stopped: "Stopped" }),
   });
 
+  function fallbackNoticeText() {
+    const api = window.__padiemLocale;
+    const text = api && typeof api.text === "function" ? api.text("a2ui-fallback-failed") : "";
+    return text && text !== "a2ui-fallback-failed"
+      ? text : "카드를 보여 주지 못했어요. 다시 부탁해 주세요.";
+  }
+
   function locale() {
     const current = window.__padiemLocale &&
       typeof window.__padiemLocale.getCurrent === "function"
@@ -459,15 +466,60 @@
     });
   }
 
+  function fallbackNode(parts) {
+    const wrap = document.createElement("div");
+    wrap.className = "a2ui-fallback";
+    parts.lines.forEach((text) => {
+      text.split(/\r?\n/).forEach((line) => {
+        if (!line) return;
+        const paragraph = document.createElement("p");
+        paragraph.className = "a2ui-text";
+        paragraph.textContent = line;
+        wrap.appendChild(paragraph);
+      });
+    });
+    if (parts.options.length) {
+      const list = document.createElement("ul");
+      parts.options.forEach((text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
+        list.appendChild(item);
+      });
+      wrap.appendChild(list);
+    }
+    return wrap;
+  }
+
   function mount(article, outcome) {
     const renderer = window.PadiemA2ui;
-    if (!renderer || !enabled() || !(article instanceof Element)) return;
+    if (!renderer || !(article instanceof Element)) return;
     const blocks = article.querySelectorAll('.assistant-content .rich-response code[data-language="a2ui"]');
+    const fallbackApi = window.PadiemA2uiFallback;
+    const showFallback = (block, source) => {
+      const parts = fallbackApi && typeof fallbackApi.parts === "function"
+        ? fallbackApi.parts(source) : null;
+      if (parts) {
+        block.replaceWith(fallbackNode(parts));
+        return;
+      }
+      const notice = document.createElement("p");
+      notice.className = "a2ui-text a2ui-fallback-notice";
+      notice.setAttribute("data-a2ui-fallback-notice", "true");
+      notice.textContent = fallbackNoticeText();
+      block.replaceWith(notice);
+    };
     blocks.forEach((code) => {
       const block = code.closest(".rich-code-block");
       if (!block) return;
+      if (!enabled()) {
+        showFallback(block, code.textContent);
+        return;
+      }
       const parsed = renderer.parse(code.textContent);
-      if (parsed.error) return;
+      if (parsed.error) {
+        showFallback(block, code.textContent);
+        return;
+      }
       const host = document.createElement("div");
       host.className = "a2ui-host";
       const conversationId = activeConversationId();
@@ -494,7 +546,10 @@
       const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction,
         downloadCsv: downloadTableCsv, loadChart, labels: { progress: PROGRESS_COPY[locale()] },
         progressOutcome: outcome || "completed" });
-      if (!result.ok) return;
+      if (!result.ok) {
+        showFallback(block, code.textContent);
+        return;
+      }
       const hasInputs = Boolean(inputFields(host).length);
       if (hasInputs) addInputNotice(host);
       answersByHost.set(host, hasInputs ? Object.assign({}, answers, { inputs: true }) : answers);
