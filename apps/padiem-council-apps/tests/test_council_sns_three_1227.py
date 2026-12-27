@@ -446,8 +446,9 @@ def test_switching_tabs_while_building_never_moves_the_post(browser):
         _fill(page)
         page.locator("#councilSnsGenerateAll").click()
         _tab(page, "instagram")
-        page.wait_for_function(
-            "() => document.querySelector('#councilSnsEmptyLine').textContent === '인스타그램 글은 아직 없습니다.'")
+        # #10579 6: while building, the '아직 없습니다' line never shows.
+        assert page.locator("#councilSnsEmptyLine").is_hidden()
+        assert page.locator("#councilSnsEmptyLine").text_content() == ""
         _batch_done(page)
         page.wait_for_function(
             "() => document.querySelector('#councilSnsOutput').value === '인스타그램 본문입니다.'")
@@ -558,6 +559,8 @@ def test_save_all_uses_own_names_renames_a_clash_and_writes_the_roster_once(brow
         # two edited posts bring the button back as '두 글 모두 저장'; a taken
         # name is skipped with (2) and never asked about, never overwritten
         _tab(page, "blog")
+        # #10579 1: a finished build shows the preview; the textarea belongs to 고치기.
+        page.locator("#councilSnsEdit").click()
         page.locator("#councilSnsOutput").fill("고친 블로그 글")
         _tab(page, "instagram")
         page.locator("#councilSnsOutput").fill("고친 인스타그램 글")
@@ -617,10 +620,9 @@ def test_start_new_post_clears_all_three_and_asks_first(browser):
             page.wait_for_timeout(50)
             assert _output(page) == "", key
             assert page.locator("#councilSnsResult").is_hidden(), key
-            assert page.locator("#councilSnsEmptyLine").inner_text().strip() == {
-                "blog": "블로그 글은 아직 없습니다.",
-                "facebook": "페이스북 글은 아직 없습니다.",
-                "instagram": "인스타그램 글은 아직 없습니다."}[key]
+            # #10579 6: no medium holds a post, so the line stays hidden and empty.
+            assert page.locator("#councilSnsEmptyLine").is_hidden(), key
+            assert page.locator("#councilSnsEmptyLine").text_content() == "", key
             assert page.locator(f'.council-sns-tab[data-platform="{key}"] .council-sns-tab-check').count() == 0
         # a saved post does not ask
         _fill(page, event="행사", content="내용")
@@ -647,6 +649,8 @@ def test_reopened_post_lands_in_its_own_tab_only(browser):
             "() => document.querySelector('#councilSnsNotice').textContent === '3개 글을 내 기록에 저장했습니다.'")
         page.wait_for_timeout(300)
         _tab(page, "blog")
+        # #10579 1: editing starts from 고치기; the build result is a preview first.
+        page.locator("#councilSnsEdit").click()
         page.locator("#councilSnsOutput").fill("저장하지 않은 블로그 글")
         _tab(page, "instagram")
         page.locator("#councilSnsOutput").fill("저장하지 않은 인스타그램 글")

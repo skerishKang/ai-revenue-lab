@@ -838,8 +838,10 @@ body.council-body {
 .council-sns-empty-line { margin: 0; }
 /* #10579 3/4: one failure row per medium, each with its own action. */
 .council-sns-failure-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-right: 12px; }
+/* #10579 8: the rows sit beside the '!' (column 2), never on a line of their own. */
 .council-tool-notice.council-notice-error > .council-sns-failure-rows {
-  grid-column: 1 / -1;
+  grid-column: 2;
+  grid-row: 1;
   justify-self: start;
   display: flex;
   flex-wrap: wrap;
@@ -847,6 +849,12 @@ body.council-body {
   gap: 6px 0;
 }
 .council-sns-failure-row > .council-notice-retry { margin-left: 0; }
+/* #10579 7: on a phone both SNS build buttons take the full line, one per row,
+   so '세 매체 한 번에' is exactly as wide as '초안 생성'. */
+@media (max-width: 620px) {
+  #councilSnsForm .council-form-actions > #councilSnsGenerate,
+  #councilSnsForm .council-form-actions > #councilSnsGenerateAll { width: 100%; }
+}
 .council-sns-tab {
   font: inherit;
   font-size: 16px;
@@ -933,6 +941,9 @@ body.council-body {
   .council-card-body:has(.council-saved-list) :is(.council-result, .council-saved-list),
   .council-card-body:has(.council-archive) :is(.council-result, .council-archive),
   .council-card-body:has(.council-result:not([hidden])) .council-result { grid-column: 2; }
+  /* #10579 6: the '아직 없습니다' line is a full-width row under the form, so
+     its left edge matches the form in the two-column layout too. */
+  .council-card-body > .council-sns-empty-line { grid-column: 1 / -1; }
 }
 
 @media (max-width: 900px) {
@@ -3756,6 +3767,7 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   html.council-in-workspace .council-card-body > .council-form > .council-photos,
   html.council-in-workspace .council-card-body > .council-form > .council-tool-notice,
   html.council-in-workspace .council-card-body > .council-form > .council-form-actions,
+  html.council-in-workspace .council-card-body > .council-form > #councilSnsBatchConfirm,
   html.council-in-workspace .council-card-body > .council-form > #councilSnsResultTitle,
   html.council-in-workspace .council-card-body > .council-form > label:has(textarea) {
     grid-column: 1 / -1;

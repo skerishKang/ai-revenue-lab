@@ -1973,8 +1973,8 @@
   }
 
   // #10579: one line per medium that failed, each with its own action. A medium
-  // that worked is never named here.
-  function showSnsFailureRows(line, rows) {
+  // that worked is never named here. Pressing one row drops only that row.
+  function showSnsFailureRows(line, rows, onPress) {
     if (!line) return;
     setNotice(line, "", "error");
     line.hidden = false;
@@ -1988,8 +1988,11 @@
         const button = el("button", "council-notice-retry", row.action.label);
         button.type = "button";
         button.addEventListener("click", () => {
-          setNotice(line, "");
           button.disabled = true;
+          // Only the pressed row leaves; another medium's row stays usable.
+          if (item.parentNode) item.parentNode.removeChild(item);
+          if (!box.children.length) setNotice(line, "");
+          if (typeof onPress === "function") onPress(row);
           row.action.run();
         });
         item.appendChild(button);
@@ -2489,7 +2492,7 @@
       // '입력한 내용과 다른 글' 안내까지. 탭을 옮겨도 서로 섞이지 않는다.
       const SNS_PLATFORMS = ["blog", "facebook", "instagram"];
       const snsPost = () => ({
-        text: "", savedText: "", savedName: "", savedId: null, offtopic: false, failed: false,
+        text: "", savedText: "", savedName: "", savedId: null, offtopic: false, failed: false, topicWords: [],
       });
       const snsPosts = {};
       SNS_PLATFORMS.forEach((key) => { snsPosts[key] = snsPost(); });
@@ -3035,6 +3038,17 @@
       }
       // #10579 1: a medium with no post of its own hides the result box and says
       // so in one line — the other medium's text never shows under its title.
+      function anotherMediumHasPost() {
+        return SNS_PLATFORMS.some((key) => key !== platform && !!String(snsPosts[key].text || "").trim());
+      }
+      // #10579 6: the '아직 없습니다' line sits where the result would appear,
+      // and only when another medium already holds a post and nothing is being built.
+      function refreshEmptyLine() {
+        const has = !!String(snsPosts[platform].text || "").trim();
+        const show = !has && anotherMediumHasPost() && !busy;
+        emptyLine.hidden = !show;
+        emptyLine.textContent = show ? (tabNames[platform] + " 글은 아직 없습니다.") : "";
+      }
       function paintPost() {
         const rec = snsPosts[platform];
         const text = String(rec.text || "");
@@ -3042,8 +3056,19 @@
         if (typeof output.__growResult === "function") output.__growResult();
         result.hidden = !text.trim();
         offtopic.hidden = !rec.offtopic;
-        emptyLine.hidden = !!text.trim();
-        emptyLine.textContent = emptyLine.hidden ? "" : (tabNames[platform] + " 글은 아직 없습니다.");
+        // The screen always matches the button name — preview or edit — on
+        // every tab switch, never an edit box under '고치기'.
+        showSnsView(snsEditing);
+        refreshEmptyLine();
+      }
+
+      // #10579 4: each medium judges its own post against the event words it
+      // was built with, and keeps that verdict when the owner moves tabs.
+      function evaluateOfftopic(key) {
+        const rec = snsPosts[key];
+        if (!rec) return;
+        rec.offtopic = resultMissesTopic(rec.text, rec.topicWords || []);
+        if (key === platform) offtopic.hidden = !rec.offtopic;
       }
 
       // #10579 8: a check mark (never colour alone) plus a spoken "글 있음".
@@ -3138,6 +3163,8 @@
 
       function postIsUnsaved(key) {
         const rec = snsPosts[key];
+        // A medium that failed holds no post: it is neither counted nor saved.
+        if (rec.failed) return false;
         const text = String(rec.text || "").trim();
         return !!text && text !== String(rec.savedText || "").trim();
       }
@@ -3197,6 +3224,21 @@
       batchBtn.id = "councilSnsGenerateAll";
       formActions.append(submitBtn, batchBtn);
       form.appendChild(formActions);
+      // #10579: '세 매체 한 번에' over unsaved posts asks right here, in the
+      // same shape as '새 글 시작', and leaves the form fields and photos alone.
+      const batchConfirm = el("div", "council-sns-newpost-confirm");
+      batchConfirm.id = "councilSnsBatchConfirm";
+      batchConfirm.hidden = true;
+      batchConfirm.setAttribute("role", "group");
+      batchConfirm.appendChild(el("p", "council-sns-newpost-text", "저장하지 않은 글이 있습니다. 새로 만들까요?"));
+      const batchYes = el("button", "council-sns-newpost-yes", "새로 만들기");
+      batchYes.type = "button";
+      batchYes.id = "councilSnsBatchYes";
+      const batchNo = el("button", "council-sns-newpost-no", "취소");
+      batchNo.type = "button";
+      batchNo.id = "councilSnsBatchNo";
+      batchConfirm.append(batchYes, batchNo);
+      form.appendChild(batchConfirm);
       positionReference(form, refFieldset, formActions);
 
       const notice = noticeLine("councilSnsNotice");
@@ -3229,13 +3271,14 @@
       let snsEditing = false;
       const showSnsView = (editing) => {
         snsEditing = !!editing;
-        output.hidden = !!editing === false;
-        previewBox.hidden = !!editing;
-        editBtn.textContent = editing ? "미리보기로" : "고치기";
+        output.hidden = !snsEditing;
+        previewBox.hidden = snsEditing;
+        editBtn.textContent = snsEditing ? "미리보기로" : "고치기";
+        editBtn.setAttribute("aria-pressed", snsEditing ? "true" : "false");
         // The textarea is hidden while the preview shows, so its scrollHeight
         // was 0 when the answer arrived. Resize once it becomes visible.
-        if (editing && typeof output.__growResult === "function") output.__growResult();
-        if (!editing) renderPreview();
+        if (snsEditing && typeof output.__growResult === "function") output.__growResult();
+        if (!snsEditing) renderPreview();
       };
       editBtn.addEventListener("click", () => showSnsView(!snsEditing));
       const panel = resultPanel({
@@ -3246,15 +3289,15 @@
         pcSaveId: "councilSnsPcSave",
       });
       const { result, output, copyBtn: copyB, saveBtn, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn, offtopic } = panel;
-      const topicWatch = createOfftopicWatch(offtopic, output);
       // #10579 1: hand edits stay with the medium they were typed in, and so
       // does the 'other topic' notice that belongs to that post.
       output.addEventListener("input", () => {
         const rec = snsPosts[platform];
         rec.text = output.value;
-        rec.offtopic = !offtopic.hidden;
+        rec.offtopic = resultMissesTopic(rec.text, rec.topicWords || []);
+        offtopic.hidden = !rec.offtopic;
         result.hidden = !String(rec.text || "").trim();
-        emptyLine.hidden = !!String(rec.text || "").trim();
+        refreshEmptyLine();
         refreshTabMarks();
         refreshSave();
       });
@@ -3285,7 +3328,7 @@
         renderPhotoList();
         renderPreview();
         lastSavedDraft = null;
-        topicWatch.clear();
+        offtopic.hidden = true;
         refreshSave();
         const eventField = form.querySelector("[name=event]");
         if (eventField && typeof eventField.focus === "function") eventField.focus();
@@ -3339,7 +3382,7 @@
             // An older read still in flight must not overwrite what was opened.
             postPickRun += 1;
             newPostConfirm.hidden = true;
-            topicWatch.clear();
+            offtopic.hidden = true;
             // #10579 6: a saved post opens in its own medium's place only; the
             // other two keep whatever they were holding.
             const savedPlatform = snsPlatformFromSavedName(savedName) || platform;
@@ -3350,6 +3393,7 @@
             rec.savedId = String(f.id);
             rec.offtopic = false;
             rec.failed = false;
+            rec.topicWords = [];
             result.hidden = false;
             setPlatform(savedPlatform);
             showSnsView(false);
@@ -3456,6 +3500,33 @@
         saveBtn.disabled = busy || rec.failed || !String(rec.text || "").trim();
         refreshSaveAll();
       }
+      // #10579 5: failed mediums still waiting for their own retry. Pressing one
+      // row drops only that row; the other rows come back after the retry's
+      // notice (building, finished) and stay clickable.
+      let pendingFailureRows = [];
+      function paintFailureRows() {
+        if (!pendingFailureRows.length) return;
+        const shown = pendingFailureRows.slice();
+        showSnsFailureRows(notice, shown, (row) => {
+          pendingFailureRows = pendingFailureRows.filter((item) => item !== row);
+        });
+      }
+      function setFailureRows(rows) {
+        pendingFailureRows = rows.slice();
+        paintFailureRows();
+      }
+      function generationFailureRow(key) {
+        return {
+          text: tabNames[key] + " 글을 만들지 못했습니다.",
+          action: { label: tabNames[key] + " 다시 만들기", run: () => runGeneration(key, true) },
+        };
+      }
+      function saveFailureRow(key) {
+        return {
+          text: tabNames[key] + " 글을 저장하지 못했습니다.",
+          action: { label: "다시 시도", run: () => saveAllPosts([key], true) },
+        };
+      }
       // One medium's own draft: the answer lands in the medium that asked for it,
       // even when the owner has moved to another tab in the meantime.
       function setPostText(key, text) {
@@ -3464,25 +3535,33 @@
         if (key === platform) {
           setResultValue(output, rec.text);
           result.hidden = !rec.text.trim();
-          emptyLine.hidden = !!rec.text.trim();
+          refreshEmptyLine();
         }
       }
 
-      async function runGeneration(targetKey) {
+      async function runGeneration(targetKey, keepFailureRows) {
         if (busy) return;
         const target = snsPosts[targetKey] ? targetKey : platform;
         const rec = snsPosts[target];
+        if (!keepFailureRows) pendingFailureRows = [];
         busy = true;
         rec.savedName = "";
         rec.savedId = null;
         const eventField = form.querySelector("[name=event]");
-        topicWatch.snapshot(eventTopicWords(eventField ? eventField.value : ""));
+        // #10579 4: this medium keeps the event words it was built with, so a
+        // later hand edit still judges its own post in its own tab.
+        rec.topicWords = eventTopicWords(eventField ? eventField.value : "");
         const originalSubmitLabel = beginGeneration(submitBtn);
+        // #10579 7: only this button says '생성 중…'; the other is blocked as is.
+        batchBtn.disabled = true;
         const stopClock = startGenerationClock(submitBtn, notice);
         rec.failed = false;
+        rec.offtopic = false;
         rec.savedText = "";
         newPostConfirm.hidden = true;
+        batchConfirm.hidden = true;
         refreshSave();
+        refreshEmptyLine();
         try {
           const answer = await apiChat(
             buildSnsPrompt(form, target, photos, pcSection ? pcSection.read() : ""), "sns",
@@ -3493,23 +3572,26 @@
               refreshTabMarks();
             },
           );
-          rec.offtopic = false;
           setPostText(target, cleanSnsDraft(answer));
           rec.failed = false;
+          evaluateOfftopic(target);
           refreshTabMarks();
           if (target === platform) {
             showSnsView(false);
             finishGeneration(notice, result);
-            topicWatch.evaluate();
-            rec.offtopic = !offtopic.hidden;
           } else {
             markUnsaved();
             setNotice(notice, tabNames[target] + " 글을 만들었습니다.", "success");
           }
         } catch (err) {
           rec.failed = true;
-          if (target === platform) topicWatch.clear();
-          setNoticeWithRetry(notice, generationFailureText(err), () => runGeneration(target));
+          rec.offtopic = false;
+          if (target === platform) offtopic.hidden = true;
+          setNoticeWithRetry(notice, generationFailureText(err), () => runGeneration(target, true));
+          // A retry that failed again keeps its own row, so it can be tried once more.
+          if (keepFailureRows && !pendingFailureRows.some((row) => row.text === generationFailureRow(target).text)) {
+            pendingFailureRows = pendingFailureRows.concat([generationFailureRow(target)]);
+          }
           if (target === platform && !String(rec.text || "").trim()) {
             result.hidden = true;
             showSnsView(true);
@@ -3518,8 +3600,11 @@
           stopClock();
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
+          batchBtn.disabled = false;
           refreshSave();
           refreshTabMarks();
+          refreshEmptyLine();
+          paintFailureRows();
         }
       }
 
@@ -3530,11 +3615,34 @@
         if (busy) return;
         busy = true;
         newPostConfirm.hidden = true;
+        batchConfirm.hidden = true;
+        pendingFailureRows = [];
         const refs = pcSection ? pcSection.read() : "";
         const prompts = SNS_PLATFORMS.map((key) => ([key, buildSnsPrompt(form, key, photos.slice(), refs)]));
-        const originalSubmitLabel = beginGeneration(submitBtn);
+        // #10579 4: the event words are read once, at the start, and kept per medium.
+        const eventField = form.querySelector("[name=event]");
+        const startWords = eventTopicWords(eventField ? eventField.value : "");
+        // #10579 2: all three start empty, so a medium that fails stays blank
+        // instead of holding the previous event's post.
+        SNS_PLATFORMS.forEach((key) => {
+          const rec = snsPosts[key];
+          rec.text = "";
+          rec.savedText = "";
+          rec.savedName = "";
+          rec.savedId = null;
+          rec.offtopic = false;
+          rec.failed = false;
+          rec.topicWords = startWords.slice();
+        });
+        setResultValue(output, "");
+        result.hidden = true;
+        offtopic.hidden = true;
+        refreshTabMarks();
+        // #10579 7: only this button says '생성 중…'; '초안 생성' is blocked as is.
         const originalBatchLabel = beginGeneration(batchBtn);
+        submitBtn.disabled = true;
         refreshSave();
+        refreshEmptyLine();
         const failures = [];
         let stopped = "";
         try {
@@ -3542,30 +3650,32 @@
             const [key, prompt] = prompts[i];
             const rec = snsPosts[key];
             setNotice(notice, SNS_PLATFORMS.length + "개 중 " + (i + 1) + "개 만드는 중 — " + tabNames[key], "busy");
-            rec.failed = false;
-            rec.savedText = "";
-            rec.savedName = "";
-            rec.savedId = null;
             try {
               const answer = await apiChat(prompt, "sns", null);
-              rec.offtopic = false;
               rec.failed = false;
               setPostText(key, cleanSnsDraft(answer));
+              evaluateOfftopic(key);
               refreshTabMarks();
+              // #10579 1: the first post that lands shows as a preview at once.
+              if (key === platform) showSnsView(false);
             } catch (err) {
-              // A lost login stops the run at once; the other failures only skip
-              // that medium and the next one is still asked for.
-              if (err && err.status === 401) { stopped = "login"; break; }
+              // A lost login stops the run at once and leaves what was built;
+              // the other failures only skip that medium and leave it empty.
+              if (err && err.status === 401) { rec.failed = true; rec.offtopic = false; stopped = "login"; break; }
               rec.failed = true;
+              rec.offtopic = false;
+              setPostText(key, "");
               failures.push(key);
+              refreshTabMarks();
             }
           }
         } finally {
           busy = false;
-          endGeneration(submitBtn, originalSubmitLabel);
           endGeneration(batchBtn, originalBatchLabel);
+          submitBtn.disabled = false;
           refreshSave();
           refreshTabMarks();
+          paintPost();
         }
         if (stopped === "login") {
           setNoticeWithRetry(notice, generationFailureText({ status: 401 }), () => runBatchGeneration());
@@ -3576,10 +3686,7 @@
           setNotice(notice, "세 매체 글이 준비됐습니다. 탭을 눌러 확인하세요.", "success");
           return;
         }
-        showSnsFailureRows(notice, failures.map((key) => ({
-          text: tabNames[key] + " 글을 만들지 못했습니다.",
-          action: { label: tabNames[key] + " 다시 만들기", run: () => runGeneration(key) },
-        })));
+        setFailureRows(failures.map(generationFailureRow));
       }
 
       const checkRequired = attachRequiredGuidance(form);
@@ -3591,6 +3698,14 @@
       batchBtn.addEventListener("click", () => {
         if (busy) return;
         if (!checkRequired()) return;
+        // #10579 2: starting over asks on the spot when a post is still unsaved;
+        // the form fields and photos stay exactly as they are.
+        if (hasUnsavedResult()) { batchConfirm.hidden = false; return; }
+        void runBatchGeneration();
+      });
+      batchNo.addEventListener("click", () => { batchConfirm.hidden = true; });
+      batchYes.addEventListener("click", () => {
+        batchConfirm.hidden = true;
         void runBatchGeneration();
       });
       wireCopy(copyB, output);
@@ -3652,8 +3767,12 @@
         }
       }
       saveBtn.addEventListener("click", async () => {
-        const rec = snsPosts[platform];
+        // #10579 3: the medium and the post are the ones on screen at the press.
+        // Waiting for a name answer after a tab switch never moves the save.
+        const key = platform;
+        const rec = snsPosts[key];
         const text = String(rec.text || "").trim();
+        const tone = toneSel.value;
         if (!text || saveBtn.disabled) return;
         const pid = await councilProject.ensure();
         if (!pid) {
@@ -3668,7 +3787,7 @@
         // 새 이름/덮어쓰기. The platform name stays the fallback when no event
         // was typed. Stored drafts are listed by their doc_kind, not by name.
         const outcome = await saveCouncilText({
-          pid, name: snsSaveName(platform), text, kind: "sns", anchor: saveBtn,
+          pid, name: snsSaveName(key), text, kind: "sns", anchor: saveBtn,
         });
         saveBtn.textContent = "내 기록에 저장";
         refreshSave();
@@ -3678,8 +3797,8 @@
           showSavedName(notice, outcome.file);
           // The saved draft rides in the roster so re-entry restores the
           // text and its platform, not only the photos.
-          lastSavedDraft = { text: text, platform: platform, tone: toneSel.value };
-          recordSavedPost(platform, outcome.file, text);
+          lastSavedDraft = { text: text, platform: key, tone: tone };
+          recordSavedPost(key, outcome.file, text);
           if (outcome.file.id != null) {
             const own = ownPhotos();
             if (own.length) savedPostPhotos[String(outcome.file.id)] = own;
@@ -3712,7 +3831,7 @@
         if (second.conflict) return { failure: { status: 409 } };
         return { file: second.file };
       }
-      async function saveAllPosts(keys) {
+      async function saveAllPosts(keys, keepFailureRows) {
         if (busy) return;
         const pid = await councilProject.ensure();
         if (!pid) {
@@ -3720,8 +3839,9 @@
           return;
         }
         const wanted = (Array.isArray(keys) ? keys : SNS_PLATFORMS.filter((key) => postIsUnsaved(key)))
-          .filter((key) => String(snsPosts[key].text || "").trim());
+          .filter((key) => !snsPosts[key].failed && String(snsPosts[key].text || "").trim());
         if (!wanted.length) return;
+        if (!keepFailureRows) pendingFailureRows = [];
         busy = true;
         refreshSave();
         clearSaveFailure(panel.actions);
@@ -3751,16 +3871,21 @@
           busy = false;
           refreshTabMarks();
           refreshSave();
+          if (pendingFailureRows.length) paintFailureRows();
         }
         if (!failedKeys.length) {
-          setNotice(notice, saved.length + "개 글을 내 기록에 저장했습니다.", "success");
+          if (!pendingFailureRows.length) setNotice(notice, saved.length + "개 글을 내 기록에 저장했습니다.", "success");
           return;
         }
-        // The ones that worked stay saved; the others name themselves with a retry.
-        showSnsFailureRows(notice, failedKeys.map((key) => ({
-          text: tabNames[key] + " 글을 저장하지 못했습니다.",
-          action: { label: "다시 시도", run: () => saveAllPosts(failedKeys) },
-        })));
+        // The ones that worked stay saved; the others name themselves with a
+        // retry that saves only that one medium again. Rows already waiting
+        // for another medium stay beside the new one.
+        const next = pendingFailureRows.slice();
+        failedKeys.forEach((key) => {
+          const row = saveFailureRow(key);
+          if (!next.some((item) => item.text === row.text)) next.push(row);
+        });
+        setFailureRows(next);
       }
       paintPost();
       refreshTabMarks();
