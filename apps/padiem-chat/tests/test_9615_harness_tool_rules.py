@@ -1,9 +1,8 @@
 """#9615: harness tool-use rules, turn-end status.
 
 The rules themselves are prose for the model; the machine contracts pinned
-here are (1) the completion rules travel once, via the shared dispatch
-pre-instruction, on a turn that must call a PC tool (#10585) while the remaining
-tool rules travel on every turn that carries tools, and (2) the
+here are (1) no Chat turn carries the completion rules (#10585) while the
+remaining tool rules travel on every turn that carries tools, and (2) the
 turn-end footer parses into a closed status.
 """
 from __future__ import annotations
@@ -49,12 +48,11 @@ def test_rules_are_one_language_and_wire_status_is_english_only():
     assert "[turn-status: complete]" in HARNESS_TOOL_RULES
 
 
-def test_completion_rules_only_on_a_work_turn_harness_rules_with_any_tools():
-    # #9615 dedup: the three completion rules live in the shared dispatch
-    # pre-instruction, so they appear at most once; the English duplicates are
-    # gone, and the remaining tool rules still travel only with tools.
-    # #10585: tools alone do not bring the completion rules, because a connected
-    # PC puts tools on every question. The turn that must call one does.
+def test_no_completion_rules_on_any_turn_harness_rules_with_any_tools():
+    # #9615 dedup: the English duplicates of the completion rules are gone, and
+    # the remaining tool rules still travel only with tools.
+    # #10585: a Chat call either answers or picks one tool, so it never carries
+    # the completion rules, not even on the turn that must call a PC tool.
     # #9672 (stage 2): Core composes that pre-instruction once where the
     # system message is built, and the Chat client no longer adds its own
     # copy to additional_system_context. The counts below therefore read
@@ -100,9 +98,9 @@ def test_completion_rules_only_on_a_work_turn_harness_rules_with_any_tools():
     tools = (ToolDefinition(name="pc_read", description="파일 읽기"),)
     tool_context = _compose_system_instruction(build(tools, tool_choice="auto"), lambda: sample) or ""
     work_context = _compose_system_instruction(build(tools, tool_choice="required"), lambda: sample) or ""
-    for context, expected in ((plain_context, 0), (tool_context, 0), (work_context, 1)):
+    for context in (plain_context, tool_context, work_context):
         for marker in completion_markers:
-            assert context.count(marker) == expected, marker
+            assert context.count(marker) == 0, marker
         for marker in duplicate_markers:
             assert context.count(marker) == 0, marker
     for marker in tool_only_markers:
