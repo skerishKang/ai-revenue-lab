@@ -7339,7 +7339,11 @@ function storyMemoryResumeUnitLabel(content,record={}){
   return record.unitKind?`${record.unitKind} ${String(unit).padStart(2,'0')}`:`페이지 ${Math.max(1,Number(record.page||0)+1)}`;
 }
 function storyMemoryResumePositionLabel(content,record={}){
-  if(record.mode==='flow')return `FLOW · ${Math.round(Math.max(0,Math.min(1,Number(record.scrollRatio||0)))*100)}%`;
+  /* #10543: 이어 보기는 화면 글자만 바꾼다. 성경은 장 이름만, 다른 책은 '이어 보기 · N%'. */
+  if(record.mode==='flow'){
+    if(content?.kind==='bible')return '';
+    return `이어 보기 · ${Math.round(Math.max(0,Math.min(1,Number(record.scrollRatio||0)))*100)}%`;
+  }
   const page=Math.max(0,Number(record.page)||0)+1;
   const pageCount=Math.max(0,Number(record.unitPageCount)||0);
   return pageCount?`페이지 ${page} / ${pageCount}`:`페이지 ${page}`;
@@ -7354,10 +7358,14 @@ function storyMemoryResumeLocatorLabel(record={}){
   const tail=loc.split(':').filter(Boolean).slice(-2).join(' · ');
   return tail?tail.toUpperCase():'CANONICAL POSITION';
 }
+function storyMemoryResumeLocatorDisplayLabel(record={}){
+  const label=storyMemoryResumeLocatorLabel(record);
+  return label==='CANONICAL PASSAGE'||label==='SEMANTIC POSITION'?'':label;
+}
 function storyMemoryResumePreview(record={}){
   const text=String(record.sourcePreview||'').replace(/\s+/g,' ').trim();
   if(text)return text.length>78?text.slice(0,77).trimEnd()+'…':text;
-  if(record.canonicalLocator)return `정확한 원문 위치 · ${storyMemoryResumeLocatorLabel(record)}`;
+  if(record.canonicalLocator)return ['정확한 원문 위치',storyMemoryResumeLocatorDisplayLabel(record)].filter(Boolean).join(' · ');
   return '마지막 읽던 페이지와 독서 맥락을 복원합니다.';
 }
 function storyMemoryResumePercent(content,record={}){
@@ -7387,7 +7395,7 @@ function storyMemoryResumePresentation(content,record={}){
     title:content?.kind==='bible'?unit:`${collection} · ${unit}`,
     meta:record.authoritative?'최근 읽은 곳 · 정확한 원문 위치 저장':'최근 읽은 곳 · 로컬 진행상태',
     preview:storyMemoryResumePreview(record),
-    progressText:`${unit} · ${position}`,
+    progressText:[unit,position].filter(Boolean).join(' · '),
     pct:storyMemoryResumePercent(content,record)
   };
 }
@@ -7476,7 +7484,7 @@ progressVisual=function(p){
   if(p?.__exactContinue&&p.__presentation)return {pct:p.__presentation.pct,label:p.__presentation.progressText};
   if(p?.contentId){
     const content=storyMemoryResolveContent(p.contentId);
-    if(content)return {pct:storyMemoryResumePercent(content,p),label:`${storyMemoryResumeUnitLabel(content,p)} · ${storyMemoryResumePositionLabel(content,p)}`};
+    if(content)return {pct:storyMemoryResumePercent(content,p),label:[storyMemoryResumeUnitLabel(content,p),storyMemoryResumePositionLabel(content,p)].filter(Boolean).join(' · ')};
   }
   return __smV327ProgressVisual(p);
 };
@@ -7527,8 +7535,8 @@ function storyMemorySyncLibraryContinueCard(){
     open.textContent='책 열기';delete open.dataset.resumeReady;
     return {resume:false,book:book.title};
   }
-  note.textContent=`읽던 위치 · ${p.unit} · ${storyMemoryShelfPositionLabel(p)}`;
-  text.textContent=p.record.authoritative?`정확한 위치 저장 · ${storyMemoryResumeLocatorLabel(p.record)}`:`최근 읽음 · ${storyMemoryShelfPositionLabel(p)}`;
+  note.textContent=['읽던 위치',p.unit,storyMemoryShelfPositionLabel(p)].filter(Boolean).join(' · ');
+  text.textContent=p.record.authoritative?['정확한 위치 저장',storyMemoryResumeLocatorDisplayLabel(p.record)].filter(Boolean).join(' · '):['최근 읽음',storyMemoryShelfPositionLabel(p)].filter(Boolean).join(' · ');
   bar.style.width=p.pct+'%';
   open.textContent='계속 읽기';open.dataset.resumeReady='true';
   open.title=p.preview;
@@ -7701,7 +7709,7 @@ function storyMemoryRenderShelfReadingStates(){
     const s=storyMemoryBookReadingState(book);rig.dataset.readingState=s.state;
     rig.querySelector('.book-reading-state')?.remove();
     const badge=document.createElement('div');badge.className='book-reading-state';badge.dataset.state=s.state;
-    badge.title=s.presentation?`${s.presentation.unit} · ${s.presentation.position} · ${s.relative}`:'아직 읽기 시작 전';
+    badge.title=s.presentation?[s.presentation.unit,s.presentation.position,s.relative].filter(Boolean).join(' · '):'아직 읽기 시작 전';
     const bible=book.motif==='bible';
     const bibleLabel=s.state==='complete'?'완료':s.state==='new'?'새로 시작':'읽는 중';
     /* #10538: 성경은 차례로 읽는 책이 아니므로 숫자·진도 막대 없이 상태 글자만 보인다.
@@ -7727,7 +7735,7 @@ storyMemorySyncLibraryContinueCard=function(){
     if(text){
       const parts=[
         state.presentation.record.authoritative?'정확한 위치':'최근 읽음',
-        storyMemoryResumeLocatorLabel(state.presentation.record),
+        storyMemoryResumeLocatorDisplayLabel(state.presentation.record),
         state.relative
       ].filter(part=>part && part!=='SEMANTIC POSITION');
       /* #10538: 성경 카드의 진도 표시는 숫자 없이 상태만 보여 준다. */
@@ -7779,7 +7787,7 @@ function storyMemoryExactReadingTimeline({limit=5}={}){
       relative:x.relative,
       unit:x.presentation.unit,
       position:x.presentation.position,
-      locator:storyMemoryResumeLocatorLabel(x.presentation.record),
+      locator:storyMemoryResumeLocatorDisplayLabel(x.presentation.record),
       preview:String(x.presentation.record?.sourcePreview||'').trim(),
       memoryCount:storyMemoryMemoryCountForPresentation(x.presentation),
       presentation:x.presentation
@@ -7901,7 +7909,7 @@ function storyMemoryActivityUnitLabel(record={}){
 }
 function storyMemoryActivityPositionLabel(record={}){
   const pair=storyMemoryActivityResumeRecord(record);if(!pair)return storyMemoryDisplayText(record.source||`페이지 ${Math.max(1,Number(record.page||0)+1)}`);
-  try{return storyMemoryDisplayText([storyMemoryResumePositionLabel(pair.content,pair.record),storyMemoryResumeLocatorLabel(pair.record)].filter(Boolean).join(' · '))}catch(_){return storyMemoryDisplayText(record.source||'')}
+  try{return storyMemoryDisplayText([storyMemoryResumePositionLabel(pair.content,pair.record),storyMemoryResumeLocatorDisplayLabel(pair.record)].filter(Boolean).join(' · '))}catch(_){return storyMemoryDisplayText(record.source||'')}
 }
 function storyMemoryReadingActivityTimeline({limit=12}={}){
   const events=[];
