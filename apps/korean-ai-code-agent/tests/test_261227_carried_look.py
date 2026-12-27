@@ -70,13 +70,20 @@ class Member:
         monkeypatch.setattr(detached, "POLL_INTERVAL_SECONDS", 0.05)
         self.pc, self.node, worker = pc, "node//" + secrets.token_hex(8), threading.Lock()
         until = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
-        self.executor = SimpleNamespace(
-            _command_port=pc, _console_lock=console_line, _node_execution_lock=lambda _dispatch: worker,
-            _post=lambda _path, fields: (200, {"claimed_until": until, "console_released": "console_released" in fields}),
-            active_dispatch_ids=lambda: ())
+        def worker_of_the_pool():
+            """Every worker has a command port of its own; the PC's locks are the process's."""
+            port = SimpleNamespace(run_command=lambda **options: pc.run_command(**options), _host_tag=None)
+            return SimpleNamespace(
+                _command_port=port, _console_lock=console_line, _node_execution_lock=lambda _dispatch: worker,
+                _post=lambda _path, fields: (200, {"claimed_until": until, "console_released": "console_released" in fields}),
+                active_dispatch_ids=lambda: ())
+
+        self.worker = worker_of_the_pool
+        self.executor = worker_of_the_pool()
         self.results = {}
 
     def start(self, name, says, *, system=False, cancel=lambda: False):
+        executor = self.executor
         dispatch = SimpleNamespace(
             dispatch_id="dsp_" + secrets.token_hex(16), nonce=secrets.token_hex(16), node_ref=self.node,
             owner_ref="owner", device_id="device", shell_detached=True, system_shell_detached=system)
@@ -85,7 +92,7 @@ class Member:
 
         def run():
             self.results[name] = run_dispatch_command(
-                self.executor, dispatch, renew_path="/renew", command="Write-Output fixture",
+                executor, dispatch, renew_path="/renew", command="Write-Output fixture",
                 cancel_probe=cancel, phase_observer=lambda *_a, **_k: None)
 
         thread = threading.Thread(target=run, daemon=True)
@@ -121,9 +128,12 @@ def member(monkeypatch, pc):
     return Member(monkeypatch, pc)
 
 
+@pytest.mark.parametrize("claimed_by", ["the-same-worker", "another-worker"])
 @pytest.mark.parametrize("system", [False, True], ids=["user", "system"])
-def test_a_launch_brings_the_end_of_the_running_job_with_its_whole_answer(member, pc, system):
+def test_a_launch_brings_the_end_of_the_running_job_with_its_whole_answer(member, pc, system, claimed_by):
     long = member.start("long", RUNNING, system=system)
+    if claimed_by == "another-worker":
+        member.executor = member.worker()
     _short, before = member.during_a_launch(long, lambda: pc.said.update({long.id: ending(long.tag, "끝".encode(), 7)}))
     long.thread.join(WAIT)
     assert pc.sent[before - 1][0] == "launch" and pc.sent[before - 1][2] == long.id
@@ -207,23 +217,19 @@ def test_a_stop_is_sent_whatever_a_launch_has_seen(member, pc, monkeypatch):
 
 
 def test_a_launch_that_is_refused_answers_nobody_and_leaves_no_watch(member, pc):
-    port, watched = object(), carried.WatchedJob(None, "node", lambda: "look")
-    watched._key = (id(port), "node")
-    with watched:
-        script, take = carried.with_look(port, "node", "launch")
+    with carried.WatchedJob("node", lambda: "look") as watched:
+        script, take = carried.with_look("node", "launch")
         assert take(b'{"ok":false}') == b'{"ok":false}' and watched.answer_since(0.0) is None
         assert script.startswith("& {\nlaunch\n}\n")
-        for elsewhere in ((port, "other"), (object(), "node")):
-            assert carried.with_look(*elsewhere, "launch") == ("launch", None)
-    assert carried.with_look(port, "node", "launch") == ("launch", None)
+        assert carried.with_look("another PC", "launch") == ("launch", None)
+    assert carried.with_look("node", "launch") == ("launch", None)
 
 
 def test_the_job_looked_at_longest_ago_is_carried_and_an_answer_counts_once_and_only_after_the_asking():
-    port = object()
-    with carried.WatchedJob(port, "node", lambda: "first") as first, carried.WatchedJob(
-            port, "node", lambda: "second") as second:
+    with carried.WatchedJob("node", lambda: "first") as first, carried.WatchedJob(
+            "node", lambda: "second") as second:
         first.looked_at, second.looked_at = 2.0, 1.0
-        script, take = carried.with_look(port, "node", "launch")
+        script, take = carried.with_look("node", "launch")
         assert "second" in script and "first" not in script
         line = MARK.search(script)[1].encode() + base64.b64encode(RUNNING)
         asked = time.monotonic()
@@ -250,10 +256,10 @@ def test_the_real_scripts_answer_for_both_jobs(tmp_path, monkeypatch, text, fits
     monkeypatch.setattr(detached, "LAUNCH_GRACE_MS", 20000)
     jobs = ["dsp_" + secrets.token_hex(16) for _ in range(2)]
     tags = [detached.detached_envelope_tag(job, secrets.token_hex(16)) for job in jobs]
-    port, seen = object(), []
+    seen = []
 
     def launch(at, words, code):
-        script, take = carried.with_look(port, "node", detached.detached_launch_script(
+        script, take = carried.with_look("node", detached.detached_launch_script(
             _command(f"[Console]::OutputEncoding=[Text.Encoding]::UTF8;Write-Output '{words}'; exit {code}")
             if len(words) < 99 else f"Write-Output ('x' * {len(words)}); cmd /c exit {code}", jobs[at], envelope_tag=tags[at]))
         # Run as the file lane runs it, with the answer in its envelope.
@@ -263,7 +269,7 @@ def test_the_real_scripts_answer_for_both_jobs(tmp_path, monkeypatch, text, fits
 
     first, _, transcript = launch(0, text, 7).partition(b"\n")
     assert first.strip() == FINISHED.strip() and parse_transcript(transcript, tags[0])[1] == 7
-    with carried.WatchedJob(port, "node", lambda: detached.detached_status_script(jobs[0], carried=True)) as watched:
+    with carried.WatchedJob("node", lambda: detached.detached_status_script(jobs[0], carried=True)) as watched:
         first, _, transcript = launch(1, "second", 3).partition(b"\n")
         answer = watched.answer_since(0.0)
     assert seen == [False, True] and first.strip() == FINISHED.strip()

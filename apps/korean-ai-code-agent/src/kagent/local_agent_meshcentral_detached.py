@@ -409,7 +409,7 @@ def run_detached_shell(
     def launched_with_look(script, **options):
         # The look is chosen when the turn has come, so it is of a job that still runs.
         with console_lock:
-            script, take = with_look(port, node_ref, script)
+            script, take = with_look(node_ref, script)
             outcome = exchange(script, "start", **options)
             return outcome if take is None else replace(outcome, output=take(outcome.output))
 
@@ -432,7 +432,7 @@ def run_detached_shell(
         # and the console was never released, so there is nothing to hand back.
         termination, code, output = parse_transcript(launched, tag)
         return MeshCentralCommandOutcome(termination, code, _without_worker_location(output, job))
-    with WatchedJob(port, node_ref, lambda: detached_status_script(
+    with WatchedJob(node_ref, lambda: detached_status_script(
             dispatch_id, system_lease=system_lease, carried=True)) as watched:
         return _watch(
             watched, exchange, dispatch_id=dispatch_id, tag=tag, started=started, console_lock=console_lock,
