@@ -46,15 +46,20 @@ def pc_tools_for_context(
         return ()
     from .chat_pc_drive import (
         CHAT_PC_TOOL_DEFINITIONS,
+        PC_EDIT_TOOL_DEFINITION,
         PC_WRITE_TOOL_DEFINITION,
         pc_write_intent,
     )
+    from .pc_yes_answer import change_tool
 
     tools = tuple(
         tool for tool in CHAT_PC_TOOL_DEFINITIONS if tool.name in allowed
     )
+    asked = change_tool(confirmation_text)
+    if asked == "files_edit" and asked in allowed:
+        return (*tools, PC_EDIT_TOOL_DEFINITION)
     if "files_write" in allowed and (
-        pc_write_intent(user_text) or pc_write_intent(confirmation_text)
+        asked is not None or pc_write_intent(user_text) or pc_write_intent(confirmation_text)
     ):
         tools = tools + (PC_WRITE_TOOL_DEFINITION,)
     return tools

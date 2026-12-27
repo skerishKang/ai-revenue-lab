@@ -64,6 +64,7 @@ class PcTurn:
     language: str = "ko"
     screen_device: str | None = None
     question: PcQuestion | None = field(default=None)
+    asked: Any = None  # 이 차례의 "네"가 답하는 서버의 질문 (pc_yes_answer)
     places: str = ""  # 이 PC에서 열린 곳의 이름표를 첫 모델에게 알리는 글
     reply: dict | None = None
 
@@ -100,6 +101,7 @@ async def begin_pc_turn(
 ) -> PcTurn:
     """이 차례의 PC를 정할 준비를 한다. 회원이 물음에 PC 이름으로 답했으면 앞의 질문으로 바꿔 잇는다."""
     from .pc_dispatch_wait_window import request_language
+    from .pc_yes_answer import asked_change, change_tool
     from .request_contract import declared_a2ui_cards
 
     asked = raw.get("device_id") if isinstance(raw, Mapping) else None
@@ -108,6 +110,8 @@ async def begin_pc_turn(
     if not eligible or uid is None or store is None:
         return turn
     request.state.pc_turn = turn
+    if conversation_id is not None and change_tool(getattr(request.state, "pc_confirmation_text", None)) is not None:
+        turn.asked = await asked_change(store, uid=uid, conversation_id=conversation_id)
     *before, now = messages
     questions = [at for at, message in enumerate(before) if is_pc_question(message)]
     if not questions or conversation_id is None:
@@ -154,7 +158,6 @@ async def _already_sent(turn, store, *, uid, conversation_id, pcs, said) -> dict
 
 async def sent_once(turn: PcTurn, conversation_id: str | None, call: Awaitable[Any]) -> Any:
     """같은 물음에 두 화면이 동시에 답하면 하나만 일한다. 늦은 쪽에는 오류 대신 이미 보냈다고 알린다."""
-    from .chat_pc_drive import _lane_outcome
     from .chat_pc_errors import ChatPCDriveError
 
     try:
@@ -162,8 +165,15 @@ async def sent_once(turn: PcTurn, conversation_id: str | None, call: Awaitable[A
     except ChatPCDriveError as exc:
         if turn.run_id is None or exc.code != "chat_pc_run_id_conflict":
             raise
-        return _lane_outcome(_COPY[turn.language]["sent"], conversation_id,
-                             turn_status="needs_confirmation", pc_outcome="needs_info")
+        return already_answered(turn.language, conversation_id)
+
+
+def already_answered(language: str, conversation_id: str | None) -> Any:
+    """이미 답한 물음에 다시 온 답. 일은 하지 않는다."""
+    from .chat_pc_drive import _lane_outcome
+
+    return _lane_outcome(_COPY[language]["sent"], conversation_id,
+                         turn_status="needs_confirmation", pc_outcome="needs_info")
 
 
 async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
@@ -175,6 +185,10 @@ async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
     )
 
     turn = getattr(getattr(request, "state", None), "pc_turn", None)
+    if turn is not None and turn.asked is not None and turn.asked.device_id is not None:
+        # "네"는 질문한 그 PC에서 하라는 말이다. 그사이 화면의 선택이 바뀌어도 다른 PC로 가지 않는다.
+        turn.device_id = turn.asked.device_id
+        return turn.device_id
     if saved.status == SAVED_SELECTION_SELECTED:
         # 회원이 화면에서 골라 둔 PC가 앞선다. 방금 누른 PC와 다르면 실행하는 쪽이 거절한다.
         if turn is not None and turn.said is None:
@@ -266,6 +280,6 @@ def _card(names: Sequence[str], notes: Sequence[str]) -> dict:
 
 
 __all__ = [
-    "PROMPTS", "PcTurn", "ask_note", "begin_pc_turn", "is_pc_question", "pending_question", "sent_once",
+    "PROMPTS", "PcTurn", "already_answered", "ask_note", "begin_pc_turn", "is_pc_question", "pending_question", "sent_once",
     "settle_turn_pc",
 ]
