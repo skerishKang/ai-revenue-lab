@@ -90,6 +90,14 @@ def test_10451_body_font_css_is_not_render_blocking():
                    for tag in blocking), (page, blocking)
 
 
+def test_10451_fallback_font_faces_stay_at_or_under_three_rules():
+    rules = []
+    for path in (ROOT / 'static' / 'css').rglob('*.css'):
+        css = path.read_text(encoding='utf-8')
+        rules += re.findall(r'@font-face\s*\{[^}]*Pretendard Fallback[^}]*\}', css)
+    assert len(rules) <= 3, f'fallback @font-face rules: {len(rules)}'
+
+
 def test_10451_body_font_fallback_keeps_layout_metrics():
     css = (ROOT / 'static' / 'css' / 'base.css').read_text(encoding='utf-8')
     assert '@font-face' in css and 'Pretendard Fallback' in css
@@ -234,8 +242,27 @@ def test_10451_about_photo_has_small_variants_and_sizes(dist):
         w, h = webp_size(path)
         assert w == width, (url, w, width)
         assert abs(h - round(oheight * width / owidth)) <= 1, (url, w, h)
-        if width < owidth:
-            assert path.stat().st_size < original.stat().st_size
+        assert path.stat().st_size < original.stat().st_size
+
+
+def test_10451_about_photo_lossy_500_keeps_frame_and_original():
+    images = ROOT / 'static' / 'images'
+    original = images / 'profile-portrait-beige.webp'
+    lossy = images / 'profile-portrait-beige-500-q90.webp'
+    assert original.is_file() and lossy.is_file()
+    assert webp_size(lossy) == (500, 641)
+    assert lossy.stat().st_size < original.stat().st_size
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        return
+    a = Image.open(original).convert('RGB')
+    b = Image.open(lossy).convert('RGB')
+    assert a.size == b.size == (500, 641)
+    diff = ImageChops.difference(a, b)
+    px = list(diff.getdata())
+    mad = sum(sum(c) for c in px) / (len(px) * 3)
+    assert mad < 2.0, mad
 
 
 def test_10451_about_photo_resize_only_no_crop_or_retouch():
@@ -271,8 +298,8 @@ def test_10451_about_photo_picks_sharp_variant_by_density(browser_site):
         finally:
             ctx.close()
     assert 'profile-portrait-beige-320.webp' in picked[1], picked
-    assert picked[2].endswith('profile-portrait-beige.webp'), picked
-    assert picked[3].endswith('profile-portrait-beige.webp'), picked
+    assert picked[2].endswith('profile-portrait-beige-500-q90.webp'), picked
+    assert picked[3].endswith('profile-portrait-beige-500-q90.webp'), picked
 
 
 def test_10451_home_hero_preloads_one_per_width_and_media_first_row_eager(dist, browser_site):
