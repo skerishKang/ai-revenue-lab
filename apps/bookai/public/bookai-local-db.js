@@ -295,8 +295,26 @@
       return {purged:expired.length};
     });
   }
-  async function clearDeletedAccount(account){
+  /* #10601: 로그아웃할 때 이 기기에 남은 그 계정의 기록을 지운다.
+     아직 서버에 올리지 못한 기록이 있으면 지우지 않고 몇 개인지 알려 준다. */
+  async function releaseAccount(){
     return enqueue(async()=>{
+      if(!owner)return {released:false,pending:0};
+      const outbox=await readMap(OUTBOX);
+      if(outbox.size)return {released:false,pending:outbox.size};
+      // 지우는 동안 화면 쪽 저장이 다시 들어오지 않게 막는다(새로 열면 풀린다).
+      retired=true;
+      const tx=connection.transaction([STORE,RECORDS,OUTBOX,META],'readwrite'),done=complete(tx);
+      for(const name of [STORE,RECORDS,OUTBOX])tx.objectStore(name).clear();
+      const meta=tx.objectStore(META);
+      meta.delete('sync-owner');
+      meta.delete('since:'+owner);
+      await done;
+      owner='';cache.clear();persisted.clear();recordMap.clear();writes=[];failure=null;
+      return {released:true,pending:0};
+    });
+  }
+  async function clearDeletedAccount(account){    return enqueue(async()=>{
       if(!account||owner!==account)return false;
       const tx=connection.transaction([STORE,RECORDS,OUTBOX,META],'readwrite'),done=complete(tx);
       for(const name of [STORE,RECORDS,OUTBOX])tx.objectStore(name).clear();
@@ -312,5 +330,5 @@
       return true;
     });
   }
-  root.BookAILocalDB=Object.freeze({migrate,get,set,init,flush,bindAccount,pending,acknowledge,merge,cursor,setCursor,clearDeletedAccount,listRecords,getRecord,purgeTrashRecords,purgeExpiredTombstones});
+  root.BookAILocalDB=Object.freeze({migrate,get,set,init,flush,bindAccount,pending,acknowledge,merge,cursor,setCursor,releaseAccount,clearDeletedAccount,listRecords,getRecord,purgeTrashRecords,purgeExpiredTombstones});
 })(window);
