@@ -13,6 +13,7 @@ from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
 
 from _support import pc_device_pairing as pairing
 from _support.connector_one_click import session
+from _support.migrated_db_template import copy_migrated_database
 from _support.owner_pc_command_route import OWNER_PC_COMMAND_PATH, mount_owner_pc_command
 from app import cpython_shared_login
 from app.control_plane_identity import IdentityBridgeError
@@ -123,6 +124,7 @@ def host(tmp_path, monkeypatch, mode):
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(cpython_shared_login, "NativeES256Signer", lambda: object())
     monkeypatch.setattr(cpython_shared_login, "NativeTokenVerifier", lambda audience: Verifier())
+    copy_migrated_database(tmp_path / "chat.sqlite3", loader="local_cpython")
     app = build_app()
     mount_owner_pc_command(app)
     assert app.state.settings.connector_account_key_enabled is (mode == "account-key")
