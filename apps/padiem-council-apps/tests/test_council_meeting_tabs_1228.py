@@ -650,3 +650,43 @@ def test_tabs_and_new_buttons_layout_and_contrast_in_five_styles(browser):
                 b = m["noticeGo"]
                 assert b["h"] >= TOUCH_MIN, (width, style, b)
                 assert contrast(b["color"], b["bg"], b["under"]) >= CONTRAST_MIN, (width, style, b)
+_SNS_TABS_JS = """() => { const tabs = Array.from(document.querySelectorAll('.council-sns-tabs .council-sns-tab'));
+    return {checks: document.querySelectorAll('.council-sns-tab-check').length,
+            rows: new Set(tabs.map(t => Math.round(t.getBoundingClientRect().top))).size,
+            tabs: tabs.map(t => ({h: t.getBoundingClientRect().height, font: parseFloat(getComputedStyle(t).fontSize)}))}; }"""
+
+
+def test_sns_phone_tabs_stay_on_one_line_and_error_marker_beside_the_first_line(browser):
+    with _open(browser, 390) as (page, state):
+        _tool(page, "sns")
+        page.locator("#councilSnsForm [name=event]").fill("주민 정원 사업 설명회")
+        page.locator("#councilSnsForm [name=content]").fill("정원 사업 신청 방법 안내")
+        page.locator("#councilSnsGenerateAll").click()
+        page.wait_for_function("() => document.querySelectorAll('.council-sns-tab-check').length === 3"
+                               " && !document.querySelector('#councilSnsGenerateAll').disabled")
+        for width in (390, 360):
+            page.set_viewport_size({"width": width, "height": HEIGHTS[width]})
+            m = page.evaluate(_SNS_TABS_JS)
+            assert m["checks"] == 3 and m["rows"] == 1, (width, m)
+            assert all(t["font"] == 16 and t["h"] >= TOUCH_MIN for t in m["tabs"]), (width, m)
+        # a ✓ that comes or goes never changes the number of rows
+        page.locator("#councilSnsEdit").click()
+        page.locator("#councilSnsOutput").fill("")
+        page.wait_for_function("() => document.querySelectorAll('.council-sns-tab-check').length === 2")
+        m = page.evaluate(_SNS_TABS_JS)
+        assert m["checks"] == 2 and m["rows"] == 1, m
+        # #10580 나: the '!' sits beside the first line of a wrapped error notice
+        page.set_viewport_size({"width": 390, "height": HEIGHTS[390]})
+        page.locator("#councilBack").click()
+        _tool(page, "meeting")
+        state["fail_chat"]["meeting"] = 1
+        _fill_meeting(page)
+        page.locator("#councilMeetingGenerate").click()
+        page.wait_for_function("() => document.querySelector('#councilMeetingNotice').dataset.tone === 'error'")
+        marker = page.evaluate("""() => { const line = document.querySelector('#councilMeetingNotice');
+            const rng = document.createRange(); rng.selectNodeContents(line.firstChild);
+            const before = getComputedStyle(line, '::before');
+            return {align: before.alignSelf, row: before.gridRowStart, col: before.gridColumnStart,
+                    textH: rng.getBoundingClientRect().height}; }""")
+        assert marker["align"] == "start" and marker["row"] == "1" and marker["col"] == "1", marker
+        assert marker["textH"] >= 40, marker

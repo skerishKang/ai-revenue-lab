@@ -3540,7 +3540,9 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   grid-column: 1;
   grid-row: 1;
   justify-self: center;
-  align-self: center;
+  /* #10580 나: the '!' sits beside the first line of a two-line-or-longer
+     message, never floated to the vertical middle of the notice. */
+  align-self: start;
 }
 .council-tool-notice.council-notice-error > .council-notice-retry {
   grid-column: 2;
@@ -3974,3 +3976,11 @@ html[data-style="dark"] .council-book-period input {
 }
 .council-book-notes h3 { margin: 0 0 6px; font-size: 15px; }
 .council-book-notes-list p { margin: 4px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+/* #10580 가: on a phone the three SNS media tabs keep one line even with a ✓
+   on all three. Only the inner padding and gaps shrink; the label stays 16px
+   and every tab stays 44px tall. */
+@media (max-width: 390px) {
+  .council-sns-tabs { gap: 4px; }
+  .council-sns-tabs .council-sns-tab { padding: 0 6px; }
+  .council-sns-tab-check { margin-left: 2px; font-size: 13px; }
+}
