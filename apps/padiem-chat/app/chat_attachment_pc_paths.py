@@ -29,6 +29,9 @@ _PATH_EXT = re.compile(r"([^\s\"'<>|/\\]{1,120}" + _EXT + ")", re.IGNORECASE)
 _NAMED_FILE = re.compile(r"[^\s\"'<>|,]+?" + _EXT, re.IGNORECASE)
 _ENDS_WITH_EXT = re.compile(_EXT + r"\Z", re.IGNORECASE)
 _UP_TO_EXT = re.compile(r"(.*" + _EXT + r")[^A-Za-z0-9.\\/]*\Z", re.IGNORECASE)
+_HANGUL_TAIL = re.compile(r"[\uac00-\ud7a3]+\Z")
+_FILE_PARTICLE = re.compile(
+    r"(?P<file>" + _EXT + r")(?P<tail>[\uac00-\ud7a3]+)\Z", re.IGNORECASE)
 
 
 def _root_labels(roots: Any) -> list[str]:
@@ -39,21 +42,46 @@ def _root_labels(roots: Any) -> list[str]:
     ]
 
 
-def _path_candidates(user_text: str, default_name: str, roots: Any) -> list[str]:
-    candidates: list[str] = []
-    for pattern in (_PATH_QUOTED, _PATH_WINDOWS, _PATH_EXT):
-        for match in pattern.finditer(user_text):
-            value = match.group(1).strip()
-            if value and value not in candidates:
-                candidates.append(value)
-    for label in _root_labels(roots):
-        if label in user_text:
-            candidate = label + "/" + default_name
-            if candidate not in candidates:
-                candidates.append(candidate)
-    if default_name not in candidates:
-        candidates.append(default_name)
-    return candidates
+def _overlaps(position: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(start <= position < end for start, end in spans)
+
+
+def _join_folder(folder: str, name: str) -> str:
+    sep = "\\" if "\\" in folder else "/"
+    return folder.rstrip("\\/") + sep + name
+
+
+def _written_new_names(user_text: str, spans: Sequence[tuple[int, int]]) -> list[str]:
+    """File names with an extension written outside the named path spans."""
+    names: list[str] = []
+    for match in _PATH_EXT.finditer(user_text):
+        if _overlaps(match.start(), spans):
+            continue
+        value = match.group(1).strip()
+        if value not in names:
+            names.append(value)
+    return names
+
+
+def _root_particle_folder(value: str, roots: Any) -> str | None:
+    """Approved root before a trailing Korean particle, or None.
+
+    Only an exact root prefix followed by Hangul is decisive, so a real folder
+    whose name ends in that syllable is never cut by a blanket rule.
+    """
+    text = value.replace("\\", "/")
+    for root in (roots or ()):
+        if not isinstance(root, Mapping):
+            continue
+        raw = root.get("path")
+        if not isinstance(raw, str) or not raw:
+            continue
+        base = raw.replace("\\", "/").rstrip("/")
+        if base and text.casefold().startswith(base.casefold()):
+            tail = text[len(base):]
+            if tail and _HANGUL_TAIL.fullmatch(tail):
+                return value[:len(value) - len(tail)]
+    return None
 
 
 def _placed(roots: Any, candidate: str) -> tuple[str, str] | None:
@@ -67,10 +95,53 @@ def _placed(roots: Any, candidate: str) -> tuple[str, str] | None:
 
 
 def _pick_attachment_path(roots: Any, user_text: str, default_name: str) -> str | None:
-    for candidate in _path_candidates(user_text, default_name, roots):
-        if _placed(roots, candidate) is not None:
-            return candidate
-    return None
+    quoted = [(m.start(), m.end(), m.group(1).strip())
+              for m in _PATH_QUOTED.finditer(user_text)]
+    quoted_spans = [(start, end) for start, end, _ in quoted]
+    windows = [(m.start(), m.end(), m.group(1).strip())
+               for m in _PATH_WINDOWS.finditer(user_text)
+               if not _overlaps(m.start(), quoted_spans)]
+    spans = [*quoted_spans, *((start, end) for start, end, _ in windows)]
+
+    for _start, _end, value in quoted:
+        if _placed(roots, value) is not None:
+            return value
+    name_written, *other_names = _written_new_names(user_text, spans) or [""]
+    for _start, _end, value in windows:
+        folder = _root_particle_folder(value, roots)
+        if folder is not None:
+            if other_names:
+                return None
+            chosen = _join_folder(folder, name_written or default_name)
+            return chosen if _placed(roots, chosen) is not None else None
+        trimmed = _FILE_PARTICLE.search(value)
+        if trimmed is not None:
+            candidate = value.removesuffix(trimmed.group("tail"))
+            if _placed(roots, candidate) is not None:
+                return candidate
+        if _HANGUL_TAIL.search(value) and name_written:
+            # A folder whose real name ends in that Hangul and the same folder
+            # with a particle attached are both possible. Ask instead of guessing.
+            return None
+        if _placed(roots, value) is not None:
+            return value
+    for _start, _end, value in quoted:
+        if _placed(roots, value) is None and name_written and not other_names:
+            chosen = _join_folder(value, name_written)
+            if _placed(roots, chosen) is not None:
+                return chosen
+    labels = [label for label in _root_labels(roots) if label in user_text]
+    if name_written and labels:
+        if not other_names and len(labels) == 1:
+            chosen = _join_folder(labels[0], name_written)
+            if _placed(roots, chosen) is not None:
+                return chosen
+        return None
+    for label in labels:
+        chosen = label + "/" + default_name
+        if _placed(roots, chosen) is not None:
+            return chosen
+    return default_name if _placed(roots, default_name) is not None else None
 
 
 def _written_values(user_text: str, names: Sequence[str]) -> list[str]:
