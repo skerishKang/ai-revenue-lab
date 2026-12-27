@@ -7,6 +7,7 @@ import base64
 import json
 import logging
 import re
+from functools import partial
 from collections.abc import Mapping
 from contextlib import aclosing
 from typing import Any
@@ -40,7 +41,8 @@ from .harness_stream_round import consume_first_visible, round_failure
 from .chat_answer_end import finished_answer_frames
 from .chat_attachment_links import keep_saved_turn
 from .chat_attachment_dispatch import complete_with_followup, grounded_for_followup, stream_with_followup
-from .chat_attachment_followup import bind_followup
+from .chat_attachment_followup import FILE_NOTE, bind_followup
+from .chat_file_first import cites_web, file_before_search, pc_tool_choice
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming, ended_in_error
 from .identity_call_map import link_run
@@ -1107,7 +1109,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
     timing.mark("calendar")
     return None, util_scope, google_connector_turn
 
-async def _api_chat_stream_grounding(request, timing, messages, skill, reference_context, drive_context, identity_question, pc_work_result, util_scope, raw):
+async def _api_chat_stream_grounding(request, timing, messages, skill, reference_context, drive_context, identity_question, pc_work_result, util_scope, raw, uid=None):
     auto_grounding: AutoGroundingService = request.app.state.auto_grounding
     grounding_notice = {}
     auto_plan = None
@@ -1117,7 +1119,9 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
             skill=skill,
             additional_system_context=reference_context,
             util_scope=util_scope,
-            **({"explicit_search": True} if raw.get("web_search") else {}),
+            **({"explicit_search": True} if raw.get("web_search") else {"file_first": partial(
+                file_before_search, request, uid, messages=messages, context=reference_context, pressed=False,
+            )} if uid and raw.get("conversation_id") else {}),
         )
     except GroundingError as exc:
         grounding_notice = grounding_fallback_fields(exc)
@@ -1167,6 +1171,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     )
     client = apply_guard_to_client(client, guard)
     pc_tools, tool_choice = pressed_pc_tools(request, pc_tools, _last_user_text(messages), other_tools=connector_tools)
+    tool_choice = await pc_tool_choice(request, uid, messages, reference_context, _last_user_text(messages), tool_choice)
     request.state.offered_pc_tools = frozenset(getattr(tool, "name", None) for tool in pc_tools)
     turn_tools = pc_tools + connector_tools
     # #7165: the context sentence follows the tools on this turn (PC tools
@@ -1249,12 +1254,12 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     calendar_response, util_scope, google_connector_turn = await _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id)
     if calendar_response is not None: return calendar_response
     await record_util_for_request(request, util_scope)
-    grounding_notice, auto_plan, reference_context, client = await _api_chat_stream_grounding(request, timing, messages, skill, reference_context, drive_context, identity_question, pc_work_result, util_scope, raw)
+    bind_followup(request, conversation_id, effective_project_id)
+    grounding_notice, auto_plan, reference_context, client = await _api_chat_stream_grounding(request, timing, messages, skill, reference_context, drive_context, identity_question, pc_work_result, util_scope, raw, uid)
     skill_error, skill_use, reference_context = await maybe_chat_skill_context(request, raw, latest_user_text, reference_context)
     if skill_error is not None:
         return skill_error
     turn_evidence = _note_stream_turn_metrics(request, raw, conversation_id, messages, reference_context, auto_plan)
-    bind_followup(request, conversation_id, effective_project_id)
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, card_guide=declared_card_guide(raw))
@@ -1291,9 +1296,12 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         answer_parts=answer_parts, message=message)
                     return {**payload, **cut_answer_fields(guard, code, answer_parts, payload.get("conversation_id"))}
                 def finished_answer(event):
+                    prepared = getattr(auto_plan, "prepared", None)
+                    if prepared is not None and not cites_web(request, "".join(answer_parts), prepared.evidence, pressed=bool(raw.get("web_search"))):
+                        prepared = None
                     return finished_answer_frames(
                         request, timing=timing, guard=guard, parts=answer_parts, event=event,
-                        notice=grounding_notice, prepared=getattr(auto_plan, "prepared", None), drive_sources=drive_sources,
+                        notice=grounding_notice, prepared=prepared, drive_sources=drive_sources,
                         sources=answer_sources, saving=uid is not None and store is not None and bool(latest_user),
                         question=latest_user, project_id=effective_project_id, project=project,
                         project_files_used=project_files_used)
@@ -1623,6 +1631,12 @@ async def api_chat(request: Request) -> JSONResponse:
                     util_scope=util_scope,
                     **({"explicit_search": True} if raw.get("web_search") else {}),
                 )
+                if await file_before_search(
+                        request, uid, auto_decision, messages, reference_context, pressed=bool(raw.get("web_search")),
+                        scope=(conversation_id, effective_project_id), attachments=attachments):
+                    auto_decision = None
+                    if document_attachments:
+                        reference_context = join_system_context(reference_context, FILE_NOTE)
 
                 async def _plain_completion() -> dict[str, Any]:
                     client: B14Client = request.app.state.b14_client
@@ -1659,6 +1673,9 @@ async def api_chat(request: Request) -> JSONResponse:
                         # the same selected model answers without web sources.
                         result = await _plain_completion()
                         result.update(grounding_fallback_fields(exc))
+                    if result.get("evidence") and not cites_web(request, result["answer"], result["evidence"], pressed=bool(raw.get("web_search"))):
+                        for name in ("answer_status", "evidence", "tool"):
+                            result.pop(name, None)
                 else:
                     result = await _plain_completion()
                     # #6090: an automatic search skipped because the request is a

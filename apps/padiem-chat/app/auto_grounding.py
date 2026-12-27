@@ -142,6 +142,7 @@ class AutoGroundingService:
         explicit_search: bool = False,
         util_scope: str | None = None,
         official_supplement: bool = True,
+        file_first: Callable[[SearchDecision], Awaitable[bool]] | None = None,
     ) -> AutoGroundingPlan:
         decision = self.decide(messages, skill=skill, explicit_search=explicit_search, util_scope=util_scope)
         if not decision.requires_search:
@@ -151,6 +152,8 @@ class AutoGroundingService:
             if decision.reason == AUTOMATIC_SEARCH_OVER_QUERY_CAP and decision.evidence_required:
                 error = search_query_too_long_error()
             return AutoGroundingPlan(decision=decision, prepared=None, error=error)
+        if file_first is not None and await file_first(decision):
+            return AutoGroundingPlan(decision=decision, prepared=None)
 
         try:
             prepared = await prepare_search_grounding(
