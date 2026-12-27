@@ -3409,7 +3409,8 @@
             const draftKey = snsPosts[savedDraft.platform] ? savedDraft.platform : platform;
             const draftRec = snsPosts[draftKey];
             draftRec.text = savedDraft.text;
-            draftRec.savedText = savedDraft.text;
+            // A restored draft counts as unsaved, as it always has: 새 글 시작
+            // asks before clearing it.
             draftRec.failed = false;
             result.hidden = false;
             setPlatform(draftKey);
