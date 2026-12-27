@@ -46,14 +46,14 @@ def tool_of(change):
 
 
 class Changing(external.ExternalAi):
-    """PC 두 대가 켜진 회원. 첫 모델은 건네받은 도구만 부르고, 없으면 글로 답한다."""
+    """PC 두 대가 켜진 회원. 첫 모델은 건네받은 도구만 부르고, 없거나 ``talks``이면 글로 답한다."""
 
     def __init__(self, monkeypatch, tmp_path, change, steps):
         super().__init__(monkeypatch, tmp_path)
         if external.SHELL is None:
             monkeypatch.setattr(external, "_stand_in", _stand_in)
         (self.disk / "메모.txt").write_text(BEFORE, encoding="utf-8")
-        self.steps, self.offered, self.text = steps, [], ANSWER
+        self.steps, self.offered, self.text, self.talks = steps, [], ANSWER, False
         home = link(LAPTOP)
         root = {"root_ref": "root-" + FOLDER, "label": FOLDER, "state": "active",
                 "path": str(self.disk) if external.SHELL else "C:\\disk"}
@@ -65,7 +65,7 @@ class Changing(external.ExternalAi):
         async def stream_text_auto(_messages, *, tools=(), **_options):
             self.offered.append([tool.name for tool in tools])
             self.model.choice = (chosen, {})
-            if chosen in self.offered[-1]:
+            if chosen in self.offered[-1] and not self.talks:
                 yield _call(chosen)
                 return
             yield event(delta_content=self.text)

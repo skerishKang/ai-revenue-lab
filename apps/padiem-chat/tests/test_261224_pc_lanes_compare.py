@@ -43,7 +43,7 @@ RIGHT = {
     "도중에 PC가 꺼짐": ({"reachable": False}, {
         "ended": "error", "steps": ["tool_started", "tool_failed"], "sent_to_pc": 0, "saved": FAILED}),
     "PC가 꺼져 있음": ({"online": False}, NOT_SENT),
-    "건네지 않은 도구": ({"events": (tool_call("files_write"),)}, {
+    "건네지 않은 도구": ({"events": (tool_call("files_edit"),)}, {
         "ended": "error", "steps": [], "sent_to_pc": 0, "saved": FAILED}),
     "받는 쪽이 떠남": ({"script": HANG, "leaves": True}, {
         "status": None, "ended": None, "names_conversation": False, "steps": [], "saved": QUESTION}),

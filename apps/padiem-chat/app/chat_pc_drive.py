@@ -385,14 +385,15 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
     ),
 )
 
-#: The one extra tool a turn that asks for a change is offered. It is kept out
-#: of the read set above, so a turn that only asks what is there can never
-#: select a write.
+#: The tool that changes files and folders. The model picks it from the whole request;
+#: choosing it changes nothing by itself, because the Engine compares each action with the
+#: owner's own words and asks before it runs. A turn that refuses every change it names is
+#: not offered it.
 PC_WRITE_TOOL_DEFINITION = ToolDefinition(
     name="files_write",
     description=(
-        "Save, change, fix, move, rename or delete a file on the user's "
-        "verified PC when the user asks to write one. The previous contents "
+        "Save, change, fix, move, rename or delete a file, or create a folder, "
+        "on the user's verified PC when the user asks for it. The previous contents "
         "are kept as a backup, and the answer says which file changed and "
         "where the backup is."
     ),
@@ -578,13 +579,15 @@ def pc_write_intent(user_text: Any) -> bool:
     one change and asks for another is still a write turn.
     """
 
+    return any(not denied for denied in _write_words(user_text))
+
+
+def _write_words(user_text: Any) -> list[bool]:
+    """For each word that names a change, whether the turn denies it."""
+
     if not isinstance(user_text, str):
-        return False
-    for match in _PC_WRITE_INTENT.finditer(user_text):
-        if _write_word_denied(user_text, match):
-            continue
-        return True
-    return False
+        return []
+    return [_write_word_denied(user_text, match) for match in _PC_WRITE_INTENT.finditer(user_text)]
 
 
 def _write_word_denied(user_text: str, match: "re.Match[str]") -> bool:
@@ -667,8 +670,9 @@ def pc_edit_intent(user_text: Any) -> bool:
 
 
 def pc_tools_for_turn(user_text: Any) -> tuple[ToolDefinition, ...]:
-    """The declared PC tools: always the read set, plus write (and edit) when asked."""
-    if not pc_write_intent(user_text):
+    """The declared PC tools: the read set and write, unless the turn refuses changes; edit when asked."""
+    denied = _write_words(user_text)
+    if denied and all(denied):
         return CHAT_PC_TOOL_DEFINITIONS
     edits = (PC_EDIT_TOOL_DEFINITION,) if pc_edit_intent(user_text) else ()
     return (*CHAT_PC_TOOL_DEFINITIONS, PC_WRITE_TOOL_DEFINITION, *edits)

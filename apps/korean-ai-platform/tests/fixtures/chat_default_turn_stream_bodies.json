@@ -669,7 +669,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, change, fix, move, rename or delete a file on the user's verified PC when the user asks to write one. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],
@@ -808,7 +808,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, change, fix, move, rename or delete a file on the user's verified PC when the user asks to write one. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],
@@ -947,7 +947,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, change, fix, move, rename or delete a file on the user's verified PC when the user asks to write one. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],

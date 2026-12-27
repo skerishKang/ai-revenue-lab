@@ -63,6 +63,7 @@ def _external_material_observation(record) -> bool:
 
 _VERBS = {"delete": "지울까요", "move": "옮길까요", "write": "저장할까요",
           "edit": "이렇게 바꿀까요", "mkdir": "만들까요"}
+_NOUNS = {"mkdir": "폴더"}
 _INTENT = {
     "edit": re.compile(r"(?:찾아.{0,6}바꿔|바꿔\s*줘|고쳐|수정|편집|줄\s*바꿔|\b(?:edit|replace|find and replace)\b)", re.I),
     "delete": re.compile(r"(?:지워|지우|지울|삭제|제거|\b(?:delete|remove|erase)\b)", re.I),
@@ -244,7 +245,7 @@ class PcActionHarness:
             re.escape(_VERBS[op]) + r"\s*\?", assistant["content"].splitlines()[0]))
         if _YES.fullmatch(speech) and len(choices) == 1 and question_intent:
             selected = choices[0]
-        from app.pc_action_delegation import confirmed_delegation_action
+        from app.pc_action_delegation import confirmed_delegation_action, folder_question
 
         delegation_confirmation = confirmed_delegation_action(tool_id, arguments, self.records)
         if delegation_confirmation:
@@ -262,7 +263,7 @@ class PcActionHarness:
         # IDs express ordering, never a claim that a tool has already executed.
         external = external or any(_external_material_tool(tool) for tool in preceding_tool_ids)
         if external:
-            return f"읽은 자료에 이어 `{path}` 파일을 {_VERBS[op]}?"
+            return f"읽은 자료에 이어 `{path}` {_NOUNS.get(op, '파일')}{'를' if op in _NOUNS else '을'} {_VERBS[op]}?"
 
         explicit = _paths(speech)
         if _mentions(speech, path):
@@ -278,7 +279,8 @@ class PcActionHarness:
         # a full path already shown to the user, never a model-only listing.
         known_path = any(_normal(p) == _normal(path) for p in shown + previous_user_paths)
         if not relevant or not any(_normal(p) == _normal(path) or (known_path and _same_target(p, path)) for p in relevant):
-            return self._ask(op, candidates)
+            # A new folder has no file path to quote. Show where it would go and ask about exactly that.
+            return folder_question(arguments) if op == "mkdir" else self._ask(op, candidates)
         matching = [p for p in candidates if _same_target(path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1], p)]
         named_exactly = any(_normal(p) == _normal(path) for p in relevant)
         if (len(relevant) > 1 and selected is None and op != "move") or (len(matching) > 1 and not named_exactly):
@@ -297,11 +299,13 @@ class PcActionHarness:
 
     @staticmethod
     def _ask(op, candidates, target=None):
+        noun = _NOUNS.get(op, "파일")
+        particle = "를" if op in _NOUNS else "을"
         if target:
-            return f"`{target}` 파일을 정말 {_VERBS[op]}?"
+            return f"`{target}` {noun}{particle} 정말 {_VERBS[op]}?"
         candidates = _unique(candidates)
         if not candidates:
-            return NeedsInfoQuestion(f"어떤 파일을 {_VERBS[op]}? 대상 파일의 경로를 알려 주세요.")
+            return NeedsInfoQuestion(f"어떤 {noun}{particle} {_VERBS[op]}? 대상 {noun}의 경로를 알려 주세요.")
         labels = [chr(ord("①") + i) if i < 20 else f"{i + 1}." for i in range(len(candidates))]
         return NeedsInfoQuestion(
-            f"어떤 파일을 {_VERBS[op]}?\n" + "\n".join(f"{label} `{p}`" for label, p in zip(labels, candidates)))
+            f"어떤 {noun}{particle} {_VERBS[op]}?\n" + "\n".join(f"{label} `{p}`" for label, p in zip(labels, candidates)))

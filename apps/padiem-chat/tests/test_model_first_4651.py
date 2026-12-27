@@ -254,7 +254,7 @@ def test_direct_path_uses_the_same_dispatch_guard(monkeypatch):
 
 def test_unoffered_tool_call_is_refused_before_the_lane(monkeypatch):
     b14 = _B14(
-        [ChatStreamEvent(tool_call=ChatToolCall(id="tc1", name="files_write", arguments={}))]
+        [ChatStreamEvent(tool_call=ChatToolCall(id="tc1", name="files_edit", arguments={}))]
     )
     sent = []
     app, bridge, _ = _app(monkeypatch, b14, online=True)
@@ -265,7 +265,7 @@ def test_unoffered_tool_call_is_refused_before_the_lane(monkeypatch):
 
     monkeypatch.setattr(chat_pc_drive, "execute_chat_pc_drive_lane", lane)
     frames = _frames(_send(app, "내 PC의 파일 목록만 보여줘", tier="free"))
-    assert "files_write" not in {tool.name for tool in b14.calls[0]["tools"]}
+    assert "files_edit" not in {tool.name for tool in b14.calls[0]["tools"]}
     assert frames[-1]["type"] == "error"
     assert frames[-1]["error"]["code"] == "chat_pc_tool_unsupported"
     assert sent == bridge.requests == []

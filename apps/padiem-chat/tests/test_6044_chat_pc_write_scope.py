@@ -57,7 +57,7 @@ def test_a_write_request_opens_the_files_write_scope():
     assert allowed in bridge
 
 
-def test_a_read_request_does_not_open_the_write_scope():
+def test_a_read_tool_does_not_open_the_write_scope():
     for tool_name in ("query_drives", "files_list", "files"):
         plan = chat_pc_drive.chat_pc_plan_for_tool(tool_name)
         assert plan is not None, tool_name
@@ -65,8 +65,10 @@ def test_a_read_request_does_not_open_the_write_scope():
         assert not (tool_ids & WRITE_TOOL_IDS), tool_name
 
     read_names = {tool.name for tool in chat_pc_drive.pc_tools_for_turn("폴더에 뭐가 있는지 알려 줘")}
-    assert read_names == {"query_drives", "files_list", "files", "browser"}
-    assert "files_write" not in read_names
+    # The model picks from the whole request; the Engine asks before a change runs.
+    assert read_names == {"query_drives", "files_list", "files", "browser", "files_write"}
+    denied = {tool.name for tool in chat_pc_drive.pc_tools_for_turn("아무것도 삭제하지 말고 목록만 보여 줘")}
+    assert "files_write" not in denied
     assert chat_pc_drive.pc_write_intent("이름을 최종으로 바꿔 줘")
     assert not chat_pc_drive.pc_write_intent("지난주 회의록 읽어 줘")
 
