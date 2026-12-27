@@ -389,9 +389,11 @@ def contrast(ink, surface, under="rgb(255, 255, 255)"):
 
 
 def test_one_press_builds_three_in_order_and_each_tab_keeps_its_own(browser):
-    with _open(browser, 390, chat_delay={"blog": 0.8}) as (page, state):
+    # One press builds all three; typing on during the build mixes into none,
+    # and moving tabs while building never moves a post or shows the empty line.
+    with _open(browser, 390, chat_delay={"blog": 0.4}) as (page, state):
         _tool(page, "sns")
-        _fill(page)
+        _fill(page, event="겨울 정원 행사", content="정원 행사 내용")
         page.locator("#councilSnsGenerateAll").click()
         page.wait_for_function(
             "() => (document.querySelector('#councilSnsNotice').textContent || '').includes('3개 중 1개 만드는 중 — 블로그')")
@@ -400,12 +402,24 @@ def test_one_press_builds_three_in_order_and_each_tab_keeps_its_own(browser):
             all: document.querySelector('#councilSnsGenerateAll').disabled,
             save: document.querySelector('#councilSnsSave').disabled })""")
         assert busy == {"gen": True, "all": True, "save": True}, busy
+        page.locator("#councilSnsForm [name=event]").fill("나중에 바꾼 행사")
+        _tab(page, "instagram")
+        assert page.locator("#councilSnsEmptyLine").is_hidden()
+        assert page.locator("#councilSnsEmptyLine").text_content() == ""
+        assert page.locator('.council-sns-tab[data-platform="instagram"]').get_attribute("aria-pressed") == "true"
         _batch_done(page)
         page.wait_for_function(
             "() => document.querySelector('#councilSnsNotice').textContent === '세 매체 글이 준비됐습니다. 탭을 눌러 확인하세요.'")
-        # one at a time, in the order blog -> facebook -> instagram
+        # one at a time, in the order blog -> facebook -> instagram, from the press-time form
         assert [c["platform"] for c in state["chat"]] == list(PLATFORMS), state["chat"]
         assert state["chat_max"] == 1, state["chat_max"]
+        for call in state["chat"]:
+            assert "행사명: 겨울 정원 행사" in call["prompt"], call["prompt"]
+            assert "나중에 바꾼 행사" not in call["prompt"], call["prompt"]
+        # the tab the owner moved to was never changed by the build
+        page.wait_for_function(
+            "() => document.querySelector('#councilSnsOutput').value === '인스타그램 본문입니다.'")
+        assert page.locator('.council-sns-tab[data-platform="instagram"]').get_attribute("aria-pressed") == "true"
         for key in PLATFORMS:
             _tab(page, key)
             page.wait_for_function(
@@ -420,7 +434,6 @@ def test_one_press_builds_three_in_order_and_each_tab_keeps_its_own(browser):
         # the request text is the shipped buildSnsPrompt with only the medium changed
         assert "다음 행사 정보를 바탕으로 블로그 게시글:" in state["chat"][0]["prompt"]
         assert "다음 행사 정보를 바탕으로 인스타그램 게시글:" in state["chat"][2]["prompt"]
-        assert "행사명: 주민 정원 사업 설명회" in state["chat"][1]["prompt"]
 
 
 def test_tab_without_a_post_hides_the_result_and_hand_edits_stay(browser):
@@ -443,27 +456,6 @@ def test_tab_without_a_post_hides_the_result_and_hand_edits_stay(browser):
         assert _output(page) == "손으로 고친 블로그 글"
         assert page.locator("#councilSnsEmptyLine").is_hidden()
         assert page.locator("#councilSnsResult").is_visible()
-
-
-def test_switching_tabs_while_building_never_moves_the_post(browser):
-    with _open(browser, 390, chat_delay={"blog": 0.8}) as (page, state):
-        _tool(page, "sns")
-        _fill(page)
-        page.locator("#councilSnsGenerateAll").click()
-        _tab(page, "instagram")
-        # #10579 6: while building, the '아직 없습니다' line never shows.
-        assert page.locator("#councilSnsEmptyLine").is_hidden()
-        assert page.locator("#councilSnsEmptyLine").text_content() == ""
-        _batch_done(page)
-        page.wait_for_function(
-            "() => document.querySelector('#councilSnsOutput').value === '인스타그램 본문입니다.'")
-        # the tab the owner moved to was never changed by the build
-        assert page.locator('.council-sns-tab[data-platform="instagram"]').get_attribute("aria-pressed") == "true"
-        _tab(page, "blog")
-        page.wait_for_function(
-            "() => document.querySelector('#councilSnsOutput').value === '블로그 제목\\n\\n블로그 본문입니다.'")
-        _tab(page, "facebook")
-        page.wait_for_function("() => document.querySelector('#councilSnsOutput').value === '페이스북 본문입니다.'")
 
 
 def test_second_failure_keeps_first_and_third_and_retry_rebuilds_that_one(browser):
@@ -519,21 +511,6 @@ def test_two_failures_show_both_rows_and_login_loss_stops_at_once(browser):
             "() => document.querySelector('#councilSnsNotice').textContent.includes('로그인이 필요합니다')")
         assert [c["platform"] for c in state["chat"]] == ["blog", "facebook"], state["chat"]
         assert page.locator("#councilSnsNotice .council-notice-retry").count() == 1
-
-
-def test_typing_during_the_build_mixes_into_no_post(browser):
-    with _open(browser, 390, chat_delay={"blog": 0.6}) as (page, state):
-        _tool(page, "sns")
-        _fill(page, event="겨울 정원 행사", content="정원 행사 내용")
-        page.locator("#councilSnsGenerateAll").click()
-        page.wait_for_function(
-            "() => (document.querySelector('#councilSnsNotice').textContent || '').includes('만드는 중')")
-        page.locator("#councilSnsForm [name=event]").fill("나중에 바꾼 행사")
-        _batch_done(page)
-        assert len(state["chat"]) == 3
-        for call in state["chat"]:
-            assert "행사명: 겨울 정원 행사" in call["prompt"], call["prompt"]
-            assert "나중에 바꾼 행사" not in call["prompt"], call["prompt"]
 
 
 def test_save_all_uses_own_names_renames_a_clash_and_writes_the_roster_once(browser):
@@ -725,7 +702,6 @@ def test_new_buttons_clear_layout_and_contrast_in_five_styles(browser):
             for style in STYLES:
                 # the five styles are one html[data-style] switch on the same page
                 page.evaluate("s => { document.documentElement.dataset.style = s; }", style)
-                page.wait_for_timeout(40)
                 m = page.evaluate(_LAYOUT_SHAPE)
                 assert m["overflow"] <= 0, (width, style, m)
                 for b in m["buttons"]:
@@ -746,7 +722,7 @@ _MARKER_SHAPE = """() => { const line = document.querySelector('#councilSnsNotic
           rowCount: box.querySelectorAll('.council-sns-failure-row').length}; }"""
 
 def test_batch_result_shows_preview_with_photo_and_button_names_match(browser):
-    with _open(browser, 390, chat_delay={"facebook": 0.5}) as (page, state):
+    with _open(browser, 390, chat_delay={"facebook": 0.3}) as (page, state):
         _tool(page, "sns")
         _fill(page)
         _photo(page, ["현장.png"])
@@ -919,12 +895,12 @@ def test_each_failure_row_retries_only_its_own_medium(browser):
         assert len([f for f in state["files"].values() if f["doc_kind"] == "sns"]) == 3
 
 def test_empty_line_shows_only_between_media_and_lines_up_with_the_form(browser):
-    with _open(browser, 390, fail_chat={"facebook": 1}, chat_delay={"blog": 0.5}) as (page, state):
+    with _open(browser, 390, fail_chat={"facebook": 1}, chat_delay={"blog": 0.3}) as (page, state):
         _tool(page, "sns")
         for width in (390, 1280):
             if width != 390:
                 # same tab, wider window: the second width needs no second browser.
-                _reset(fail_chat={"facebook": 1}, chat_delay={"blog": 0.5})
+                _reset(fail_chat={"facebook": 1}, chat_delay={"blog": 0.3})
                 page.set_viewport_size({"width": width, "height": HEIGHTS[width]})
                 page.goto(BASE)
                 page.locator("#councilAuthAction", has_text="내 계정").wait_for()
@@ -954,12 +930,11 @@ def test_phone_buttons_share_the_line_and_only_the_pressed_one_says_busy(browser
         _tool(page, "sns")
         for width in (360, 390, PHONE_MAX):
             page.set_viewport_size({"width": width, "height": HEIGHTS[width]})
-            page.wait_for_timeout(30)
             m = page.evaluate(_PHONE_JS)
             assert abs(m["gw"] - m["aw"]) <= EDGE_TOLERANCE and abs(m["aw"] - m["fw"]) <= EDGE_TOLERANCE, (width, m)
             assert m["atop"] >= m["gbottom"] - EDGE_TOLERANCE, (width, m)
         page.set_viewport_size({"width": 390, "height": HEIGHTS[390]})
-        state["chat_delay"]["blog"] = 0.5
+        state["chat_delay"]["blog"] = 0.3
         _fill(page)
         page.locator("#councilSnsGenerate").click()
         page.wait_for_function("() => document.querySelector('#councilSnsGenerate').textContent.indexOf('생성 중') === 0")
