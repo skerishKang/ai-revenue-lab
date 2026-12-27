@@ -323,17 +323,17 @@
           resumedPcRuns.delete(unfinished.run_id);
         }
         if (result.kind === "pending") return;
-        // This tab will not read that run again. A completed answer lands in the
-        // thread; any other verdict only stops this screen from claiming that work
-        // is still happening, because the client cannot see its outcome and is not
-        // the one that decides what a finished PC run said.
+        // This tab will not read that run again. A run that ended, answered or not,
+        // left its own words in the conversation, so the conversation is read again.
+        // Any other verdict only stops this screen from claiming that work is still
+        // happening: the client is not the one that decides what a PC run said.
         resolvedPcRuns.add(unfinished.run_id);
         // The answer is stored: opening that conversation later shows it.
         if (!stillOpen()) return;
         deps.setNote(deps.idleNote());
-        if (result.kind === "completed" && result.conversationId === conversationId) {
+        if ((result.kind === "completed" || result.kind === "failed") && result.conversationId === conversationId) {
           // A conversation is never redrawn under an answer that is still being made.
-          if (deps.inFlight) showUnderItsQuestion(result);
+          if (deps.inFlight) { if (result.kind === "completed") showUnderItsQuestion(result); }
           else await deps.openSavedConversation(conversationId);
         }
       }

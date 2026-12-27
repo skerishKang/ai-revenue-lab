@@ -20,6 +20,8 @@ from .mcp_approval_pending import approval_conversation_index, pending_approvals
 from .pc_scope_notice_language import with_shown_notices
 from .project_files import project_file_trash_expired
 from .trash_cursor import TrashCursorError
+from .history_pc_answer import with_member_answers
+from .pc_dispatch_wait_window import request_language
 from .history_conversation_page import (
     CONVERSATION_KINDS, CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, ConversationCursorError,
     TOOL_PEEK_ROWS,
@@ -291,6 +293,7 @@ async def api_conversation_detail(request: Request) -> JSONResponse:
         return _history_unavailable()
     if conversation is None:
         return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)
+    conversation = await with_member_answers(store, conversation, user_id=uid, language=request_language(request))
     from .chat_failed_turn import annotate_failed_messages, continuation_capable
     return JSONResponse({"conversation": annotate_failed_messages(
         with_shown_notices(request, conversation), continuable=continuation_capable(store))})
@@ -347,6 +350,7 @@ async def api_conversation_restore(request: Request) -> JSONResponse:
         return _history_unavailable()
     if restored is None:
         return _conversation_not_found()
+    restored = await with_member_answers(store, restored, user_id=uid, language=request_language(request))
     return JSONResponse({"restored": True, "conversation_id": cid,
                          "conversation": with_shown_notices(request, restored)})
 
