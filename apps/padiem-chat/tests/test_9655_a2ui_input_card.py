@@ -538,7 +538,8 @@ def test_invalid_input_card_keeps_the_plain_code_block(browser, base, case):
     page.wait_for_selector('.assistant-message[data-rich-response="true"]')
     assert page.locator(".a2ui-surface").count() == 0
     assert page.locator(".a2ui-host").count() == 0
-    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
+    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 0
+    assert page.locator(".a2ui-fallback").count() == 1
     page.wait_for_timeout(300)
     assert len(sent) == 1
     assert page.errors == []
@@ -556,7 +557,8 @@ def test_with_a2ui_off_input_card_is_not_drawn_and_nothing_is_sent(browser, base
     page.wait_for_selector('.assistant-message[data-rich-response="true"]')
     assert page.locator(".a2ui-surface").count() == 0
     assert page.locator(".a2ui-host").count() == 0
-    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
+    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 0
+    assert page.locator(".a2ui-fallback").count() == 1
     page.wait_for_timeout(300)
     assert len(sent) == 1
     assert "a2ui_cards" not in sent[0]

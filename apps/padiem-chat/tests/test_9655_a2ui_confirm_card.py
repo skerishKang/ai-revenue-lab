@@ -235,9 +235,12 @@ def test_user_message_must_match_button_label_or_card_is_not_drawn(browser, base
     page2, sent = _app(browser, base, answers=[fence(mismatched), "확인했습니다."])
     page2.locator("#messageInput").fill("계속할까요?")
     page2.locator("#sendButton").click()
-    page2.wait_for_selector('.assistant-content .rich-code-block code[data-language="a2ui"]')
+    page2.wait_for_selector('.assistant-message[data-rich-response="true"]')
     assert page2.locator(".a2ui-surface").count() == 0
     assert page2.locator(".a2ui-host").count() == 0
+    assert page2.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 0
+    body = page2.locator(".assistant-content").last.inner_text()
+    assert "계속할까요?" in body and "createSurface" not in body
     assert len(sent) == 1
     assert page2.errors == []
 
@@ -514,7 +517,8 @@ def test_with_a2ui_off_the_confirm_card_is_not_drawn_and_nothing_is_sent(browser
     page.wait_for_selector('.assistant-message[data-rich-response="true"]')
     assert page.locator(".a2ui-surface").count() == 0
     assert page.locator(".a2ui-host").count() == 0
-    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
+    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 0
+    assert page.locator(".a2ui-fallback").count() == 1
     page.wait_for_timeout(300)
     assert len(sent) == 1
     assert "a2ui_cards" not in sent[0]

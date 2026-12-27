@@ -382,14 +382,16 @@ def test_choice_click_sends_literal_html_text_as_the_user_message(browser, base)
 
 @requires_browser
 @pytest.mark.parametrize("count", [1, 7])
-def test_out_of_range_choice_card_keeps_the_plain_code_block(browser, base, count):
+def test_out_of_range_choice_card_shows_plain_question_and_options(browser, base, count):
     messages = choice_surface(tuple(f"선택 {i}" for i in range(count)))
     page, sent = _app(browser, base, answers=[fence(messages), "확인했습니다."])
     page.locator("#messageInput").fill("무엇으로 할까요?")
     page.locator("#sendButton").click()
     page.wait_for_selector('.assistant-message[data-rich-response="true"]')
     assert page.locator(".a2ui-surface").count() == 0
-    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
+    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 0
+    body = page.locator(".assistant-content").last.inner_text()
+    assert "무엇으로 할까요?" in body and "선택 0" in body and "createSurface" not in body
     page.wait_for_timeout(300)
     assert len(sent) == 1
     assert page.errors == []

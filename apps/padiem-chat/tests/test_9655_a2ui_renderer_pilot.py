@@ -582,10 +582,12 @@ def _chat(browser, base, answer, flag=None, width=1440, height=950, theme=None, 
 
 
 @requires_browser
-def test_with_a2ui_off_the_answer_keeps_its_code_block(browser, base):
+def test_with_a2ui_off_the_answer_shows_safe_plain_text(browser, base):
     page = _chat(browser, base, _fence(sample()), flag=False)
-    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
+    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 0
     assert page.locator(".a2ui-surface").count() == 0
+    assert page.locator(".a2ui-fallback").count() == 1
+    assert "createSurface" not in page.locator(".assistant-content").inner_text()
     assert page.errors == []
 
 
@@ -642,10 +644,16 @@ def test_with_a2ui_off_the_screen_declares_no_cards(browser, base):
     surface([{"id": "root", "component": "Column", "children": ["ok", "pic"]},
              {"id": "ok", "component": "Text", "text": "글"}, {"id": "pic", "component": "Video", "url": "x"}]),
 ], ids=["broken_json", "only_unsupported", "partly_unsupported"])
-def test_with_the_flag_a_card_that_cannot_be_drawn_whole_keeps_the_code_block(browser, base, payload):
+def test_with_the_flag_a_card_that_cannot_be_drawn_whole_hides_json(browser, base, payload):
     page = _chat(browser, base, _fence(payload), flag=True)
+    page.wait_for_selector('.assistant-content .rich-response', state="attached")
+    page.wait_for_timeout(300)
     assert page.locator(".a2ui-surface").count() == 0
-    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
+    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 0
+    body = page.locator(".assistant-content").inner_text()
+    assert "메일 초안입니다." in body and "createSurface" not in body and "broken json" not in body
+    if "글" in body:
+        assert page.locator(".a2ui-fallback").count() == 1
     assert page.errors == []
 
 
@@ -703,10 +711,14 @@ def test_without_any_a2ui_param_a_non_mail_answer_stays_plain(browser, base):
     "{ 이건 JSON이 아니다",
     surface([{"id": "root", "component": "Image", "url": "x"}]),
 ], ids=["broken_json", "only_unsupported"])
-def test_without_any_a2ui_param_a_broken_card_keeps_the_plain_code_block(browser, base, payload):
+def test_without_any_a2ui_param_a_broken_card_hides_json(browser, base, payload):
     page = _chat(browser, base, _fence(payload), flag=None)
+    page.wait_for_selector('.assistant-content .rich-response', state="attached")
+    page.wait_for_timeout(300)
     assert page.locator(".a2ui-surface").count() == 0
-    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
+    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 0
+    body = page.locator(".assistant-content").inner_text()
+    assert "메일 초안입니다." in body and "createSurface" not in body and "broken json" not in body
     assert page.errors == []
 
 
