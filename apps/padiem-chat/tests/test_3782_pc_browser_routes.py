@@ -273,8 +273,10 @@ def test_screenshot_projection_owner_fetch_and_mcp_device_pin(lane):
 
 
 def test_deferred_screenshot_reads_verified_image_and_context_through_job_receipt(lane, monkeypatch):
+    from app import mcp_gateway_shell as shell
     from app.mcp_gateway_shell import execute_pc_shell_read
 
+    monkeypatch.setattr(shell, "PC_SHELL_READ_LONG_POLL_SECONDS", 0.01)
     client, state = lane
     store = state.history_store
     opened = signed(client, dispatch("browser_screenshot"))

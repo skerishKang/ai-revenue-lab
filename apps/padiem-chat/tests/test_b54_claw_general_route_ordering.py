@@ -112,6 +112,25 @@ def _harness() -> str:
     return r"""
 // Minimal stub environment: exercises the real routing functions, no DOM needed.
 const trace = [];
+const __pendingTimers = new Set();
+const __nativeSetTimeout = setTimeout;
+const __nativeClearTimeout = clearTimeout;
+function __clearPendingTimers() {
+  for (const id of __pendingTimers) __nativeClearTimeout(id);
+  __pendingTimers.clear();
+}
+globalThis.setTimeout = (fn, delay, ...args) => {
+  const id = __nativeSetTimeout(() => {
+    __pendingTimers.delete(id);
+    fn(...args);
+  }, delay);
+  __pendingTimers.add(id);
+  return id;
+};
+globalThis.clearTimeout = (id) => {
+  __pendingTimers.delete(id);
+  __nativeClearTimeout(id);
+};
 const window = {}; // Browser global; optional #3930 event projection is absent here.
 const shell = { dataset: {} };
 const emptyState = { hidden: false };
@@ -238,6 +257,7 @@ async function run() {
   const clawGeneral = await scenario("claw", true);
   const standalone = await scenario("chat", true);
   const clawManualVisible = await scenario("claw", false);
+  __clearPendingTimers();
   console.log(JSON.stringify({ clawGeneral, standalone, clawManualVisible }));
 }
 
