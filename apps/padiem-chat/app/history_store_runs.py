@@ -26,7 +26,6 @@ from .history_constants import (
     _APPEND_USER_MESSAGE_SQL,
     _require_product_scope,
     pc_scope_notice,
-    strip_pc_scope_marker,
 )
 from .history_errors import HistoryContextIncomplete, HistoryError, HistoryForbidden
 from .history_ids import (
@@ -213,7 +212,7 @@ class RunStore(StoreCore):
             "AND newer.role='user' AND newer.sequence_number>m.sequence_number)",
             run_id, user_id, general_answer_message_id(run_id + ":chat-stream-user"), PRODUCT_SCOPE_CHAT,
         )
-        return strip_pc_scope_marker(await self._read_full_message(row["conversation_id"], row)) if row else None
+        return await self._read_full_message(row["conversation_id"], row) if row else None
 
     async def promote_chat_stream_pc_run(
         self, *, user_id: str, run_id: str, workspace_id: str, action: str,
@@ -790,7 +789,7 @@ class RunStore(StoreCore):
             conversation_id, user_id, PRODUCT_SCOPE_CHAT,
             message_id, len(part_prefix), part_prefix, final_id,
         )
-        return "\n".join(strip_pc_scope_marker(row["content"]) for row in rows) if rows else None
+        return "\n".join(row["content"] for row in rows) if rows else None
 
     async def get_claw_run_result(
         self, user_id: str, run_id: str, conversation_id: str,
@@ -900,7 +899,7 @@ class RunStore(StoreCore):
                     content = await self._read_full_message(conversation_id, row)
                 except HistoryContextIncomplete:
                     return None
-            contents.append(strip_pc_scope_marker(content))
+            contents.append(content)
         answer = "\n".join(contents)
         if not answer:
             return None
