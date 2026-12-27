@@ -34,7 +34,7 @@
     flowSectionMarkup: function(html,index){
  return `<section class="reader-flow-section" data-flow-page="${index}">${html}</section>`;
 },
-    renderFlowReader: function({restoreRatio=null,focusPage=null}={}){
+    renderFlowReader: function({restoreRatio=null,focusPage=null,onRestored=null}={}){
  const body=document.getElementById('readerPageBody');
  const inner=document.querySelector('.paper-inner');
  body.innerHTML=READER_PAGES.map(flowSectionMarkup).join('');
@@ -76,6 +76,7 @@
     }
     updateFlowProgress();
     try{ if(window.storyMemorySyncVisibleToProgressV1) window.storyMemorySyncVisibleToProgressV1(); }catch(_){}
+    if(typeof onRestored==='function'){try{onRestored()}catch(_){}}
   });
  },
     updateFlowProgress: function(){
@@ -99,12 +100,15 @@
   saveReaderProgress({scrollRatio:ratio});
   try{ if(window.storyMemorySyncVisibleToProgressV1) window.storyMemorySyncVisibleToProgressV1(); }catch(_){}
  },
-    applyReaderViewMode: function(mode,{restore=false}={}){
+    applyReaderViewMode: function(mode,{restore=false,restoreRatio=null,onRestored=null}={}){
+ if(g&&g.__smPageResumeHold)g.__smPageResumeHold=null;
  readerViewMode=mode==='flow'?'flow':'page';
  syncReaderViewButtons();
  const stored=restore?readStoredReaderProgress():{};
+ const explicitRatio=(restoreRatio!==null&&restoreRatio!==undefined&&Number.isFinite(Number(restoreRatio)))?Number(restoreRatio):null;
+ const flowRatio=explicitRatio!==null?explicitRatio:(restore&&Number.isFinite(stored.scrollRatio)?stored.scrollRatio:null);
  if(readerViewMode==='flow'){
-   renderFlowReader({restoreRatio:restore&&Number.isFinite(stored.scrollRatio)?stored.scrollRatio:null,focusPage:restore?null:readerPageIndex});
+   renderFlowReader({restoreRatio:flowRatio,focusPage:(flowRatio===null&&!restore)?readerPageIndex:null,onRestored:typeof onRestored==='function'?onRestored:null});
  }else{
    if(restore&&Number.isFinite(stored.page))readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,stored.page));
    renderReaderPage(0);
@@ -145,6 +149,7 @@
     changeReaderPage: function(step){
   const next=Math.max(0,Math.min(READER_PAGES.length-1,readerPageIndex+step));
   if(next===readerPageIndex)return false;
+  if(g&&g.__smPageResumeHold)g.__smPageResumeHold=null;
   readerPageIndex=next;
   renderReaderPage(step);
   return true;
