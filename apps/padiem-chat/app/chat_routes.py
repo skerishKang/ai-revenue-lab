@@ -42,7 +42,8 @@ from .chat_answer_end import finished_answer_frames
 from .chat_attachment_links import keep_saved_turn
 from .chat_attachment_dispatch import complete_with_followup, grounded_for_followup, stream_with_followup
 from .chat_attachment_followup import FILE_NOTE, bind_followup
-from .chat_file_first import NOT_SEARCHED_NOTE, WEB_SEARCH_TOOL, cites_web, file_before_search, model_search, pc_tool_choice, search_history_note
+from .chat_turn_markers import mark_image_turn, strip_turn_markers
+from .chat_file_first import NOT_SEARCHED_NOTE, WEB_SEARCH_TOOL, cites_web, file_before_search, model_search, pc_tool_choice
 from .chat_failed_turn import COPY_LATE, TurnSaveGuard, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming, ended_in_error
 from .identity_call_map import link_run
@@ -819,6 +820,7 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
             log_swallowed_failure(_LOG, event="chat_routes", stage="stream_context_model_messages", exc=exc)
             return _history_unavailable(), None
     timing.mark("history")
+    messages, marker_note = strip_turn_markers(messages)
 
     project = None
     project_context = None
@@ -852,7 +854,7 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
     timing.mark("project")
 
     reference_context = combine_reference_context(project_context, project_files_context, None)
-    reference_context = join_system_context(reference_context, search_history_note(messages))
+    reference_context = join_system_context(reference_context, marker_note)
     history_error, history_use, reference_context = await maybe_history_reference(request, raw, conversation_id, reference_context)
     if history_error is not None: return history_error, None
     return None, (effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use)
@@ -1532,6 +1534,8 @@ async def api_chat(request: Request) -> JSONResponse:
             log_swallowed_failure(_LOG, event="chat_routes", stage="chat_model_messages", exc=exc)
             return _history_unavailable()
 
+    messages, marker_note = strip_turn_markers(messages)
+
     project = None
     project_context = None
     project_files_context = None
@@ -1561,7 +1565,7 @@ async def api_chat(request: Request) -> JSONResponse:
     document_attachments = tuple(item for item in attachments if isinstance(item, DocumentAttachment))
     document_context = build_documents_context(document_attachments)
     reference_context = combine_reference_context(project_context, project_files_context, document_context)
-    reference_context = join_system_context(reference_context, search_history_note(messages))
+    reference_context = join_system_context(reference_context, marker_note)
     history_error, history_use, reference_context = await maybe_history_reference(request, raw, conversation_id, reference_context)
     if history_error is not None: return history_error
 
@@ -1735,7 +1739,8 @@ async def api_chat(request: Request) -> JSONResponse:
     if uid is not None and store is not None:
         if latest_user_text:
             try:
-                saved_id = await (guard.success(result["answer"], result.get("evidence")) if result["answer"].strip() else guard.fail(COPY_LATE))
+                saved_answer = mark_image_turn(result["answer"]) if image_attachments else result["answer"]
+                saved_id = await (guard.success(saved_answer, result.get("evidence")) if result["answer"].strip() else guard.fail(COPY_LATE))
             except HistoryForbidden:
                 return _conversation_not_found()
             except Exception as exc:

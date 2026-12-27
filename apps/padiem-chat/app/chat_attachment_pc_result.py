@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .mcp_pc_attachment import CHAT_SAVE_REF, parse_pc_write_account
+from .history_constants import strip_pc_scope_marker
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -141,7 +142,7 @@ def run_result_reader(store: Any) -> Any:
             saved_message_id(run_id), conversation_id, user_id, run_id,
         )
         if isinstance(row, Mapping) and row.get("content"):
-            return {"answer": row["content"], "answer_source": "pc_command_result"}
+            return {"answer": strip_pc_scope_marker(row["content"]), "answer_source": "pc_command_result"}
         run = await first(
             "SELECT title FROM claw_run_history WHERE run_id=? AND user_id=? "
             "AND action='pc_files_query'", run_id, user_id,
