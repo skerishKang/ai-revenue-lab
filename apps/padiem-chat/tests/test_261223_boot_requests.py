@@ -129,8 +129,12 @@ def test_boot_request_counts_by_scenario(browser, site, auth, action):
             page.wait_for_timeout(1500)
         else:
             page.wait_for_timeout(2200)
+        expected = _expected(auth, action)
+        for path, count in expected.items():
+            if count > 0:
+                _wait_count(site, path, count, timeout_ms=8000)
         counts = {path: site.count(path) for path in TARGETS}
-        assert counts == _expected(auth, action), (auth, action, counts)
+        assert counts == expected, (auth, action, counts)
         if action == "saved" and auth != "guest":
             urls = site.urls("/api/chat/conversation-options")
             assert len(urls) == len(set(urls)), urls
