@@ -915,8 +915,10 @@ async def _pc_work_context_preflight(request, uid, user_text=None):
     if uid is None:
         return None
     from .pc_device_pairing_store import link_named_in
+    from .pc_links_once import begin_preparing
     from .pc_work_context import build_pc_work_context_text, linked_pc_targets
 
+    begin_preparing(request)
     try:
         # The PC this turn's own words name is the one the model hears about, not the one on the screen.
         named = link_named_in(user_text, await linked_pc_targets(request, uid)) if user_text else None

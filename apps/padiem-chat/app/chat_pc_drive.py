@@ -1705,7 +1705,9 @@ async def execute_chat_pc_drive_lane(
     ``live_answer`` (pc_live_answer) is given the answer of a read-only turn while it is written.
     """
     from .orchestration_bridge import B62EngineOrchestrationBridge, B62OrchestrationError
+    from .pc_links_once import stop_preparing
 
+    stop_preparing(request)
     uid = current_user_id(request) if auth_ready(request) else None
     if not uid:
         return None

@@ -166,9 +166,11 @@ async def _conversation(history, uid, cid, *, required):
 
 async def _target(request, *, owner, operation, conversation_id, selected_device=None):
     """Follow-ups bind to the saved start row, not the browser's current PC."""
+    from .pc_links_once import stop_preparing
     from .pc_work_context import resolve_pc_work_context, read_saved_device_selection
     from .mcp_gateway_execution import _check_mesh_grant
     from padiem_ai_core.pc_device_identity import is_pc_device_id
+    stop_preparing(request)
     uid, session, workspace = owner
     history = request.app.state.history_store
     if operation["op"] == "start":

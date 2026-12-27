@@ -8,7 +8,6 @@ A store read failure is reported as unavailable so callers fail closed.
 """
 from __future__ import annotations
 
-import inspect
 import logging
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -87,10 +86,10 @@ async def resolve_owner_pc_link(
         return OwnerPcLink(LINK_STATUS_UNCONFIGURED)
     if not isinstance(owner_id, str) or not owner_id:
         return OwnerPcLink(LINK_STATUS_ABSENT)
+    from .pc_links_once import read_links
+
     try:
-        links = reader(user_id=owner_id)
-        if inspect.isawaitable(links):
-            links = await links
+        links = await read_links(request, reader, owner_id)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_owner_link", stage="owner_links", exc=exc)

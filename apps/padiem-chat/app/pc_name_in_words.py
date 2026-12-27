@@ -33,7 +33,7 @@ def pcs_in_words(text: Any, links: Any) -> tuple[list[str], list[str]]:
         return [], []
     # 이름 자체에 따옴표를 친 것은 이름이다. 그 밖의 따옴표 안은 자료다.
     names = {token for link in links if isinstance(link, Mapping) for token in name_tokens(link.get("label"))}
-    plain = _QUOTED.sub(lambda found: found[0][1:-1] if _key(found[0][1:-1]) in names else " ", text)
+    plain = _QUOTED.sub(lambda found: found[0][1:-1] if _key(found[0][1:-1]) in names else " ", text)  # tier-limit-keep: 1 이름에 친 따옴표를 벗기는 자리, 사용량 상한 아님
     words = _key(_PLACE.sub(lambda found: found[0] if _key(found[0]) in names else " ", plain))
     clear: list[str] = []
     near: list[str] = []
@@ -51,7 +51,7 @@ def pcs_in_words(text: Any, links: Any) -> tuple[list[str], list[str]]:
 
 def unclear(clear: list[str], near: list[str]) -> bool:
     """이름을 적기는 했지만 어느 PC인지 하나로 정해지지 않는가."""
-    return len(clear) > 1 or (not clear and bool(near))
+    return len(clear) > 1 or (not clear and bool(near))  # tier-limit-keep: 1 PC가 둘 이상과 맞으면 묻는 조건, 사용량 상한 아님
 
 
 def _key(value: str) -> str:

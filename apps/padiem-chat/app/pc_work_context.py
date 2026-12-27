@@ -756,10 +756,10 @@ async def linked_pc_targets(request: Any, owner_id: str) -> list[dict[str, Any]]
     reader = getattr(store, "links_for_owner", None)
     if not callable(reader):
         return None
+    from .pc_links_once import read_links
+
     try:
-        links = reader(user_id=owner_id)
-        if inspect.isawaitable(links):
-            links = await links
+        links = await read_links(request, reader, owner_id)
     except Exception:
         return None
     return links if isinstance(links, list) else None
