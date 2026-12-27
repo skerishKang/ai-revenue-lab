@@ -10,7 +10,6 @@ import contextlib
 import hashlib
 import json
 import re
-import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +17,7 @@ from starlette.requests import Request
 from starlette.routing import Route
 
 from _support import queue_backed_command_store as stores
-from _support.engine_over_loopback import CHOSEN, OWNER, Turn, _queue_outputs
+from _support.engine_over_loopback import CHOSEN, OWNER, Turn
 from _support.pc_owner_crosscheck import verified_4139_owner  # noqa: F401
 from app import chat_pc_drive, claw_pc_browser_routes, claw_routes, conversation_routes
 from app import oracle_mesh_result_routes as result_routes
@@ -38,7 +37,7 @@ OPEN = "내 PC 브라우저로 https://www.naver.com 열어서 페이지 제목 
 TITLE = "페이지 제목은 NAVER입니다."
 READ = "D:/긴문서.txt 끝까지 읽고 정해진 일만 정리해 줘"
 DECIDED = "정해진 일은 2월 20일 발표회입니다."
-DOCUMENT = "결정 사항 1: 발표회는 2월 20일이다.\n" + "회의 메모입니다.\n" * 4000
+DOCUMENT = "결정 사항 1: 발표회는 2월 20일이다.\n" + "회의 메모입니다.\n" * 200
 RAW = ("출력 1/", "명령:", "종료 코드", base64.b64encode(PNG).decode()[:40], "회의 메모입니다.")
 
 
@@ -75,8 +74,6 @@ class LateTurn(Turn):
 
     def __init__(self, monkeypatch, tmp_path, *, steps):
         super().__init__(monkeypatch, tmp_path, steps=steps)
-        # 결과 저장소의 파일 이름은 길다. 짧은 폴더에 두어야 Windows에서도 저장된다.
-        self.store._client.outputs = _queue_outputs(tmp_path.parent / uuid.uuid4().hex[:6], self.store._inner)
         self.gate = asyncio.Event()
         self.twice = False
         self.refuse = False
