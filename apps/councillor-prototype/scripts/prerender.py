@@ -312,7 +312,6 @@ def make_thumbs(data: dict, out_dir: Path) -> int:
 def prerender_news(data: dict) -> str:
     return "".join(
         '<article class="info-card site-change">'
-        f'<time datetime="{_e(item["date"])}">{_e(item["date"])}</time>'
         f'<h2>{_e(item["title"])}</h2><ul>'
         + "".join(f'<li>{_e(change)}</li>' for change in item["changes"])
         + '</ul></article>'
