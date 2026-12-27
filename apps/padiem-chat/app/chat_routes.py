@@ -1443,7 +1443,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                 user_text=pc_turn.said or latest_user_text,
                                 execution_user_text=execution_user_text,
                                 skill=skill,
-                                model_id=selected_model,
+                                model_id=policy.model_id,  # 이번 차례에 답하는 모델. 접수할 때의 이름은 낡은 순서일 수 있다.
                                 conversation_id=conversation_id,
                                 device_id=pc_turn.device_id or raw.get("device_id"),
                                 run_id=lane_run_id,

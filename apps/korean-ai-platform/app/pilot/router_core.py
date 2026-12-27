@@ -160,6 +160,7 @@ def resolve_manual_route(
     product_tier: str = "free",
     *,
     image_input: bool = False,
+    needs_tools: bool = False,
 ) -> RouteDecision:
     """Resolve a manual route for a specific model ID.
 
@@ -174,6 +175,9 @@ def resolve_manual_route(
     it allows: the selected model plus its eligible fallback list. No separate
     attempt count narrows that list, so a grade with more allowed candidates
     is tried in full without any numeric ceiling to maintain (#4317).
+
+    ``needs_tools`` leaves out grade candidates that cannot use tools. The
+    selected model itself is the caller's choice and is not judged here.
     """
     request_id = _new_request_id()
     # Owner exclusions override historical B14 registration in live mode.
@@ -255,6 +259,8 @@ def resolve_manual_route(
             # The shared judgment never repeats the selected model as its own
             # fallback. The filters below ban specific models in every grade.
             target = get_catalog_by_id(candidate_id)
+            if target is not None and needs_tools and "tools" not in target.capabilities:
+                continue
             if target is not None and target.enabled and not excluded_from_owner_customer_selection(target.model_id) and not free_candidate_excluded_from_execution(target.model_id) and _platform_secret_present(target):
                 fallback_candidates.append({
                     "model_id": target.model_id,
@@ -363,6 +369,7 @@ def resolve_route(
         model_id,
         product_tier=opts.get("product_tier", "free"),
         **({"image_input": True} if image_input else {}),
+        **({"needs_tools": True} if "tools" in (opts.get("required_capabilities") or ()) else {}),
     )
 
 
