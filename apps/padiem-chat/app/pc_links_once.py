@@ -10,11 +10,12 @@ from collections.abc import Callable
 from typing import Any
 
 _KEPT = "_padiem_pc_links_while_preparing"
+_STARTED = "_padiem_pc_work_started"
 
 
 def begin_preparing(request: Any) -> None:
     """이 요청이 준비 단계에 들어간다. 실행을 시작한 요청은 다시 돌아오지 않는다."""
-    if not hasattr(request, _KEPT):
+    if getattr(request, _KEPT, None) is None and not getattr(request, _STARTED, False):
         setattr(request, _KEPT, {})
 
 
@@ -22,7 +23,8 @@ def stop_preparing(request: Any) -> None:
     """실행을 시작한다. 이 뒤로는 언제나 새로 읽는다. 준비할 때 본 PC의 상태도 다시 쓰지 않는다."""
     if getattr(request, _KEPT, None) is not None:
         setattr(request, "_padiem_pc_work_context_reads", None)
-    setattr(request, _KEPT, None)
+        setattr(request, _KEPT, None)
+        setattr(request, _STARTED, True)
 
 
 async def read_links(request: Any, reader: Callable[..., Any], owner_id: str) -> Any:
