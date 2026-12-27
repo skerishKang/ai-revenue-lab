@@ -239,13 +239,9 @@ PC_SCOPE_NOTICE_LABELS = {
 }
 
 
-#: A completed answer that used an attached image carries this marker only for
-#: later model context; browser reads strip it with the other internal markers.
-IMAGE_TURN_MARKER = "\n<!--image_turn:v1-->"
-
 def strip_pc_scope_marker(content: str) -> str:
     """#7459: 저장용 내부 마커(<!--pc_scope:{...}-->)는 화면용 본문에 싣지 않는다."""
-    for marker in ("\n<!--pc_scope:", "\n<!--image_turn:"):
+    for marker in ("\n<!--pc_scope:", "\n<!--image_turn:", "\n<!--search_evidence_used:"):
         head, sep, _ = content.partition(marker)
         if sep:
             content = head

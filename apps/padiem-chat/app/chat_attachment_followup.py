@@ -12,7 +12,7 @@ from .attachments import max_attachments_per_message
 from .chat_attachment_links import ATTACHMENT_ID, _rows, _run, attachment_ids_from, storage_key
 from .chat_attachment_text import body_present, rendered_text
 from .documents import DocumentAttachment, _safe_name, _validate_text, build_document_context
-from .history_constants import IMAGE_TURN_MARKER, MAX_MODEL_CONTEXT_BYTES, PRODUCT_SCOPE_CHAT
+from .history_constants import MAX_MODEL_CONTEXT_BYTES, PRODUCT_SCOPE_CHAT
 from .swallowed_failure_log import log_swallowed_failure
 from .tus_chat_attachment import ACCEPTED_MEDIA, _TEXT_MEDIA, chat_attachment_store
 
@@ -200,24 +200,3 @@ async def followup_context(request, uid, cid, project_id, messages, context, att
     except Exception as exc:
         log_swallowed_failure(_LOG, event="chat_attachment_followup", stage="lookup", exc=exc)
         return original
-
-IMAGE_FOLLOWUP_NOTE = (
-    "[이전 사진 대화] 표시된 앞선 답변은 사용자가 첨부한 사진을 실제로 보고 만든 답입니다. "
-    "사진 원본은 이번 차례에 다시 전달되지 않아 지금 다시 볼 수 없습니다. "
-    "앞선 사진 내용을 묻는다면 그 답이 실제 사진을 보고 한 사실을 인정하고 앞의 맞은 답을 취소하지 마세요. "
-    "앞선 답에 없는 세부 내용은 지금 확인할 수 없으므로 사진을 다시 올려 달라고 하세요. "
-    "사진과 상관없는 질문에는 사진 이야기를 꺼내지 마세요."
-)
-
-def mark_image_turn(answer: str) -> str:
-    """Keep the fact that this answer used an image; never keep image bytes."""
-    return answer + IMAGE_TURN_MARKER
-
-def image_turn_note(messages: list) -> str | None:
-    """Tell the model a prior answer was based on an image that is no longer attached."""
-    for message in messages:
-        if (isinstance(message, dict) and message.get("role") == "assistant"
-                and isinstance(message.get("content"), str)
-                and IMAGE_TURN_MARKER in message["content"]):
-            return IMAGE_FOLLOWUP_NOTE
-    return None
