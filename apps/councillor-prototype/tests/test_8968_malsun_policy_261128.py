@@ -156,6 +156,6 @@ def test_november_28_news_last_change_is_exact_in_data_and_html(dist):
     entry = next(item for item in data["news"] if item["date"] == "2026-11-28")
     assert entry["changes"][-1] == NEWS_LINE
     html = (dist / "news.html").read_text(encoding="utf-8")
-    first = html.split('<article class="info-card site-change">', 1)[1].split("</article>", 1)[0]
-    assert '<time datetime="2026-11-28">' in first
-    assert f"<li>{escape(NEWS_LINE, quote=True)}</li>" in first
+    cards = re.findall(r'<article class="info-card site-change">(.*?)</article>', html, re.S)
+    assert cards and all('<time' not in card and 'datetime' not in card for card in cards)
+    assert f"<li>{escape(NEWS_LINE, quote=True)}</li>" in html

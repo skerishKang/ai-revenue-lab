@@ -293,7 +293,7 @@ def test_continue_failure_restores_button_and_shows_reason(live, session):
     button.click(timeout=5000)
 
     expect(article.locator(".partial-answer-error")).to_be_visible()
-    expect(article.locator(".partial-answer-error")).to_contain_text("요청을 처리하지 못했습니다")
+    expect(article.locator(".partial-answer-error")).to_contain_text("답변이 중간에 끊겼어요")
     expect(button).to_be_enabled()
     expect(button).to_have_text(CONTINUE_LABEL)
     assert "다시 시도 중…" not in session.text()
