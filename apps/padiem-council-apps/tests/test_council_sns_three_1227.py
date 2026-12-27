@@ -901,17 +901,16 @@ def test_each_failure_row_retries_only_its_own_medium(browser):
             _tab(page, key)
             assert _output(page) == ANSWER[key], key
         assert [c["platform"] for c in state["chat"]] == ["blog", "facebook", "instagram", "blog", "instagram"]
-    with _open(browser, 390) as (page, state):
-        _tool(page, "sns")
-        _fill(page, event="겨울 행사", content="행사 내용")
-        _batch(page)
+        # saving: two mediums fail; each '다시 시도' stores only that one medium
         today = page.evaluate("() => { const d = new Date(), p = n => n < 10 ? '0' + n : String(n); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }")
-        state["fail_post_names"].update(["SNS_블로그_겨울 행사_" + today + ".txt", "SNS_인스타그램_겨울 행사_" + today + ".txt"])
+        state["fail_post_names"].update(["SNS_블로그_주민 정원 사업 설명회_" + today + ".txt", "SNS_인스타그램_주민 정원 사업 설명회_" + today + ".txt"])
         page.locator("#councilSnsSaveAll").click()
         page.wait_for_function("() => document.querySelectorAll('#councilSnsNotice .council-sns-failure-row').length === 2")
         state["fail_post_names"].clear()
         page.locator("#councilSnsNotice .council-notice-retry").first.click()
-        page.wait_for_function("() => document.querySelectorAll('#councilSnsNotice .council-sns-failure-row').length === 1")
+        # the button leaves only once that medium's save has finished
+        page.wait_for_function("() => !document.querySelector('#councilSnsSaveAll')"
+                               " && document.querySelectorAll('#councilSnsNotice .council-sns-failure-row').length === 1")
         assert page.locator("#councilSnsNotice .council-sns-failure-text").all_inner_texts() == ["인스타그램 글을 저장하지 못했습니다."]
         saved = sorted(f["name"] for f in state["files"].values() if f["doc_kind"] == "sns")
         assert len(saved) == 2 and any("블로그" in n for n in saved) and all("인스타그램" not in n for n in saved), saved
