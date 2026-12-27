@@ -84,8 +84,15 @@ def test_write_requests_offer_the_write_tool_with_consistent_descriptions():
     tools = {tool.name: tool.description for tool in pc_tools_for_turn("견적서를 그 폴더로 옮겨 줘")}
     assert "found or read first" in PC_WRITE_TOOL_DEFINITION.description
     assert "read-only" in PC_WRITE_TOOL_DEFINITION.description
-    assert "choose files_write" in tools["files"]
-    assert "choose files_write" in tools["files_list"]
+    assert "This includes a file or folder named earlier in the conversation." in tools["files_write"]
+    assert tools["files"] == (
+        "Find, list or read text files on the user's verified PC when the "
+        "user asks about a file's content."
+    )
+    assert tools["files_list"] == (
+        "List the files and folders inside one drive or one folder on the "
+        "user's verified PC when the user only asks what is there."
+    )
     assert tools["files_write"] == PC_WRITE_TOOL_DEFINITION.description
     # 편집 전용·폴더 만들기 전용 계획은 그대로.
     edit_plan = build_chat_pc_files_edit_agent_plan()

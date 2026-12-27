@@ -627,7 +627,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there. If the request ends with changing a file, choose files_write."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -647,7 +647,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content. If the request ends with changing a file, choose files_write."
+                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
             },
             {
@@ -669,7 +669,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, rename, move or delete a file, or create a folder, on the user's verified PC when the request changes a file. Use it even if the file must be found or read first. Do not use it for read-only requests. Previous contents are backed up."
+                "description": "Save, rename, move or delete a file, or create a folder, on the user's verified PC when the request changes a file. Use it even if the file must be found or read first. Do not use it for read-only requests. Previous contents are backed up. This includes a file or folder named earlier in the conversation."
               }
             }
           ],
@@ -766,7 +766,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there. If the request ends with changing a file, choose files_write."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -786,7 +786,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content. If the request ends with changing a file, choose files_write."
+                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
             },
             {
@@ -808,7 +808,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, rename, move or delete a file, or create a folder, on the user's verified PC when the request changes a file. Use it even if the file must be found or read first. Do not use it for read-only requests. Previous contents are backed up."
+                "description": "Save, rename, move or delete a file, or create a folder, on the user's verified PC when the request changes a file. Use it even if the file must be found or read first. Do not use it for read-only requests. Previous contents are backed up. This includes a file or folder named earlier in the conversation."
               }
             }
           ],
@@ -905,7 +905,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there. If the request ends with changing a file, choose files_write."
+                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
               }
             },
             {
@@ -925,7 +925,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content. If the request ends with changing a file, choose files_write."
+                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
               }
             },
             {
@@ -947,7 +947,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, rename, move or delete a file, or create a folder, on the user's verified PC when the request changes a file. Use it even if the file must be found or read first. Do not use it for read-only requests. Previous contents are backed up."
+                "description": "Save, rename, move or delete a file, or create a folder, on the user's verified PC when the request changes a file. Use it even if the file must be found or read first. Do not use it for read-only requests. Previous contents are backed up. This includes a file or folder named earlier in the conversation."
               }
             }
           ],

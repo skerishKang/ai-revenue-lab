@@ -162,10 +162,7 @@ def _as_chat_stream(response: JSONResponse, timing: Any) -> Any:
 
 def pressed_pc_tools(request: Any, tools: tuple, user_text: str, *, other_tools: tuple) -> tuple[tuple, str]:
     """(건넬 PC 도구, 도구 고르기). 분명한 PC 일이나 PC 질문의 "네"이면 도구를 꼭 부르게 한다."""
-    from .chat_pc_drive import (
-        PC_EDIT_TOOL_DEFINITION, PC_WRITE_TOOL_DEFINITION, pc_task_intent,
-        pc_tools_with_write_hints, pc_write_intent,
-    )
+    from .chat_pc_drive import PC_EDIT_TOOL_DEFINITION, PC_WRITE_TOOL_DEFINITION, pc_task_intent, pc_write_intent
     from .pc_command_confirmation import is_affirmative_reply
     from .pc_yes_answer import change_tool
 
@@ -176,8 +173,6 @@ def pressed_pc_tools(request: Any, tools: tuple, user_text: str, *, other_tools:
     wanted = change_tool(asked) or ("files_write" if pc_write_intent(asked) else None)
     tools += tuple(tool for tool in (PC_WRITE_TOOL_DEFINITION, PC_EDIT_TOOL_DEFINITION)
                    if tool.name == wanted and tool not in tools)
-    if any(getattr(tool, "name", None) == "files_write" for tool in tools):
-        tools = pc_tools_with_write_hints(tools)
     pressed = not other_tools and (asked is not None or pc_task_intent(user_text))
     return tools, "required" if pressed else "auto"
 

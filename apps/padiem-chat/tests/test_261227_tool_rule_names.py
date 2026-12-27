@@ -56,3 +56,24 @@ def test_a_turn_without_files_write_never_mentions_it(tools):
     assert "files_write" not in {tool.name for tool in tools}
     text = rule_four(tools) + "\n" + "\n".join(tool.description for tool in tools)
     assert "files_write" not in text
+
+
+@pytest.mark.parametrize("tools", [
+    pc_tools_for_turn("견적서를 그 폴더로 옮겨 줘"),
+    pc_tools_for_context({"pc_tools": {"allowed_scopes": ["files_list", "files", "files_write"],
+                                       "device_id": "dev_a"}}, "견적서를 그 폴더로 옮겨 줘"),
+])
+def test_a_write_turn_keeps_the_main_read_descriptions(tools):
+    assert "files_write" in {tool.name for tool in tools}
+    descriptions = {tool.name: tool.description for tool in tools}
+    assert descriptions["files_list"] == (
+        "List the files and folders inside one drive or one folder on the "
+        "user's verified PC when the user only asks what is there."
+    )
+    assert descriptions["files"] == (
+        "Find, list or read text files on the user's verified PC when the "
+        "user asks about a file's content."
+    )
+    assert "choose files_write" not in rule_four(tools)
+    assert "files_list to see what is in a folder" in rule_four(tools)
+    assert "files to find and read files" in rule_four(tools)

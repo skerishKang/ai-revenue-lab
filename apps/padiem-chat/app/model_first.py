@@ -48,7 +48,6 @@ def pc_tools_for_context(
         CHAT_PC_TOOL_DEFINITIONS,
         PC_EDIT_TOOL_DEFINITION,
         PC_WRITE_TOOL_DEFINITION,
-        pc_tools_with_write_hints,
         pc_write_intent,
     )
     from .pc_yes_answer import change_tool
@@ -62,7 +61,7 @@ def pc_tools_for_context(
     if "files_write" in allowed and (
         asked is not None or pc_write_intent(user_text) or pc_write_intent(confirmation_text)
     ):
-        tools = pc_tools_with_write_hints(tools) + (PC_WRITE_TOOL_DEFINITION,)
+        tools = tools + (PC_WRITE_TOOL_DEFINITION,)
     return tools
 
 

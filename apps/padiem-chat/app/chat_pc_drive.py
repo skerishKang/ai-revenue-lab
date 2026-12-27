@@ -350,16 +350,6 @@ def build_chat_pc_browser_agent_plan() -> dict[str, Any]:
 # #5573 (3-B-2): the closed PC tool set offered to a model on the streaming
 # lane. These names mirror the canonical Engine plan keys; the model's
 # arguments carry no authority, and the lane re-verifies the PC on entry.
-_PC_FILES_LIST_DESCRIPTION = (
-    "List the files and folders inside one drive or one folder on the "
-    "user's verified PC when the user only asks what is there."
-)
-_PC_FILES_DESCRIPTION = (
-    "Find, list or read text files on the user's verified PC when the "
-    "user asks about a file's content."
-)
-_PC_CHOOSE_WRITE = " If the request ends with changing a file, choose files_write."
-
 CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="query_drives",
@@ -372,12 +362,18 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
     ),
     ToolDefinition(
         name="files_list",
-        description=_PC_FILES_LIST_DESCRIPTION,
+        description=(
+            "List the files and folders inside one drive or one folder on the "
+            "user's verified PC when the user only asks what is there."
+        ),
         parameters=FOLDER_PARAMETERS,
     ),
     ToolDefinition(
         name="files",
-        description=_PC_FILES_DESCRIPTION,
+        description=(
+            "Find, list or read text files on the user's verified PC when the "
+            "user asks about a file's content."
+        ),
         parameters=FILE_PARAMETERS,
     ),
     ToolDefinition(
@@ -400,7 +396,8 @@ PC_WRITE_TOOL_DEFINITION = ToolDefinition(
         "Save, rename, move or delete a file, or create a folder, on the user's "
         "verified PC when the request changes a file. Use it even if the file must "
         "be found or read first. Do not use it for read-only requests. Previous "
-        "contents are backed up."
+        "contents are backed up. This includes a file or folder named earlier in "
+        "the conversation."
     ),
 )
 
@@ -674,27 +671,13 @@ def pc_edit_intent(user_text: Any) -> bool:
     return isinstance(user_text, str) and bool(_PC_EDIT_INTENT.search(user_text))
 
 
-def pc_tools_with_write_hints(tools: tuple[ToolDefinition, ...]) -> tuple[ToolDefinition, ...]:
-    """Point the read tools at files_write only on a turn that also offers it."""
-    result = []
-    for tool in tools:
-        name = getattr(tool, "name", None)
-        if name in ("files_list", "files"):
-            base = _PC_FILES_LIST_DESCRIPTION if name == "files_list" else _PC_FILES_DESCRIPTION
-            result.append(ToolDefinition(name=name, description=base + _PC_CHOOSE_WRITE,
-                                         parameters=tool.parameters))
-        else:
-            result.append(tool)
-    return tuple(result)
-
-
 def pc_tools_for_turn(user_text: Any) -> tuple[ToolDefinition, ...]:
     """The declared PC tools: the read set and write, unless the turn refuses changes; edit when asked."""
     denied = _write_words(user_text)
     if denied and all(denied):
         return CHAT_PC_TOOL_DEFINITIONS
     edits = (PC_EDIT_TOOL_DEFINITION,) if pc_edit_intent(user_text) else ()
-    return (*pc_tools_with_write_hints(CHAT_PC_TOOL_DEFINITIONS), PC_WRITE_TOOL_DEFINITION, *edits)
+    return (*CHAT_PC_TOOL_DEFINITIONS, PC_WRITE_TOOL_DEFINITION, *edits)
 
 
 def chat_pc_plan_for_tool(tool_name: str) -> dict[str, Any] | None:

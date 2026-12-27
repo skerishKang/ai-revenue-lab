@@ -41,12 +41,6 @@ HARNESS_TOOL_RULES = (
 _FILE_TOOLS = (
     ("files_list", "to see what is in a folder"),
     ("files", "to find and read files"),
-    ("files_write", "to save, move or delete a file"),
-    ("files_edit", "to change part of a file"),
-)
-_FILE_TOOLS_WITH_WRITE = (
-    ("files_list", "to see what is in a folder (choose files_write if the request ends with changing a file)"),
-    ("files", "to find and read files (choose files_write if the request ends with changing a file)"),
     ("files_write", "to save, rename, move or delete a file, finding or reading it first if needed"),
     ("files_edit", "to change part of a file"),
 )
@@ -55,8 +49,7 @@ _FILE_TOOLS_WITH_WRITE = (
 def harness_tool_rules(tool_names: Iterable[str]) -> str:
     """The tool rules for a turn that offers these tools."""
     offered = set(tool_names)
-    table = _FILE_TOOLS_WITH_WRITE if "files_write" in offered else _FILE_TOOLS
-    named = ", ".join(f"{name} {use}" for name, use in table if name in offered)
+    named = ", ".join(f"{name} {use}" for name, use in _FILE_TOOLS if name in offered)
     return HARNESS_TOOL_RULES.replace("{files}", f" For files on the user's PC use {named}." if named else "")
 
 
