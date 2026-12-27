@@ -145,7 +145,12 @@ class WorkflowWiringTest(unittest.TestCase):
             text,
         )
         self.assertIn('test "${#mine[@]}" -gt 0', text)
-        self.assertIn('uv run --locked python -m pytest -q "${mine[@]}"', text)
+        self.assertIn(
+            'B62_CHAT_SHARD_LIST="$RUNNER_TEMP/b62-chat-shard-files.txt" '
+            'PYTHONPATH=../../.github/scripts uv run --locked python -m pytest -q '
+            '-p b62_shard_select tests',
+            text,
+        )
         self.assertNotIn("|| true", text.split("Run the full B62 Chat pytest suite (fail closed)")[1].split("\n\n")[0])
 
 

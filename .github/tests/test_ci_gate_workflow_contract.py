@@ -29,8 +29,8 @@ def normalize(value):
 # 1b55e866ea85036c0b872127c37cedbef6c86dcb. Embedded so shallow clones work.
 # Refreshed for the seven b62-padiem-chat-ci jobs whose runs-on now uses the
 # CI_RUNNER_LABELS repository variable (empty keeps the ubuntu-24.04 image).
-# b62-chat-pytest refreshed when its shard step moved from round-robin to the
-# measured-time split (b62_chat_pytest_shards.py); its `if` is unchanged.
+# b62-chat-pytest refreshed when its pytest step changed to scan tests once
+# and select the shard with b62_shard_select.py; its `if` is unchanged.
 # b62-ui-contract-tests refreshed for #10057: the app's phone device-list test
 # raised the reviewed UI contract module bound in the workflow and script from
 # 800 to 900; its `if` is unchanged.
@@ -44,7 +44,7 @@ BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': 'e089934552a340b6dc9
                             'b62-ui-mixed-tests': '9cf9e9b4b0366423bf63e851495d9523ceebf79065f89065b113b84b26735c1c',
                             'b62-tests-only-tests': 'c097056e60107210703e029f4d7a9b91228dc391709ee50566b08faf4f95d105',
                             'b62-source-read-tests': '658140345ea826eca9c7a9bdaf1789c65741035640edd1c0135899fc43b5d3cf',
-                            'b62-chat-pytest': 'b0942d131fb0bb0a9ecff82f80d8ae7196d273d8ab914bf0ac77582ac237d023',
+                            'b62-chat-pytest': 'fa23605dec10917cdcfb279f6cf04e5b29c09bc55308649e02efde3c07d30847',
                             'b62-date-golden-contract': 'b194a77eb79dd8482b94159ba928f1fa1171b93c3b96a766e2a2f0667af84a15',
                             'b62-test': '727850b4ea8adfc3c3642b7f44dc193903be67fe039d0d2cedbf9a50fc726da3',
                             'chat-merge-gate': 'be495b13338ebd020fe964f0701c40d424e459f934ee446daf61e9f21e274fca',
