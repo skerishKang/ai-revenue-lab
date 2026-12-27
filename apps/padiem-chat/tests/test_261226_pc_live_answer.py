@@ -161,7 +161,7 @@ async def test_stopping_keeps_what_was_on_the_screen_and_stops_the_engine(monkey
     assert ANSWER.startswith(content) and questions(lanes) == 1
 
 
-async def test_stopping_before_the_first_word_is_as_it_was(monkeypatch):
+async def test_leaving_before_the_first_word_still_gets_the_answer_once(monkeypatch):
     lanes = lanes_that_write(monkeypatch, pieces=["  "] * 40, end=ANSWER)
 
     async def leaves():
@@ -171,8 +171,11 @@ async def test_stopping_before_the_first_word_is_as_it_was(monkeypatch):
     await asyncio.sleep(GAP * 6)
     turn.cancel()
     await asyncio.gather(turn, return_exceptions=True)
-    assert lanes.stopped and questions(lanes) == 1
-    assert "partial" not in {row["status"] for row in lanes.db.execute("SELECT status FROM messages")}
+    assert not lanes.stopped and questions(lanes) == 1
+    while last_saved(lanes)[0] != ANSWER:
+        await asyncio.sleep(GAP)
+    found = lanes.db.execute("SELECT content, status FROM messages WHERE content=?", (ANSWER,)).fetchall()
+    assert [row["status"] for row in found] == ["complete"] and len(lanes.bridge.started) == 1
 
 
 async def test_a_part_that_cannot_be_marked_is_never_read_as_an_answer(monkeypatch):

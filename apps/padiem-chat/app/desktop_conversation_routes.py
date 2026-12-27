@@ -70,6 +70,8 @@ from .desktop_conversation_authority import (
 )
 from .history import HistoryStore, validate_conversation_id
 from .history import PRODUCT_SCOPE_CHAT
+from .history_pc_answer import with_member_answers
+from .pc_dispatch_wait_window import request_language
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -275,6 +277,8 @@ async def desktop_conversation_detail(request: Request) -> JSONResponse:
         # Same answer for a foreign id and an unknown one: existence in
         # another owner's history is never disclosed.
         return JSONResponse(_NOT_FOUND_BODY, status_code=404, headers=_NO_STORE_HEADERS)
+    conversation = await with_member_answers(
+        store, conversation, user_id=account_ref, language=request_language(request))
     from .chat_failed_turn import annotate_failed_messages, continuation_capable
     return JSONResponse(
         {"conversation": annotate_failed_messages(

@@ -13,6 +13,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from .history_pc_answer import answer_coming
 from .pc_dispatch_ttl import answer_window_ended
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -259,8 +260,10 @@ async def settle_open_pc_run(
     now = datetime.now(timezone.utc)
     decision: str | None = None
     summary: str | None = None
+    # The screen left, the Engine did not: its next command or its answer is still to come.
+    coming = waits_turn_end and answer_coming(row, now=now)
     if not rows:
-        if not answer_window_ended(row, now=now.timestamp()):
+        if coming or not answer_window_ended(row, now=now.timestamp()):
             return None
         # A listed row with no queue dispatch: the queue has confirmed that
         # no command was ever sent. Only then, and only after the answer
@@ -272,7 +275,7 @@ async def settle_open_pc_run(
         ends = [_dispatch_end(item, now) for item in rows]
         if "active" in ends:
             return None
-        turn_ended = bool(state.get("turn_ended"))
+        turn_ended = bool(state.get("turn_ended")) and not coming
         if "failed" in ends:
             if waits_turn_end and not turn_ended:
                 return None

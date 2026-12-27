@@ -10,6 +10,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from .history_pc_answer import answer_of_run
 from .mcp_pc_attachment import CHAT_SAVE_REF, parse_pc_write_account
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -125,8 +126,8 @@ async def settle_attachment_result(
         log_swallowed_failure(_LOG, event="chat_attachment_pc_result", stage="late_result", exc=exc)
 
 
-def run_result_reader(store: Any) -> Any:
-    """The store's run-result reader, answering an attachment save with its own message."""
+def run_result_reader(store: Any, *, language: str = "ko") -> Any:
+    """The store's run-result reader. A run that stores its own answer is read by that answer."""
     base = getattr(store, "get_claw_run_result", None)
     first = getattr(store, "_first", None)
     if not callable(base) or not callable(first):
@@ -148,7 +149,9 @@ def run_result_reader(store: Any) -> Any:
         )
         if isinstance(run, Mapping) and str(run.get("title") or "").startswith(SAVE_TITLE_PREFIX):
             return None  # its other messages are transfer receipts, not an answer
-        return await base(user_id, run_id, conversation_id)
+        told = await answer_of_run(
+            store, user_id=user_id, run_id=run_id, conversation_id=conversation_id, language=language)
+        return told if told is not None else await base(user_id, run_id, conversation_id)
 
     return read
 

@@ -105,7 +105,9 @@ def test_a_late_result_is_read_by_the_run_number(monkeypatch):
         before = await lanes.look_up(last(frames)["run_id"])
         assert await lanes.finish_late()
         assert not await lanes.finish_late()
-        return before, await lanes.look_up()
+        between = await lanes.look_up()
+        assert between["status"] == "running" and "answer" not in between
+        return before, await lanes.answer_late()
 
     before, after = asyncio.run(scenario())
     assert before["status"] == "pending" and "answer" not in before
@@ -119,9 +121,10 @@ def test_a_late_failure_is_read_as_a_failure(monkeypatch):
     async def scenario():
         await lanes.frames("chat", pc_run_id=RUN)
         await lanes.finish_late(status="failed", content="실행하지 못했습니다.")
-        return await lanes.look_up()
+        return await lanes.answer_late(script=ENGINE_DOWN)
 
-    assert asyncio.run(scenario())["status"] == "failed"
+    found = asyncio.run(scenario())
+    assert found["status"] == "failed" and "답은 만들지 못했어요" in found["answer"]
 
 
 # ── 끊김, 꺼진 PC, 오류 ──────────────────────────────────────────────────
@@ -142,7 +145,7 @@ def test_leaving_while_the_pc_works_does_not_say_it_ended(monkeypatch):
         await _leave(lanes, lanes.bridge.reached)
         left = lanes.saved(), lanes.runs(), await lanes.look_up()
         await lanes.finish_late()
-        return left, await lanes.look_up()
+        return left, await lanes.answer_late()
 
     (saved, runs, waiting), after = asyncio.run(scenario())
     assert saved == [[("user", ASK, "complete")]]

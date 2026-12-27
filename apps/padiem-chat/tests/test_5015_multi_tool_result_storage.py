@@ -802,7 +802,7 @@ def test_pending_result_recovers_final_answer_without_mistaking_scope_notice(mon
         assert result["run_id"] == RUN and result["conversation_id"] == CONVERSATION
         assert result["status"] == "completed"
         assert result["answer_source"] == "pc_command_result"
-        assert result["answer"] == LIST_TEXT + "\n" + final_answer
+        assert result["answer"] == final_answer  # the command's raw output stays in the record
         assert notice["content"] not in result["answer"]
         assert "목록만 조회합니다." not in result["answer"]
         assert "<!--pc_scope:" not in result["answer"]
