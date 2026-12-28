@@ -756,7 +756,7 @@ export default {
       };
       const logAskFailure = (code) => {
         try {
-          const safe = String(code || "unknown").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 96) || "unknown";
+          const safe = String(code || "unknown").replace(/[^A-Za-z0-9_.:-]/g, "_") || "unknown";
           console.warn("bookai_ai_failed error=" + safe + " elapsed_ms=" + durationMs(workerStarted));
         } catch (_) {}
       };
