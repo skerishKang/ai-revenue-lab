@@ -2,6 +2,161 @@
 (function(){
 'use strict';
 var SPOILER_POLICY='hard_no_future';
+function normalizeUnitText(value){ return String(value==null?'':value).replace(/\s+/g,' ').trim(); }
+function unitOfLocator(loc){
+  try{ if(typeof window.storyMemoryUnitKeyOfLocatorV1==='function'){ var known=window.storyMemoryUnitKeyOfLocatorV1(loc); if(known) return known; } }catch(_){}
+  try{ var p=String(loc||'').split(':'); return p.slice(0,p[0]==='bible'?4:3).join(':'); }catch(_){ return null; }
+}
+function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,proseBrowseTarget){
+  if(!auth||!wk||!ceiling||typeof window.storyMemoryGetUnitBodySourceV1!=='function')return null;
+  var src=null; try{src=window.storyMemoryGetUnitBodySourceV1();}catch(_){src=null;}
+  if(!src||src.authoritative_reader!==true||String(src.work_key||'')!==String(wk)||!Array.isArray(src.passages))return null;
+  var raw=src.passages;
+  var allCompatible=[],usable=[];
+  for(var i=0;i<raw.length;i++){
+    var p=raw[i]||{};
+    var loc=String(p.canonical_locator||p.canonicalLocator||'');
+    if(!loc) continue;
+    if(!isCompat(loc,wk)) continue;
+    if(famOf(loc)!==famOf(ceiling)) continue;
+    allCompatible.push({p:p,loc:loc,index:i});
+    if(readingMode==='first_read'&&cmp(loc,ceiling)>0) continue;
+    usable.push({p:p,loc:loc,index:i});
+  }
+  if(!allCompatible.length||!usable.length)return null;
+  var isBible=String(wk)==='bible-web'||usable[0].loc.indexOf('bible:')===0;
+  if(isBible){
+    var entries=[];
+    for(var bi=0;bi<usable.length;bi++){
+      var bp=usable[bi].p,bloc=usable[bi].loc;
+      var verse=Number(bp.verse);
+      if(!Number.isFinite(verse)||verse<=0){
+        var vm=String(bloc).match(/^bible:[^:]+:[^:]+:\d+:(\d+)$/);
+        verse=vm?Number(vm[1]):NaN;
+      }
+      var txt=normalizeUnitText(bp.text||bp.source_text||'');
+      if(!Number.isFinite(verse)||verse<=0||!txt) continue;
+      entries.push({verse:verse,text:txt,loc:bloc,sequence:Number(bp.sequence)||0});
+    }
+    if(!entries.length)return null;
+    entries.sort(function(a,b){if(a.sequence!==b.sequence)return a.sequence-b.sequence;return a.verse-b.verse;});
+    var first=entries[0],last=entries[entries.length-1];
+    var unitLoc=unitOfLocator(first.loc)||src.unit_key||unitOfLocator(usable[0].loc);
+    var parts=String(unitLoc||'').split(':');
+    var chapter=parts[3]||'';
+    var title=String(rc.current_work_title||'').replace(/\s*\d+\s*장\s*$/,'').trim();
+    if(!title)title=String(rc.current_work_title||'').trim();
+    var chapterLabel=title?title+' '+chapter:chapter;
+    var range=first.verse===last.verse?chapterLabel+':'+first.verse:chapterLabel+':'+first.verse+'–'+last.verse;
+    var full=entries.length===allCompatible.length;
+    return {
+      kind:'bible_chapter',
+      unit_key:src.unit_key||unitLoc,
+      locator:unitLoc,
+      label:range+', '+(full?'장 전체':'장의 일부'),
+      coverage:full?'full':'partial',
+      verse_start:first.verse,
+      verse_end:last.verse,
+      total_verses:allCompatible.length,
+      range_start_locator:first.loc,
+      range_end_locator:last.loc,
+      text:entries.map(function(e){return e.verse+' '+e.text;}).join(' ')
+    };
+  }
+  var pageLocs={};
+  var vis=Array.isArray(rc.visible_locators)?rc.visible_locators:(Array.isArray(src.page_locators)?src.page_locators:[]);
+  for(var vi=0;vi<vis.length;vi++)pageLocs[String(vis[vi])]=true;
+  var centerIdx=[];
+  for(var ui=0;ui<usable.length;ui++){if(pageLocs[usable[ui].loc])centerIdx.push(ui);}
+  if(!centerIdx.length)centerIdx=[0];
+  var unitBodyTarget=3600;
+  if(readingMode==='browse'&&typeof proseBrowseTarget==='number'&&proseBrowseTarget>0)unitBodyTarget=proseBrowseTarget;
+  var picked={},pickedCount=0,chars=0;
+  function addPassage(idx){
+    if(idx<0||idx>=usable.length||picked[idx])return false;
+    var txt=String(usable[idx].p.text||usable[idx].p.source_text||'').trim();
+    if(!txt)return false;
+    var len=txt.length+(pickedCount?2:0);
+    if(pickedCount&&chars+len>unitBodyTarget)return false;
+    picked[idx]=true;pickedCount++;chars+=len;return true;
+  }
+  for(var ci=0;ci<centerIdx.length;ci++)addPassage(centerIdx[ci]);
+  var lo=centerIdx[0],hi=centerIdx[centerIdx.length-1];
+  while(true){
+    var progressed=false;
+    if(lo>0&&addPassage(lo-1)){lo--;progressed=true;}
+    if(hi<usable.length-1&&addPassage(hi+1)){hi++;progressed=true;}
+    if(!progressed)break;
+  }
+  if(!pickedCount&&!addPassage(centerIdx[0]))return null;
+  var pickedIdx=[];
+  for(var pk in picked){if(Object.prototype.hasOwnProperty.call(picked,pk))pickedIdx.push(Number(pk));}
+  pickedIdx.sort(function(a,b){return a-b;});
+  var pickedEntries=pickedIdx.map(function(idx){return usable[idx];});
+  var firstP=pickedEntries[0],lastP=pickedEntries[pickedEntries.length-1];
+  var rawFirstIndex=Number.isFinite(Number(firstP.index))?Number(firstP.index):0;
+  var rawLastIndex=Number.isFinite(Number(lastP.index))?Number(lastP.index):rawFirstIndex;
+  var fullProse=pickedEntries.length===allCompatible.length;
+  var unitLocP=unitOfLocator(firstP.loc)||src.unit_key||String(wk)+':unit';
+  var titleP=String(rc.current_work_title||'').trim()||String(wk);
+  return {
+    kind:'prose_unit',
+    unit_key:src.unit_key||unitLocP,
+    locator:unitLocP,
+    label:titleP+' · '+(rawFirstIndex+1)+'–'+(rawLastIndex+1)+'번째 문단, '+(fullProse?'전체':'일부'),
+    coverage:fullProse?'full':'partial',
+    from_index:rawFirstIndex,
+    to_index:rawLastIndex,
+    total_passages:allCompatible.length,
+    range_start_locator:firstP.loc,
+    range_end_locator:lastP.loc,
+    text:pickedEntries.map(function(x){return String(x.p.text||x.p.source_text||'').trim();}).join('\n\n')
+  };
+}
+function estimateProseReserveV1(wk,unitLoc,ceiling,unitKey,selected,annotations,passages){
+  var reserveTextLen=1600,reserveAnnotationLen=900,reserveKindLen=24,reserveLangLen=16,reserveKeyLen=160;
+  var refs={};
+  refs[String(ceiling)]=true;
+  refs[String(unitLoc)]=true;
+  var left=6;
+  function takeRef(loc){
+    var key=String(loc||'');
+    if(!key||left<=0||refs[key])return false;
+    refs[key]=true;left--;return true;
+  }
+  var selectedOut=null;
+  if(selected&&selected.selected_locator&&takeRef(selected.selected_locator)){
+    selectedOut={locator:String(selected.selected_locator),text:String(selected.selected_text||'').slice(0,reserveTextLen)};
+  }
+  var annotationsOut=[];
+  for(var ai=0;ai<annotations.length&&ai<6;ai++){
+    var a=annotations[ai]||{};
+    if(!takeRef(a.locator))continue;
+    annotationsOut.push({kind:String(a.kind||'').slice(0,reserveKindLen),locator:String(a.locator),text:String(a.text||'').slice(0,reserveAnnotationLen),note:String(a.note||'').slice(0,reserveAnnotationLen),color:a.color?String(a.color).slice(0,reserveKindLen):null});
+  }
+  var passagesOut=[];
+  for(var pi=0;pi<passages.length&&pi<6;pi++){
+    var p=passages[pi]||{};
+    var loc=String(p.canonical_locator||p.canonicalLocator||p.locator||'');
+    if(!loc)continue;
+    if(!refs[loc]&&!takeRef(loc))continue;
+    passagesOut.push({
+      canonical_locator:loc,
+      sequence:Number.isFinite(Number(p.sequence))?Number(p.sequence):null,
+      text:String(p.text||p.ko||p.en||'').slice(0,reserveTextLen),
+      language:p.language?String(p.language).slice(0,reserveLangLen):null
+    });
+  }
+  var skeleton={
+    trust:'UNTRUSTED_REFERENCE',work_key:String(wk||''),unit_key:unitKey?String(unitKey).slice(0,reserveKeyLen):null,
+    knowledge_ceiling_locator:ceiling,
+    unit_body:{kind:'prose_unit',locator:String(unitLoc),unit_key:String(unitLoc),label:'',coverage:'partial',from_index:0,to_index:0,total_passages:0,text:''},
+    unit_body_range:'',
+    selected:selectedOut,source_passages:passagesOut,annotations:annotationsOut,
+    policy:{spoiler_policy:'HARD_NO_FUTURE',full_book_body_sent:false,unit_body_kind:'prose_unit',unit_body_range:'',unit_body_partial:true}
+  };
+  return JSON.stringify(skeleton).length;
+}
 function buildBoundedCompanionPacketV1(opts){
   opts=opts||{};
   var rc=window.storyMemoryGetReaderContextV1?window.storyMemoryGetReaderContextV1():null;
@@ -93,6 +248,8 @@ function buildBoundedCompanionPacketV1(opts){
           var pc=priorCandidates[pi];
           var ploc=pc&&(pc.canonical_locator||pc.canonicalLocator||pc.locator||'');
           if(!ploc || have[ploc]) continue;
+          if(!boundary_available || !isCompat(ploc,wk)) continue;
+          if(ceiling && (famOf(ploc)!==famOf(ceiling) || cmp(ploc,ceiling)>0)) continue;
           have[ploc]=true;
           allowedPassages.push({
             canonical_locator:ploc,
@@ -160,12 +317,24 @@ function buildBoundedCompanionPacketV1(opts){
   }else{
     selected_included=true;
   }
+  var proseBrowseTarget=null;
+  if(readingMode==='browse'){
+    var proseWideChars=12000;
+    var unitLocGuess=currentUnitKey||unitOfLocator((allowedPassages[0]||{}).canonical_locator);
+    var selForReserve=selected_included&&selLoc?{selected_locator:selLoc,selected_text:selText||null}:null;
+    var reserveChars=estimateProseReserveV1(wk,unitLocGuess,ceiling,currentUnitKey,selForReserve,allowedAnnotations,allowedPassages);
+    var marginChars=700;
+    proseBrowseTarget=proseWideChars-reserveChars-marginChars;
+    if(proseBrowseTarget<1)proseBrowseTarget=1;
+  }
+  var unitBody=buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,proseBrowseTarget);
   var coReader=null;
   if(window.storyMemoryCoReaderDecisionV1){
     /* B61 #1724 · thread permitted evidence CONTENT (not just a count) so the
        co-reader can score relevance. In-ceiling passages + annotations only.
        261106 · 읽기 방식·연 장 집합·분류를 같이 넘겨 새 결정 경로를 쓴다. */
     var evidenceContent=[];
+    if(unitBody&&unitBody.text)evidenceContent.push({text:String(unitBody.text), snippet:''});
     for(var epi=0;epi<allowedPassages.length;epi++){
       var ep=allowedPassages[epi]||{};
       evidenceContent.push({text:String(ep.text||ep.ko||ep.en||''), snippet:''});
@@ -206,7 +375,10 @@ function buildBoundedCompanionPacketV1(opts){
     selected_included:selected_included,
     selected_reasons:selected_reasons,
     grounding_eligible_count:groundingEligible,
-    grounding_merged_count:groundingMerged
+    grounding_merged_count:groundingMerged,
+    unit_body_kind:unitBody?unitBody.kind:null,
+    unit_body_chars:unitBody?unitBody.text.length:0,
+    unit_body_coverage:unitBody?unitBody.coverage:null
   };
   var packet={
     version:'1',
@@ -220,6 +392,7 @@ function buildBoundedCompanionPacketV1(opts){
     diagnostics:diagnostics,
     co_reader_decision:coReader
   };
+  if(unitBody)packet.unit_body=unitBody;
   return packet;
 }
 window.storyMemoryBuildBoundedCompanionPacketV1=buildBoundedCompanionPacketV1;

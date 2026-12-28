@@ -146,10 +146,15 @@ _FRESHNESS = (
     "recently",
 )
 
-_VOLATILE_FACTS = (
-    "뉴스",
+_WEATHER_FACTS = (
     "날씨",
     "기온",
+    "weather",
+)
+
+_VOLATILE_FACTS = (
+    *_WEATHER_FACTS,
+    "뉴스",
     "환율",
     "금리",
     "주가",
@@ -172,7 +177,6 @@ _VOLATILE_FACTS = (
     "최저 시급",
     "세율",
     "news",
-    "weather",
     "exchange rate",
     "interest rate",
     "stock price",
@@ -767,6 +771,7 @@ _QUESTION_FORMS = (
 # list.
 _EXPLICIT_SEARCH = _Cues(_EXPLICIT_SEARCH, "stem")
 _FRESHNESS = _Cues(_FRESHNESS, "noun_strict")
+_WEATHER_FACTS = _Cues(_WEATHER_FACTS, "noun")
 _VOLATILE_FACTS = _Cues(_VOLATILE_FACTS, "noun")
 _CURRENT_OFFICE = _Cues(_CURRENT_OFFICE, "noun")
 _INFORMATION_REQUEST = _Cues(_INFORMATION_REQUEST, "stem")
@@ -852,6 +857,33 @@ def _is_current_condition_question(normalized: str) -> bool:
     if _contains_any(normalized, _QUESTION_FORMS):
         return True
     return _contains_any(normalized, _INFORMATION_REQUEST)
+
+
+def asks_weather_forecast(text: str, *, dated: bool = False) -> bool:
+    """Whether the request asks for a forecast rather than another weather topic.
+
+    Reuses the weather entries already present in the shared cue lists. A
+    weather question with an information request, a date word or a current
+    condition qualifies; a bare weather query qualifies only when the weather
+    cue is the closing part of the request.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return False
+    normalized = _compact(text.strip().casefold())
+    if not (
+        _contains_any(normalized, _WEATHER_FACTS)
+        or _contains_any(normalized, _CURRENT_CONDITION_CUES)
+    ):
+        return False
+    if dated or _contains_any(normalized, _INFORMATION_REQUEST):
+        return True
+    if _is_current_condition_question(normalized):
+        return True
+    trimmed = normalized.rstrip(" ?!.,")
+    for matcher in (_WEATHER_FACTS, _CURRENT_CONDITION_CUES):
+        if any(match.end() == len(trimmed) for match in matcher._regex.finditer(trimmed)):
+            return True
+    return False
 
 
 

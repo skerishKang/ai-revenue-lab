@@ -1144,7 +1144,9 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
         reference_context = auto_plan.prepared.context
     else:
         if auto_plan is not None:
-            reference_context = join_system_context(reference_context, auto_plan.date_note)
+            reference_context = join_system_context(
+                reference_context, getattr(auto_plan, "date_note", None),
+            )
         if not grounding_notice and getattr(getattr(auto_plan, "decision", None), "requires_search", False):
             reference_context = join_system_context(reference_context, NOT_SEARCHED_NOTE)
 

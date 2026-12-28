@@ -18,6 +18,7 @@ from .grounding import (
     search_query_too_long_error,
 )
 from .task_modes import TaskMode
+from .weather_forecast import prepare_weather_grounding
 from .web_tools import MAX_QUERY_CHARS, SEARCH_QUERY_TOO_LONG_CODE, MockWebProvider, WebProvider
 
 
@@ -172,12 +173,22 @@ class AutoGroundingService:
             return AutoGroundingPlan(decision=decision, prepared=None)
         question = latest_user_question(messages)
         date_note = search_date_note(resolved_search_dates(question, now=self._clock()))
+        weather_context = with_date_note(additional_system_context, date_note)
+
+        weather = await prepare_weather_grounding(
+            decision.query,
+            additional_system_context=weather_context,
+            max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+            now=self._clock(),
+        )
+        if weather is not None:
+            return AutoGroundingPlan(decision=decision, prepared=weather, date_note=date_note)
 
         try:
             prepared = await prepare_search_grounding(
                 self._core_provider,
                 decision.query,
-                additional_system_context=with_date_note(additional_system_context, date_note),
+                additional_system_context=weather_context,
                 max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
                 official_supplement=official_supplement,
             )

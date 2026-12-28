@@ -3754,7 +3754,10 @@ function renderUserMemoryList(){
     main.type='button';
     main.className='user-memory-main';
     const title=storyMemoryDisplayText(m.title || (m.kind==='ai'?'AI 답변':'내 메모'));
-    main.innerHTML=`<b><i></i>${escapeHtml(memoryKindLabel(m.kind))} · ${escapeHtml(title)}</b><p>${escapeHtml(storyMemoryDisplayText(m.body))}</p><small>${escapeHtml(storyMemoryReadableReference(m.source||m.context))}</small>`;
+    const bodyHtml=m.kind==='ai'
+      ? `<div class="md-body user-memory-body">${storyMemoryRenderCompanionMarkdownV1(storyMemoryDisplayText(m.body))}</div>`
+      : `<p>${escapeHtml(storyMemoryDisplayText(m.body))}</p>`;
+    main.innerHTML=`<b><i></i>${escapeHtml(memoryKindLabel(m.kind))} · ${escapeHtml(title)}</b>${bodyHtml}<small>${escapeHtml(storyMemoryReadableReference(m.source||m.context))}</small>`;
     renderEntityTags(main,[m.title,m.body,m.quote,m.question].join(' '));
     if(m.passage){
       main.onclick=()=>storyMemoryOpenMark(m);
@@ -4023,6 +4026,11 @@ function captureSel(){
  savedText=sel.toString().trim();
  if(!savedText)return;
  savedSelectionMeta=currentSourceMeta(node);
+  if(!savedSelectionMeta.canonical_locator){
+    const startNode=r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement;
+    const startMeta=currentSourceMeta(startNode);
+    if(startMeta.canonical_locator)savedSelectionMeta=startMeta;
+  }
  const rect=r.getBoundingClientRect();
  st.style.left=Math.max(8,Math.min(innerWidth-st.offsetWidth-8,rect.left+rect.width/2-150))+'px';
  st.style.top=Math.max(58,rect.top-50)+'px';

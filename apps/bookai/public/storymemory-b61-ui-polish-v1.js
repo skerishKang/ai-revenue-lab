@@ -17,6 +17,62 @@ function inlineMd(s){
     .replace(/(^|[^*])\*([^*\n]+)\*/g,function(_,p,c){return p+'<em>'+c+'</em>'})
     .replace(/(^|\s)_([^_\n]+)_/g,function(_,p,c){return p+'<em>'+c+'</em>'});
 }
+function isTableLineLocal(l){
+  if(!l||l.indexOf('|')<0)return false;
+  if(l.charAt(0)==='|'||l.charAt(l.length-1)==='|')return true;
+  return /(?:^|\s)\|?\s*:?-{2,}:?\s*\|/.test(l);
+}
+function splitTableRowLine(line){
+  var parts=line.split('|'),rows=[],cur=[];
+  for(var i=0;i<parts.length;i++){
+    var cell=parts[i].trim();
+    if(!cell){if(cur.length){rows.push(cur);cur=[];}continue;}
+    cur.push(cell);
+  }
+  if(cur.length)rows.push(cur);
+  return rows;
+}
+function isSeparatorRow(row){
+  if(!row||!row.length)return false;
+  for(var i=0;i<row.length;i++)if(!/^:?-{2,}:?$/.test(row[i]))return false;
+  return true;
+}
+function tableCitationLike(cell){return /[0-9]/.test(cell)&&(/[:：]/.test(cell)||/장|절|편|권/.test(cell));}
+function tableRowText(cells){
+  if(cells.length===1)return cells[0];
+  var label=cells[0],rest=cells.slice(1);
+  if(rest.length===1)return label+': '+rest[0];
+  var last=rest[rest.length-1],middle=rest.slice(0,-1);
+  if(tableCitationLike(last))return label+': '+middle.join(', ')+' ('+last+')';
+  return label+': '+rest.join(', ');
+}
+function tableListHtml(rows){
+  var filtered=[],hasSep=false,header=null;
+  for(var i=0;i<rows.length;i++){
+    if(isSeparatorRow(rows[i])){hasSep=true;continue;}
+    filtered.push(rows[i]);
+  }
+  if(!filtered.length)return '';
+  var data=filtered;
+  if(hasSep&&filtered.length>1){header=filtered[0];data=filtered.slice(1);}
+  else if(filtered.length>1&&filtered[0].length===filtered[1].length&&filtered[0].length>=2){header=filtered[0];data=filtered.slice(1);}
+  var items=[];
+  for(var d=0;d<data.length;d++){
+    if(!data[d].length)continue;
+    items.push('<li>'+inlineMd(tableRowText(data[d]))+'</li>');
+  }
+  if(!items.length&&header)items.push('<li>'+inlineMd(header.join(', '))+'</li>');
+  if(!items.length)return '';
+  return '<ul class="md-table-list">'+items.join('')+'</ul>';
+}
+function tableHtmlFromLines(tableLines){
+  var rows=[];
+  for(var i=0;i<tableLines.length;i++){
+    var parsed=splitTableRowLine(tableLines[i]);
+    for(var j=0;j<parsed.length;j++)rows.push(parsed[j]);
+  }
+  return tableListHtml(rows);
+}
 function renderCompanionMarkdown(text){
   var lines=escapeLocal(text).replace(/\r\n/g,'\n').split('\n');
   var out=[],para=[],list=null,quote=[];
@@ -24,17 +80,28 @@ function renderCompanionMarkdown(text){
   function flushList(){if(list){out.push('<'+list.t+'>'+list.items.map(function(i){return '<li>'+inlineMd(i)+'</li>'}).join('')+'</'+list.t+'>');list=null}}
   function flushQuote(){if(quote.length){out.push('<blockquote>'+inlineMd(quote.join(' '))+'</blockquote>');quote=[]}}
   function flushAll(){flushPara();flushList();flushQuote()}
-  lines.forEach(function(raw){
+  for(var li=0;li<lines.length;li++){
+    var raw=lines[li];
     var l=raw.trim();
-    if(!l){flushAll();return}
+    if(!l){flushAll();continue}
+    if(isTableLineLocal(l)){
+      var tableLines=[l];
+      while(li+1<lines.length){
+        var next=lines[li+1].trim();
+        if(!next||!isTableLineLocal(next))break;
+        tableLines.push(next);li++;
+      }
+      var tableHtml=tableHtmlFromLines(tableLines);
+      if(tableHtml){flushAll();out.push(tableHtml);continue;}
+    }
     var q=l.match(/^&gt;\s?(.*)$/);
-    if(q){flushPara();flushList();quote.push(q[1]);return}
+    if(q){flushPara();flushList();quote.push(q[1]);continue}
     var ul=l.match(/^[-*]\s+(.*)$/);
-    if(ul){flushPara();flushQuote();if(!list||list.t!=='ul'){flushList();list={t:'ul',items:[]}}list.items.push(ul[1]);return}
+    if(ul){flushPara();flushQuote();if(!list||list.t!=='ul'){flushList();list={t:'ul',items:[]}}list.items.push(ul[1]);continue}
     var ol=l.match(/^\d+[.)]\s+(.*)$/);
-    if(ol){flushPara();flushQuote();if(!list||list.t!=='ol'){flushList();list={t:'ol',items:[]}}list.items.push(ol[1]);return}
+    if(ol){flushPara();flushQuote();if(!list||list.t!=='ol'){flushList();list={t:'ol',items:[]}}list.items.push(ol[1]);continue}
     flushList();flushQuote();para.push(l);
-  });
+  }
   flushAll();
   return out.join('');
 }

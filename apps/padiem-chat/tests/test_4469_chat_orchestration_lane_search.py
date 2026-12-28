@@ -252,7 +252,10 @@ def test_chat_search_failure_continues_once_without_evidence(monkeypatch, status
     assert "error" not in body and "evidence" not in body and "tool" not in body
     assert "secret-provider-response" not in raw.decode()
     assert provider.calls == 1 and len(model.calls) == 1
-    assert model.calls[0]["additional_system_context"] is None
+    from app.chat_search_dates import resolved_search_dates, search_date_note
+    context = model.calls[0]["additional_system_context"]
+    assert context == search_date_note(resolved_search_dates(SEARCH_QUESTION))
+    assert "웹 근거" not in context and "secret-provider-response" not in context
 
 
 def test_grounding_adapter_failure_does_not_prevent_engine_turn(monkeypatch):
