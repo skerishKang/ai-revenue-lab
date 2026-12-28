@@ -10,6 +10,7 @@ from padiem_ai_core.search_decision import SearchDecision, SearchDisposition, de
 from padiem_ai_core.search_preparation import prepare_search_grounding
 
 from .b14_client import MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS
+from .chat_search_dates import resolved_search_dates, search_date_note, with_date_note
 from .grounding import (
     GroundingError,
     _CoreWebProviderAdapter,
@@ -26,6 +27,7 @@ class AutoGroundingPlan:
     decision: SearchDecision
     prepared: PreparedGrounding | None
     error: GroundingError | None = None
+    date_note: str | None = None
 
     @property
     def searched(self) -> bool:
@@ -169,28 +171,31 @@ class AutoGroundingService:
             return AutoGroundingPlan(decision=decision, prepared=None, error=error)
         if file_first is not None and await file_first(decision):
             return AutoGroundingPlan(decision=decision, prepared=None)
+        question = latest_user_question(messages)
+        date_note = search_date_note(resolved_search_dates(question, now=self._clock()))
+        weather_context = with_date_note(additional_system_context, date_note)
 
         weather = await prepare_weather_grounding(
             decision.query,
-            additional_system_context=additional_system_context,
+            additional_system_context=weather_context,
             max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
             now=self._clock(),
         )
         if weather is not None:
-            return AutoGroundingPlan(decision=decision, prepared=weather)
+            return AutoGroundingPlan(decision=decision, prepared=weather, date_note=date_note)
 
         try:
             prepared = await prepare_search_grounding(
                 self._core_provider,
                 decision.query,
-                additional_system_context=additional_system_context,
+                additional_system_context=weather_context,
                 max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
                 official_supplement=official_supplement,
             )
         except GroundingRuntimeError as exc:
             error = _translate_core_error(exc)
             if auto_grounding_may_continue(decision, error):
-                return AutoGroundingPlan(decision=decision, prepared=None, error=error)
+                return AutoGroundingPlan(decision=decision, prepared=None, error=error, date_note=date_note)
             raise error from exc
 
-        return AutoGroundingPlan(decision=decision, prepared=prepared)
+        return AutoGroundingPlan(decision=decision, prepared=prepared, date_note=date_note)

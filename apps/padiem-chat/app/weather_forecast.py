@@ -831,6 +831,15 @@ async def _load_readings(
     return readings
 
 
+def weather_region_note(label: str) -> str:
+    return (
+        f"[날씨 지역] 이 예보는 질문의 말을 '{label}'으로 읽어 가져왔습니다. "
+        "답의 첫머리에 이 지역 이름을 밝히세요. "
+        "질문이 이 지역을 가리킨 것이 아니면(예: 운동 '수영', 사람 수 '이천 명') "
+        "이 예보를 쓰지 말고 어느 지역인지 물으세요."
+    )
+
+
 async def prepare_weather_grounding(
     question: str,
     *,
@@ -873,10 +882,15 @@ async def prepare_weather_grounding(
         source_type="fetch",
         url=KMA_SOURCE_URL,
     )
+    region_note = weather_region_note(region.label)
+    context_with_region = (
+        f"{additional_system_context}\n\n{region_note}"
+        if additional_system_context else region_note
+    )
     try:
         return prepare_combined_grounding_context(
             [evidence],
-            additional_system_context=additional_system_context,
+            additional_system_context=context_with_region,
             max_total_context_chars=max_total_context_chars,
             policy=GroundingPolicy(),
         )
@@ -891,4 +905,5 @@ __all__ = [
     "latest_forecast_base",
     "prepare_weather_grounding",
     "resolve_region",
+    "weather_region_note",
 ]

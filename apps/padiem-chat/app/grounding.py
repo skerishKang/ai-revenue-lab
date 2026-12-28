@@ -25,6 +25,7 @@ from padiem_ai_core.tier_limits import ADMIN_LIMITS, MEMBER_LIMITS
 from typing import Awaitable, Callable
 
 from .b14_client import B14Client, ChatRuntimeError, MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS
+from .chat_search_dates import resolved_search_dates, search_date_note, with_date_note
 from .feature_usage import WEB_SEARCH_FAILED, WEB_SEARCH_OK, WEB_SEARCH_ZERO
 from .model_policy import current_request_tier_id
 from .task_modes import TaskMode
@@ -387,16 +388,22 @@ class GroundedChatService:
                 additional_system_context=context,
             )
 
+        request_context = additional_system_context
         try:
             if tool.id == "web_search":
-                query = (tool_input or _latest_user_message(messages)).strip()
-                if not query:
+                raw_query = (tool_input or _latest_user_message(messages)).strip()
+                if not raw_query:
                     raise GroundingError(422, "invalid_tool_input", "검색할 내용을 한 줄로 알려 주세요.")
-                if len(query) > MAX_QUERY_CHARS:
+                if len(raw_query) > MAX_QUERY_CHARS:
                     raise search_query_too_long_error()
+                query = raw_query
+                date_labels = resolved_search_dates(raw_query, now=self._clock())
+                request_context = with_date_note(
+                    additional_system_context, search_date_note(date_labels),
+                )
                 weather = await prepare_weather_grounding(
                     query,
-                    additional_system_context=additional_system_context,
+                    additional_system_context=request_context,
                     max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
                     now=self._clock(),
                 )
@@ -408,6 +415,7 @@ class GroundedChatService:
                         "evidence": [item.to_public_dict() for item in weather.evidence],
                         "tool": {"id": tool.id, "title": tool.title},
                     }
+
                 async def planner(search_question: str) -> str | None:
                     try:
                         planned = await self._b14_client.complete(
@@ -423,7 +431,7 @@ class GroundedChatService:
                     grounded = await runtime.run_search(
                         query,
                         synthesizer=synthesizer,
-                        additional_system_context=additional_system_context,
+                        additional_system_context=request_context,
                         max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
                         planner=planner,
                     )
@@ -445,7 +453,7 @@ class GroundedChatService:
                 raise error from exc
             result = await self._b14_client.complete(
                 messages, skill=skill,
-                additional_system_context=additional_system_context,
+                additional_system_context=request_context,
             )
             return {**result, **grounding_fallback_fields(error)}
 

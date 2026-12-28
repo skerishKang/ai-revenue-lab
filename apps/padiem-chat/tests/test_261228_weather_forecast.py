@@ -11,6 +11,7 @@ import httpx as real_httpx
 import pytest
 
 from app.auto_grounding import AutoGroundingService
+from app.chat_search_dates import search_date_note
 from app.evidence import Evidence
 from app.grounding import GroundedChatService
 from app.public_chat import public_evidence
@@ -642,3 +643,75 @@ def test_partial_end_date_notes_last_forecast_hour(monkeypatch) -> None:
     today = asyncio.run(_prepare("서울 오늘 날씨 알려 줘", now=now))
     assert today is not None
     assert "이 날짜는" not in today.context
+
+
+def test_forecast_adds_weather_region_note_with_date_note_and_display_name(monkeypatch) -> None:
+    monkeypatch.setenv("PADIEM_CHAT_KMA_SERVICE_KEY", KEY)
+    _install_http(monkeypatch, _ok_handler)
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=KST)
+    label = "광주(전남광주통합특별시)"
+    region_note = _wf().weather_region_note(label)
+    assert region_note == (
+        "[날씨 지역] 이 예보는 질문의 말을 '광주(전남광주통합특별시)'으로 읽어 가져왔습니다. "
+        "답의 첫머리에 이 지역 이름을 밝히세요. "
+        "질문이 이 지역을 가리킨 것이 아니면(예: 운동 '수영', 사람 수 '이천 명') "
+        "이 예보를 쓰지 말고 어느 지역인지 물으세요."
+    )
+    date_note = search_date_note(("2026-12-29",))
+    provider = SearchProvider()
+    plan = _auto(_service(provider, now), "광주 내일 날씨 알려 줘")
+    assert plan.prepared is not None
+    context = plan.prepared.context
+    assert context.startswith("BASE\n\n")
+    assert date_note in context and region_note in context
+    assert context.index(date_note) < context.index(region_note)
+    assert "[날씨 지역]" not in plan.prepared.evidence[0].snippet
+    assert provider.search_queries == []
+
+    model = Model()
+    result = asyncio.run(GroundedChatService(model, provider, clock=lambda: now).complete(
+        [{"role": "user", "content": "광주 내일 날씨 알려 줘"}],
+        skill=get_task_mode(), tool=get_tool_presentation("web_search"),
+        tool_input=None, additional_system_context="BASE",
+    ))
+    assert result["answer"] == "answered"
+    assert date_note in model.contexts[-1] and region_note in model.contexts[-1]
+
+
+def test_non_forecast_search_has_no_weather_region_note(monkeypatch) -> None:
+    monkeypatch.setenv("PADIEM_CHAT_KMA_SERVICE_KEY", KEY)
+    requests = _install_http(monkeypatch, _ok_handler)
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=KST)
+    provider = SearchProvider()
+    plan = _auto(_service(provider, now), "오늘 환율 얼마야?")
+    assert plan.prepared is not None and provider.search_queries == ["오늘 환율 얼마야?"]
+    assert search_date_note(("2026-12-28",)) in plan.prepared.context
+    assert "[날씨 지역]" not in plan.prepared.context
+    assert requests == []
+
+
+def test_missing_key_keeps_date_note_only_and_search_behavior(monkeypatch) -> None:
+    monkeypatch.delenv("PADIEM_CHAT_KMA_SERVICE_KEY", raising=False)
+    requests = _install_http(monkeypatch, _ok_handler)
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=KST)
+    provider = SearchProvider()
+    plan = _auto(_service(provider, now), "광주 내일 날씨 알려 줘")
+    assert plan.prepared is not None
+    assert provider.search_queries == ["광주 내일 날씨 알려 줘"]
+    assert search_date_note(("2026-12-29",)) in plan.prepared.context
+    assert "[날씨 지역]" not in plan.prepared.context
+    assert requests == []
+
+
+def test_region_note_warns_when_question_merely_mentions_region_word(monkeypatch) -> None:
+    monkeypatch.setenv("PADIEM_CHAT_KMA_SERVICE_KEY", KEY)
+    _install_http(monkeypatch, _ok_handler)
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=KST)
+    for question, label in (
+        ("내일 수영 가도 될 날씨야?", "부산광역시 수영구"),
+        ("내일 이천 명 오는데 날씨 괜찮아?", "경기도 이천시"),
+    ):
+        plan = _auto(_service(SearchProvider(), now), question)
+        assert plan.prepared is not None
+        assert _wf().weather_region_note(label) in plan.prepared.context
+        assert "이 예보를 쓰지 말고 어느 지역인지 물으세요." in plan.prepared.context
