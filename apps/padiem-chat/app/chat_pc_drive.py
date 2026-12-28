@@ -395,11 +395,10 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
 PC_WRITE_TOOL_DEFINITION = ToolDefinition(
     name="files_write",
     description=(
-        "Save, rename, move or delete a file, or create a folder, on the user's "
-        "verified PC when the request changes a file. Use it even if the file must "
-        "be found or read first. Do not use it for read-only requests. Previous "
-        "contents are backed up. This includes a file or folder named earlier in "
-        "the conversation."
+        "Save, change, fix, move, rename or delete a file, or create a folder, "
+        "on the user's verified PC when the user asks for it. The previous contents "
+        "are kept as a backup, and the answer says which file changed and "
+        "where the backup is."
     ),
 )
 
