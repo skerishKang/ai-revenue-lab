@@ -41,7 +41,7 @@ HARNESS_TOOL_RULES = (
 _FILE_TOOLS = (
     ("files_list", "to see what is in a folder"),
     ("files", "to find and read files"),
-    ("files_write", "to save, rename, move or delete a file, finding or reading it first if needed"),
+    ("files_write", "to save, move or delete a file"),
     ("files_edit", "to change part of a file"),
 )
 

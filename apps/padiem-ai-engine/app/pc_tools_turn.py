@@ -212,8 +212,7 @@ def definitions(context):
                          "use files_list for the contents of a drive or folder."),
         "files_list": "List the names inside one PC drive or folder only. A pasted absolute Windows path inside an approved folder or drive is supported after server validation; never read file contents.",
         "files": "Read the requested PC file contents only when the user's turn asks for contents.",
-        "files_write": ("Save, rename, move or delete one PC file, or create a folder; find or read it first "
-                        "when needed. Do not choose it for read-only requests. Every change keeps the "
+        "files_write": ("Create, replace, edit part of, move or delete one PC file. Every change keeps the "
                         "original in a backup on the same drive and reports where it went."),
         "search_files": ("Find files whose NAME contains the text inside the approved folders. "
                          "Returns up to 50 rows with size, modified time and engine."),
