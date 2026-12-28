@@ -242,6 +242,27 @@ class ResearchProgress:
         }
 
 
+async def fetch_evidence_pages(
+    web_provider: WebProvider | None, evidence: Sequence[Evidence], *, policy: GroundingPolicy,
+) -> list[Evidence]:
+    """Replace selected search snippets with fetched page bodies, bounded by policy."""
+    items = list(evidence)
+    if web_provider is None:
+        return items
+    limit = policy.max_page_fetches
+    indices = range(len(items)) if limit is None else range(min(limit, len(items)))
+    for index in indices:
+        item = items[index]
+        if not isinstance(item, Evidence) or not isinstance(item.url, str):
+            continue
+        try:
+            fetched = await web_provider.fetch(item.url)
+        except WebRuntimeError:
+            continue
+        if isinstance(fetched, Evidence) and fetched.snippet.strip():
+            items[index] = fetched
+    return items
+
 @dataclass(frozen=True, slots=True)
 class GroundedSynthesisResult:
     synthesis: Any
@@ -648,6 +669,7 @@ class GroundedResearchRuntime:
         additional_system_context: str | None,
         max_total_context_chars: int,
         planner: PlannerCallback | None = None,
+        fetch_pages: bool = False,
     ) -> PreparedGrounding:
         """Core-owned bounded evidence retrieval, without a B14/model invocation.
 
@@ -695,6 +717,10 @@ class GroundedResearchRuntime:
                 if (self._policy.max_simple_sources is not None
                         and len(evidence) >= self._policy.max_simple_sources):
                     break
+        if fetch_pages:
+            evidence = await fetch_evidence_pages(
+                self._web_provider, evidence, policy=self._policy,
+            )
         # A fixed, bounded diagnostic bucket only; never log the query,
         # evidence text, URLs, provider response data or credentials.
         outcome = "PROVIDER_EMPTY" if not found else "QUALITY_FILTER_REJECTED" if not evidence else "QUALITY_SELECTED"
@@ -717,6 +743,7 @@ class GroundedResearchRuntime:
         additional_system_context: str | None,
         max_total_context_chars: int,
         planner: PlannerCallback | None = None,
+        fetch_pages: bool = False,
     ) -> GroundedSynthesisResult:
         try:
             prepared = await self.prepare_search(
@@ -724,6 +751,7 @@ class GroundedResearchRuntime:
                 additional_system_context=additional_system_context,
                 max_total_context_chars=max_total_context_chars,
                 planner=planner,
+                fetch_pages=fetch_pages,
             )
         except GroundingRuntimeError as exc:
             # #9672: synthesis still runs for an institutional-number question

@@ -4,6 +4,7 @@ from .grounding_runtime import (
     GroundingPolicy,
     GroundingRuntimeError,
     PreparedGrounding,
+    fetch_evidence_pages,
     prepare_combined_grounding_context,
     prepare_official_confirmation_context,
     supplement_official_evidence,
@@ -20,6 +21,7 @@ async def prepare_search_grounding(
     max_total_context_chars: int,
     policy: GroundingPolicy | None = None,
     official_supplement: bool = True,
+    fetch_pages: bool = False,
 ) -> PreparedGrounding:
     """Retrieve and prepare bounded search evidence without running synthesis.
 
@@ -63,6 +65,10 @@ async def prepare_search_grounding(
         web_provider, safe_query, list(selection.evidence),
         policy=resolved_policy, enabled=official_supplement,
     )
+    if fetch_pages:
+        evidence = await fetch_evidence_pages(
+            web_provider, evidence, policy=resolved_policy,
+        )
     if not found:
         marker = "PROVIDER_EMPTY"
     elif not evidence:

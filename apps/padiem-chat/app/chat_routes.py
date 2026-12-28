@@ -1142,8 +1142,11 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
         # prepared.context already carries the additional_system_context handed
         # to prepare(), including the verified PC state; do not append it again.
         reference_context = auto_plan.prepared.context
-    elif not grounding_notice and getattr(getattr(auto_plan, "decision", None), "requires_search", False):
-        reference_context = join_system_context(reference_context, NOT_SEARCHED_NOTE)
+    else:
+        if auto_plan is not None:
+            reference_context = join_system_context(reference_context, auto_plan.date_note)
+        if not grounding_notice and getattr(getattr(auto_plan, "decision", None), "requires_search", False):
+            reference_context = join_system_context(reference_context, NOT_SEARCHED_NOTE)
 
     client: B14Client = request.app.state.b14_client
     timing.mark("grounding")

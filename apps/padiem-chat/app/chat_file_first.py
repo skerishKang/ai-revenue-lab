@@ -17,6 +17,7 @@ from padiem_ai_core.tool_channel import ToolDefinition
 
 from .auto_grounding import EXPLICIT_SEARCH
 from .chat_attachment_followup import followup_context
+from .chat_search_dates import with_date_note
 from .documents import DocumentAttachment
 from .grounding import GroundingError, grounding_fallback_fields
 
@@ -107,7 +108,7 @@ class ModelSearch:
             return context
         if plan.prepared is None:
             self.notice = grounding_fallback_fields(plan.error) if plan.error is not None else {}
-            return context
+            return with_date_note(context, plan.date_note)
         self.prepared = plan.prepared
         self.found(plan)
         return plan.prepared.context

@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from app.auto_grounding import AutoGroundingService
+from app.chat_search_dates import dated_search_query
 from app.config import Settings
 from app.evidence import Evidence
 from app.grounding import GroundedChatService
@@ -148,7 +149,7 @@ async def test_each_rule_names_the_behaviour_it_is_for() -> None:
 async def test_searched_turn_adds_the_source_list_rule_once_after_the_style_rules() -> None:
     system, provider = await _assembled_system(CURRENT)
 
-    assert provider.search_calls == [CURRENT[0]["content"]]
+    assert provider.search_calls == [dated_search_query(CURRENT[0]["content"])[0]]
     assert system.count(GROUNDING_SOURCE_LIST_RULE) == 1
     assert system.index(ANSWER_STYLE_RULES[-1]) < system.index("웹 근거 사용 규칙")
     # The citation numbers the screen links to are still asked for.

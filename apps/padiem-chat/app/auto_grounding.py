@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Awaitable, Callable
 
+from padiem_ai_core.dispatch_preinstruction import server_wall_clock
 from padiem_ai_core.grounding_runtime import GroundingRuntimeError, PreparedGrounding
-from padiem_ai_core.search_decision import SearchDecision, SearchDisposition, decide_search
+from padiem_ai_core.search_decision import (
+    SearchDecision,
+    SearchDisposition,
+    decide_search,
+    needs_current_page_body,
+)
 from padiem_ai_core.search_preparation import prepare_search_grounding
 
 from .b14_client import MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS
+from .chat_search_dates import dated_search_query, search_date_note, with_date_note
 from .grounding import (
     GroundingError,
     _CoreWebProviderAdapter,
@@ -23,6 +31,7 @@ class AutoGroundingPlan:
     decision: SearchDecision
     prepared: PreparedGrounding | None
     error: GroundingError | None = None
+    date_note: str | None = None
 
     @property
     def searched(self) -> bool:
@@ -84,9 +93,11 @@ class AutoGroundingService:
         self,
         web_provider: WebProvider,
         usage_recorder: Callable[[str], Awaitable[None]] | None = None,
+        clock: Callable[[], datetime] | None = None,
     ):
         self._web_provider = web_provider
         self._core_provider = _CoreWebProviderAdapter(web_provider, usage_recorder)
+        self._clock = clock or server_wall_clock
         self._automatic_search_enabled = bool(
             getattr(web_provider, "_automatic_search_enabled", True)
         )
@@ -164,19 +175,23 @@ class AutoGroundingService:
             return AutoGroundingPlan(decision=decision, prepared=None, error=error)
         if file_first is not None and await file_first(decision):
             return AutoGroundingPlan(decision=decision, prepared=None)
+        question = latest_user_question(messages)
+        query, date_labels = dated_search_query(question, now=self._clock())
+        date_note = search_date_note(date_labels)
 
         try:
             prepared = await prepare_search_grounding(
                 self._core_provider,
-                decision.query,
-                additional_system_context=additional_system_context,
+                query,
+                additional_system_context=with_date_note(additional_system_context, date_note),
                 max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
                 official_supplement=official_supplement,
+                fetch_pages=needs_current_page_body(question),
             )
         except GroundingRuntimeError as exc:
             error = _translate_core_error(exc)
             if auto_grounding_may_continue(decision, error):
-                return AutoGroundingPlan(decision=decision, prepared=None, error=error)
+                return AutoGroundingPlan(decision=decision, prepared=None, error=error, date_note=date_note)
             raise error from exc
 
-        return AutoGroundingPlan(decision=decision, prepared=prepared)
+        return AutoGroundingPlan(decision=decision, prepared=prepared, date_note=date_note)
