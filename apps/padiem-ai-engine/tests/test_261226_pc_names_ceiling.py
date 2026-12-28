@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 from kagent.pc_query_adapter import (
-    PC_NAMES_TOOL_IDS, PC_QUERY_RUN_SCOPE, PC_REQUEST_SCOPE_TOOLS, StructuredPCQueryStepDriver,
-    pc_query_authorization,
+    PC_CHAT_WRITE_TOOL_IDS, PC_NAMES_TOOL_IDS, PC_QUERY_RUN_SCOPE, PC_REQUEST_SCOPE_TOOLS,
+    StructuredPCQueryStepDriver, pc_query_authorization,
 )
 
 from app.orchestration_service import OrchestrationEngineService, _parse_agent_plan
@@ -50,7 +50,9 @@ def test_only_a_chat_names_turn_carries_both(scope):
 
 @pytest.mark.parametrize("scope", OTHERS)
 def test_every_other_turn_keeps_its_own_ceiling(scope):
-    assert ceiling(CHAT, OTHERS[scope]) == PC_REQUEST_SCOPE_TOOLS[scope]
+    expected = PC_CHAT_WRITE_TOOL_IDS if scope == "files_write" else PC_REQUEST_SCOPE_TOOLS[scope]
+    assert ceiling(CHAT, OTHERS[scope]) == expected
+    assert ceiling(CLAW, OTHERS[scope]) == PC_REQUEST_SCOPE_TOOLS[scope]
 
 
 def test_names_are_the_drives_and_what_a_folder_holds():

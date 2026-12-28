@@ -431,6 +431,7 @@ def test_no_duplicate_ids_with_all_tools_open(browser, url):
         page.locator("#councilSnsSaved .council-saved-open").first.click()
         page.wait_for_timeout(400)
         _open_tool(page, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: archive lives in the 활동집 tab
         page.locator("#councilMeetingArchive .council-archive-item button").first.click()
         page.wait_for_timeout(300)
         page.locator(".council-book-open").first.click()

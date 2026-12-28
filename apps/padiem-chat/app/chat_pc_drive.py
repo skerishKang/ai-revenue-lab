@@ -414,7 +414,7 @@ PC_EDIT_TOOL_DEFINITION = ToolDefinition(
 #: The owner's own words that ask for a change. A request that only reads
 #: never matches, so opening the write lane is the request's own decision.
 _PC_WRITE_INTENT = re.compile(
-    r"(저장|써\s*줘|작성|고쳐|수정|바꿔|변경|옮겨|이동|이름.{0,6}바|지워|삭제"
+    r"(저장|써\s*줘|작성|고쳐|수정|바꾸|바꿔|변경|옮겨|이동|이름.{0,6}바|지워|삭제"
     r"|찾아.{0,6}바꿔|일부.{0,6}(?:바꿔|수정|편집)"
     r"|\b(save|write|fix|edit|replace|rename|move|delete|remove)\b)",
     re.IGNORECASE,

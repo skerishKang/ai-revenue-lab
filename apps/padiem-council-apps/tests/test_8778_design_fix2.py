@@ -210,14 +210,20 @@ def test_B_form_notice_result_and_saved_lists_share_one_wide_column(local_url):
                   const notice=document.getElementById('council'+tool+'Notice');
                   notice.textContent='안내'; notice.hidden=false;
                 }""", tool.capitalize())
-                names = ["#" + "council" + tool.capitalize() + "Form",
-                         "#" + "council" + tool.capitalize() + "Result",
-                         "#" + "council" + tool.capitalize() + "Notice",
-                         "#councilMeetingArchive" if tool == "meeting" else "#council" + tool.capitalize() + "Saved"]
-                boxes = page.evaluate("""(selectors) => selectors.map(s=>{
+                measure = """(selectors) => selectors.map(s=>{
                   const e=document.querySelector(s),r=e.getBoundingClientRect();
                   return [s,r.left,r.width,getComputedStyle(e).display];
-                })""", names)
+                })"""
+                names = ["#" + "council" + tool.capitalize() + "Form",
+                         "#" + "council" + tool.capitalize() + "Result",
+                         "#" + "council" + tool.capitalize() + "Notice"]
+                boxes = page.evaluate(measure, names)
+                if tool == "meeting":
+                    # #10580: the archive lives in the 활동집 tab; open it to measure it.
+                    page.locator("#councilMeetingTabBook").click()
+                    boxes += page.evaluate(measure, ["#councilMeetingArchive"])
+                else:
+                    boxes += page.evaluate(measure, ["#council" + tool.capitalize() + "Saved"])
                 # #10246 3: 폼·안내·저장 목록은 최대 약 1000px, 결과 종이는 800px
                 # 안쪽으로 각각 가운데 정렬한다.
                 for index, (label, x, w, display) in enumerate(boxes):
@@ -412,6 +418,10 @@ def test_C_speech_meeting_and_activity_book_actions_share_result_controls(local_
                 for style in STYLES:
                     set_style(page, style)
                     for result_id in result_ids:
+                        if tool == "meeting":
+                            # #10580: each result sits in its own tab.
+                            tab = "#councilMeetingTabBook" if result_id == "#councilBookResult" else "#councilMeetingTabNotes"
+                            page.locator(tab).click()
                         controls = page.locator(result_id + " .council-actions button")
                         assert controls.count() == 6, (tool, style, result_id)
                         boxes = controls.evaluate_all("""els=>els.map(e=>{
@@ -441,6 +451,9 @@ def test_C_result_action_border_contrast_across_five_styles_and_modes(local_url)
                 ctx, page = open_case(browser, local_url, width=width, many=(mode == "book"))
                 try:
                     open_tool(page, "meeting" if mode == "book" else mode)
+                    if mode == "book":
+                        # #10580: the book result sits in the 활동집 tab.
+                        page.locator("#councilMeetingTabBook").click()
                     panel = {
                         "speech": "#councilSpeechResult",
                         "sns": "#councilSnsResult",

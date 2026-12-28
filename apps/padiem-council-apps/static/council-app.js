@@ -3969,6 +3969,7 @@
 
   const meetingModule = (() => {
     let pcSection = null;
+    let meetingTabsApi = null;
 
     function buildForm(host) {
       const form = el("form", "council-form");
@@ -4044,8 +4045,94 @@
       const headings = new Set();
       const archive = el("div", "council-archive");
       archive.id = "councilMeetingArchive";
+      archive.setAttribute("role", "tabpanel");
+      archive.setAttribute("aria-labelledby", "councilMeetingTabBook");
+      archive.hidden = true;
 
-      host.replaceChildren(form, notice, result, archive);
+      // #10580: 회의정리 화면은 '회의 정리'와 '활동집' 두 탭이다. 주소(#/meeting),
+      // 위쪽 메뉴와 첫 화면 카드는 그대로이고, 여기서는 보여 줄 쪽만 고른다.
+      // 처음에는 '회의 정리' 탭이고, 탭을 옮겨도 두 칸의 내용은 그대로 남는다.
+      const MEETING_TABS = ["notes", "book"];
+      const MEETING_TAB_NAMES = { notes: "회의 정리", book: "활동집" };
+      const MEETING_TAB_IDS = { notes: "councilMeetingTabNotes", book: "councilMeetingTabBook" };
+      let meetingTab = "notes";
+      const tabList = el("div", "council-meeting-tabs");
+      tabList.id = "councilMeetingTabs";
+      tabList.setAttribute("role", "tablist");
+      tabList.setAttribute("aria-label", "회의 정리와 활동집");
+      const tabs = {};
+      MEETING_TABS.forEach((key) => {
+        const tab = el("button", "council-meeting-tab", MEETING_TAB_NAMES[key]);
+        tab.type = "button";
+        tab.id = MEETING_TAB_IDS[key];
+        tab.dataset.meetingTab = key;
+        tab.setAttribute("role", "tab");
+        tab.setAttribute("aria-controls", key === "notes" ? "councilMeetingPanelNotes" : "councilMeetingArchive");
+        tab.setAttribute("aria-selected", key === "notes" ? "true" : "false");
+        tab.tabIndex = key === "notes" ? 0 : -1;
+        const busyTag = el("span", "council-meeting-tab-busy", "만드는 중");
+        busyTag.hidden = true;
+        tab.appendChild(busyTag);
+        tab.addEventListener("click", () => showMeetingTab(key, { scroll: true }));
+        tab.addEventListener("keydown", (event) => {
+          const index = MEETING_TABS.indexOf(key);
+          let next = -1;
+          if (event.key === "ArrowRight") next = (index + 1) % MEETING_TABS.length;
+          else if (event.key === "ArrowLeft") next = (index - 1 + MEETING_TABS.length) % MEETING_TABS.length;
+          else if (event.key === "Home") next = 0;
+          else if (event.key === "End") next = MEETING_TABS.length - 1;
+          if (next < 0) return;
+          if (typeof event.preventDefault === "function") event.preventDefault();
+          showMeetingTab(MEETING_TABS[next], { focus: true, scroll: true });
+        });
+        tabs[key] = { tab: tab, busy: busyTag };
+        tabList.appendChild(tab);
+      });
+      const notesPanel = el("div", "council-meeting-panel");
+      notesPanel.id = "councilMeetingPanelNotes";
+      notesPanel.setAttribute("role", "tabpanel");
+      notesPanel.setAttribute("aria-labelledby", "councilMeetingTabNotes");
+      notesPanel.append(form, notice, result);
+      host.replaceChildren(tabList, notesPanel, archive);
+
+      function showMeetingTab(key, options) {
+        const opts = options || {};
+        if (!tabs[key]) return;
+        meetingTab = key;
+        MEETING_TABS.forEach((name) => {
+          const on = name === key;
+          tabs[name].tab.setAttribute("aria-selected", on ? "true" : "false");
+          tabs[name].tab.tabIndex = on ? 0 : -1;
+        });
+        notesPanel.hidden = key !== "notes";
+        archive.hidden = key !== "book";
+        // A textarea in a hidden tab measured 0 high: measure the shown one again.
+        const shown = key === "notes" ? notesPanel : archive;
+        Array.from(shown.querySelectorAll("textarea")).forEach((field) => {
+          if (typeof field.__growResult === "function") field.__growResult();
+        });
+        if (opts.focus && tabs[key].tab && typeof tabs[key].tab.focus === "function") tabs[key].tab.focus();
+        if (opts.scroll) bringMeetingTabsIntoView();
+      }
+      // #10580 8: pressed while the page is scrolled away from the tab row —
+      // bring the row back into view.
+      function bringMeetingTabsIntoView() {
+        if (typeof tabList.getBoundingClientRect !== "function") return;
+        const rect = tabList.getBoundingClientRect();
+        const height = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+        if (rect.top >= 0 && rect.bottom <= height) return;
+        if (typeof tabList.scrollIntoView === "function") {
+          try { tabList.scrollIntoView({ block: "start" }); } catch (_) { /* older browsers */ }
+        }
+      }
+      // #10580 6: a small "만드는 중" label beside the tab that is building.
+      function setMeetingTabBusy(key, on) {
+        if (tabs[key] && tabs[key].busy) tabs[key].busy.hidden = !on;
+      }
+      meetingTabsApi = {
+        open(key) { if (tabs[key]) showMeetingTab(key, { scroll: true }); },
+        current() { return meetingTab; },
+      };
 
       let busy = false;
       let failed = false;
@@ -4056,6 +4143,9 @@
       async function runGeneration() {
         if (busy) return;
         busy = true;
+        // #10580 6: the tab that is building says so, and the work goes on
+        // even when the owner moves to the other tab.
+        setMeetingTabBusy("notes", true);
         const titleField = form.querySelector("[name=title]");
         const contentField = form.querySelector("[name=content]");
         topicWatch.snapshot(meetingTopicWords(
@@ -4084,6 +4174,7 @@
           stopClock();
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
+          setMeetingTabBusy("notes", false);
           refreshSave();
         }
       }
@@ -4146,6 +4237,13 @@
           setTimeout(() => { formSaveB.textContent = "내 기록에 저장"; }, 1500);
           markSaved();
           showSavedName(notice, outcome.file);
+          // #10580 4: the saved notice carries a shortcut to the 활동집 tab.
+          // Nothing is ticked for the owner — they still choose the records.
+          const bookGo = el("button", "council-notice-go", "활동집 만들기");
+          bookGo.type = "button";
+          bookGo.id = "councilMeetingBookGo";
+          bookGo.addEventListener("click", () => showMeetingTab("book", { scroll: true }));
+          notice.appendChild(bookGo);
           // #10578 3: the just-saved record is drawn at once; its date comes
           // from the form so no other record has to be read first.
           pendingArchiveSeed = { file: outcome.file, date: when ? when.slice(0, ARCHIVE_DATE_CHARS) : "" };
@@ -4165,6 +4263,8 @@
       const ARCHIVE_DATE_CHARS = 10; // tier-limit-keep: 3 받는 쪽 한계 — YYYY-MM-DD 날짜 앞자리
       const ARCHIVE_READ_LANES = 4; // tier-limit-keep: 3 받는 쪽 한계 — 기록 본문을 함께 읽는 줄기 수
       let pendingArchiveSeed = null;
+      // #10580 5: the 기간으로 고르기 fold keeps its open state across redraws and tabs.
+      let bookPeriodOpen = false;
       async function refreshArchive(arc, reset = false, seed = null) {
         const seeded = seed || pendingArchiveSeed;
         pendingArchiveSeed = null;
@@ -4236,7 +4336,22 @@
         if (!meetingFiles.length) {
           arc.appendChild(el("p", "council-empty", "저장된 회의 기록이 없습니다."));
           arc.appendChild(el("p", "council-empty-hint", "초안을 만든 뒤 저장하면 여기 모입니다."));
+          // #10580 3: with no record yet, one press takes the owner to the first tab.
+          const goNotes = el("button", "council-meeting-tab-go", "회의 정리하기");
+          goNotes.type = "button";
+          goNotes.id = "councilBookGoNotes";
+          goNotes.addEventListener("click", () => showMeetingTab("notes", { scroll: true }));
+          arc.appendChild(goNotes);
         } else {
+          // #10580 3: the date range and its quick picks fold under '기간으로 고르기',
+          // the same shape as the speech tool's '더 자세히' (▼ closed, ▲ open).
+          // The result sentence stays outside the fold so it is always seen.
+          const periodMore = document.createElement("details");
+          periodMore.className = "council-book-period-more";
+          periodMore.id = "councilBookPeriodMore";
+          periodMore.open = bookPeriodOpen;
+          periodMore.appendChild(el("summary", null, "기간으로 고르기"));
+          periodMore.addEventListener("toggle", () => { bookPeriodOpen = !!periodMore.open; });
           const range = el("div", "council-book-period");
           const startLabel = el("label", null, "시작일 ");
           const start = document.createElement("input");
@@ -4253,7 +4368,7 @@
           const selectPeriod = el("button", null, "기간에 맞는 기록 선택");
           selectPeriod.type = "button";
           selectPeriod.id = "councilBookSelectPeriod";
-          const periodStatus = el("p", null, "기간을 선택하면 회의 일시가 있는 기록을 찾습니다. 날짜가 없는 기록은 직접 확인해 선택해 주세요.");
+          const periodStatus = el("p", "council-book-period-status", "기간을 선택하면 회의 일시가 있는 기록을 찾습니다. 날짜가 없는 기록은 직접 확인해 선택해 주세요.");
           periodStatus.id = "councilBookPeriodStatus";
           periodStatus.setAttribute("role", "status");
           range.append(startLabel, endLabel, selectPeriod);
@@ -4308,8 +4423,10 @@
             });
             range.appendChild(quick);
           });
-          range.appendChild(periodStatus);
-          arc.appendChild(range);
+          periodMore.appendChild(range);
+          arc.appendChild(periodMore);
+          // the period result sentence lives outside the fold
+          arc.appendChild(periodStatus);
           const actionRow = el("div", "council-book-generate-row");
           const selectedCount = el("span", "council-book-selected-count", "0건 선택됨");
           selectedCount.id = "councilBookSelectedCount";
@@ -4516,6 +4633,9 @@
           }
           if (bookBusy) return;
           bookBusy = true;
+          // #10580 6: the 활동집 tab says it is building, also when the owner
+          // has moved back to the 회의 정리 tab.
+          setMeetingTabBusy("book", true);
           const originalLabel = beginGeneration(bookBtn);
           const stopClock = startGenerationClock(bookBtn, null);
           refreshBookSave();
@@ -4576,6 +4696,7 @@
             stopClock();
             endGeneration(bookBtn, originalLabel);
             bookBusy = false;
+            setMeetingTabBusy("book", false);
             bookBtn.disabled = document.querySelectorAll(".council-book-check:checked").length === 0;
             refreshBookSave();
           }
@@ -4702,6 +4823,9 @@
       mergeBookCheck,
       // The PC check runs when the tool is actually opened, never at page load.
       onOpen() { if (pcSection) pcSection.check(); },
+      // #10580 7: the home search opens the 회의정리 screen on the matching tab.
+      openTab(key) { if (meetingTabsApi) meetingTabsApi.open(key); },
+      currentTab() { return meetingTabsApi ? meetingTabsApi.current() : "notes"; },
     };
   })();
 
@@ -5536,8 +5660,16 @@
   const TOOL_KEYWORDS = {
     speech: ["연설"],
     sns: ["보도자료"],
-    meeting: ["회의록", "의정보고서"],
+    meeting: ["회의", "회의록", "활동집", "의정보고서"],
   };
+  // #10580 7: on the 회의정리 screen the query also picks the tab —
+  // 활동집·의정보고서 open the 활동집 tab, 회의·회의록 the 회의 정리 tab.
+  function meetingTabForQuery(query) {
+    const flat = String(query || "").toLowerCase();
+    if (flat.indexOf("활동집") >= 0 || flat.indexOf("의정보고서") >= 0) return "book";
+    if (flat.indexOf("회의") >= 0) return "notes";
+    return null;
+  }
   function bestToolFor(query) {
     const terms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) return null;
@@ -5589,6 +5721,7 @@
         hideSearchStatus();
         if (!session.signedIn) { openLoginHere(tool); return; }
         applySelection(tool, true);
+        if (tool === "meeting") meetingModule.openTab(meetingTabForQuery(input.value));
         return;
       }
       showSearchStatus("일치하는 업무 도구가 없습니다. 아래 도구 3종에서 확인해 보세요.");

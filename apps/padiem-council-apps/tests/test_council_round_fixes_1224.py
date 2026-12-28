@@ -346,6 +346,7 @@ def test_1_result_holds_only_the_body_and_the_checks_sit_below_it(browser, url):
     ctx, page, _state = _open(browser, width=1280)
     try:
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         out = _generate_book(page)
         for marker in MARKERS:
             assert marker not in out, (marker, out)
@@ -368,6 +369,7 @@ def test_1_saved_and_downloaded_copies_hold_the_body_only(browser, url):
     ctx, page, state = _open(browser, width=1280)
     try:
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         out = _generate_book(page)
         page.locator("#councilBookSave").click()
         page.wait_for_timeout(500)
@@ -393,6 +395,7 @@ def test_1_when_the_fact_check_fails_the_first_draft_is_split_the_same_way(brows
     try:
         state["fact_status"] = 500
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         out = _generate_book(page)
         for marker in MARKERS:
             assert marker not in out, (marker, out)
@@ -410,6 +413,7 @@ def test_1_reopening_an_old_book_drops_the_previous_notes_and_shows_its_own_stra
                               contents={**CONTENTS, "b1": old_text})
     try:
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         _generate_book(page)
         assert "행사 일시 확인" in _notes_text(page)
         page.locator("button.council-book-open").first.click()
@@ -427,6 +431,7 @@ def test_1_a_new_generation_clears_the_previous_checks(browser, url):
     ctx, page, state = _open(browser, width=1280)
     try:
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         _generate_book(page)
         assert "행사 일시 확인" in _notes_text(page)
         state["book"] = "짧은 본문입니다."
@@ -441,6 +446,7 @@ def test_1_leaving_the_tool_and_coming_back_keeps_the_checks(browser, url):
     ctx, page, _state = _open(browser, width=1280)
     try:
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         _generate_book(page)
         assert "행사 일시 확인" in (checks := _notes_text(page))
         page.locator("#councilBack").click()
@@ -481,6 +487,9 @@ def test_3_sns_request_asks_for_the_date_and_place_only_when_filled(browser, url
 
 
 def _pick_period(page, start: str, end: str) -> str:
+    # #10580 3: the period range folds under 기간으로 고르기; open it before typing dates.
+    if not page.locator("#councilBookPeriodMore").evaluate("e => e.open"):
+        page.locator("#councilBookPeriodMore summary").click()
     page.locator("#councilBookStart").fill(start)
     page.locator("#councilBookEnd").fill(end)
     page.locator("#councilBookSelectPeriod").click()
@@ -497,6 +506,7 @@ def test_4_period_status_is_only_the_count_when_every_record_has_a_date(browser,
                               contents={"m1": CONTENTS["m1"]})
     try:
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         assert _pick_period(page, "2026-12-01", "2026-12-31") == "1건을 선택했습니다."
     finally:
         ctx.close()
@@ -509,6 +519,7 @@ def test_4_period_status_keeps_the_undated_clause_when_a_record_has_no_date(brow
                               contents={**CONTENTS, "m3": "회의 일시는 적지 않은 메모."})
     try:
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         assert _pick_period(page, "2026-12-01", "2026-12-31") == (
             "2건을 선택했습니다. 날짜를 확인할 수 없는 1건은 직접 확인해 선택해 주세요."
         )
@@ -602,6 +613,7 @@ def test_6_record_checkbox_press_area_is_44px_at_390_without_overlap(browser, ur
     ctx, page, _state = _open(browser, width=390)
     try:
         _tool(page, url, "meeting")
+        page.locator("#councilMeetingTabBook").click()  # #10580: records and draft sit in the 활동집 tab
         page.locator(".council-archive-check").first.wait_for(state="attached")
         m = page.evaluate(ARCHIVE_JS)
         assert m["scrollWidth"] <= 390, m
