@@ -61,4 +61,4 @@ def test_a_file_read_in_this_turn_cannot_ask_for_a_folder():
 
 def test_the_other_changes_keep_their_words():
     asked = PcActionHarness(said("그거 지워줘")).question("claw.pc.delete_file", {"path": "D:/a.txt"})
-    assert asked == "어떤 파일을 지울까요? 대상 파일의 경로를 알려 주세요."
+    assert asked == "`D:/a.txt` 파일을 지울까요?"
