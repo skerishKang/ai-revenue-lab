@@ -377,6 +377,8 @@ def project_public_orchestration(raw: Any) -> dict[str, Any]:
         public["pc_outcome"] = outcome
         if outcome == "failed" and pc_work_failure_answer(raw.get("pc_failure_reason")) is not None:
             public["pc_failure_reason"] = raw["pc_failure_reason"]
+        if outcome == "forbidden" and raw.get("pc_scope_needed") == "files_write":
+            public["pc_scope_needed"] = "files_write"
     return public
 
 

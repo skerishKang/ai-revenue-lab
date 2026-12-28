@@ -308,6 +308,8 @@ def _pc_outcome_fields(driver: Any) -> dict[str, str]:
     reason = getattr(driver, "pc_failure_reason", None)
     if outcome == "failed" and pc_work_failure_answer(reason) is not None:
         return {"pc_outcome": outcome, "pc_failure_reason": reason}
+    if outcome == "forbidden" and getattr(driver, "pc_scope_needed", None) == "files_write":
+        return {"pc_outcome": outcome, "pc_scope_needed": "files_write"}
     return {"pc_outcome": outcome}
 
 

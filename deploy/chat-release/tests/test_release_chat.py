@@ -432,7 +432,7 @@ try {{ Assert-DeployFolder $repo $repo $true $dirty $unknown; Write-Output "DRY_
         # version arrives as a plain parameter; its non-interactive flags and
         # bounded wait are pinned in test_release_chat_rollback.py.
         # The command is built as a format string: runner, pinned version, version, log path.
-        self.assertIn("--yes wrangler@{1} rollback {2} --message release-step-failure --yes", self.text)
+        self.assertIn('`"{0}`" `"{1}`" rollback {2} --message release-step-failure --yes', self.text)
 
     def test_rollback_resolves_a_missing_recorded_version(self):
         """The rollback point can be unset when the failure lands before step 3
@@ -627,7 +627,7 @@ class ReleaseScriptOsDetection(unittest.TestCase):
 
     def test_pages_project_argument_travels_in_a_local_variable(self):
         self.assertIn(
-            "& $npxRunner --yes $wranglerSpec pages deploy dist --project-name $pagesProject --branch main",
+            "& $nodeRunner $wranglerEntry pages deploy dist --project-name $pagesProject --branch main",
             self.text,
         )
         self.assertNotIn(
