@@ -103,11 +103,14 @@ def test_a_model_that_mistakes_a_saved_file_for_a_save_overwrites_nothing(monkey
 @pytest.mark.parametrize("asked, wrong", [
     (f"{FOLDER} 폴더에 삭제된 파일 있어?", tool("delete_file", path=QUOTE)),
 ])
-def test_a_mistaken_delete_ends_in_a_question(monkeypatch, tmp_path, asked, wrong):
+def test_a_mistaken_delete_never_opens_changes(monkeypatch, tmp_path, asked, wrong):
+    """지우라는 말이 아니면 바꾸는 범위를 열지 않고, 지웠다고도 답하지 않는다."""
     pc = Switching(monkeypatch, tmp_path, "files_list", [wrong, wrong, say_done()])
     said, last = play(pc, lambda pc: pc.ask(asked))
-    assert last["turn_status"] == "needs_confirmation" and said.startswith("어떤 파일을 지울까요?")
+    assert last["turn_status"] == "failed"
+    assert "files_write" not in pc.admitted()
     assert (pc.folder(), pc.saved) == (START, [])
+    assert "지웠" not in said and "삭제했" not in said
 
 
 @pytest.mark.parametrize("write", [False, True], ids=["delete", "write"])
