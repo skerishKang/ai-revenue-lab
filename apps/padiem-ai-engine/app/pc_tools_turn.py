@@ -575,6 +575,26 @@ class PcToolsTurnRuntime:
         if isinstance(attached, ServiceResponse):
             raise OrchestrationError("pc_tool_admission_failed", "PC driver admission failed.")
         orch = attached
+        if scope == "files_write" and child["app_id"] == "padiem-chat":
+            # The read half of a Chat write turn stays inside what this PC allows.
+            from kagent.pc_query_adapter import (
+                PC_CHAT_WRITE_TOOL_IDS, PC_FILE_WRITE_TOOL_IDS, PC_LIST_FILES_TOOL_ID,
+                PC_READ_FILE_TOOL_ID, PC_SEARCH_FILES_TOOL_ID,
+            )
+            allowed_scopes = set(self.context["allowed_scopes"])
+            ceiling = set(PC_FILE_WRITE_TOOL_IDS)
+            if "files_list" in allowed_scopes or "files" in allowed_scopes:
+                ceiling |= {PC_LIST_FILES_TOOL_ID, PC_SEARCH_FILES_TOOL_ID}
+            if "files" in allowed_scopes:
+                ceiling.add(PC_READ_FILE_TOOL_ID)
+            driver = getattr(orch, "agent_step_driver", None)
+            configure_scope = getattr(driver, "configure_request_scope", None)
+            if callable(configure_scope):
+                configure_scope(
+                    orch.tool_authorization,
+                    ceiling_tool_ids=frozenset(ceiling & PC_CHAT_WRITE_TOOL_IDS),
+                    declared_plan=scope,
+                )
         adopt_context = getattr(orch.agent_step_driver, "adopt_compaction_context", None)
         if context_driver is not None and callable(adopt_context):
             adopt_context(context_driver)

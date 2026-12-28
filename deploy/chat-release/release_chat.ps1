@@ -157,6 +157,65 @@ function Resolve-NpxRunner {
     throw "RELEASE_OS_FAIL: no usable npx.cmd on PATH for the front and pages steps; refusing to run with a re-parsing npx shim"
 }
 
+function Get-PinnedWranglerVersion([string]$VersionFile = "") {
+    # The version number lives in exactly one file. Every wrangler call in the
+    # Chat release path uses this value, independent of the caller's folder or
+    # anything installed under the user profile.
+    if (-not $VersionFile) { $VersionFile = Join-Path $PSScriptRoot "wrangler-version.txt" }
+    if (-not (Test-Path -LiteralPath $VersionFile -PathType Leaf)) {
+        throw "WRANGLER_VERSION_FAIL: pinned wrangler version file is missing"
+    }
+    $value = ([IO.File]::ReadAllText($VersionFile)).Trim()
+    if ($value -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+        throw "WRANGLER_VERSION_FAIL: pinned wrangler version is malformed"
+    }
+    return $value
+}
+
+function Test-WranglerPreflight([string]$NpxRunner, [string]$WranglerVersion, [string]$Directory = "") {
+    # Returns ok, start_failed, or version_mismatch. Raw Wrangler output is
+    # never returned or printed so no credential or address can leak here.
+    $packageSpec = "wrangler@" + $WranglerVersion
+    $savedPreference = $ErrorActionPreference
+    $exitCode = -1
+    $output = ""
+    $pushed = $false
+    try {
+        if ($Directory) { Push-Location -LiteralPath $Directory; $pushed = $true }
+        $ErrorActionPreference = "Continue"
+        try {
+            $output = (& $NpxRunner --yes $packageSpec --version 2>$null | Out-String)
+            $exitCode = $LASTEXITCODE
+        }
+        catch { $exitCode = -1; $output = "" }
+    }
+    catch { $exitCode = -1; $output = "" }
+    finally {
+        if ($pushed) { Pop-Location }
+        $ErrorActionPreference = $savedPreference
+    }
+    if ($exitCode -ne 0) { return "start_failed" }
+    $text = [string]$output
+    $match = [regex]::Match($text, '(?i)wrangler[^0-9]*([0-9]+\.[0-9]+\.[0-9]+)')
+    if (-not $match.Success) {
+        $match = [regex]::Match($text, '(?<![0-9])([0-9]+\.[0-9]+\.[0-9]+)(?![0-9])')
+    }
+    if (-not $match.Success) { return "version_mismatch" }
+    if ($match.Groups[1].Value -ne $WranglerVersion) { return "version_mismatch" }
+    return "ok"
+}
+
+function Assert-WranglerPreflight([string]$NpxRunner, [string]$WranglerVersion, [string]$Directory = "") {
+    $state = Test-WranglerPreflight -NpxRunner $NpxRunner -WranglerVersion $WranglerVersion -Directory $Directory
+    if ($state -eq "start_failed") {
+        throw "WRANGLER_START_FAIL: wrangler가 켜지지 않음"
+    }
+    if ($state -eq "version_mismatch") {
+        throw "WRANGLER_VERSION_FAIL: wrangler 판이 다름 (required $WranglerVersion)"
+    }
+    Write-Info "wrangler version = $WranglerVersion (preflight ok)"
+}
+
 function Get-NormalizedFolder([string]$Path) {
     if (-not $Path) { return "" }
     return [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
@@ -911,7 +970,9 @@ function Get-FrontVersionIds {
             # Windows PowerShell can throw for native stderr even when it is
             # redirected. This read is judged by Wrangler's exit code.
             $ErrorActionPreference = "Continue"
-            $out = (& $Script:Npx wrangler deployments list --json 2>$null | Out-String)
+            $npxRunner = $Script:Npx
+            $wranglerSpec = "wrangler@" + $Script:WranglerVersion
+            $out = (& $npxRunner --yes $wranglerSpec deployments list --json 2>$null | Out-String)
         }
         finally { $ErrorActionPreference = $preference }
         if ($LASTEXITCODE -ne 0) { return @() }
@@ -923,7 +984,7 @@ function Get-FrontVersionIds {
     finally { Pop-Location }
 }
 
-function Invoke-FrontRollbackCommand([string]$NpxRunner, [string]$Directory, [string]$Version, [int]$TimeoutSeconds) {
+function Invoke-FrontRollbackCommand([string]$NpxRunner, [string]$WranglerVersion, [string]$Directory, [string]$Version, [int]$TimeoutSeconds) {
     # `wrangler rollback` asks for a message and then for a confirmation, which
     # is why the release used to sit on a prompt in a failure path. The current
     # rollback command defines both `--message` (skips the message and
@@ -945,7 +1006,7 @@ function Invoke-FrontRollbackCommand([string]$NpxRunner, [string]$Directory, [st
     $wrapper = Join-Path $work "rollback.cmd"
     $logPath = Join-Path $work "rollback.log"
     try {
-        $command = "`"{0}`" wrangler rollback {1} --message release-step-failure --yes > `"{2}`" 2>&1" -f $NpxRunner, $Version, $logPath
+        $command = "`"{0}`" --yes wrangler@{1} rollback {2} --message release-step-failure --yes > `"{3}`" 2>&1" -f $NpxRunner, $WranglerVersion, $Version, $logPath
         # The wrapper is read by cmd.exe in the ANSI code page, so write it in
         # exactly that — [Text.Encoding]::Default is UTF-8 under PowerShell 7
         # and would garble a non-ASCII temp path.
@@ -996,7 +1057,8 @@ function Invoke-FrontRollbackIfNeeded {
     }
     Write-Info "rolling the front back to $rollbackVersion"
     $npxRunner = $Script:Npx
-    $rollback = Invoke-FrontRollbackCommand -NpxRunner $npxRunner -Directory $shaFrontDir -Version $rollbackVersion -TimeoutSeconds $Script:RollbackTimeoutSeconds
+    $wranglerVersion = $Script:WranglerVersion
+    $rollback = Invoke-FrontRollbackCommand -NpxRunner $npxRunner -WranglerVersion $wranglerVersion -Directory $shaFrontDir -Version $rollbackVersion -TimeoutSeconds $Script:RollbackTimeoutSeconds
     if ($rollback.Output) { Write-Host $rollback.Output }
     if ($rollback.TimedOut) {
         Write-Info "FRONT_ROLLBACK_TIMEOUT: wrangler rollback did not finish within $($Script:RollbackTimeoutSeconds)s; continuing"
@@ -1343,6 +1405,8 @@ Write-Info "release log = $Script:ReleaseLogPath (the script owns the number; ex
 # the reason in the log, not just on the console.
 $Script:Npx = Resolve-NpxRunner
 Write-Info "npx runner = $Script:Npx (host probe: $([System.Environment]::OSVersion.Platform))"
+$Script:WranglerVersion = Get-PinnedWranglerVersion (Join-Path $PSScriptRoot "wrangler-version.txt")
+Assert-WranglerPreflight -NpxRunner $Script:Npx -WranglerVersion $Script:WranglerVersion
 
 # (가): resolve the Cloudflare account BEFORE any wrangler deployments-list
 # call. Get-FrontVersionIds runs in step 3; with more than one account in the
@@ -1717,7 +1781,7 @@ try {
             Write-Info "[DRYRUN] current front Version ID unreadable on this machine (wrangler auth needed); a real run aborts here unless it resolves - no rollback point, no deploy."
         }
         else {
-            throw "STEP3_FAIL: could not read the current front Version ID; no rollback point, refusing to deploy"
+            throw "STEP3_FAIL: could not read the current front Version ID (Version ID를 못 읽음); no rollback point, refusing to deploy"
         }
     }
     else {
@@ -1727,13 +1791,15 @@ try {
     }
 
     if ($DryRun) {
-        Write-Info "[DRYRUN] would run: npx wrangler deploy --keep-vars --assets $stampStaticDir (account $($Script:CloudflareAccountId))"
+        Write-Info "[DRYRUN] would run: npx --yes wrangler@$($Script:WranglerVersion) deploy --keep-vars --assets $stampStaticDir (account $($Script:CloudflareAccountId))"
     }
     else {
         $env:CLOUDFLARE_ACCOUNT_ID = $Script:CloudflareAccountId
         # The stamped static copy replaces the wrangler.toml [assets] directory
         # for this deploy: the Worker ships the version-stamped index.html.
-        & $Script:Npx wrangler deploy --keep-vars --assets $stampStaticDir
+        $npxRunner = $Script:Npx
+        $wranglerSpec = "wrangler@" + $Script:WranglerVersion
+        & $npxRunner --yes $wranglerSpec deploy --keep-vars --assets $stampStaticDir
         if ($LASTEXITCODE -ne 0) { throw "STEP3_FAIL: wrangler deploy failed" }
         $Script:FrontDeployed = $true
         $newIds = @(Get-FrontVersionIds)
@@ -1770,7 +1836,7 @@ try {
         Add-Summary "PAGES_DEPLOY=SKIP(unchanged)"
     }
     elseif ($DryRun) {
-        Write-Info "[DRYRUN] would run (in $shaPagesDir): node build.mjs ; npx wrangler pages deploy dist --project-name $Script:PagesProject --branch main"
+        Write-Info "[DRYRUN] would run (in $shaPagesDir): node build.mjs ; npx --yes wrangler@$($Script:WranglerVersion) pages deploy dist --project-name $Script:PagesProject --branch main"
         Write-Info "[DRYRUN] then read the immutable deployment host from that output for the STEP 5 snapshot comparison (production alias only when absent)"
     }
     else {
@@ -1795,7 +1861,9 @@ try {
             $releaseEap = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             try {
-                $pagesDeployOutput = ([string](& $Script:Npx wrangler pages deploy dist --project-name $pagesProject --branch main 2>&1 | Out-String)).TrimEnd()
+                $npxRunner = $Script:Npx
+                $wranglerSpec = "wrangler@" + $Script:WranglerVersion
+                $pagesDeployOutput = ([string](& $npxRunner --yes $wranglerSpec pages deploy dist --project-name $pagesProject --branch main 2>&1 | Out-String)).TrimEnd()
                 $pagesExit = $LASTEXITCODE
             }
             finally { $ErrorActionPreference = $releaseEap }

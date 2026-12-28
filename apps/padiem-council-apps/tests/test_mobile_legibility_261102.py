@@ -323,6 +323,9 @@ def _archive_rows(url, width, height):
                 "() => window.PadiemCouncilApps && window.PadiemCouncilApps.state().signedIn === true")
             page.evaluate(
                 "() => document.querySelector('#council-meeting .council-card-select').click()")
+            # #10580: the records live in the 활동집 tab.
+            page.wait_for_function("() => document.querySelector('#councilMeetingTabBook') !== null")
+            page.locator("#councilMeetingTabBook").click()
             page.wait_for_selector(".council-archive-item", timeout=15000)
             page.wait_for_timeout(400)
             return page.evaluate(ARCHIVE_ROW)

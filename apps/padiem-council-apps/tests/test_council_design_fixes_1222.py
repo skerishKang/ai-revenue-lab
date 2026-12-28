@@ -321,6 +321,7 @@ def test_activity_book_body_uses_keep_all_and_breaks_long_tokens_at_390_and_1280
                 ctx, page = _open(browser, url, width=width)
                 try:
                     _open_tool(page, "meeting")
+                    page.locator("#councilMeetingTabBook").click()
                     row = page.locator("#councilMeetingArchive .council-book-open").first
                     row.wait_for(state="visible")
                     row.click()
@@ -446,27 +447,32 @@ def test_wide_editors_use_two_columns_keep_result_line_length_and_tab_order(url)
 
                     # 회의정리 + 활동집
                     _open_tool(page, "meeting")
-                    page.locator("#councilMeetingArchive .council-book-open").first.wait_for(state="visible")
                     m = _rects(page, [
                         "#councilMeetingForm", "#councilMeetingForm [name=title]",
                         "#councilMeetingForm [name=when]", "#councilMeetingForm [name=attendees]",
-                        "#councilMeetingForm [name=content]", "#councilMeetingArchive",
+                        "#councilMeetingForm [name=content]",
                     ])
                     form = m["#councilMeetingForm"]
-                    archive = m["#councilMeetingArchive"]
                     assert m["vw"] == width and m["scrollWidth"] <= width, (width, m["scrollWidth"])
                     assert form["width"] <= 1040 and len(form["cols"].split()) == 2, (width, form)
                     if width == 1024:
-                        assert form["width"] >= 900 and archive["width"] >= 900, (width, form, archive)
+                        assert form["width"] >= 900, (width, form)
                     else:
                         assert 960 <= form["width"] <= 1040, (width, form)
-                        assert 960 <= archive["width"] <= 1040, (width, archive)
                     title, when = m["#councilMeetingForm [name=title]"], m["#councilMeetingForm [name=when]"]
                     content = m["#councilMeetingForm [name=content]"]
                     assert abs(title["top"] - when["top"]) <= 2 and when["left"] > title["right"] - 1, (width, title, when)
                     assert content["width"] > title["width"] * 1.6, (width, title, content)
                     order = page.evaluate(_ORDER_JS, "#councilMeetingForm")
                     assert order["count"] >= 5 and order["bad"] == [], (width, order)
+                    # #10580: the archive (and the book result) live in the 활동집 tab.
+                    page.locator("#councilMeetingTabBook").click()
+                    page.locator("#councilMeetingArchive .council-book-open").first.wait_for(state="visible")
+                    archive = _rects(page, ["#councilMeetingArchive"])["#councilMeetingArchive"]
+                    if width == 1024:
+                        assert archive["width"] >= 900, (width, archive)
+                    else:
+                        assert 960 <= archive["width"] <= 1040, (width, archive)
                     page.locator("#councilMeetingArchive .council-book-open").first.click()
                     page.locator("#councilBookResult:not([hidden])").wait_for()
                     page.wait_for_timeout(120)
@@ -476,6 +482,7 @@ def test_wide_editors_use_two_columns_keep_result_line_length_and_tab_order(url)
                     assert 720 <= ta["width"] <= 800, (width, ta)
                     assert paper["width"] <= 801 and paper["left"] >= 0 and paper["right"] <= width + 0.5, (width, paper)
                     assert br["scrollWidth"] <= width, (width, br["scrollWidth"])
+                    page.locator("#councilMeetingTabNotes").click()
                     page.fill("#councilMeetingForm [name=title]", "넓은 화면 회의")
                     page.fill("#councilMeetingForm [name=content]", "회의 내용입니다.")
                     page.click("#councilMeetingGenerate")

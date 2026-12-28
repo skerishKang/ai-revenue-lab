@@ -233,7 +233,8 @@ def test_all_nonprimary_outline_buttons_five_styles(url):
         "sns":[".council-sns-tab:not([aria-pressed=true])",
                "#councilSnsPhotoAdd"],
         "book":[".council-book-quick","#councilBookSelectPeriod",
-                ".council-archive-item .council-record-move"],
+                ".council-archive-item .council-record-move",
+                ".council-meeting-tab:not([aria-selected=true])"],
     }
     # At each candidate use the nearest ancestor's visibly painted surface.
     js="""(selectors)=>{
@@ -315,6 +316,9 @@ def test_all_nonprimary_outline_buttons_five_styles(url):
                             page.locator('#councilSpeechSaved .council-saved-more').wait_for(state="visible")
                             page.locator('#councilSpeechResult').evaluate("(e)=>{e.hidden=false}")
                         if kind=="book":
+                            # #10580: records and the period fold live in the 활동집 tab.
+                            page.locator('#councilMeetingTabBook').click()
+                            page.locator('#councilBookPeriodMore summary').click()
                             page.locator('.council-archive-item').first.wait_for(state="visible")
                         for x in page.evaluate(js,cases[kind]):
                             inspected+=1;unique.add((kind,x['selector']))

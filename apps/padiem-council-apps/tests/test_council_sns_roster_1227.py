@@ -610,6 +610,9 @@ def test_meeting_save_keeps_book_draft_checks_order_and_period_and_skips_rereads
     with _open(browser, 390, files=files) as (page, state):
         _tool(page, "meeting")
         page.wait_for_function("document.querySelectorAll('.council-book-check').length === 2")
+        # #10580: records, the period fold and the draft live in the 활동집 tab.
+        page.locator("#councilMeetingTabBook").click()
+        page.locator("#councilBookPeriodMore summary").click()
         state["answer"]["book"] = "활동집 첫 줄\n\n본문"
         state["answer"]["fact"] = "활동집 첫 줄\n\n본문\n\n고친 곳: 0"
         page.locator(".council-book-check").nth(1).check()
@@ -621,6 +624,7 @@ def test_meeting_save_keeps_book_draft_checks_order_and_period_and_skips_rereads
         before_book = page.locator("#councilBookOutput").input_value()
         before_fact = page.locator("#councilBookFactResult").inner_text()
         calls_before = [c for c in state["calls"] if c[0] == "GET" and c[1].endswith("/" + "m2")]
+        page.locator("#councilMeetingTabNotes").click()
         page.locator("#councilMeetingForm [name=title]").fill("새 회의")
         page.locator("#councilMeetingForm [name=when]").fill("2026-12-27T09:00")
         page.locator("#councilMeetingForm [name=content]").fill("내용")
@@ -628,6 +632,7 @@ def test_meeting_save_keeps_book_draft_checks_order_and_period_and_skips_rereads
         page.wait_for_function("!document.querySelector('#councilMeetingGenerate').disabled && document.querySelector('#councilMeetingOutput').value.trim().length > 0")
         page.locator("#councilMeetingSave").click()
         page.wait_for_function("() => Array.from(document.querySelectorAll('#councilMeetingArchive .council-archive-name')).some(n => n.textContent.trim() === '새 회의')")
+        page.locator("#councilMeetingTabBook").click()
         page.wait_for_timeout(300)
         assert page.locator("#councilBookOutput").input_value() == before_book
         assert page.locator("#councilBookFactResult").inner_text() == before_fact
