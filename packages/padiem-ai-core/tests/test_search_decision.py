@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from padiem_ai_core.search_decision import SearchDisposition, decide_search
+from padiem_ai_core.search_decision import (
+    SearchDisposition,
+    decide_search,
+    needs_current_page_body,
+)
 
 
 @pytest.mark.parametrize(
@@ -280,3 +284,11 @@ def test_the_users_own_plan_is_not_a_published_schedule(prompt: str) -> None:
 def test_blank_input_is_rejected() -> None:
     with pytest.raises(ValueError, match="non-empty"):
         decide_search("   ")
+
+
+def test_needs_current_page_body_only_for_volatile_facts() -> None:
+    assert needs_current_page_body("광주 내일 날씨 알려 줘") is True
+    assert needs_current_page_body("오늘 환율 얼마야?") is True
+    assert needs_current_page_body("오늘 뉴스 알려 줘") is True
+    assert needs_current_page_body("지금 대통령 누구야?") is False
+    assert needs_current_page_body("지금 비 와?") is False

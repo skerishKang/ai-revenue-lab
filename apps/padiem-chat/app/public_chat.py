@@ -122,7 +122,7 @@ def public_evidence(items) -> list[dict[str, Any]]:
             "id": item.id,
             "title": item.title,
             "url": item.url,
-            "snippet": item.snippet,
+            "snippet": getattr(item, "screen_snippet", item.snippet),
             "retrieved_at": item.retrieved_at,
             "provider": item.provider,
             "source_type": item.source_type,

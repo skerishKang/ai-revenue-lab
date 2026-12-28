@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 import json
 from typing import Any, Awaitable, Callable, Sequence
@@ -29,6 +30,8 @@ MAX_GROUNDED_SOURCES = MEMBER_LIMITS.grounded_sources
 MAX_RESEARCH_QUERIES = MEMBER_LIMITS.research_queries
 MAX_RESEARCH_SOURCES = MEMBER_LIMITS.research_sources
 MAX_RESEARCH_PAGE_FETCHES = MEMBER_LIMITS.research_page_fetches
+MAX_PARALLEL_PAGE_FETCHES = 3  # tier-limit-keep: 4 물리 보호 자동 검색 페이지 본문 동시 읽기 상한
+PAGE_FETCH_DEADLINE_SECONDS = 6.0  # tier-limit-keep: 4 물리 보호 자동 검색 페이지 본문 읽기 전체 제한 시간
 
 # #4379: evidence carries no PADIEM total. A search preview is the size the
 # provider already returned (2,000 characters per result), and a set ends early
@@ -242,25 +245,69 @@ class ResearchProgress:
         }
 
 
+def _merged_page_evidence(item: Evidence, fetched: Evidence) -> Evidence:
+    summary = item.snippet
+    snippet = f"{summary}\n{fetched.snippet}" if summary else fetched.snippet
+    merged = Evidence(
+        id=item.id,
+        title=item.title,
+        snippet=snippet,
+        retrieved_at=item.retrieved_at,
+        provider=item.provider,
+        source_type=item.source_type,
+        url=item.url,
+    )
+    object.__setattr__(merged, "original_snippet", summary)
+    return merged
+
+
 async def fetch_evidence_pages(
-    web_provider: WebProvider | None, evidence: Sequence[Evidence], *, policy: GroundingPolicy,
+    web_provider: WebProvider | None,
+    evidence: Sequence[Evidence],
+    *,
+    policy: GroundingPolicy,
+    timeout_seconds: float = PAGE_FETCH_DEADLINE_SECONDS,
 ) -> list[Evidence]:
-    """Replace selected search snippets with fetched page bodies, bounded by policy."""
+    """Append fetched page bodies after search snippets, up to three pages together."""
     items = list(evidence)
     if web_provider is None:
         return items
     limit = policy.max_page_fetches
-    indices = range(len(items)) if limit is None else range(min(limit, len(items)))
-    for index in indices:
+    if limit is None or limit > MAX_PARALLEL_PAGE_FETCHES:
+        limit = MAX_PARALLEL_PAGE_FETCHES
+    indices = [
+        index for index in range(min(limit, len(items)))
+        if isinstance(items[index], Evidence) and isinstance(items[index].url, str)
+    ]
+    if not indices:
+        return items
+
+    async def fetch_one(index: int) -> tuple[int, Evidence | None]:
         item = items[index]
-        if not isinstance(item, Evidence) or not isinstance(item.url, str):
-            continue
         try:
             fetched = await web_provider.fetch(item.url)
         except WebRuntimeError:
-            continue
+            return index, None
         if isinstance(fetched, Evidence) and fetched.snippet.strip():
-            items[index] = fetched
+            return index, _merged_page_evidence(item, fetched)
+        return index, None
+
+    tasks = [asyncio.create_task(fetch_one(index)) for index in indices]
+    try:
+        done, pending = await asyncio.wait(tasks, timeout=timeout_seconds)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    except asyncio.CancelledError:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    for task in done:
+        index, merged = task.result()
+        if merged is not None:
+            items[index] = merged
     return items
 
 @dataclass(frozen=True, slots=True)

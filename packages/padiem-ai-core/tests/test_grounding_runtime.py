@@ -16,10 +16,12 @@ from padiem_ai_core.grounding_runtime import (
     GroundingPolicy,
     GroundingRuntimeError,
     dedupe_evidence,
+    fetch_evidence_pages,
     parse_research_queries,
     prepare_combined_grounding_context,
     prepare_grounding_context,
 )
+from padiem_ai_core.tier_limits import ADMIN_LIMITS
 from padiem_ai_core.web_runtime import WebRuntimeError
 
 
@@ -383,3 +385,148 @@ def test_zero_evidence_never_fetches_or_synthesizes(provider_fail: bool, expecte
     assert provider.fetch_calls == 0
     assert synthesis_calls == 0
     assert "PRIVATE-UPSTREAM-DETAIL" not in str(info.value)
+
+
+def test_fetch_evidence_pages_starts_three_pages_concurrently() -> None:
+    async def scenario():
+        started: list[str] = []
+        release = asyncio.Event()
+
+        class Provider:
+            async def fetch(self, url: str):
+                started.append(url)
+                if len(started) == 3:
+                    release.set()
+                await asyncio.wait_for(release.wait(), timeout=0.5)
+                return evidence(100, url=url, snippet="Fetched body", source_type="fetch")
+
+        items = [evidence(i) for i in range(1, 5)]
+        out = await asyncio.wait_for(
+            fetch_evidence_pages(Provider(), items, policy=GroundingPolicy()),
+            timeout=1.5,
+        )
+        return started, out
+
+    started, out = run(scenario())
+    assert len(started) == 3
+    assert [item.id for item in out] == ["ev-1", "ev-2", "ev-3", "ev-4"]
+
+
+def test_fetch_evidence_pages_timeout_keeps_summary_for_unfinished_page() -> None:
+    async def scenario():
+        class Provider:
+            async def fetch(self, url: str):
+                if url.endswith("/2"):
+                    await asyncio.Event().wait()
+                return evidence(100, url=url, snippet="Fetched body", source_type="fetch")
+
+        items = [evidence(1), evidence(2), evidence(3)]
+        return await fetch_evidence_pages(
+            Provider(), items, policy=GroundingPolicy(), timeout_seconds=0.05,
+        )
+
+    out = run(scenario())
+    assert out[0].snippet == "Evidence text 1\nFetched body"
+    assert out[1].snippet == "Evidence text 2"
+    assert out[2].snippet == "Evidence text 3\nFetched body"
+
+
+def test_fetch_evidence_pages_external_cancel_leaves_no_running_work() -> None:
+    async def scenario():
+        started: list[str] = []
+        all_started = asyncio.Event()
+        cancelled: list[str] = []
+
+        class Provider:
+            async def fetch(self, url: str):
+                started.append(url)
+                if len(started) == 3:
+                    all_started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.append(url)
+                    raise
+
+        items = [evidence(i) for i in range(1, 4)]
+        task = asyncio.create_task(fetch_evidence_pages(
+            Provider(), items, policy=GroundingPolicy(),
+        ))
+        try:
+            await asyncio.wait_for(all_started.wait(), timeout=0.5)
+        except asyncio.TimeoutError:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            raise AssertionError("all three page reads did not start together")
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        leftover = [
+            item for item in asyncio.all_tasks()
+            if item is not asyncio.current_task() and not item.done()
+        ]
+        return len(started), sorted(cancelled), leftover
+
+    started, cancelled, leftover = run(scenario())
+    assert started == 3
+    assert len(cancelled) == 3
+    assert leftover == []
+
+
+def test_fetch_evidence_pages_caps_admin_none_policy_at_three() -> None:
+    class Provider:
+        def __init__(self) -> None:
+            self.urls: list[str] = []
+
+        async def fetch(self, url: str):
+            self.urls.append(url)
+            return evidence(100, url=url, snippet="Fetched body", source_type="fetch")
+
+    provider = Provider()
+    policy = GroundingPolicy.for_tier_limits(ADMIN_LIMITS)
+    assert policy.max_page_fetches is None
+    items = [evidence(i) for i in range(1, 6)]
+    out = run(fetch_evidence_pages(provider, items, policy=policy))
+    assert len(provider.urls) == 3
+    assert [item.id for item in out] == ["ev-1", "ev-2", "ev-3", "ev-4", "ev-5"]
+    assert out[3].snippet == "Evidence text 4"
+    assert out[4].snippet == "Evidence text 5"
+
+
+def test_fetch_evidence_pages_merges_body_after_summary_and_keeps_metadata() -> None:
+    class Provider:
+        async def fetch(self, url: str):
+            return Evidence(
+                id="fetch-x", title="Page title", url=url, snippet="Page body",
+                retrieved_at="2026-08-26T00:00:00Z", provider="fetch",
+                source_type="fetch",
+            )
+
+    items = [evidence(1, snippet="Search summary"), evidence(2, snippet="Second summary")]
+    out = run(fetch_evidence_pages(Provider(), items, policy=GroundingPolicy()))
+    assert out[0].snippet == "Search summary\nPage body"
+    assert out[1].snippet == "Second summary\nPage body"
+    assert out[0].title == "Source 1"
+    assert out[0].url == "https://example.com/source/1"
+    assert out[0].id == "ev-1"
+    assert [item.id for item in out] == ["ev-1", "ev-2"]
+
+
+def test_fetch_evidence_pages_one_failure_keeps_the_other_pages() -> None:
+    class Provider:
+        async def fetch(self, url: str):
+            if url.endswith("/2"):
+                raise WebRuntimeError("web_unavailable", "safe unavailable", 502)
+            return evidence(100, url=url, snippet="Fetched body", source_type="fetch")
+
+    items = [evidence(1), evidence(2), evidence(3)]
+    out = run(fetch_evidence_pages(Provider(), items, policy=GroundingPolicy()))
+    assert out[0].snippet == "Evidence text 1\nFetched body"
+    assert out[1].snippet == "Evidence text 2"
+    assert out[2].snippet == "Evidence text 3\nFetched body"
+    assert [item.id for item in out] == ["ev-1", "ev-2", "ev-3"]
