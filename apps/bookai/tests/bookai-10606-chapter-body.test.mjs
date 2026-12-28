@@ -214,7 +214,8 @@ test('#10606-1 창세기 1장 browse: unit_body 한 덩어리에 1~31절 전부,
   assert.equal(reference.unit_body.text, ub.text);
   assert.equal(reference.unit_body.label, '창세기 1:1–31, 장 전체');
   assert.equal(reference.unit_body_range, '창세기 1:1–31, 장 전체');
-  assert.match(instruction, /지금 읽으신 창세기 1:1–31 전체를 기준으로 답하세요\./);
+  assert.match(instruction, /지금 참고할 수 있는 범위는 이 장 전체입니다\./);
+  assert.doesNotMatch(instruction, /읽으신|알려 드릴 수 없/);
   assert.doesNotMatch(instruction, /일부뿐이므로/);
   assert.equal(refs.filter(ref => ref === 'bible:web:GEN:1').length, 1);
   assert.ok(refs.length <= 8);
@@ -242,7 +243,8 @@ test('#10606-2 시편 119편 browse: 176절이 한도 안, 근거는 인용한 �
   assert.ok(JSON.stringify(reference).length <= 12000);
   assert.equal(refs.filter(ref => ref === 'bible:web:PSA:119').length, 1);
   assert.ok(refs.length <= 8);
-  assert.match(instruction, /지금 읽으신 시편 119:1–176 전체를 기준으로 답하세요\./);
+  assert.match(instruction, /지금 참고할 수 있는 범위는 이 장 전체입니다\./);
+  assert.doesNotMatch(instruction, /읽으신|알려 드릴 수 없/);
   const codes = {시편: 'PSA'};
   assert.deepEqual(projectAnswerEvidence('시편 119:176을 보면 주님의 말씀이 참됩니다.', built.packet, codes, compareLocators), ['bible:web:PSA:119:176']);
   assert.deepEqual(projectAnswerEvidence('시편 119:5를 보면 길을 밝혀 주십니다.', built.packet, codes, compareLocators), ['bible:web:PSA:119:5']);
@@ -317,7 +319,8 @@ test('#10606-4 서버 본문 확인: 가짜 장 본문은 버리고, 확인할 �
   const unverified = await askWorker(built.packet, {withAssets: false});
   assert.equal(unverified.reference.unit_body.kind, 'bible_chapter');
   assert.equal(unverified.reference.unit_body.text, built.packet.unit_body.text);
-  assert.match(unverified.instruction, /지금 읽으신 창세기 1:1–31 전체를 기준으로 답하세요\./);
+  assert.match(unverified.instruction, /지금 참고할 수 있는 범위는 이 장 전체입니다\./);
+  assert.doesNotMatch(unverified.instruction, /읽으신|알려 드릴 수 없/);
 });
 
 test('#10606-5 새 칸이 없는 옛 요청: 앞 6절 제한과 기존 지시가 그대로다', async () => {

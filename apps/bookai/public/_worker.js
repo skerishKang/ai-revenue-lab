@@ -467,6 +467,16 @@ function unitBodyRangeNote(bounded) {
   const range = bounded?.unitBodyRange;
   if (!range || !range.label) return "";
   const scope = range.kind === "bible_chapter" ? "이 장" : "이 책";
+  if (bounded?.readingMode === "browse") {
+    const lead = range.partial
+      ? `지금 참고할 수 있는 범위는 ${scope}의 일부입니다. `
+      : `지금 참고할 수 있는 범위는 ${scope} 전체입니다. `;
+    return lead +
+      `이 범위 밖의 내용을 두고 '${scope}에 없다'고 단정하지 마세요. ` +
+      "문단 번호는 답에 쓰지 마세요. " +
+      "이 범위에 없는 내용은 널리 알려진 배경 지식으로 답하고, 확실하지 않으면 확실하지 않다고 말하세요. " +
+      "답에 읽는 사람이 어디까지 읽었는지 가정하는 표현이나 범위 밖을 안내할 수 없다는 말은 쓰지 마세요.";
+  }
   const short = String(range.label)
     .replace(/, 장 전체$/, "").replace(/, 장의 일부$/, "")
     .replace(/, 전체$/, "").replace(/, 일부$/, "")
@@ -495,13 +505,14 @@ function storyMemorySystemInstruction(bounded) {
     "원어를 로마자로 표기하지 마세요. 꼭 필요하면 괄호 안에 한 번만 쓰세요. " +
     "한국어 답변에 영어 낱말을 섞지 마세요. 성경 책 이름과 용어는 한국어로 쓰세요. " +
     "다른 책의 인물·서술 용어도 한글로 쓰고 영어 낱말을 그대로 쓰지 마세요. " +
+    "답에 '전달받은 본문', '본문 데이터', '참고 본문' 같은 안쪽 말은 쓰지 마세요. " +
     "표는 쓰지 마세요. 날짜·항목별 내용은 '첫째 날: 빛, 낮과 밤 (창세기 1:3–5)'처럼 짧은 목록 줄로 쓰세요. " +
     "처음 답은 400자 안팎으로 핵심만 짧게 쓰세요. 사용자가 '자세히 알려 주세요'라고 이어 물으면 그때 길게 답하세요.";
   const firstReadRule = readingMode === "first_read"
     ? "읽은 곳까지만 답하는 모드이므로 아직 읽지 않은 곳에 나오는 인물·사건 이름을 꺼내지 마세요. 그 이름이 뒤에 나온다고 미리 말하지도 마세요. 지금 읽은 범위에 없으면 '여기까지는 사람이 나오지 않습니다. 이어서 읽어 보세요.'처럼 읽은 범위에서 본 것만 말하고 끝내세요. "
     : "";
   const browseRule = readingMode === "browse"
-    ? "전체에서 답하는 모드이므로 널리 알려진 인물 이름은 배경 지식으로 말해도 됩니다. 참고 데이터에 없는 배경 지식이면 그 점을 한국어로 밝히세요. "
+    ? "전체에서 답하는 모드이므로 널리 알려진 인물 이름은 배경 지식으로 말해도 됩니다. 범위에 없는 내용은 널리 알려진 배경 지식으로 답하고, 확실하지 않으면 확실하지 않다고 말하세요. "
     : "";
   const lead = common + (rangeNote ? " " + rangeNote + " " : " ");
   if (!readingMode) {
@@ -743,6 +754,12 @@ export default {
         response.headers.set('Server-Timing', timing.join(', '));
         return response;
       };
+      const logAskFailure = (code) => {
+        try {
+          const safe = String(code || "unknown").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 96) || "unknown";
+          console.warn("bookai_ai_failed error=" + safe + " elapsed_ms=" + durationMs(workerStarted));
+        } catch (_) {}
+      };
       if (request.method !== "POST") return timedJson({ ok: false, error: "method_not_allowed" }, 405);
       if (!sameOrigin(request)) return timedJson({ ok: false, error: "cross_origin_forbidden" }, 403);
       const contentType = (request.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
@@ -794,15 +811,19 @@ export default {
       const finalizeAnswer = (payload, transport) => {
         const cp = payload?.context_permission;
         if (!cp || cp.boundary_disposition !== "permitted" || Number(cp.context_filtered_count || 0) !== 0 || Number(cp.context_allowed_count || 0) < 1) {
+          logAskFailure("engine_permission_projection_invalid");
           return { ok: false, status: 502, body: { ok: false, error: "engine_permission_projection_invalid" } };
         }
         const removed = removeThoughtBlocksReported(payload.answer);
         const answer = removed.text;
-        if (!answer.trim()) return { ok: false, status: 502, body: { ok: false, error: "ingress_invalid_response" } };
+        if (!answer.trim()) {
+          logAskFailure("ingress_invalid_response");
+          return { ok: false, status: 502, body: { ok: false, error: "ingress_invalid_response" } };
+        }
         const finishReason = answerTruncationReason(payload, answer, removed.cut, enginePayload.agent.max_tokens);
         if (finishReason) {
           // Never a 200 carrying only the part that survived the cut.
-          console.warn("bookai_answer_incomplete reason=%s visible_chars=%d", finishReason, answer.length);
+          logAskFailure("answer_incomplete");
           return { ok: false, status: 502, body: { ok: false, error: "answer_incomplete", retryable: true, finish_reason: finishReason } };
         }
         const runtime = transport === "com2_p01" ? "padiem-p01" : "padiem-ai-engine";
@@ -868,10 +889,14 @@ export default {
         if (typeof payload?.tier_label === "string" && payload.tier_label.trim()) out.tier_label = clip(payload.tier_label, 40);
         return out;
       };
-      const upstreamError = (result) => timedJson(
-        { ok: false, error: upstreamErrorCode(result.payload, result.transport === "authenticated_ingress" ? "ingress_execution_failed" : "com2_ai_execution_failed"), retryable: Boolean(result.payload?.error?.retryable), ...limitInfo(result.payload) },
-        result.status >= 400 && result.status <= 599 ? result.status : 502
-      );
+      const upstreamError = (result) => {
+        const code = upstreamErrorCode(result.payload, result.transport === "authenticated_ingress" ? "ingress_execution_failed" : "com2_ai_execution_failed");
+        logAskFailure(code);
+        return timedJson(
+          { ok: false, error: code, retryable: Boolean(result.payload?.error?.retryable), ...limitInfo(result.payload) },
+          result.status >= 400 && result.status <= 599 ? result.status : 502
+        );
+      };
       const respondOneShot = async () => {
         const result = await askBookAI({ env, subject: askSubject, body: askBody });
         upstreamMs = durationMs(upstreamStarted);
@@ -924,7 +949,9 @@ export default {
               while (frame) {
                 if (frame.ok === false || frame.type === "error") {
                   const error = frame.error && typeof frame.error === "object" ? frame.error : {};
-                  send({ ok: false, type: "error", error: { code: String(error.code || "stream_failed"), retryable: error.retryable === true } });
+                  const code = String(error.code || "stream_failed");
+                  logAskFailure(code);
+                  send({ ok: false, type: "error", error: { code, retryable: error.retryable === true } });
                   return;
                 }
                 if (frame.type === "delta") {
@@ -948,8 +975,10 @@ export default {
                 }
                 frame = await reader.next();
               }
+              logAskFailure("stream_incomplete");
               send({ ok: false, type: "error", error: { code: "stream_incomplete", retryable: true } });
             } catch (_) {
+              logAskFailure("stream_failed");
               send({ ok: false, type: "error", error: { code: "stream_failed", retryable: true } });
             } finally {
               finish();
