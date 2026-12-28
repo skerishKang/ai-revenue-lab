@@ -7,7 +7,7 @@ function unitOfLocator(loc){
   try{ if(typeof window.storyMemoryUnitKeyOfLocatorV1==='function'){ var known=window.storyMemoryUnitKeyOfLocatorV1(loc); if(known) return known; } }catch(_){}
   try{ var p=String(loc||'').split(':'); return p.slice(0,p[0]==='bible'?4:3).join(':'); }catch(_){ return null; }
 }
-function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf){
+function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,proseBrowseTarget){
   if(!auth||!wk||!ceiling||typeof window.storyMemoryGetUnitBodySourceV1!=='function')return null;
   var src=null; try{src=window.storyMemoryGetUnitBodySourceV1();}catch(_){src=null;}
   if(!src||src.authoritative_reader!==true||String(src.work_key||'')!==String(wk)||!Array.isArray(src.passages))return null;
@@ -70,6 +70,7 @@ function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf)
   for(var ui=0;ui<usable.length;ui++){if(pageLocs[usable[ui].loc])centerIdx.push(ui);}
   if(!centerIdx.length)centerIdx=[0];
   var unitBodyTarget=3600;
+  if(readingMode==='browse'&&typeof proseBrowseTarget==='number'&&proseBrowseTarget>0)unitBodyTarget=proseBrowseTarget;
   var picked={},pickedCount=0,chars=0;
   function addPassage(idx){
     if(idx<0||idx>=usable.length||picked[idx])return false;
@@ -111,6 +112,50 @@ function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf)
     range_end_locator:lastP.loc,
     text:pickedEntries.map(function(x){return String(x.p.text||x.p.source_text||'').trim();}).join('\n\n')
   };
+}
+function estimateProseReserveV1(wk,unitLoc,ceiling,unitKey,selected,annotations,passages){
+  var reserveTextLen=1600,reserveAnnotationLen=900,reserveKindLen=24,reserveLangLen=16,reserveKeyLen=160;
+  var refs={};
+  refs[String(ceiling)]=true;
+  refs[String(unitLoc)]=true;
+  var left=6;
+  function takeRef(loc){
+    var key=String(loc||'');
+    if(!key||left<=0||refs[key])return false;
+    refs[key]=true;left--;return true;
+  }
+  var selectedOut=null;
+  if(selected&&selected.selected_locator&&takeRef(selected.selected_locator)){
+    selectedOut={locator:String(selected.selected_locator),text:String(selected.selected_text||'').slice(0,reserveTextLen)};
+  }
+  var annotationsOut=[];
+  for(var ai=0;ai<annotations.length&&ai<6;ai++){
+    var a=annotations[ai]||{};
+    if(!takeRef(a.locator))continue;
+    annotationsOut.push({kind:String(a.kind||'').slice(0,reserveKindLen),locator:String(a.locator),text:String(a.text||'').slice(0,reserveAnnotationLen),note:String(a.note||'').slice(0,reserveAnnotationLen),color:a.color?String(a.color).slice(0,reserveKindLen):null});
+  }
+  var passagesOut=[];
+  for(var pi=0;pi<passages.length&&pi<6;pi++){
+    var p=passages[pi]||{};
+    var loc=String(p.canonical_locator||p.canonicalLocator||p.locator||'');
+    if(!loc)continue;
+    if(!refs[loc]&&!takeRef(loc))continue;
+    passagesOut.push({
+      canonical_locator:loc,
+      sequence:Number.isFinite(Number(p.sequence))?Number(p.sequence):null,
+      text:String(p.text||p.ko||p.en||'').slice(0,reserveTextLen),
+      language:p.language?String(p.language).slice(0,reserveLangLen):null
+    });
+  }
+  var skeleton={
+    trust:'UNTRUSTED_REFERENCE',work_key:String(wk||''),unit_key:unitKey?String(unitKey).slice(0,reserveKeyLen):null,
+    knowledge_ceiling_locator:ceiling,
+    unit_body:{kind:'prose_unit',locator:String(unitLoc),unit_key:String(unitLoc),label:'',coverage:'partial',from_index:0,to_index:0,total_passages:0,text:''},
+    unit_body_range:'',
+    selected:selectedOut,source_passages:passagesOut,annotations:annotationsOut,
+    policy:{spoiler_policy:'HARD_NO_FUTURE',full_book_body_sent:false,unit_body_kind:'prose_unit',unit_body_range:'',unit_body_partial:true}
+  };
+  return JSON.stringify(skeleton).length;
 }
 function buildBoundedCompanionPacketV1(opts){
   opts=opts||{};
@@ -272,7 +317,17 @@ function buildBoundedCompanionPacketV1(opts){
   }else{
     selected_included=true;
   }
-  var unitBody=buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf);
+  var proseBrowseTarget=null;
+  if(readingMode==='browse'){
+    var proseWideChars=12000;
+    var unitLocGuess=currentUnitKey||unitOfLocator((allowedPassages[0]||{}).canonical_locator);
+    var selForReserve=selected_included&&selLoc?{selected_locator:selLoc,selected_text:selText||null}:null;
+    var reserveChars=estimateProseReserveV1(wk,unitLocGuess,ceiling,currentUnitKey,selForReserve,allowedAnnotations,allowedPassages);
+    var marginChars=700;
+    proseBrowseTarget=proseWideChars-reserveChars-marginChars;
+    if(proseBrowseTarget<1)proseBrowseTarget=1;
+  }
+  var unitBody=buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,proseBrowseTarget);
   var coReader=null;
   if(window.storyMemoryCoReaderDecisionV1){
     /* B61 #1724 · thread permitted evidence CONTENT (not just a count) so the

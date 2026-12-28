@@ -467,13 +467,14 @@ function unitBodyRangeNote(bounded) {
   const range = bounded?.unitBodyRange;
   if (!range || !range.label) return "";
   const scope = range.kind === "bible_chapter" ? "이 장" : "이 책";
-  let note = `이번에 보낸 본문 범위는 ${range.label}입니다.`;
+  const short = String(range.label)
+    .replace(/, 장 전체$/, "").replace(/, 장의 일부$/, "")
+    .replace(/, 전체$/, "").replace(/, 일부$/, "")
+    .replace(/ · /, " ");
   if (range.partial) {
-    note += ` 보낸 본문은 ${scope}의 일부뿐이므로, 보낸 본문에 없는 내용을 두고 '${scope}에 없다'고 단정하지 마세요. 범위 밖의 내용은 보내지 않았다고 안내하세요.`;
-  } else {
-    note += ` 보낸 본문 ${range.label} 전체를 기준으로 답하세요.`;
+    return `지금 읽으신 ${short}까지는 ${scope}의 일부입니다. 지금 읽으신 범위 밖의 내용을 두고 '${scope}에 없다'고 단정하지 마세요. 아직 읽지 않으신 범위의 내용은 알려 드릴 수 없다고 안내하세요.`;
   }
-  return note;
+  return `지금 읽으신 ${short} 전체를 기준으로 답하세요.`;
 }
 function storyMemorySystemInstruction(bounded) {
   const readingMode = bounded?.readingMode || null;
@@ -492,7 +493,16 @@ function storyMemorySystemInstruction(bounded) {
        기존 규칙(근거·스포일러·인용 형식)은 그대로 두고 이 묶음만 더한다. */
     "원어(히브리어·헬라어 등)를 말할 때는 한글 음역과 뜻을 먼저 쓰세요. 예: '토후(형체 없음)'. " +
     "원어를 로마자로 표기하지 마세요. 꼭 필요하면 괄호 안에 한 번만 쓰세요. " +
-    "한국어 답변에 영어 낱말을 섞지 마세요. 성경 책 이름과 용어는 한국어로 쓰세요.";
+    "한국어 답변에 영어 낱말을 섞지 마세요. 성경 책 이름과 용어는 한국어로 쓰세요. " +
+    "다른 책의 인물·서술 용어도 한글로 쓰고 영어 낱말을 그대로 쓰지 마세요. " +
+    "표는 쓰지 마세요. 날짜·항목별 내용은 '첫째 날: 빛, 낮과 밤 (창세기 1:3–5)'처럼 짧은 목록 줄로 쓰세요. " +
+    "처음 답은 400자 안팎으로 핵심만 짧게 쓰세요. 사용자가 '자세히 알려 주세요'라고 이어 물으면 그때 길게 답하세요.";
+  const firstReadRule = readingMode === "first_read"
+    ? "읽은 곳까지만 답하는 모드이므로 아직 읽지 않은 곳에 나오는 인물·사건 이름을 꺼내지 마세요. 그 이름이 뒤에 나온다고 미리 말하지도 마세요. 지금 읽은 범위에 없으면 '여기까지는 사람이 나오지 않습니다. 이어서 읽어 보세요.'처럼 읽은 범위에서 본 것만 말하고 끝내세요. "
+    : "";
+  const browseRule = readingMode === "browse"
+    ? "전체에서 답하는 모드이므로 널리 알려진 인물 이름은 배경 지식으로 말해도 됩니다. 참고 데이터에 없는 배경 지식이면 그 점을 한국어로 밝히세요. "
+    : "";
   const lead = common + (rangeNote ? " " + rangeNote + " " : " ");
   if (!readingMode) {
     return lead +
@@ -505,18 +515,18 @@ function storyMemorySystemInstruction(bounded) {
     return lead + "이 질문은 일반 대화예요. StoryMemory 근거를 갖춰 보이지 않아도 됩니다.";
   }
   if (readingMode === "browse") {
-    return lead + "사용자는 찾아보며 읽기 모드라서 작품 전체를 참고해 답할 수 있어요. 아직 읽지 않은 부분을 인용했으면 답변 어디엔가 그 구절을 '책이름 장:절' 형식으로 남기세요.";
+    return lead + browseRule + "사용자는 찾아보며 읽기 모드라서 작품 전체를 참고해 답할 수 있어요. 아직 읽지 않은 부분을 인용했으면 답변 어디엔가 그 구절을 '책이름 장:절' 형식으로 남기세요.";
   }
   if (questionClass === "plot") {
-    return lead +
+    return lead + firstReadRule +
       "이 질문은 전개에 관한 것이고 사용자는 '처음 읽어요' 모드예요. " +
-      "사전 학습 지식으로 작품 내용을 보충할 때는 문단마다 반드시 근거 구절을 '책이름 장:절' 형식으로 함께 쓰세요. " +
+      "사전 학습 지식은 읽으신 범위 안의 내용을 설명할 때만 쓰고, 문단마다 반드시 근거 구절을 '책이름 장:절' 형식으로 함께 쓰세요. " +
       "근거 구절을 쓰지 않은 문단에서는 아직 읽지 않은 범위의 전개를 말하지 마세요. " +
       "근거가 아직 읽지 않은 범위인 문단은 사용자 화면에서 접힘 처리되므로, 그 내용도 문단과 근거를 그대로 작성하세요. " +
       '반드시 다음 JSON 형식으로만 답하세요: {"paragraphs":[{"text":"문단 내용","citations":["창세기 45:4"]}]} ' +
       "각 문단의 citations 에 그 문단의 근거 구절을 쓰세요. JSON 바깥의 텍스트는 쓰지 마세요.";
   }
-  return lead + "아직 읽지 않은 범위의 전개를 미리 말하지 마세요.";
+  return lead + firstReadRule + "아직 읽지 않은 범위의 전개를 미리 말하지 마세요.";
 }
 function normalizeFullwidthDigits(value) {
   return String(value ?? "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/：/g, ":");
