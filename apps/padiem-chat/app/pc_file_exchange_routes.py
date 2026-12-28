@@ -918,6 +918,14 @@ async def pc_file_exchange_cancel(request: Request) -> JSONResponse:
     if isinstance(run, JSONResponse):
         return run
     store = getattr(request.app.state, "history_store", None)
+    from .pc_scope_switch import run_now
+
+    try:
+        now_id, _row = await run_now(store, uid=uid, run_id=run[0], row=await store.get_claw_run(uid, run[0]))
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="cancel_run_now", exc=exc)
+        return _error(503, "chat_pc_store_unavailable")
+    run = (now_id, run[1])
     canceller = getattr(store, "cancel_oracle_mesh_dispatches_for_run", None)
     if not callable(canceller):
         return _error(503, "oracle_mesh_unconfigured")

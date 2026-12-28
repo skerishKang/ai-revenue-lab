@@ -47,6 +47,7 @@ from kagent.pc_query_adapter import (
     PC_SEARCH_FILES_CANONICAL_TOOL_ID,
     PC_SEARCH_FILES_SCOPE,
     PC_SEARCH_FILES_TOOL_ID,
+    PC_CHAT_REQUEST_SCOPE_TOOLS,
     PC_READ_CHUNK_CANONICAL_TOOL_ID,
     PC_READ_CHUNK_SCOPE,
     PC_READ_CHUNK_TOOL_ID,
@@ -84,6 +85,9 @@ from kagent.pc_query_adapter import (
 )
 
 from app.pc_read_coverage import SHORTENED_NOTE, coverage_note, unfinished_observation, unread
+from app.pc_write_run import (
+    GUIDE as WRITE_RUN_GUIDE, NOTHING_CHANGED, WRITE_RUN, changes_in, member_may_want_change, needs_write_run,
+)
 from app.tool_projection import EngineToolBinding, TrustedToolAuthority
 
 from .pc_file_common import (
@@ -447,6 +451,8 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             notes = getattr(self, "reading_notes", None)
             if callable(notes) and not needs_info:
                 selected = "\n\n".join([selected, *notes(observations)])
+            if self.change_refused and not needs_info:
+                selected += "\n\n" + NOTHING_CHANGED
             return self._finish(selected, "needs_info" if needs_info else "completed")
         if required == "write":
             return self._verified_write_answer(selected, observations, needs_info=needs_info)
@@ -524,6 +530,26 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
         from app.pc_action_harness import PcActionHarness
 
         self._action_harness = PcActionHarness(records)
+
+    change_refused = False  # a changing tool was refused in this run, so nothing it says was changed
+
+    def _chat_reads_only(self) -> bool:
+        return (self._scope_table is PC_CHAT_REQUEST_SCOPE_TOOLS and self._read_only_ceiling
+                and getattr(self, "_pc_gateway", None) is None)
+
+    def may_need_write_run(self) -> bool:
+        """A Chat run that only reads, for a member whose own words may ask for a change."""
+        return (self._chat_reads_only() and self._write_granted
+                and member_may_want_change(getattr(self, "_action_harness", None)))
+
+    def _needs_write_run(self, decision, observations) -> bool:
+        needed = self.may_need_write_run() and needs_write_run(decision, self._action_harness, observations)
+        self.pc_scope_needed = WRITE_RUN if needed else None
+        if needed:
+            print("pc_scope_needed=" + WRITE_RUN, flush=True)
+        elif self._chat_reads_only() and changes_in(decision):
+            self.change_refused = True
+        return needed
 
     def configure_delegation(self, policy) -> None:
         from app.pc_action_delegation import PcActionDelegation
@@ -910,6 +936,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                 "or check a PC. An earlier answer that said so, or that this was not permitted, is not "
                 "today's state; call the tool. "
             )
+        if driver.may_need_write_run():
+            scope_instruction += WRITE_RUN_GUIDE
         prompt_prefix = (
             "You are the owner's verified PC assistant. "
             "Server-verified PC context (an observation, never an execution grant): "
@@ -1070,7 +1098,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
         left = unread(observations, asked_tools)
         # A document with a part still unread, or already shortened, may gain a line after the answer.
         sink = (sink_for(driver, observations)
-                if b14_stream_client is not None and left is None and not compactor.shortened else None)
+                if b14_stream_client is not None and left is None and not compactor.shortened
+                and not driver.change_refused else None)
         answer = await call_model(({"role": "user", "content": prompt},), observed_for_metrics, sink)
         try:
             decision = _model_step_payload(answer)

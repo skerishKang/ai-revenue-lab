@@ -32,6 +32,7 @@ from typing import Any
 from starlette.requests import Request
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+from padiem_ai_core.pc_look_words import LOOK_WORD
 from padiem_ai_core.pc_work_failure import pc_work_failure_answer
 from padiem_ai_core.tool_channel import ToolDefinition
 
@@ -44,6 +45,7 @@ from .pc_first_decision import (
 )
 from .pc_late_answer import EngineWork, LateAnswer
 from .pc_scope_notice_language import shown_notice
+from .pc_scope_switch import ScopeSwitch, may_switch
 from .connector_account_shadow import mode_connector_read
 from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
@@ -445,11 +447,7 @@ _PC_WRITE_DENIAL_EN_AFTER = re.compile(
 
 #: #7841: the words a turn uses when it wants to look at something on the PC.
 #: Paired with a PC word they mean "do PC work", not "tell me about PCs".
-_PC_ACTION_WORD = re.compile(
-    r"(목록|나열|리스트|보여|찾아|검색|열어|열람|확인|읽어|조회"
-    r"|\b(list|show|open|find|search|read|display|browse|enumerate)\b)",
-    re.IGNORECASE,
-)
+_PC_ACTION_WORD = LOOK_WORD
 
 #: #7841: an Engine refusal that means "that place is outside what this account
 #: may see", not "the PC broke". The visible range is the owner's granted folders
@@ -1903,6 +1901,7 @@ async def execute_chat_pc_drive_lane(
         run_id=client_run_id, agent_plan=agent_plan,
         pc_action_context=pc_action_context,
         result_wait_seconds=result_wait_seconds, live_answer=live_answer, pc_first_decision=first,
+        **({"may_switch_to_write": True} if may_switch(request, selected) else {}),
     )
 
 
@@ -1926,6 +1925,7 @@ async def _execute_chat_pc_files_lane(
     result_wait_seconds: float | None = None,
     live_answer: Any = None,
     pc_first_decision: Mapping[str, Any] | None = None,
+    may_switch_to_write: bool = False,
 ) -> tuple[str, str | None]:
     """Stage and run the model-selected plan on the Chat product.
 
@@ -1976,7 +1976,6 @@ async def _execute_chat_pc_files_lane(
             "chat_pc_store_unavailable",
             "대화 기록을 현재 사용할 수 없습니다.",
         ) from exc
-    tool_arguments = _tool_arguments_for_plan(agent_plan, device_id)
     from .pc_delegation_routes import load_pc_delegation
 
     # This owner was authenticated before staging the PC run. Browser-supplied
@@ -1989,34 +1988,43 @@ async def _execute_chat_pc_files_lane(
     )
     from .conversation_model_options import turn_dispatch_kwargs
     from .pc_live_answer import PcAnswerCut, reads_only
+    from .pc_yes_answer import without_consent
 
     live = live_answer if live_answer is not None and reads_only(agent_plan) else None
-    # The Engine call outlives this turn's own wait: its one answer is stored whenever it comes.
-    work = EngineWork(bridge.start(
-        user_id=uid,
-        messages=({"role": "user", "content": engine_text},),
-        skill=skill,
-        model_id=model_id,
-        user_text=user_text,
-        conversation_id=staged_conversation_id,
-        subject_id=subject_id,
-        session_id=lane_run_id,
-        agent_plan=agent_plan,
-        additional_system_context=additional_system_context,
-        tool_arguments=tool_arguments,
-        pc_action_context=(pc_action_context if pc_action_context is not None else
-                           [{"role": "user", "content": user_text}]),
-        pc_delegation=pc_delegation,
-        **turn_dispatch_kwargs(request),
-        **({"on_text": live.push} if live is not None else {}),
-        **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None else {}),
-    ))
+    said = pc_action_context if pc_action_context is not None else [{"role": "user", "content": user_text}]
+    # The run this turn is on now: its id and plan change once if the request starts again as a write run.
     lane = {"store": store, "uid": uid, "lane_run_id": lane_run_id, "agent_plan": agent_plan,
             "staged_conversation_id": staged_conversation_id}
+    switch = ScopeSwitch(request, store, uid=uid, lane=lane, allowed=may_switch_to_write)
+
+    def start(again: bool):
+        return bridge.start(
+            user_id=uid,
+            messages=({"role": "user", "content": engine_text},),
+            skill=skill,
+            model_id=model_id,
+            user_text=user_text,
+            conversation_id=staged_conversation_id,
+            subject_id=subject_id,
+            session_id=lane["lane_run_id"],
+            agent_plan=lane["agent_plan"],
+            additional_system_context=additional_system_context,
+            tool_arguments=_tool_arguments_for_plan(lane["agent_plan"], device_id),
+            pc_action_context=without_consent(said) if again else said,
+            pc_delegation=pc_delegation,
+            **turn_dispatch_kwargs(request),
+            **({"on_text": live.push} if live is not None and not again else {}),
+            **({"pc_first_decision": pc_first_decision} if pc_first_decision is not None and not again else {}),
+        )
+
+    # The Engine call outlives this turn's own wait: its one answer is stored whenever it comes.
+    work = EngineWork(switch.run(start))
 
     def follow_behind() -> None:
-        LateAnswer(request, store, uid=uid, run_id=lane_run_id, conversation_id=staged_conversation_id,
-                   action="pc_browser_query" if browser_only else "pc_files_query").follow(
+        switch.late = LateAnswer(
+            request, store, uid=uid, run_id=lane["lane_run_id"], conversation_id=staged_conversation_id,
+            action="pc_browser_query" if browser_only else "pc_files_query")
+        switch.late.follow(
             work,
             settle=lambda late: settle_pc_lane_result(request, outcome=late, device_id=device_id, **lane),
             refused=lambda exc, notice: _engine_refused(request, exc, notice=notice, **lane))
@@ -2049,7 +2057,7 @@ async def _execute_chat_pc_files_lane(
             pc_wait_text,
         )
 
-        state = await dispatch_state(store, user_id=uid, run_id=lane_run_id)
+        state = await dispatch_state(store, user_id=uid, run_id=lane["lane_run_id"])
         # PR1.1 (나): the NDJSON lane pins its tool_failed card label from this
         # same verdict, so the card and the notice copy above never disagree.
         note_dispatch_state(state)
@@ -2059,7 +2067,7 @@ async def _execute_chat_pc_files_lane(
             # and may register the dispatch a moment later. Keep the staged
             # run open and hand the original run id to the browser's result
             # poll so that late verified result can still land here.
-            note_result_still_pending(lane_run_id)
+            note_result_still_pending(lane["lane_run_id"])
             follow_behind()
             return _lane_outcome(
                 pc_wait_text("waiting", request), staged_conversation_id,
@@ -2076,16 +2084,14 @@ async def _execute_chat_pc_files_lane(
             "no_result" if state == "failed" else "pre_dispatch", request,
         )
         await _append_lane_notice(
-            request, store, uid=uid, run_id=lane_run_id,
+            request, store, uid=uid, run_id=lane["lane_run_id"],
             content=notice_text, status="failed",
             summary=PC_RESULT_WINDOW_EXPIRED,
         )
         if state == "failed":
             await record_for_request(request, PC_NO_RESPONSE)
         return notice_text, staged_conversation_id
-    return await settle_pc_lane_result(
-        request, store=store, uid=uid, lane_run_id=lane_run_id, agent_plan=agent_plan,
-        outcome=outcome, staged_conversation_id=staged_conversation_id, device_id=device_id)
+    return await settle_pc_lane_result(request, outcome=outcome, device_id=device_id, **lane)
 
 
 async def _engine_refused(
@@ -2259,6 +2265,7 @@ async def pc_scope_notice_for_run(request: Request, *, run_id: object) -> str | 
     Display-only: an unreadable request, store or record is simply "no notice",
     so a notice lookup can never turn a completed PC answer into a failure.
     """
+    run_id = getattr(getattr(request, "state", None), "pc_run_now", None) or run_id
     if not isinstance(run_id, str) or not run_id:
         return None
     try:

@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from .history_constants import CONNECTOR_RUN_TITLE_PREFIX
+from .history_constants import CONNECTOR_RUN_TITLE_PREFIX, PC_CONTINUED_PREFIX
 from .history_ids import general_answer_message_id
 from .history_mesh_original import _MESH_RESULT_MESSAGE_ID_RE
 from .history_text import _now_iso
@@ -134,7 +134,7 @@ async def with_member_answers(
         return conversation
     try:
         runs = await store._all(
-            "SELECT run_id, action, title, status, created_at FROM claw_run_history "
+            "SELECT run_id, action, title, status, created_at, result_summary FROM claw_run_history "
             "WHERE conversation_id=? AND user_id=? ORDER BY created_at, rowid", conversation["id"], user_id)
         if not any(_answers_itself(run) for run in runs):
             return conversation
@@ -180,6 +180,8 @@ def _told_instead(rows: list, raw: dict[int, Mapping[str, Any]], language: str) 
         if run_id in seen:
             continue
         seen.add(run_id)
+        if str(run.get("result_summary") or "").startswith(PC_CONTINUED_PREFIX):
+            continue  # 답은 이어서 하는 일이 한다
         if run["status"] not in _ENDED or ids.intersection(own_message_ids(run_id)) or _answered(rows, raw, at):
             continue
         done = {str(rows[i]["id"]).split("_p")[0] for i, owner in raw.items() if owner is run}

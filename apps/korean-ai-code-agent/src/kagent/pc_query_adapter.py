@@ -1006,6 +1006,10 @@ class StructuredPCQueryStepDriver:
         if isinstance(existing, dict):
             self._allowed_tool_ids &= self._admitted_tool_ids(existing.get("admitted"))
 
+    def _needs_write_run(self, decision: Any, observations: Any) -> bool:
+        """Whether this read-only run must end so its request can start again as a write run."""
+        return False
+
     def _out_of_scope_answer(self, claim: Mapping[str, Any]) -> str:
         if (self._read_only_ceiling and self._write_granted
                 and claim.get("admitted") == "none" and claim.get("requested") == "files_write"
@@ -1104,6 +1108,9 @@ class StructuredPCQueryStepDriver:
             claim = self.scope_state["claim"]
             if first:
                 await self._record_admitted_scope()
+            if self._needs_write_run(decision, observations):
+                # The frozen scope stays as it is: this run ends unchanged and only says so.
+                return self._finish(PC_WRITE_SCOPE_MISMATCH_ANSWER, "forbidden")
             missing = first and claim["source"] == "missing"
             try:
                 if missing:

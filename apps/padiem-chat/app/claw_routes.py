@@ -122,6 +122,7 @@ from .history import (
 )
 from .history_conversation_page import CONVERSATION_PAGE_MAX
 from .history_pc_answer import answer_coming
+from .pc_scope_switch import run_now
 from .pc_dispatch_wait_window import request_language
 from .usage_gate import UsageGate
 from kagent.document_export import (
@@ -2014,7 +2015,8 @@ async def claw_pending_result(request: Request) -> JSONResponse:
     if history is None:
         return _error(503, "run_history_unavailable", "Run history unavailable")
     try:
-        row = await history.get_claw_run(uid, run_id)
+        asked_id = run_id
+        run_id, row = await run_now(history, uid=uid, run_id=run_id, row=await history.get_claw_run(uid, run_id))
         if not isinstance(row, dict) or not row.get("conversation_id"):
             return _error(404, "run_not_found", "Run not found")
         cid = row["conversation_id"]
@@ -2064,7 +2066,7 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             asked = await reader(uid, run_id, cid)
             if isinstance(asked, dict) and not asked.get("unfinished"):
                 status = "completed"
-        result = {"run_id": run_id, "conversation_id": cid, "status": status}
+        result = {"run_id": asked_id, "conversation_id": cid, "status": status}
         if uncertainty is not None:
             result["reason"] = uncertainty
         if status == "failed" and row.get("result_summary") == "pc_result_window_expired":
