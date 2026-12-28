@@ -216,7 +216,8 @@ test('#10614-1 지시문: 읽는 사람 쪽 표현, 표 대신 목록, 400자·�
   const browse = await askWorker(bibleBrowse);
   const first = await askWorker(firstRead, {withAssets: false});
   for (const [name, out] of [['browse', browse], ['first_read', first]]) {
-    assert.doesNotMatch(out.instruction, /보낸|보내|받은 본문/, `${name} 지시문에 보낸/보내/받은 본문이 없다`);
+    assert.doesNotMatch(out.instruction, /이번에 보낸|보내드린|보내주신/, `${name} 지시문에 옛 전달 표현이 없다`);
+    assert.match(out.instruction, /답에 '전달받은 본문', '본문 데이터', '참고 본문' 같은 안쪽 말은 쓰지 마세요/, `${name} 안쪽 말 금지 지시`);
     assert.match(out.instruction, /표는 쓰지 마세요/, `${name} 표 대신 목록`);
     assert.match(out.instruction, /목록 줄로 쓰세요/, `${name} 목록 줄 안내`);
     assert.match(out.instruction, /400자 안팎/, `${name} 첫 답 400자 안팎`);
@@ -225,12 +226,17 @@ test('#10614-1 지시문: 읽는 사람 쪽 표현, 표 대신 목록, 400자·�
     assert.match(out.instruction, /다른 책의 인물·서술 용어도 한글로/, `${name} 다른 책 한국어만`);
     assert.match(out.instruction, /영어 낱말을 그대로 쓰지 마세요/, `${name} 영어 낱말 금지`);
   }
-  assert.match(browse.instruction, /지금 읽으신 창세기 1:1–31 전체를 기준으로 답하세요\./);
+  assert.match(browse.instruction, /지금 참고할 수 있는 범위는 이 장 전체입니다\./);
+  assert.match(browse.instruction, /'이 장에 없다'고 단정하지 마세요/);
+  assert.match(browse.instruction, /문단 번호는 답에 쓰지 마세요/);
+  assert.match(browse.instruction, /이 범위에 없는 내용은 널리 알려진 배경 지식으로 답하고, 확실하지 않으면 확실하지 않다고 말하세요/);
+  assert.doesNotMatch(browse.instruction, /읽으신|알려 드릴 수 없|더 읽으신 뒤에/);
   assert.match(browse.instruction, /널리 알려진 인물 이름은 배경 지식으로 말해도 됩니다/);
   assert.doesNotMatch(browse.instruction, /아직 읽지 않은 곳에 나오는 인물·사건 이름을 꺼내지 마세요/);
   assert.ok(!/사전 학습 지식/.test(browse.instruction), 'browse 지시문에는 사전 학습 지식 금지 문구가 없다');
   assert.match(first.instruction, /지금 읽으신 창세기 1:1–8까지는 이 장의 일부입니다\./);
   assert.match(first.instruction, /'이 장에 없다'고 단정하지 마세요/);
+  assert.match(first.instruction, /아직 읽지 않으신 범위의 내용은 알려 드릴 수 없다고 안내하세요/);
   assert.match(first.instruction, /아직 읽지 않은 곳에 나오는 인물·사건 이름을 꺼내지 마세요/);
   assert.match(first.instruction, /여기까지는 사람이 나오지 않습니다\. 이어서 읽어 보세요\./);
   assert.doesNotMatch(first.instruction, /널리 알려진 인물 이름은 배경 지식으로 말해도 됩니다/);
@@ -249,7 +255,9 @@ test('#10614-2 다른 책 browse: 12,000 한도 안에서 3,600보다 넓게, fi
   const browseOut = await askWorker(browse.built.packet, {withAssets: false});
   assert.equal(browseOut.reference.unit_body.text, ub.text);
   assert.ok(JSON.stringify(browseOut.reference).length <= 12000, `참고 JSON 12,000자 안 (${JSON.stringify(browseOut.reference).length})`);
-  assert.match(browseOut.instruction, /지금 읽으신 아이네이스 1권 \d+–\d+번째 문단까지는 이 책의 일부입니다\./);
+  assert.match(browseOut.instruction, /지금 참고할 수 있는 범위는 이 책의 일부입니다\./);
+  assert.match(browseOut.instruction, /'이 책에 없다'고 단정하지 마세요/);
+  assert.doesNotMatch(browseOut.instruction, /읽으신|알려 드릴 수 없|더 읽으신 뒤에/);
 
   const first = aeneidPacket('first_read');
   const firstUb = first.built.packet.unit_body;
@@ -331,6 +339,85 @@ test('#10614-4 옛 요청 호환과 first_read 천장 제한 유지', async () =
   }).packet;
   assert.deepEqual(projectAnswerEvidence('창세기 1:26에 사람을 만드셨습니다.', firstBible, codes, compareLocators), []);
   assert.deepEqual(projectAnswerEvidence('창세기 1:8에 하늘이라 하셨습니다.', firstBible, codes, compareLocators), ['bible:web:GEN:1:8']);
+});
+
+test('#10614b-1 browse 범위 안내: 읽으신·거절 표현 없이 배경 지식과 문단 번호 금지', async () => {
+  const passages = bibleStatePassages('GEN', 1);
+  const pageLast = groupPages(passages)[0].at(-1).canonicalLocator;
+  const browse = await askWorker(makePacket({
+    workKey: 'bible-web', workTitle: '창세기 1장', passages,
+    readingMode: 'browse', ceiling: pageLast, openedUnits: ['bible:web:GEN:1']
+  }).packet);
+  const first = await askWorker(makePacket({
+    workKey: 'bible-web', workTitle: '창세기 1장', passages,
+    readingMode: 'first_read', ceiling: 'bible:web:GEN:1:8', openedUnits: ['bible:web:GEN:1']
+  }).packet, {withAssets: false});
+  const browseNote = browse.instruction;
+  assert.match(browseNote, /지금 참고할 수 있는 범위는 이 장 전체입니다\./);
+  assert.match(browseNote, /'이 장에 없다'고 단정하지 마세요/);
+  assert.match(browseNote, /문단 번호는 답에 쓰지 마세요/);
+  assert.match(browseNote, /이 범위에 없는 내용은 널리 알려진 배경 지식으로 답하고, 확실하지 않으면 확실하지 않다고 말하세요/);
+  assert.doesNotMatch(browseNote, /읽으신|알려 드릴 수 없|더 읽으신 뒤에/);
+  assert.match(first.instruction, /지금 읽으신 창세기 1:1–8까지는 이 장의 일부입니다\. 지금 읽으신 범위 밖의 내용을 두고 '이 장에 없다'고 단정하지 마세요\. 아직 읽지 않으신 범위의 내용은 알려 드릴 수 없다고 안내하세요\./);
+  assert.notEqual(browse.instruction, first.instruction);
+});
+
+test('#10614b-2 안쪽 말 금지: 전달받은 본문·본문 데이터·참고 본문을 답에 쓰지 않게 지시한다', async () => {
+  const passages = bibleStatePassages('GEN', 1);
+  const pageLast = groupPages(passages)[0].at(-1).canonicalLocator;
+  for (const readingMode of ['browse', 'first_read']) {
+    const out = await askWorker(makePacket({
+      workKey: 'bible-web', workTitle: '창세기 1장', passages,
+      readingMode, ceiling: readingMode === 'first_read' ? 'bible:web:GEN:1:8' : pageLast,
+      openedUnits: ['bible:web:GEN:1']
+    }).packet, {withAssets: false});
+    assert.match(out.instruction, /답에 '전달받은 본문', '본문 데이터', '참고 본문' 같은 안쪽 말은 쓰지 마세요/);
+  }
+});
+
+test('#10614b-3 502: error 칸에 오류 이름, 서버 로그는 오류 이름과 경과 시간만 남긴다', async () => {
+  const passages = bibleStatePassages('GEN', 1);
+  const pageLast = groupPages(passages)[0].at(-1).canonicalLocator;
+  const packet = makePacket({
+    workKey: 'bible-web', workTitle: '창세기 1장', passages,
+    readingMode: 'browse', ceiling: pageLast, openedUnits: ['bible:web:GEN:1']
+  }).packet;
+  const question = '질문표식-10614b-비밀';
+  const warnings = [];
+  const origWarn = console.warn, origFetch = globalThis.fetch;
+  console.warn = (...args) => warnings.push(args.map(String).join(' '));
+  try {
+    globalThis.fetch = async () => Response.json({ok: false, error: {code: 'temporary_upstream_error', retryable: true}}, {status: 502});
+    const response = await worker.fetch(new Request('https://bookai.test/api/storymemory-ai', {
+      method: 'POST', headers: {'content-type': 'application/json', origin: 'https://bookai.test'},
+      body: JSON.stringify({question, packet, packet_ms: 1})
+    }), {...assetsStub(), BOOKAI_COM2_SYNC_SECRET: SECRET});
+    const data = await response.json();
+    assert.equal(response.status, 502);
+    assert.equal(data.ok, false);
+    assert.equal(data.error, 'temporary_upstream_error');
+    const line = warnings.find(x => x.startsWith('bookai_ai_failed '));
+    assert.ok(line, '502 서버 로그가 있어야 한다');
+    assert.match(line, /^bookai_ai_failed error=temporary_upstream_error elapsed_ms=\d+$/);
+    assert.ok(!line.includes(question) && !line.includes('테스트 답') && !line.includes(passages[0].text.slice(0, 12)), '질문·답·본문 글은 로그에 없다');
+
+    warnings.length = 0;
+    globalThis.fetch = async () => { throw new Error('질문표식-네트워크-비밀'); };
+    const thrown = await worker.fetch(new Request('https://bookai.test/api/storymemory-ai', {
+      method: 'POST', headers: {'content-type': 'application/json', origin: 'https://bookai.test'},
+      body: JSON.stringify({question, packet, packet_ms: 1})
+    }), {...assetsStub(), BOOKAI_COM2_SYNC_SECRET: SECRET});
+    const thrownData = await thrown.json();
+    assert.equal(thrown.status, 502);
+    assert.equal(thrownData.error, 'com2_ai_request_failed');
+    const thrownLine = warnings.find(x => x.startsWith('bookai_ai_failed '));
+    assert.ok(thrownLine);
+    assert.match(thrownLine, /^bookai_ai_failed error=com2_ai_request_failed elapsed_ms=\d+$/);
+    assert.ok(!thrownLine.includes(question) && !thrownLine.includes('질문표식-네트워크-비밀'));
+  } finally {
+    console.warn = origWarn;
+    globalThis.fetch = origFetch;
+  }
 });
 
 test('#10614-5 표 렌더러: 깨진 한 줄 표와 여러 줄 표를 목록으로, 굵은 글자·목록·HTML 안전', () => {
