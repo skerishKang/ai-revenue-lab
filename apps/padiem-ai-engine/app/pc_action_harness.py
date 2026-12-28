@@ -179,6 +179,11 @@ def _intent(op: str, text: str) -> bool:
             continue
         if re.match(r"\s*(?:하는\s*(?:방법|법)|는\s*(?:방법|법)|하?라고|하?라는|의\s*(?:뜻|의미)|가\s*가능|에\s*대해|\s*요청에\s*대해)", after):
             continue
+        # A past/passive statement ("삭제된 파일 있어?", "지워졌어?") reports a
+        # state, not an order. Another instruction in the same turn still counts.
+        word = speech[match.start():match.end()]
+        if re.match(r"(?:된|됐|되었)", after) or (word == "지워" and re.match(r"(?:진|졌)", after)):
+            continue
         return True
     return False
 

@@ -142,3 +142,23 @@ def test_a_folder_only_in_earlier_turns_never_executes_directly():
     question = PcActionHarness(records).question("claw.pc.write_file", args)
     assert question == f"`{args['path']}` 파일을 저장할까요?"
     assert PcActionHarness(records + [assistant(question), user("네")]).question("claw.pc.write_file", args) is None
+
+
+@pytest.mark.parametrize("tool,arguments,speech", [
+    ("claw.pc.delete_file", {"path": f"{W}/memo.txt"}, "C:/demo/w/memo.txt 삭제됐어?"),
+    ("claw.pc.delete_file", {"path": f"{W}/memo.txt"}, "C:/demo/w/memo.txt 지워졌어?"),
+    ("claw.pc.write_file", {"path": f"{W}/memo.txt", "content": "글"}, "C:/demo/w/memo.txt 저장됐어?"),
+])
+def test_a_past_or_passive_statement_is_not_an_order(tool, arguments, speech):
+    assert PcActionHarness([user(speech)]).question(tool, arguments) is not None
+
+
+@pytest.mark.parametrize("speech", [
+    "C:/demo/w/memo.txt 삭제해 줘",
+    "C:/demo/w/memo.txt 지워 줘",
+    "C:/demo/w/memo.txt 지워 줄래?",
+    "삭제된 줄 알았는데 있네. C:/demo/w/memo.txt 지워 줘",
+])
+def test_a_later_order_in_the_same_turn_still_executes(speech):
+    assert PcActionHarness([user(speech)]).question(
+        "claw.pc.delete_file", {"path": f"{W}/memo.txt"}) is None

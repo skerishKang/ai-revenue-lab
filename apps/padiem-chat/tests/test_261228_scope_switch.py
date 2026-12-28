@@ -134,11 +134,12 @@ def test_a_missing_file_changes_nothing_and_says_so(monkeypatch, tmp_path, answe
 
 
 def test_two_files_that_fit_are_asked_about(monkeypatch, tmp_path):
-    """모델이 둘 가운데 하나를 골라 버려도 서버가 회원에게 묻는다."""
+    """이름이 비슷한 파일이 있어도 모델이 고른 정확한 출발·도착 경로를 보여 주고 묻는다."""
     files = {**START, "견적서 2.txt": "다른 견적"}
     pc = Switching(monkeypatch, tmp_path, "files_list", [FIRST_STEP["files_list"], MOVE, LOOK, MOVE], files=files)
     asked, last = play(pc, lambda pc: pc.ask("견적서를 1월자료 폴더로 옮겨 줘"))
-    assert last["turn_status"] == "needs_confirmation" and asked.startswith("어떤 파일을 옮길까요?")
+    assert last["turn_status"] == "needs_confirmation"
+    assert asked == f"`{QUOTE}` 파일을 `{MOVED}`로 옮길까요?"
     assert (pc.folder(), pc.saved) == (files, [])
 
 
