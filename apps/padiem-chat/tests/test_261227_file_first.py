@@ -264,7 +264,9 @@ async def test_without_a_file_the_model_gets_the_same_bytes(turn, path, monkeypa
     async def sent():
         turn.calls.clear()
         turn.searches.clear()
-        for question in (DEADLINE, WORD, PRICE, CHECK, SAVE, WEATHER, PLACES, QUESTION):
+        # 서버가 먼저 검색하거나 PC 도구를 강제하는 질문은 파일이 없어도 종전 요청 그대로다.
+        # 보통 질문에 모델용 web_search 도구가 붙는 것은 test_261227_search_when_needed.py가 본다.
+        for question in (DEADLINE, WORD, PRICE, CHECK, SAVE, WEATHER, PLACES):
             await ask(turn.world, path, await no_file(turn), question)
         return list(turn.calls), list(turn.searches)
 

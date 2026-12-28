@@ -17,12 +17,12 @@ from .chat_failed_turn import COPY_INTERRUPTED, category_for_copy
 from .history_constants import PRODUCT_SCOPE_CHAT
 from .swallowed_failure_log import log_swallowed_failure
 
-from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, _require_product_scope, strip_pc_session_confirmation_marker
+from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, SEARCH_EVIDENCE_MARKER, _require_product_scope, strip_pc_session_confirmation_marker
 from .history_errors import HistoryContextIncomplete, HistoryError
 from .history_ids import validate_conversation_id
 from .history_mesh_original import ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_RESULT_MESSAGE_ID_RE, _oracle_mesh_original_max_bytes
 from .history_rows import _row_to_dict, _rows_from_result
-from .history_sources import conversation_log_ref, dump_assistant_sources, sources_column_missing
+from .history_sources import conversation_log_ref, dump_assistant_sources, parse_stored_sources, sources_column_missing
 from .history_text import _bounded_text, _is_bounded_preview
 from .history_types import VerifiedDispatch, _VERIFIED_FOR
 
@@ -294,6 +294,8 @@ class StoreCore:
                 continue
             content = strip_pc_session_confirmation_marker(
                 await self._read_full_message(conversation_id, row))
+            if row.get("role") == "assistant" and parse_stored_sources(row.get("sources")):
+                content += SEARCH_EVIDENCE_MARKER
             byte_total += len(content.encode("utf-8"))
             if byte_total > MAX_MODEL_CONTEXT_BYTES:
                 raise HistoryError("conversation context exceeds transport envelope")

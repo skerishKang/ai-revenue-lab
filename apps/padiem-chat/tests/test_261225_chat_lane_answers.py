@@ -63,6 +63,13 @@ class Grounding:
     async def prepare(self, *_args, **_options):
         return SimpleNamespace(prepared=SimpleNamespace(context="웹 근거", evidence=[FOUND]), error=None)
 
+    def decide(self, messages, *, skill, explicit_search=False, util_scope=None):
+        from _support.grounding_decision import decide
+        return decide(messages, explicit_search=explicit_search, util_scope=util_scope)
+
+    def can_search(self, messages):
+        return True
+
 
 def frames(text):
     """[(신호 이름, 값)]"""
