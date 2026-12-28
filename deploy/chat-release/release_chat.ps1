@@ -214,7 +214,7 @@ function Invoke-BoundedCapture([string]$FilePath, [string[]]$Arguments, [int]$Ti
         $psi.CreateNoWindow = $true
         if ($Directory) { $psi.WorkingDirectory = $Directory }
         $process = [System.Diagnostics.Process]::Start($psi)
-        if ($useRedirect -and $isWindowsHost) {
+        if ($useRedirect) {
             $outTask = $process.StandardOutput.ReadToEndAsync()
             $errTask = $process.StandardError.ReadToEndAsync()
         }
@@ -222,6 +222,11 @@ function Invoke-BoundedCapture([string]$FilePath, [string[]]$Arguments, [int]$Ti
         if (-not $exited) {
             if ($isWindowsHost) {
                 try { & taskkill /T /F /PID $process.Id 2>&1 | Out-Null } catch { }
+            }
+            else {
+                $killedTree = $false
+                try { $process.Kill($true); $killedTree = $true } catch { }
+                if (-not $killedTree) { try { $process.Kill() } catch { } }
             }
             if (-not $process.HasExited) { try { $process.Kill() } catch { } }
             [void]$process.WaitForExit(5000)

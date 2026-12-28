@@ -153,6 +153,12 @@ class PinnedWranglerStaticContract(unittest.TestCase):
     def test_rollback_command_uses_direct_node_and_entry(self):
         self.assertIn('`"{0}`" `"{1}`" rollback {2} --message release-step-failure --yes', self.script)
 
+    def test_redirected_capture_starts_reading_on_every_os(self):
+        fn = self.script.split("function Invoke-BoundedCapture", 1)[1].split("\nfunction ", 1)[0]
+        self.assertNotIn("$useRedirect -and $isWindowsHost", fn)
+        self.assertIn("if ($useRedirect) {\n            $outTask", fn)
+        self.assertIn("$errTask = $process.StandardError.ReadToEndAsync()", fn)
+
 
 class PythonDirectWranglerTests(unittest.TestCase):
     def _setup(self, root: Path, package_version="4.129.0", mode="ok", printed=None):
@@ -317,6 +323,26 @@ class PowerShellDirectWranglerTests(unittest.TestCase):
         self.assertNotIn("TOKEN", out)
         self.assertNotIn("example.invalid", out)
 
+    @unittest.skipIf(_powershell_exe() is None, "no PowerShell runtime on this runner")
+    def test_bounded_capture_returns_stdout_text(self):
+        exe = _powershell_exe()
+        functions = _extract_functions("Invoke-BoundedCapture")
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / "probe.ps1"
+            code = "\n".join([
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
+                functions,
+                "$r = Invoke-BoundedCapture -FilePath 'node' -Arguments @('-e', \"process.stdout.write('OUT') ; process.stderr.write('ERR')\")",
+                "Write-Output ('CAPTURED=' + $r.Output)",
+            ])
+            probe.write_text(code, encoding="utf-8-sig")
+            result = subprocess.run(
+                [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(probe)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("CAPTURED=OUT", result.stdout)
+        self.assertNotIn("CAPTURED=ERR", result.stdout)
 
 if __name__ == "__main__":
     unittest.main()
