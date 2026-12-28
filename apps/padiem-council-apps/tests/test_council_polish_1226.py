@@ -267,6 +267,8 @@ def test_words_country_and_sns_group(browser, width):
                 assert info.locator(".council-sns-tabs,#councilSnsPhotoBox,#councilSnsGenerate").count() == 0
                 assert page.locator("#councilSnsForm > :is(.council-sns-tabs,#councilSnsPhotoBox,.council-form-actions)").count() == 3
             if tool == "meeting":
+                # #10580: the records and the book button live in the 활동집 tab.
+                page.locator("#councilMeetingTabBook").click()
                 count = page.locator("#councilBookSelectedCount")
                 assert count.inner_text() == "0건 선택됨"
                 assert page.get_by_text("기록을 1건 이상 골라 주세요.", exact=True).is_visible()
@@ -302,6 +304,8 @@ def test_short_titles_keep_file_identity_and_format(browser, width):
         styles = []
         for kind, key, name in sources:
             _tool(page, "meeting" if kind == "book" else kind)
+            if kind == "book":
+                page.locator("#councilMeetingTabBook").click()
             scope = page.locator({"speech": "#councilSpeechSaved", "sns": "#councilSnsSaved", "book": ".council-book-list"}[kind])
             row = scope.locator(f'button[title="{name}"]')
             assert row.count() == 1 and row.is_visible()
@@ -342,6 +346,7 @@ def test_record_notes_and_saved_highlight_by_id(browser, width):
     old = _record("book", "another", "주민 활동집.txt", created_at="2026-12-26", content_chars=37)
     with _open(browser, width, [old]) as (page, state):
         _tool(page, "meeting")
+        page.locator("#councilMeetingTabBook").click()
         line = page.locator(".council-archive-name").first
         assert line.inner_text().strip() == "행사 준비 (2)"
         assert line.locator("..").get_attribute("title") == "회의_행사 준비 (2).txt"
@@ -366,11 +371,20 @@ def test_save_notice_and_display_match(browser, tool, prefix):
         state["returned"] = prefix + "독서 한마당 (2).txt"
         stem = "#council" + tool.capitalize()
         page.locator(stem + "Save").click()
+        if tool == "meeting":
+            # #10580 4: the saved notice carries the 활동집 만들기 button, and the
+            # new record is listed in the 활동집 tab.
+            page.wait_for_function("() => document.querySelector('#councilMeetingBookGo') !== null")
+            notice_text = page.locator(stem + "Notice").inner_text()
+            assert notice_text.startswith("내 기록에 저장했습니다 — 독서 한마당 (2)"), notice_text
+            assert page.locator("#councilMeetingBookGo").inner_text().strip() == "활동집 만들기"
+            page.locator("#councilMeetingTabBook").click()
         selector = ".council-archive-name" if tool == "meeting" else stem + "Saved .council-saved-title"
         row = page.locator(selector).filter(has_text="독서 한마당")
         row.wait_for()
         assert row.inner_text().strip() == "독서 한마당 (2)"
-        assert page.locator(stem + "Notice").inner_text() == "내 기록에 저장했습니다 — 독서 한마당 (2)"
+        if tool != "meeting":
+            assert page.locator(stem + "Notice").inner_text() == "내 기록에 저장했습니다 — 독서 한마당 (2)"
         saved, = [f for f in state["saves"] if f.get("doc_kind") == tool]
         assert saved["name"].endswith(".txt") and "겨울 독서 한마당" in saved["name"]
         if tool != "meeting":
@@ -386,6 +400,7 @@ def test_notes_can_name_a_record_no_longer_in_the_list(browser):
             "근거 기록: 축사_개막식.txt, SNS_블로그_시민 축제_2026-12-05.txt"
         )
         _tool(page, "meeting")
+        page.locator("#councilMeetingTabBook").click()
         page.locator(".council-book-open").click()
         page.locator("#councilBookNotes").wait_for()
         assert page.locator(".council-book-notes-list p").all_inner_texts() == [

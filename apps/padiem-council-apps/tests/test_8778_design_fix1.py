@@ -155,6 +155,8 @@ def test_long_archive_name_two_lines_and_vertical_arrows(url):
         ctx, page = open_page(browser, url, signed=True, with_records=True)
         try:
             page.locator('#council-meeting .council-card-select').click()
+            # #10580: the records live in the 활동집 tab.
+            page.locator('#councilMeetingTabBook').click()
             page.locator('.council-archive-item').first.wait_for()
             m = page.evaluate("""() => {
               const item=document.querySelector('.council-archive-item'),
