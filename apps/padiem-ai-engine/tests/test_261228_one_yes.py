@@ -26,15 +26,18 @@ def asked(policy, tool, arguments, records):
 
 
 def test_ga_save_draft_to_same_folder():
-    """가: 안내문을 쓴 뒤 같은 폴더에 안내문.txt로 저장해 달라면 바로 저장."""
+    """가: 같은 폴더만 말하면 정확한 경로를 한 번 묻고 '네'에 끝낸다."""
     records = [
         user(f"{WORK}\\작은메모.txt 읽고 거래처에 보낼 안내문 써 줘"),
         assistant("안내문 초안입니다.\n\n안녕하세요, 담당자님."),
         user("그 안내문을 같은 폴더에 안내문.txt로 저장해 줘"),
     ]
     args = {"path": f"{WORK}/안내문.txt", "content": "안내문 초안"}
-    assert PcActionHarness(records).question("claw.pc.write_file", args) is None
-    assert asked(ALLOW, "claw.pc.write_file", args, records) is None
+    question = PcActionHarness(records).question("claw.pc.write_file", args)
+    assert question == f"`{args['path']}` 파일을 저장할까요?"
+    assert confirmed_delegation_action("claw.pc.write_file", args, records + [assistant(question), user("네")])
+    assert PcActionHarness(records + [assistant(question), user("네")]).question("claw.pc.write_file", args) is None
+    assert asked(ALLOW, "claw.pc.write_file", args, records + [assistant(question), user("네")]) is None
 
 
 def test_na_delete_named_file_in_named_folder():

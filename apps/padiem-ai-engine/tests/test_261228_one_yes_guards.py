@@ -74,3 +74,71 @@ def test_negative_or_deferred_delete_is_not_executed(speech):
 ])
 def test_now_possible_request_does_not_ask_again(tool, arguments, speech):
     assert PcActionHarness([user(speech)]).question(tool, arguments) is None
+
+
+W = "C:/demo/w"
+DELETE_ARGS = {"path": f"{W}/memo.txt"}
+DELETE_ASK = f"`{W}/memo.txt` 파일을 지울까요?"
+
+
+@pytest.mark.parametrize("reply", [
+    "아니요, C:/demo/w/memo.txt 지우지 마세요",
+    "아니, C:/demo/w/memo.txt는 그대로 둬",
+    "C:/demo/w/memo.txt 읽어 줘",
+    "아니 memo.txt 말고",
+])
+def test_a_refusal_after_the_delete_question_never_executes(reply):
+    records = [assistant(DELETE_ASK), user(reply)]
+    assert PcActionHarness(records).question("claw.pc.delete_file", DELETE_ARGS) is not None
+
+
+@pytest.mark.parametrize("tool,arguments,shown,reply", [
+    ("claw.pc.write_file", {"path": f"{W}/new.txt", "content": "글"},
+     f"`{W}/new.txt` 파일을 저장할까요?", "아니요, 저장하지 마세요"),
+    ("claw.pc.move_file", {"path": f"{W}/memo.txt", "destination": f"{W}/out/memo.txt"},
+     f"`{W}/memo.txt` 파일을 `{W}/out/memo.txt`로 옮길까요?", "아니, 옮기지 말아 줘"),
+    ("claw.pc.mkdir", {"path": f"{W}/새폴더"},
+     f"`{W}/새폴더` 폴더를 만들까요?", "아니요, 만들지 마세요"),
+])
+def test_a_refusal_after_another_question_never_executes(tool, arguments, shown, reply):
+    records = [assistant(shown), user(reply)]
+    assert PcActionHarness(records).question(tool, arguments) is not None
+
+
+@pytest.mark.parametrize("tool,arguments,speech", [
+    ("claw.pc.delete_file", {"path": f"{W}/memo.txt"}, "C:/demo/w/memo.txt 지워 줄래?"),
+    ("claw.pc.write_file", {"path": f"{W}/new.txt", "content": "글"}, "C:/demo/w/new.txt에 저장해 줄 수 있어?"),
+])
+def test_a_question_ending_in_question_mark_still_executes(tool, arguments, speech):
+    assert PcActionHarness([user(speech)]).question(tool, arguments) is None
+
+
+def test_a_similar_name_in_the_list_does_not_force_a_choice():
+    listed = {"tool_id": "claw.pc.list_files", "output": {"output": {"items": [
+        {"name": "memo.txt", "path": "memo.txt", "type": "file"},
+        {"name": "memo2.txt", "path": "memo2.txt", "type": "file"},
+    ]}}}
+    assert PcActionHarness([user("memo.txt 지워 줘")]).question(
+        "claw.pc.delete_file", {"path": "memo.txt"}, observations=[listed]) is None
+
+
+def test_same_name_in_several_folders_still_asks_by_number():
+    listed = {"tool_id": "claw.pc.list_files", "output": {"output": {"items": [
+        {"name": "memo.txt", "path": "one/memo.txt", "type": "file"},
+        {"name": "memo.txt", "path": "two/memo.txt", "type": "file"},
+    ]}}}
+    asked = PcActionHarness([user("memo.txt 지워 줘")]).question(
+        "claw.pc.delete_file", {"path": "one/memo.txt"}, observations=[listed])
+    assert "①" in asked and "one/memo.txt" in asked and "two/memo.txt" in asked
+
+
+def test_a_folder_only_in_earlier_turns_never_executes_directly():
+    records = [
+        user(f"{W}/작은메모.txt 읽어 줘"),
+        assistant("작은메모.txt의 내용입니다."),
+        user("그 안내문을 같은 폴더에 안내문.txt로 저장해 줘"),
+    ]
+    args = {"path": f"{W}/안내문.txt", "content": "안내문 초안"}
+    question = PcActionHarness(records).question("claw.pc.write_file", args)
+    assert question == f"`{args['path']}` 파일을 저장할까요?"
+    assert PcActionHarness(records + [assistant(question), user("네")]).question("claw.pc.write_file", args) is None

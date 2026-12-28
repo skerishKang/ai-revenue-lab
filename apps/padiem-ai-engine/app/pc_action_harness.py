@@ -149,25 +149,16 @@ def _same_target(candidate: str, path: str) -> bool:
     return candidate == path or ("/" not in candidate and ":" not in candidate and candidate == path.rsplit("/", 1)[-1])
 
 
-def _folder_of(path: str) -> str:
-    normalized = _normal(path)
-    return normalized.rsplit("/", 1)[0] if "/" in normalized else ""
-
-
 def _basename(path: str) -> str:
     return _normal(path).rsplit("/", 1)[-1]
 
 
-def _joined_folder_name(speech: str, path: str, shown, previous_user_paths) -> bool:
-    """A folder path and a file name said separately that join to exactly this target."""
+def _joined_folder_name(speech: str, path: str) -> bool:
+    """A folder path and a file name both in this turn that join to exactly this target."""
     names = [p for p in _paths(speech) if "/" not in p and "\\" not in p]
     if not names:
         return False
     folders = [match.group().rstrip("/\\") for match in _FOLDER_PATH.finditer(speech)]
-    if "폴더" in speech and (_DEICTIC.search(speech) or "같은 폴더" in speech):
-        for source in previous_user_paths + shown:
-            folders.append(_folder_of(source))
-            folders.append(_normal(source))
     target = _normal(path)
     return any(_normal(folder.rstrip("/") + "/" + name) == target
                for folder in folders if folder for name in names)
@@ -305,9 +296,13 @@ class PcActionHarness:
         from app.pc_action_delegation import action_question, confirmed_delegation_action, folder_question
 
         delegation_confirmation = confirmed_delegation_action(tool_id, arguments, self.records)
-        # A question about files ("삭제된 파일 있어?") is not an order to delete.
-        intent = (_intent(op, speech) and not speech.strip().endswith("?")) or question_intent
-        if not intent:
+        # Only this turn's order, a numbered/"네" choice, or a shown-action
+        # confirmation can authorize running the tool. A preceding question
+        # only decides what to ask back.
+        instructed = (_intent(op, speech)
+                      or (selected is not None and question_intent)
+                      or delegation_confirmation)
+        if not (instructed or question_intent):
             return self._ask(op, candidates, path if _mentions(speech, path) else None)
 
         # Current-turn material cannot escalate an authorized read into a write.
@@ -339,16 +334,13 @@ class PcActionHarness:
         named_exactly = any(_normal(p) == _normal(path) for p in relevant)
         directly_named = (named_exactly
                           or (known_path and any(_same_target(p, path) for p in relevant))
-                          or _joined_folder_name(speech, path, shown, previous_user_paths))
-        stem = _basename(path).rsplit(".", 1)[0]
-        matching = [p for p in candidates
-                    if _same_target(_basename(path), p)
-                    or (stem and _basename(p).rsplit(".", 1)[0].startswith(stem))]
+                          or _joined_folder_name(speech, path))
+        matching = [p for p in candidates if _same_target(_basename(path), p)]
         multi_relevant = len(relevant) > 1 and selected is None and op != "move"
-        # Only genuinely ambiguous visible files get a numbered choice.
+        # Only visible files with the exact same name in several folders get a numbered choice.
         if multi_relevant or (len(matching) > 1 and not named_exactly):
             return self._ask(op, relevant if multi_relevant else matching)
-        if not directly_named:
+        if not directly_named or not instructed:
             # Show the exact path the model chose and ask. A new folder has no file path to quote.
             return folder_question(arguments) if op == "mkdir" and _intent(op, speech) else action_question(op, arguments)
         if op == "move":
