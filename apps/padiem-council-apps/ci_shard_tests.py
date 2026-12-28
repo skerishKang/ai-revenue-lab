@@ -18,12 +18,12 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parent
 REPO_ROOT = APP_DIR.parents[1]
 TESTS_DIR = APP_DIR / "tests"
-DEFAULT_SECONDS = 3.0
+DEFAULT_WEIGHT = 3.0
 
 # Estimated seconds per file in the passing PR #10607 run 52170879351
 # (645 tests, 550.41 s); the pytest progress timestamps were split across the
 # alphabetical test files by collected test count. A file not listed here
-# gets DEFAULT_SECONDS, so a new test always runs without editing this table.
+# gets DEFAULT_WEIGHT, so a new test always runs without editing this table.
 WEIGHTS = {
     "test_261220_feedback_sent_toast.py": 0.5,
     "test_261220_feedback_toast_browser.py": 0.2,
@@ -96,7 +96,7 @@ def discover(test_dir: Path = TESTS_DIR) -> list[Path]:
 
 
 def plan(files: list[Path], shards: int, weights: dict[str, float] = WEIGHTS,
-         default: float = DEFAULT_SECONDS) -> tuple[list[list[Path]], list[float]]:
+         default: float = DEFAULT_WEIGHT) -> tuple[list[list[Path]], list[float]]:
     files = [Path(path) for path in files]
     if shards < 1:
         raise ShardError("COUNCIL_SHARD_COUNT_INVALID")
