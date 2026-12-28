@@ -108,7 +108,9 @@ def assert_no_rules(sent, calls: int = 1) -> None:
 async def test_an_ordinary_question_carries_no_rules(sent, path):
     await ask(sent.world, path, text=PLAIN)
     assert_no_rules(sent)
-    assert not sent.calls[0].get("tools")
+    names = [tool["function"]["name"] for tool in sent.calls[0].get("tools") or []]
+    assert names in ([], ["web_search"])
+    assert "[Tool rules]" not in system_of(sent.calls[0])
 
 
 async def test_an_ordinary_question_with_a_connected_pc_carries_tools_but_no_rules(sent):

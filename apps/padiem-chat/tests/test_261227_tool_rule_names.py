@@ -38,6 +38,11 @@ def test_an_edit_turn_really_offers_the_edit_tool():
     assert "files_edit" not in rule_four(pc_tools_for_turn("안녕"))
 
 
-@pytest.mark.parametrize("tools", [CONNECTOR_TOOL_DECLARATIONS, (WEB_SEARCH_TOOL,)])
-def test_a_turn_without_pc_tools_names_no_file_tool(tools):
-    assert rule_four(tools) == "4. One step at a time: one job per tool call."
+def test_a_turn_without_pc_tools_names_no_file_tool():
+    assert rule_four(CONNECTOR_TOOL_DECLARATIONS) == "4. One step at a time: one job per tool call."
+
+def test_a_turn_with_only_web_search_has_no_tool_rules():
+    request = _execution_request(
+        [{"role": "user", "content": "질문"}], skill=get_task_mode(), model="test/route",
+        required_capabilities=("chat",), additional_system_context=None, tools=(WEB_SEARCH_TOOL,))
+    assert request.additional_system_context is None

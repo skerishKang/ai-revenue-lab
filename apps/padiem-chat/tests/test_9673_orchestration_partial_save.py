@@ -46,6 +46,13 @@ def _store():
 
 
 class _FakeAutoGrounding:
+    def decide(self, messages, *, skill, explicit_search=False, util_scope=None):
+        from _support.grounding_decision import decide
+        return decide(messages, explicit_search=explicit_search, util_scope=util_scope)
+
+    def can_search(self, messages):
+        return True
+
     async def prepare(self, messages, *, skill, additional_system_context=None,
                       explicit_search=False, util_scope=None):
         from padiem_ai_core.contracts import Evidence

@@ -44,6 +44,13 @@ class _FakeAutoGrounding:
         self._prepared = prepared
         self.calls: list[dict] = []
 
+    def decide(self, messages, *, skill, explicit_search=False, util_scope=None):
+        from _support.grounding_decision import decide
+        return decide(messages, explicit_search=explicit_search, util_scope=util_scope)
+
+    def can_search(self, messages):
+        return True
+
     async def prepare(self, messages, *, skill, additional_system_context=None,
                     explicit_search=False, util_scope=None):
         self.calls.append({
@@ -251,6 +258,13 @@ def test_chat_search_failure_continues_once_without_evidence(monkeypatch, status
 def test_grounding_adapter_failure_does_not_prevent_engine_turn(monkeypatch):
     from app.grounding import GroundingError
     class Failed:
+        def decide(self, messages, *, skill, explicit_search=False, util_scope=None):
+            from _support.grounding_decision import decide
+            return decide(messages, explicit_search=explicit_search, util_scope=util_scope)
+
+        def can_search(self, messages):
+            return True
+
         async def prepare(self, *args, **kwargs):
             raise GroundingError(403, "upstream_auth_error", "private")
     service = Failed()

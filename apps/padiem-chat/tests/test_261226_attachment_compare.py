@@ -50,22 +50,24 @@ def refused(message, code='invalid_request'):
                 saved=[], sources=[], uploads=[], links=[], runs=0)
 
 
-def success(model_input, attachments=None):
+IMAGE_ANSWER = ANSWER + "\n<!--image_turn:v1-->"
+
+def success(model_input, attachments=None, stored_answer=ANSWER):
     return dict(status=200, error=None, answer=ANSWER, attachments=attachments, evidence=None,
                 calls=1, inputs=[model_input], usage=1, pc=[], sources=[None, None],
-                saved=[[('user', QUESTION, 'complete'), ('assistant', ANSWER, 'complete')]],
+                saved=[[('user', QUESTION, 'complete'), ('assistant', stored_answer, 'complete')]],
                 uploads=[], links=[], runs=1)
 
-
 COMPLETED = {
-    'image': success((ASK, (PHOTO,), PC)),
+    'image': success((ASK, (PHOTO,), PC), stored_answer=IMAGE_ANSWER),
     'document': success(DOCUMENT_INPUT, [META]),
-    'mixed': success((ASK, (PHOTO,), BOTH + '\n\n' + PC), [META, dict(META, name='b.txt')]),
+    'mixed': success((ASK, (PHOTO,), BOTH + '\n\n' + PC), [META, dict(META, name='b.txt')],
+                     stored_answer=IMAGE_ANSWER),
     'over_limit': refused('메시지 하나에는 파일을 최대 3개까지 첨부할 수 있습니다.'),
     'empty': refused('빈 문서는 첨부할 수 없습니다.'),
     'unreadable': {**refused('문서에서 추출한 텍스트를 사용할 수 없습니다.'),
                    'uploads': [(FILE, OWNER, 3)]},
-    'binary': success((ASK, (RAW,), PC)),
+    'binary': success((ASK, (RAW,), PC), stored_answer=IMAGE_ANSWER),
     # 양쪽 모두 첫 질문과 답은 복원하지만 첨부 본문은 다시 넣지 않는다.
     'follow_up': dict(
         status=200, error=None, answer=ANSWER, attachments=None, evidence=None,

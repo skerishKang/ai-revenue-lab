@@ -808,8 +808,9 @@ def _execution_request(
     # system message is composed. Chat used to add its own copy here, so Chat sent both.
     context = _bounded_context(additional_system_context)
     # #9615: a turn that carries tools also carries the tool-use rules. A turn
-    # without tools keeps its previous context bytes exactly.
-    if tools:
+    # without tools, and a turn that carries only the single web-search tool,
+    # keeps its previous context bytes exactly.
+    if tools and not (len(tools) == 1 and tools[0].name == "web_search"):
         rules = harness_tool_rules(tool.name for tool in tools)
         context = f"{context}\n\n{rules}" if context else rules
     return ExecutionRequest(
