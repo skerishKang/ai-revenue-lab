@@ -82,9 +82,9 @@ def test_write_requests_offer_the_write_tool_with_consistent_descriptions():
         assert "files_write" in {tool.name for tool in pc_tools_for_context(context, sentence)}
         assert _declared_plan_for_tool("files_write", WRITE_PLAN) == WRITE_PLAN
     tools = {tool.name: tool.description for tool in pc_tools_for_turn("견적서를 그 폴더로 옮겨 줘")}
-    assert "found or read first" in PC_WRITE_TOOL_DEFINITION.description
-    assert "read-only" in PC_WRITE_TOOL_DEFINITION.description
-    assert "This includes a file or folder named earlier in the conversation." in tools["files_write"]
+    assert "Save, change, fix, move, rename or delete a file" in PC_WRITE_TOOL_DEFINITION.description
+    assert "The previous contents are kept as a backup" in PC_WRITE_TOOL_DEFINITION.description
+    assert "found or read first" not in PC_WRITE_TOOL_DEFINITION.description
     assert tools["files"] == (
         "Find, list or read text files on the user's verified PC when the "
         "user asks about a file's content."
@@ -155,3 +155,14 @@ def test_chat_signed_claim_and_pre_dispatch_verifier_agree():
     _parsed, error = routes._engine_pc_scope_claim(
         _claim_request(widen, product="claw"), b'{"mode":"context"}', product="claw")
     assert error is not None and error.status_code == 422
+
+
+def test_write_tool_and_rule_descriptions_match_main_text():
+    from app.harness_tool_rules import harness_tool_rules
+    assert PC_WRITE_TOOL_DEFINITION.description == (
+        "Save, change, fix, move, rename or delete a file, or create a folder, "
+        "on the user's verified PC when the user asks for it. The previous contents "
+        "are kept as a backup, and the answer says which file changed and "
+        "where the backup is."
+    )
+    assert "files_write to save, move or delete a file" in harness_tool_rules(["files_write"])

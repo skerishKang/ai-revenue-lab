@@ -165,6 +165,7 @@ def test_book_generated_result_fits_its_box(url):
                 p.fill("#councilMeetingForm [name=content]", "안건 논의"),
                 p.evaluate("()=>{const e=document.querySelector('#councilMeetingForm [name=when]');if(e)e.value='2026-12-05T10:00';}")))
             page.click("#councilMeetingSave"); page.wait_for_timeout(700)
+            page.locator("#councilMeetingTabBook").click()  # #10580: records live in the 활동집 tab
             checks = page.locator("#councilMeetingArchive .council-book-check")
             assert checks.count() >= 1, "no saved meeting to select"
             checks.first.check()

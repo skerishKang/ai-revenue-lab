@@ -171,6 +171,13 @@ class _StubAutoGrounding:
     def __init__(self, events):
         self.events = events
 
+    def decide(self, messages, *, skill, explicit_search=False, util_scope=None):
+        from _support.grounding_decision import decide
+        return decide(messages, explicit_search=explicit_search, util_scope=util_scope)
+
+    def can_search(self, messages):
+        return True
+
     async def prepare(self, messages, **kwargs):
         self.events.append({
             "call": "grounding.prepare",

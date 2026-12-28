@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
+from .chat_turn_markers import SEARCH_EVIDENCE_MARKER
 from .history_errors import HistoryForbidden
 
 # The member message bound; a verified admin's row holds None (no product cap).
@@ -243,8 +244,11 @@ PC_SCOPE_NOTICE_LABELS = {
 
 def strip_pc_scope_marker(content: str) -> str:
     """#7459: 저장용 내부 마커(<!--pc_scope:{...}-->)는 화면용 본문에 싣지 않는다."""
-    head, sep, _ = content.partition("\n<!--pc_scope:")
-    return strip_pc_session_confirmation_marker(head if sep else content)
+    for marker in ("\n<!--pc_scope:", "\n<!--image_turn:"):
+        head, sep, _ = content.partition(marker)
+        if sep:
+            content = head
+    return strip_pc_session_confirmation_marker(content)
 
 
 def strip_pc_session_confirmation_marker(content: str) -> str:

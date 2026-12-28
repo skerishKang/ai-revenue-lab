@@ -1,9 +1,10 @@
 """이 대화에 읽을 수 있는 파일이 있으면, 웹 검색과 PC 도구를 서버가 글자로 미리 정하지 않고 모델이 정한다.
 
 모델이 답하기 전에 서버가 질문의 글자만 보고 웹 검색을 하거나 PC 도구를 꼭 부르게 하던 것이, 붙인 파일에 대한
-질문도 웹과 PC로 보냈다. 파일이 있으면 본문을 함께 받은 모델에게 웹 검색을 도구로 건넨다. 모델이 부르면 서버가
-하던 검색을 그대로 한 번 하고, 그 근거로 한 번 더 물어 답한다. 회원이 찾아 달라고 하거나 PC에서 할 일을 시킨 때는
-그대로 둔다. 파일이 없는 대화는 아무것도 바뀌지 않는다.
+질문도 웹과 PC로 보냈다. 파일이 있으면 본문을 함께 받은 모델에게 웹 검색을 도구로 건넨다. 파일이 없는 대화에서도
+서버 규칙이 먼저 검색하지 않는 차례에는 같은 도구를 건넨다. 모델이 부르면 서버가 하던 검색을 그대로 한 번 하고,
+그 근거로 한 번 더 물어 답한다. 회원이 찾아 달라고 하거나 PC에서 할 일을 시킨 때, 서버가 미리 검색하는 때는
+그대로 둔다.
 """
 from __future__ import annotations
 
@@ -23,9 +24,9 @@ from .grounding import GroundingError, grounding_fallback_fields
 WEB_SEARCH_TOOL = ToolDefinition(
     name="web_search",
     description=(
-        "Search the public web with the user's latest question. Call it when a good answer needs outside facts that "
-        "the attached files do not hold, such as current conditions, prices, places, schedules or news. Do not call "
-        "it for a question about what an attached file says."
+        "Search the public web with the user's latest question. Call it when a good answer needs current outside "
+        "facts or a real-world place recommendation, such as weather, prices, places, schedules or news. Do not "
+        "call it for greetings, translation, writing, calculation, or a question an attached file already answers."
     ),
 )
 #: 도구를 건넬 수 없는 길에서 추측으로 하던 검색을 거둔 때에만 함께 간다.
@@ -143,14 +144,21 @@ async def model_search(
     from .model_policy import resolve_request_model_policy
 
     cid, project_id = getattr(request.state, "attachment_followup_scope", (None, None))
-    if not uid or not cid or raw.get("web_search") or util_scope is not None:
+    if not uid or raw.get("web_search") or util_scope is not None:
         return None
-    if not await file_at_hand(request, uid, cid, project_id, messages, context):
-        return None
-    if pc_request_requires_pc(latest_user_question(messages)) or not service.can_search(messages):
-        return None
-    if service.decide(messages, skill=skill).reason == EXPLICIT_SEARCH:
-        return None
+    at_hand = await file_at_hand(request, uid, cid, project_id, messages, context)
+    if at_hand:
+        if pc_request_requires_pc(latest_user_question(messages)) or not service.can_search(messages):
+            return None
+        decision = service.decide(messages, skill=skill, util_scope=util_scope)
+        if decision.reason == EXPLICIT_SEARCH:
+            return None
+    else:
+        decision = service.decide(messages, skill=skill, util_scope=util_scope)
+        if decision.reason == EXPLICIT_SEARCH or decision.requires_search:
+            return None
+        if pc_request_requires_pc(latest_user_question(messages)) or not service.can_search(messages):
+            return None
     async with chat_request_tier_context(request, raw.get("tier", "free")):
         model_id = resolve_request_model_policy(messages).model_id
     if not await chat_pc_route_declares_tools(request, model_id):

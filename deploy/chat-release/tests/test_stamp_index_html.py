@@ -197,7 +197,7 @@ class StampIndexHtmlContract(unittest.TestCase):
         self.assertIn('Copy-Item $Script:Stamper (Join-Path $tmpRoot "deploy/chat-release/stamp_index_html.mjs") -Force', text)
         self.assertIn("Copy-Item $shaStaticDir $stampStaticDir -Recurse", text)
         self.assertIn("& node $Script:Stamper $stampStaticDir $assetVersion", text)
-        self.assertIn("wrangler deploy --keep-vars --assets $stampStaticDir", text)
+        self.assertIn("deploy --keep-vars --assets $stampStaticDir", text)
         self.assertIn("Join-Path $stampStaticDir $asset", text)
         self.assertIn("$env:PADIEM_ASSET_VERSION = $assetVersion", text)
         self.assertNotIn("& node $Script:Stamper $staticDir", text)
