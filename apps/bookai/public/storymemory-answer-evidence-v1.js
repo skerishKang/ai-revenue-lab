@@ -83,6 +83,8 @@ function escapeRegExp(value){return String(value).replace(/[.*+?^${}()|[\]\\]/g,
   if(reader.authoritative_reader!==true||reader.current_work_key!=='bible-web'||!ceiling||progress.furthest_read_locator!==ceiling)return [];
   var citations=parseCitations(answer,bookCodes);
   if(!citations.length)return [];
+  var unitBody=packet.unit_body&&typeof packet.unit_body==='object'?packet.unit_body:null;
+  var wholeChapterBrowse=!!(unitBody&&unitBody.kind==='bible_chapter'&&progress.reading_mode==='browse');
   var allowed=[];
   packet.source_passages.forEach(function(item){
     var locator=String(item&&(item.canonical_locator||item.canonicalLocator||item.locator)||'');
@@ -94,6 +96,21 @@ function escapeRegExp(value){return String(value).replace(/[.*+?^${}()|[\]\\]/g,
     }
     allowed.push({locator:locator,code:match[1].toUpperCase(),chapter:Number(match[2]),verse:Number(match[3])});
   });
+  if(unitBody&&unitBody.kind==='bible_chapter'){
+    var unitMatch=String(unitBody.locator||'').match(/^bible:[^:]+:([A-Za-z0-9]+):(\d+)$/);
+    var verseStart=Number(unitBody.verse_start),verseEnd=Number(unitBody.verse_end);
+    if(unitMatch&&Number.isInteger(verseStart)&&Number.isInteger(verseEnd)&&verseEnd>=verseStart){
+      var unitCode=unitMatch[1].toUpperCase(),unitChapter=Number(unitMatch[2]);
+      for(var v=verseStart;v<=verseEnd;v++){
+        var unitLocator=String(unitBody.locator)+':'+v;
+        if(ceiling&&!wholeChapterBrowse){
+          if(typeof compareLocator!=='function')continue;
+          try{if(compareLocator(unitLocator,String(ceiling))>0)continue;}catch(_){continue;}
+        }
+        allowed.push({locator:unitLocator,code:unitCode,chapter:unitChapter,verse:v});
+      }
+    }
+  }
   var result=[],seen={};
   citations.forEach(function(citation){
     allowed.forEach(function(item){

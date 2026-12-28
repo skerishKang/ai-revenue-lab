@@ -4023,6 +4023,11 @@ function captureSel(){
  savedText=sel.toString().trim();
  if(!savedText)return;
  savedSelectionMeta=currentSourceMeta(node);
+  if(!savedSelectionMeta.canonical_locator){
+    const startNode=r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement;
+    const startMeta=currentSourceMeta(startNode);
+    if(startMeta.canonical_locator)savedSelectionMeta=startMeta;
+  }
  const rect=r.getBoundingClientRect();
  st.style.left=Math.max(8,Math.min(innerWidth-st.offsetWidth-8,rect.left+rect.width/2-150))+'px';
  st.style.top=Math.max(58,rect.top-50)+'px';
