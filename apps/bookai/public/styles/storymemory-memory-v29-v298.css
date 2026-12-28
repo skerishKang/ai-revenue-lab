@@ -386,6 +386,10 @@
   -webkit-box-orient:vertical;
   overflow:hidden;
 }
+.user-memory-main .user-memory-body{margin:5px 0 0;color:#4c4741;font:400 10px/1.48 var(--serif)}
+.user-memory-main .user-memory-body p{margin:0 0 4px;display:block;-webkit-line-clamp:initial;-webkit-box-orient:initial;overflow:visible;font:inherit}
+.user-memory-main .user-memory-body ul,.user-memory-main .user-memory-body ol{margin:0 0 4px;padding-left:14px}
+.user-memory-main .user-memory-body li{margin:2px 0;line-height:1.48}
 .user-memory-main small{
   display:block;
   margin-top:5px;

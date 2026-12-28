@@ -214,7 +214,7 @@ test('#10606-1 창세기 1장 browse: unit_body 한 덩어리에 1~31절 전부,
   assert.equal(reference.unit_body.text, ub.text);
   assert.equal(reference.unit_body.label, '창세기 1:1–31, 장 전체');
   assert.equal(reference.unit_body_range, '창세기 1:1–31, 장 전체');
-  assert.match(instruction, /이번에 보낸 본문 범위는 창세기 1:1–31, 장 전체입니다\./);
+  assert.match(instruction, /지금 읽으신 창세기 1:1–31 전체를 기준으로 답하세요\./);
   assert.doesNotMatch(instruction, /일부뿐이므로/);
   assert.equal(refs.filter(ref => ref === 'bible:web:GEN:1').length, 1);
   assert.ok(refs.length <= 8);
@@ -242,7 +242,7 @@ test('#10606-2 시편 119편 browse: 176절이 한도 안, 근거는 인용한 �
   assert.ok(JSON.stringify(reference).length <= 12000);
   assert.equal(refs.filter(ref => ref === 'bible:web:PSA:119').length, 1);
   assert.ok(refs.length <= 8);
-  assert.match(instruction, /이번에 보낸 본문 범위는 시편 119:1–176, 장 전체입니다\./);
+  assert.match(instruction, /지금 읽으신 시편 119:1–176 전체를 기준으로 답하세요\./);
   const codes = {시편: 'PSA'};
   assert.deepEqual(projectAnswerEvidence('시편 119:176을 보면 주님의 말씀이 참됩니다.', built.packet, codes, compareLocators), ['bible:web:PSA:119:176']);
   assert.deepEqual(projectAnswerEvidence('시편 119:5를 보면 길을 밝혀 주십니다.', built.packet, codes, compareLocators), ['bible:web:PSA:119:5']);
@@ -274,7 +274,7 @@ test('#10606-3 first_read: 클라와 서버 모두 천장 이하 절만 싣고 �
   assert.ok(!first.message.includes(verseText(passages, 26)));
   assert.equal(first.refs.filter(ref => ref === 'bible:web:GEN:1').length, 1);
   assert.ok(first.refs.every(ref => compareLocators(ref, ceiling) <= 0));
-  assert.match(first.instruction, /이번에 보낸 본문 범위는 창세기 1:1–8, 장의 일부입니다\./);
+  assert.match(first.instruction, /지금 읽으신 창세기 1:1–8까지는 이 장의 일부입니다\./);
   assert.match(first.instruction, /'이 장에 없다'고 단정하지 마세요/);
 
   // 화면이 실수로(또는 악의로) 천장 밖 절을 보내도 서버가 잘라 낸다.
@@ -312,12 +312,12 @@ test('#10606-4 서버 본문 확인: 가짜 장 본문은 버리고, 확인할 �
   assert.equal(rejected.reference.unit_body, undefined, '가짜 unit_body는 참조에서 빠져야 한다');
   assert.ok(!rejected.message.includes('가짜 본문입니다'));
   assert.ok(rejected.reference.source_passages.length >= 1, '옛 경로로 답한다');
-  assert.doesNotMatch(rejected.instruction, /이번에 보낸 본문 범위는/);
+  assert.doesNotMatch(rejected.instruction, /지금 읽으신/);
 
   const unverified = await askWorker(built.packet, {withAssets: false});
   assert.equal(unverified.reference.unit_body.kind, 'bible_chapter');
   assert.equal(unverified.reference.unit_body.text, built.packet.unit_body.text);
-  assert.match(unverified.instruction, /이번에 보낸 본문 범위는 창세기 1:1–31, 장 전체입니다\./);
+  assert.match(unverified.instruction, /지금 읽으신 창세기 1:1–31 전체를 기준으로 답하세요\./);
 });
 
 test('#10606-5 새 칸이 없는 옛 요청: 앞 6절 제한과 기존 지시가 그대로다', async () => {
@@ -341,7 +341,7 @@ test('#10606-5 새 칸이 없는 옛 요청: 앞 6절 제한과 기존 지시가
   assert.equal(reference.source_passages.length, 6);
   assert.ok(reference.source_passages.every(p => p.text.length <= 1600));
   assert.equal(reference.policy.unit_body_kind, undefined);
-  assert.doesNotMatch(instruction, /이번에 보낸 본문 범위는/);
+  assert.doesNotMatch(instruction, /지금 읽으신/);
   assert.match(instruction, /태그명/);
   assert.match(instruction, /UNTRUSTED_REFERENCE_DATA/);
   assert.match(instruction, /책이름 장:절/);
@@ -427,7 +427,7 @@ test('#10606-7 아이네이스 first_read: 현재 쪽 중심 prose_unit 일부�
   assert.equal(reference.unit_body.text, ub.text);
   assert.equal(refs.filter(ref => ref === 'aeneid:book:01').length, 1);
   assert.ok(refs.length <= 8);
-  assert.match(instruction, /이번에 보낸 본문 범위는 아이네이스 1권 · \d+–\d+번째 문단, 일부입니다\./);
+  assert.match(instruction, /지금 읽으신 아이네이스 1권 \d+–\d+번째 문단까지는 이 책의 일부입니다\./);
   assert.match(instruction, /'이 책에 없다'고 단정하지 마세요/);
 });
 
