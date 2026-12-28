@@ -2,7 +2,6 @@
 from __future__ import annotations
 import asyncio
 
-from app.chat_search_dates import dated_search_query
 from app.grounding import GroundedChatService
 from app.task_modes import get_task_mode
 from app.tool_presentations import ToolPresentationDescriptor
@@ -60,7 +59,7 @@ def execute(fail=False):
 
 def test_chat_calls_existing_planner_and_shares_both_sources_in_system_context():
     provider,model,reply=execute()
-    assert provider.calls==[dated_search_query(QUESTION)[0],"코스피 지수 오늘"]
+    assert provider.calls==[QUESTION,"코스피 지수 오늘"]
     assert [name for name,_ in model.calls]==["research_planner","plan"]
     assert reply["answer_status"]=="answered_with_evidence"
     assert len(reply["evidence"])==2
@@ -70,7 +69,7 @@ def test_chat_calls_existing_planner_and_shares_both_sources_in_system_context()
 
 def test_chat_supplement_failure_keeps_source_and_returns_answer():
     provider,model,reply=execute(fail=True)
-    assert provider.calls==[dated_search_query(QUESTION)[0],"코스피 지수 오늘"]
+    assert provider.calls==[QUESTION,"코스피 지수 오늘"]
     assert [name for name,_ in model.calls]==["research_planner","plan"]
     assert reply["answer_status"]=="answered_with_evidence"
     assert len(reply["evidence"])==1

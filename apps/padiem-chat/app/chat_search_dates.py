@@ -1,10 +1,9 @@
-"""Resolve relative Korean dates in a search query against one server clock sample."""
+"""Resolve relative Korean dates against one server clock sample for answer guidance."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
 from padiem_ai_core.dispatch_preinstruction import ASIA_SEOUL, server_wall_clock
-from padiem_ai_core.web_runtime import MAX_QUERY_CHARS
 
 
 def local_today(now: datetime | None = None):
@@ -30,17 +29,6 @@ def resolved_search_dates(question: str, *, now: datetime | None = None) -> tupl
     return tuple(labels)
 
 
-def dated_search_query(question: str, *, now: datetime | None = None) -> tuple[str, tuple[str, ...]]:
-    """Keep the user's original words and append the resolved date labels."""
-    labels = resolved_search_dates(question, now=now)
-    if not labels:
-        return question, ()
-    dated = f"{question} {' '.join(labels)}"
-    if len(dated) > MAX_QUERY_CHARS:
-        return question, labels
-    return dated, labels
-
-
 def search_date_note(labels: tuple[str, ...]) -> str | None:
     if not labels:
         return None
@@ -61,7 +49,6 @@ def with_date_note(context: str | None, note: str | None) -> str | None:
 
 
 __all__ = [
-    "dated_search_query",
     "local_today",
     "resolved_search_dates",
     "search_date_note",

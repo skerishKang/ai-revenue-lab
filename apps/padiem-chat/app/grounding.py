@@ -21,12 +21,11 @@ from padiem_ai_core.grounding_runtime import (
 from padiem_ai_core.web_runtime import WebRuntimeError, web_search_tier_context
 from padiem_ai_core.tier_limits import ADMIN_LIMITS, MEMBER_LIMITS
 from padiem_ai_core.dispatch_preinstruction import server_wall_clock
-from padiem_ai_core.search_decision import needs_current_page_body
 
 from typing import Awaitable, Callable
 
 from .b14_client import B14Client, ChatRuntimeError, MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS
-from .chat_search_dates import dated_search_query, search_date_note, with_date_note
+from .chat_search_dates import resolved_search_dates, search_date_note, with_date_note
 from .feature_usage import WEB_SEARCH_FAILED, WEB_SEARCH_OK, WEB_SEARCH_ZERO
 from .model_policy import current_request_tier_id
 from .task_modes import TaskMode
@@ -396,12 +395,9 @@ class GroundedChatService:
                     raise GroundingError(422, "invalid_tool_input", "검색할 내용을 한 줄로 알려 주세요.")
                 if len(raw_query) > MAX_QUERY_CHARS:
                     raise search_query_too_long_error()
-                query, date_labels = dated_search_query(raw_query, now=self._clock())
+                query = raw_query
+                date_labels = resolved_search_dates(raw_query, now=self._clock())
                 request_context = with_date_note(additional_system_context, search_date_note(date_labels))
-                fetch_pages = (
-                    needs_current_page_body(_latest_user_message(messages))
-                    or needs_current_page_body(raw_query)
-                )
                 async def planner(search_question: str) -> str | None:
                     try:
                         planned = await self._b14_client.complete(
@@ -420,7 +416,6 @@ class GroundedChatService:
                         additional_system_context=request_context,
                         max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
                         planner=planner,
-                        fetch_pages=fetch_pages,
                     )
             elif tool.id == "web_fetch":
                 if not isinstance(tool_input, str) or not tool_input.strip():

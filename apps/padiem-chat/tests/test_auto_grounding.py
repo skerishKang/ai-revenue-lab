@@ -15,7 +15,6 @@ def _signed_in_chat(monkeypatch):
     monkeypatch.setattr(chat_routes, "current_user_id", lambda request: "usr_" + "7" * 32)
 
 from app.auto_grounding import AutoGroundingService
-from app.chat_search_dates import dated_search_query
 from app.config import Settings
 from app.evidence import Evidence
 from app.grounding import GroundedChatService
@@ -155,7 +154,7 @@ async def test_current_question_auto_searches_once_and_returns_grounded_envelope
     assert body["tool"] == {"id": "web_search", "title": "웹 검색"}
     assert len(body["evidence"]) == 5
     assert "provider" not in body["evidence"][0]
-    assert provider.search_calls == [(dated_search_query(CURRENT[0]["content"])[0], 5)]
+    assert provider.search_calls == [(CURRENT[0]["content"], 5)]
     assert len(seen) == 1
     system = seen[0]["messages"][0]["content"]
     assert "웹 근거 사용 규칙" in system
@@ -221,7 +220,7 @@ async def test_writing_grounding_controls_the_provider_and_evidence_boundary(
 
     assert plan.searched is expected_search
     assert plan.error is None
-    assert provider.search_calls == ([(dated_search_query(prompt)[0], 5)] if expected_search else [])
+    assert provider.search_calls == ([(prompt, 5)] if expected_search else [])
     # Only a prepared search can later attach evidence / a web_search envelope.
     if expected_search:
         assert plan.prepared is not None and plan.prepared.evidence
@@ -294,7 +293,7 @@ async def test_current_question_streams_after_search_and_done_exposes_safe_evide
     assert done["tool"] == {"id": "web_search", "title": "웹 검색"}
     assert len(done["evidence"]) == 5
     assert "provider" not in done["evidence"][0]
-    assert provider.search_calls == [(dated_search_query(CURRENT[0]["content"])[0], 5)]
+    assert provider.search_calls == [(CURRENT[0]["content"], 5)]
     assert len(seen) == 1
     # A default turn omits the model so B14 follows the free grade order.
     assert "model" not in seen[0]

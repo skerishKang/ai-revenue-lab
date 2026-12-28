@@ -254,7 +254,7 @@ def public_grounding_evidence(items: Any) -> list[dict[str, Any]]:
             "id": item.id,
             "title": item.title,
             "url": item.url,
-            "snippet": getattr(item, "screen_snippet", item.snippet),
+            "snippet": item.snippet,
             "retrieved_at": item.retrieved_at,
             "provider": item.provider,
             "source_type": item.source_type,

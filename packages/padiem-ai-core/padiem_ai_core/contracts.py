@@ -113,7 +113,6 @@ class Evidence:
     # only by canonical retrieval/evidence projection code.
     source_ref: str | None = field(default=None, init=False, repr=False)
     document_locator: DocumentLocator | None = field(default=None, init=False, repr=False)
-    original_snippet: str | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "id", _identifier("evidence id", self.id))
@@ -127,22 +126,13 @@ class Evidence:
             raise ValueError("source_ref must be a string or None")
         if self.document_locator is not None and not isinstance(self.document_locator, DocumentLocator):
             raise ValueError("document_locator must be a DocumentLocator or None")
-        if self.original_snippet is not None and not isinstance(self.original_snippet, str):
-            raise ValueError("original_snippet must be a string or None")
-
-    @property
-    def screen_snippet(self) -> str:
-        original = self.original_snippet
-        if isinstance(original, str) and len(self.snippet) > len(original):
-            return original
-        return self.snippet
 
     def to_public_dict(self) -> dict[str, Any]:
         public = {
             "id": self.id,
             "title": self.title,
             "url": self.url,
-            "snippet": self.screen_snippet,
+            "snippet": self.snippet,
             "retrieved_at": self.retrieved_at,
             "provider": self.provider,
             "source_type": self.source_type,

@@ -855,18 +855,6 @@ def _is_current_condition_question(normalized: str) -> bool:
 
 
 
-def needs_current_page_body(text: str) -> bool:
-    """Whether this query asks about a volatile fact that needs the result page body.
-
-    Reuses the existing volatile-fact cues instead of introducing another topic
-    vocabulary. Current office holders and current-condition questions keep the
-    search summaries. The caller still decides whether a search runs at all.
-    """
-    if not isinstance(text, str) or not text.strip():
-        return False
-    normalized = _compact(text.strip().casefold())
-    return _contains_any(normalized, _VOLATILE_FACTS)
-
 def decide_search(text: str, *, task_id: str | None = None) -> SearchDecision:
     """Classify whether a user request needs current external web evidence.
 
