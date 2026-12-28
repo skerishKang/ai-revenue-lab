@@ -102,6 +102,9 @@ STATEFUL_GLOBALS = {
     ("tus_core.py", "_PATCH_LOCKS"),
     ("worker_cache_generation.py", "_DEFAULT_STORE"),
     ("worker_cache_generation.py", "_LAST_KNOWN"),
+    # 기상청 단기예보 메모리 캐시. 같은 지역·같은 발표만 잠깐 재사용하고 새 발표가
+    # 오면 비운다. 회원 내용과 인증키는 담지 않고 DB에도 쓰지 않는다.
+    ("weather_forecast.py", "_FORECAST_CACHE"),
 }
 
 _MUTABLE = (ast.Dict, ast.List, ast.Set, ast.DictComp, ast.ListComp, ast.SetComp)

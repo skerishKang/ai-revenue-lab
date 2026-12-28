@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from padiem_ai_core import Evidence as CoreEvidence
+from padiem_ai_core.dispatch_preinstruction import server_wall_clock
 from padiem_ai_core.grounding_runtime import (
     MAX_GROUNDED_EVIDENCE_CONTEXT_CHARS,
     MAX_GROUNDED_SOURCES,
@@ -27,6 +29,7 @@ from .feature_usage import WEB_SEARCH_FAILED, WEB_SEARCH_OK, WEB_SEARCH_ZERO
 from .model_policy import current_request_tier_id
 from .task_modes import TaskMode
 from .tool_presentations import ToolPresentationDescriptor
+from .weather_forecast import prepare_weather_grounding
 from .web_tools import (
     MAX_QUERY_CHARS,
     SEARCH_QUERY_TOO_LONG_CODE,
@@ -267,10 +270,12 @@ class GroundedChatService:
         b14_client: B14Client,
         web_provider: WebProvider,
         usage_recorder: Callable[[str], Awaitable[None]] | None = None,
+        clock: Callable[[], datetime] | None = None,
     ):
         self._b14_client = b14_client
         self._web_provider = web_provider
         self._usage_recorder = usage_recorder
+        self._clock = clock or server_wall_clock
         self._pending_usage: list[str] = []
         self._runtime = CoreGroundedResearchRuntime(
             _CoreWebProviderAdapter(
@@ -389,6 +394,20 @@ class GroundedChatService:
                     raise GroundingError(422, "invalid_tool_input", "검색할 내용을 한 줄로 알려 주세요.")
                 if len(query) > MAX_QUERY_CHARS:
                     raise search_query_too_long_error()
+                weather = await prepare_weather_grounding(
+                    query,
+                    additional_system_context=additional_system_context,
+                    max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+                    now=self._clock(),
+                )
+                if weather is not None:
+                    result = await synthesizer(weather.context)
+                    return {
+                        **result,
+                        "answer_status": "answered_with_evidence",
+                        "evidence": [item.to_public_dict() for item in weather.evidence],
+                        "tool": {"id": tool.id, "title": tool.title},
+                    }
                 async def planner(search_question: str) -> str | None:
                     try:
                         planned = await self._b14_client.complete(

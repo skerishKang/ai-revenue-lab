@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Awaitable, Callable
 
+from padiem_ai_core.dispatch_preinstruction import server_wall_clock
 from padiem_ai_core.grounding_runtime import GroundingRuntimeError, PreparedGrounding
 from padiem_ai_core.search_decision import SearchDecision, SearchDisposition, decide_search
 from padiem_ai_core.search_preparation import prepare_search_grounding
@@ -15,6 +17,7 @@ from .grounding import (
     search_query_too_long_error,
 )
 from .task_modes import TaskMode
+from .weather_forecast import prepare_weather_grounding
 from .web_tools import MAX_QUERY_CHARS, SEARCH_QUERY_TOO_LONG_CODE, MockWebProvider, WebProvider
 
 
@@ -84,9 +87,11 @@ class AutoGroundingService:
         self,
         web_provider: WebProvider,
         usage_recorder: Callable[[str], Awaitable[None]] | None = None,
+        clock: Callable[[], datetime] | None = None,
     ):
         self._web_provider = web_provider
         self._core_provider = _CoreWebProviderAdapter(web_provider, usage_recorder)
+        self._clock = clock or server_wall_clock
         self._automatic_search_enabled = bool(
             getattr(web_provider, "_automatic_search_enabled", True)
         )
@@ -164,6 +169,15 @@ class AutoGroundingService:
             return AutoGroundingPlan(decision=decision, prepared=None, error=error)
         if file_first is not None and await file_first(decision):
             return AutoGroundingPlan(decision=decision, prepared=None)
+
+        weather = await prepare_weather_grounding(
+            decision.query,
+            additional_system_context=additional_system_context,
+            max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+            now=self._clock(),
+        )
+        if weather is not None:
+            return AutoGroundingPlan(decision=decision, prepared=weather)
 
         try:
             prepared = await prepare_search_grounding(
