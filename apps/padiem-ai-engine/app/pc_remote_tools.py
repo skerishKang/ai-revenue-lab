@@ -104,6 +104,9 @@ def make_remote_handler(tool_id, *, service, request_factory, secret, signed_cal
         owner, state = _owner_state()
         claim = state.get("claim", {})
         base_tools = PC_REQUEST_SCOPE_TOOLS.get(claim.get("admitted"), frozenset())
+        if claim.get("admitted") == "files_write" and "list" in claim.get("ops", ()):
+            from kagent.pc_query_adapter import PC_CHAT_WRITE_TOOL_IDS
+            base_tools = PC_CHAT_WRITE_TOOL_IDS
         if not remote_tool_allowed(tool_id, arguments, base_tools):
             raise ToolHandlerError("pc_remote_scope_denied", "PC wrapper exceeds this run's scope")
         if tool_id in {"claw.pc.batch", "claw.pc.start_job"}:

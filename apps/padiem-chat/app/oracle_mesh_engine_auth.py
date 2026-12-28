@@ -86,6 +86,12 @@ _ENGINE_PC_FILES_SCOPE_OPS = {
     "files_search_contents": ["search_content"],
     "files_chunk": ["read_chunk"],
 }
+#: On a Chat write turn the signed claim may also name finding and reading the
+#: file to change. The claim still has to clear the same owner/root checks;
+#: other products keep the table above.
+_ENGINE_PC_CHAT_WRITE_OPS = [
+    "write", "edit", "move", "delete", "mkdir", "list", "read", "search_name",
+]
 
 
 def _engine_pc_scope_claim(request: Request, raw: bytes, *, product: str):
@@ -106,7 +112,8 @@ def _engine_pc_scope_claim(request: Request, raw: bytes, *, product: str):
         claim = json.loads(encoded)
     except (ValueError, TypeError):
         return None, _error(422, "pc_scope_claim_invalid")
-    scopes = _ENGINE_PC_FILES_SCOPE_OPS
+    scopes = (_ENGINE_PC_FILES_SCOPE_OPS if product != "chat" else
+              {**_ENGINE_PC_FILES_SCOPE_OPS, "files_write": _ENGINE_PC_CHAT_WRITE_OPS})
     if (
         not isinstance(claim, dict)
         or set(claim) != {"version", "requested", "admitted", "source", "ops", "app_id"}
