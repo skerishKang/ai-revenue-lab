@@ -3,7 +3,10 @@
 'use strict';
 var SPOILER_POLICY='hard_no_future';
 function normalizeUnitText(value){ return String(value==null?'':value).replace(/\s+/g,' ').trim(); }
-function unitOfLocator(loc){ try{ var p=String(loc||'').split(':'); return p[0]==='bible'?p.slice(0,4).join(':'):p.slice(0,3).join(':'); }catch(_){ return null; } }
+function unitOfLocator(loc){
+  try{ if(typeof window.storyMemoryUnitKeyOfLocatorV1==='function'){ var known=window.storyMemoryUnitKeyOfLocatorV1(loc); if(known) return known; } }catch(_){}
+  try{ var p=String(loc||'').split(':'); return p.slice(0,p[0]==='bible'?4:3).join(':'); }catch(_){ return null; }
+}
 function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf){
   if(!auth||!wk||!ceiling||typeof window.storyMemoryGetUnitBodySourceV1!=='function')return null;
   var src=null; try{src=window.storyMemoryGetUnitBodySourceV1();}catch(_){src=null;}

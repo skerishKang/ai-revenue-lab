@@ -265,6 +265,10 @@ async function prepareUnitBody(raw, { readingMode, ceiling, env, requestUrl, rea
     text: String(raw.text || "").trim()
   };
 }
+function shrinkReferencePassages(reference) {
+  reference.source_passages = reference.source_passages.slice(0, 3);
+  return JSON.stringify(reference);
+}
 async function boundedPacket(input, env, requestUrl) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid_packet");
   if (String(input.version) !== "1" || input.mode !== "storymemory_bounded_companion" || input.source_scope !== "ceiling_filtered") throw new Error("invalid_packet");
@@ -377,8 +381,7 @@ async function boundedPacket(input, env, requestUrl) {
       serialized = JSON.stringify(reference);
     }
     if (serialized.length > MAX_REFERENCE_CHARS) {
-      reference.source_passages = reference.source_passages.slice(0, 3);
-      serialized = JSON.stringify(reference);
+      serialized = shrinkReferencePassages(reference);
     }
     if (serialized.length > MAX_REFERENCE_CHARS) {
       reference.source_passages = [];
@@ -388,7 +391,7 @@ async function boundedPacket(input, env, requestUrl) {
       reference.selected = null;
       serialized = JSON.stringify(reference);
     }
-    while (serialized.length > MAX_REFERENCE_CHARS && reference.unit_body && reference.unit_body.text.length > 0) {
+    while (serialized.length > MAX_REFERENCE_CHARS && reference.unit_body && reference.unit_body.text) {
       const over = serialized.length - MAX_REFERENCE_CHARS;
       const keep = Math.max(0, reference.unit_body.text.length - over - 8);
       reference.unit_body = {
@@ -410,8 +413,7 @@ async function boundedPacket(input, env, requestUrl) {
       serialized = JSON.stringify(reference);
     }
     if (serialized.length > MAX_REFERENCE_CHARS) {
-      reference.source_passages = reference.source_passages.slice(0, 3);
-      serialized = JSON.stringify(reference);
+      serialized = shrinkReferencePassages(reference);
     }
   }
   if (serialized.length > MAX_REFERENCE_CHARS) throw new Error("reference_context_too_large");
