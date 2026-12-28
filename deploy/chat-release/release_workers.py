@@ -129,28 +129,124 @@ def pinned_wrangler_version(path: Path | None = None) -> str:
     return value
 
 
-def wrangler_command(npx: str, version: str, *args: str) -> list[str]:
-    return [npx, "--yes", f"wrangler@{version}", *args]
+WRANGLER_START_MESSAGE = "WRANGLER_START_FAIL: wrangler가 켜지지 않음"
+WRANGLER_TIMEOUT_MESSAGE = "WRANGLER_TIMEOUT: wrangler가 제한 시간 안에 답하지 않음"
 
 
-def verify_wrangler(npx: str, version: str, *, cwd: Path | None = None) -> str:
+def wrangler_version_message(version: str) -> str:
+    return f"WRANGLER_VERSION_FAIL: wrangler 판이 다름 (required {version})"
+
+
+def _probe(argv: list[str], *, cwd: Path | None, timeout: int) -> str:
     try:
         proc = subprocess.run(
-            wrangler_command(npx, version, "--version"),
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=cwd, timeout=COMMAND_TIMEOUT, text=True, encoding="utf-8", errors="replace", check=False,
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=cwd, timeout=timeout, text=True, encoding="utf-8", errors="replace", check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        raise ReleaseError("WRANGLER_START_FAIL: wrangler가 켜지지 않음") from None
+    except subprocess.TimeoutExpired:
+        raise ReleaseError(WRANGLER_TIMEOUT_MESSAGE) from None
+    except OSError:
+        raise ReleaseError(WRANGLER_START_MESSAGE) from None
     if proc.returncode != 0:
-        raise ReleaseError("WRANGLER_START_FAIL: wrangler가 켜지지 않음")
-    text = proc.stdout or ""
+        raise ReleaseError(WRANGLER_START_MESSAGE)
+    return proc.stdout or ""
+
+
+def validate_wrangler_entry(entry: Path, version: str) -> Path:
+    entry = Path(entry).resolve()
+    package_path = None
+    for parent in (entry.parent, entry.parent.parent, entry.parent.parent.parent):
+        candidate = parent / "package.json"
+        if candidate.is_file():
+            package_path = candidate
+            break
+    if package_path is None:
+        raise ReleaseError(WRANGLER_START_MESSAGE)
+    try:
+        package = json.loads(package_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ReleaseError(WRANGLER_START_MESSAGE) from None
+    if package.get("name") != "wrangler":
+        raise ReleaseError(WRANGLER_START_MESSAGE)
+    if package.get("version") != version:
+        raise ReleaseError(wrangler_version_message(version))
+    if not entry.is_file():
+        raise ReleaseError(WRANGLER_START_MESSAGE)
+    return entry
+
+
+def find_wrangler_entry(path_value: str, version: str) -> Path:
+    for raw in path_value.split(os.pathsep):
+        if not raw:
+            continue
+        directory = Path(raw)
+        candidates = (
+            directory / "wrangler" / "package.json",
+            directory.parent / "wrangler" / "package.json",
+            directory / "node_modules" / "wrangler" / "package.json",
+        )
+        for package_path in candidates:
+            if not package_path.is_file():
+                continue
+            try:
+                package = json.loads(package_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if package.get("name") != "wrangler":
+                continue
+            if package.get("version") != version:
+                raise ReleaseError(wrangler_version_message(version))
+            bin_field = package.get("bin")
+            if isinstance(bin_field, str):
+                relative = bin_field
+            elif isinstance(bin_field, dict) and bin_field.get("wrangler"):
+                relative = str(bin_field["wrangler"])
+            else:
+                relative = "bin/wrangler.js"
+            entry = (package_path.parent / relative).resolve()
+            if not entry.is_file():
+                raise ReleaseError(WRANGLER_START_MESSAGE)
+            return entry
+    raise ReleaseError(WRANGLER_START_MESSAGE)
+
+
+def resolve_wrangler_entry(npx: str, version: str, *, cwd: Path | None = None,
+                           timeout: int = COMMAND_TIMEOUT) -> Path:
+    output = _probe(
+        [npx, "--yes", "--package", f"wrangler@{version}", "node", "-p", "process.env.PATH"],
+        cwd=cwd, timeout=timeout,
+    )
+    return find_wrangler_entry(output.strip(), version)
+
+
+def wrangler_command(node: str, entry: Path, *args: str) -> list[str]:
+    return [node, str(entry), *args]
+
+
+def verify_wrangler(entry: Path, version: str, *, cwd: Path | None = None,
+                    timeout: int = COMMAND_TIMEOUT) -> str:
+    text = _probe(wrangler_command("node", entry, "--version"), cwd=cwd, timeout=timeout)
     found = re.search(r"(?i)wrangler[^0-9]*([0-9]+\.[0-9]+\.[0-9]+)", text)
     if found is None:
         found = re.search(r"(?<![0-9])([0-9]+\.[0-9]+\.[0-9]+)(?![0-9])", text)
     if found is None or found.group(1) != version:
-        raise ReleaseError(f"WRANGLER_VERSION_FAIL: wrangler 판이 다름 (required {version})")
+        raise ReleaseError(wrangler_version_message(version))
     return version
+
+
+def run_wrangler(argv: list[str], label: str, *, cwd: Path | None = None) -> str:
+    try:
+        proc = subprocess.run(
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=cwd, timeout=COMMAND_TIMEOUT, text=True, encoding="utf-8", errors="replace", check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ReleaseError(WRANGLER_TIMEOUT_MESSAGE) from None
+    except OSError:
+        raise ReleaseError(WRANGLER_START_MESSAGE) from None
+    if proc.returncode != 0:
+        raise ReleaseError(f"{label}: command failed (exit {proc.returncode})")
+    return proc.stdout or ""
 
 
 class GithubError(ReleaseError):
@@ -386,10 +482,15 @@ def parse_set_vars(items: list[str]) -> dict[str, str]:
 
 class Release:
     def __init__(self, repo: Path, npx: str, cloudflare_cwd: Path, target: str, *,
-                 active_sha: str | None = None, set_vars: dict[str, str] | None = None):
+                 active_sha: str | None = None, set_vars: dict[str, str] | None = None,
+                 wrangler_entry: Path | None = None):
         self.repo = repo
         self.wrangler_version = pinned_wrangler_version()
-        self.wrangler = wrangler_command(npx, self.wrangler_version)
+        if wrangler_entry is not None:
+            entry = validate_wrangler_entry(Path(wrangler_entry), self.wrangler_version)
+            self.wrangler = wrangler_command("node", entry)
+        else:
+            self.wrangler = None
         self.cloudflare_cwd = cloudflare_cwd
         self.target = target
         self.active_sha = active_sha
@@ -398,8 +499,10 @@ class Release:
 
     def cloudflare(self, worker: Worker, *args: str) -> dict:
         label = f"{worker.name}: Wrangler {' '.join(args[:2])}"
-        output = run([*self.wrangler, *args, "--name", worker.name, "--json"],
-                     label, cwd=self.cloudflare_cwd)
+        if self.wrangler is None:
+            raise ReleaseError(WRANGLER_START_MESSAGE)
+        output = run_wrangler([*self.wrangler, *args, "--name", worker.name, "--json"],
+                              label, cwd=self.cloudflare_cwd)
         return json_object(output, label)
 
     def active_version(self, worker: Worker) -> str:
@@ -823,6 +926,8 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--target-sha", required=True)
     parser.add_argument("--npx", required=True)
+    parser.add_argument("--wrangler-entry", type=Path, default=None,
+                        help="Resolved pinned wrangler.js path, shared from the release script")
     parser.add_argument("--apply", action="store_true", help="Run official production workflows")
     parser.add_argument("--config-only", action="store_true",
                         help="Change only plain Worker variables; keep the served code commit and its git-<sha> tag")
@@ -848,9 +953,14 @@ def main() -> int:
         version = pinned_wrangler_version()
         # An empty cwd keeps Wrangler from loading a checkout's .env or config.
         with tempfile.TemporaryDirectory(prefix="chat-worker-read-") as directory:
-            verify_wrangler(args.npx, version, cwd=Path(directory))
+            if args.wrangler_entry is not None:
+                entry = validate_wrangler_entry(args.wrangler_entry, version)
+            else:
+                entry = resolve_wrangler_entry(args.npx, version, cwd=Path(directory))
+            verify_wrangler(entry, version, cwd=Path(directory))
             Release(args.repo.resolve(), args.npx, Path(directory), args.target_sha,
-                    active_sha=args.active_sha or None, set_vars=set_vars).execute(apply=args.apply)
+                    active_sha=args.active_sha or None, set_vars=set_vars,
+                    wrangler_entry=entry).execute(apply=args.apply)
     except ReleaseError as error:
         print(f"WORKER_RELEASE={'FAILED' if args.apply else 'UNRESOLVED'} {error}", flush=True)
         if args.apply:

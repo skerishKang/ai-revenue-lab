@@ -344,7 +344,7 @@ class DeploymentSnapshotIsCheckedFirst(unittest.TestCase):
         self.assertIn("PAGES_DEPLOYMENT_UNPARSED", self.text)
         self.assertIn('Add-Summary "PAGES_DEPLOYMENT=$($Script:PagesDeploymentUrl)"', self.text)
         # The deploy call still travels in a local variable (npx.ps1 re-parse).
-        self.assertIn("& $npxRunner --yes $wranglerSpec pages deploy dist --project-name $pagesProject --branch main", self.text)
+        self.assertIn("& $nodeRunner $wranglerEntry pages deploy dist --project-name $pagesProject --branch main", self.text)
 
     def test_the_output_capture_does_not_trip_ps51_native_stderr(self):
         """PS 5.1 turns a redirected native stderr into an ErrorRecord, and the

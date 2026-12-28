@@ -90,7 +90,7 @@ def _command_lines(text):
     the ComSpec error text that also mention it)."""
     return [
         line for line in text.splitlines()
-        if "wrangler@" in line and " rollback " in line and line.lstrip().startswith("$command =")
+        if " rollback " in line and line.lstrip().startswith("$command =")
     ]
 
 
@@ -103,13 +103,13 @@ class RollbackIsNonInteractive(unittest.TestCase):
         self.assertEqual(len(lines), 1, f"expected exactly one rollback command, got {lines}")
         _assert_in("--message release-step-failure", lines[0])
         _assert_in("--yes", lines[0], "--yes accepts the prompt defaults")
-        _assert_in("wrangler@{1} rollback {2}", lines[0])
+        _assert_in('`"{0}`" `"{1}`" rollback {2}', lines[0])
 
     def test_the_version_travels_in_a_plain_parameter(self):
         # The npx.ps1 re-parse trap: no $Script:-qualified variable may reach
         # the command arguments. The command is a format string, so the version
         # is its second placeholder (the runner and log path are the others).
-        _assert_in("--yes wrangler@{1} rollback {2} --message release-step-failure --yes", self.text)
+        _assert_in('`"{0}`" `"{1}`" rollback {2} --message release-step-failure --yes', self.text)
         if "wrangler rollback $Script:PrevFrontVersion" in self.text:
             raise AssertionError("the rollback version must not be a $Script:-qualified variable")
 
@@ -176,12 +176,12 @@ class RollbackTimedRun(unittest.TestCase):
         functions = _extract_functions("Invoke-FrontRollbackCommand")
         body = "\n".join([
             functions,
-            "$fast = Invoke-FrontRollbackCommand -NpxRunner '" + str(fast).replace("'", "''") +
-            "' -WranglerVersion '4.129.0' -Directory '" + str(tmp).replace("'", "''") + "' -Version 'v1' -TimeoutSeconds 30",
+            "$fast = Invoke-FrontRollbackCommand -NodeRunner '" + str(fast).replace("'", "''") +
+            "' -WranglerEntry 'entry.js' -Directory '" + str(tmp).replace("'", "''") + "' -Version 'v1' -TimeoutSeconds 30",
             "Write-Output ('FAST=' + $fast.TimedOut + '|' + ($fast.Output -match 'ROLLBACK_OK'))",
             "$sw = [Diagnostics.Stopwatch]::StartNew()",
-            "$slow = Invoke-FrontRollbackCommand -NpxRunner '" + str(slow).replace("'", "''") +
-            "' -WranglerVersion '4.129.0' -Directory '" + str(tmp).replace("'", "''") + "' -Version 'v1' -TimeoutSeconds 1",
+            "$slow = Invoke-FrontRollbackCommand -NodeRunner '" + str(slow).replace("'", "''") +
+            "' -WranglerEntry 'entry.js' -Directory '" + str(tmp).replace("'", "''") + "' -Version 'v1' -TimeoutSeconds 1",
             "$sw.Stop()",
             "Write-Output ('SLOW=' + $slow.TimedOut + '|' + [math]::Round($sw.Elapsed.TotalSeconds, 1))",
         ])
