@@ -497,9 +497,13 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
                 return self._finish(selected, "needs_info")
             # Nothing was written; the last lookup may still say why.
             last = observations[-1] if observations else None
-            return self._failed_answer(
-                _PC_FAILURE_TEXTS["write"],
-                last.get("output") if isinstance(last, Mapping) else None)
+            output = last.get("output") if isinstance(last, Mapping) else None
+            harness = getattr(self, "_action_harness", None)
+            if (harness is not None
+                    and pc_work_failure_reason(*self._output_codes(output)) is None
+                    and (question := harness.needed_info())):
+                return self._finish(question, "needs_info")
+            return self._failed_answer(_PC_FAILURE_TEXTS["write"], output)
         observation = write_obs[-1]
         tool_id = observation.get("tool_id")
         output = observation.get("output")

@@ -74,7 +74,8 @@ _INTENT = {
     "mkdir": re.compile(r"(?:폴더.{0,16}(?:만들|생성|작성)|디렉터리.{0,16}(?:만들|생성)|\bmkdir\b|\b(?:make|create)\b.{0,30}\b(?:folder|directory)\b)", re.I),
 }
 _QUOTED = re.compile(r'`[^`]*`|"[^"\n]*"|\'[^\'\n]*\'|“[^”]*”|‘[^’]*’')
-_PATH = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|/)?(?:[^\\/\s<>\"'`:,;()[\]{}]+[\\/])*[^\\/\s<>\"'`:,;()[\]{}]+\.[A-Za-z0-9]{1,12}")
+_PATH = re.compile(r"(?<![\w.$])(?:[A-Za-z]:[\\/]|/)?(?:[^\\/\s<>\"'`:,;()[\]{}]+[\\/])*[^\\/\s<>\"'`:,;()[\]{}]+\.[A-Za-z0-9]{1,12}")
+_FOLDER_PATH = re.compile(r"(?<![\w.$])(?:[A-Za-z]:[\\/]|/)[^\s<>\"'`:,;()[\]{}]+")
 _LIST_LINE = re.compile(r"^\s*(?:[①-⑳]|\d+[.)번]|[-*•])\s*(.+)$")
 _CHOICE = re.compile(r"^\s*(?:([①-⑳])|(?:제\s*)?(\d+))\s*(?:번째|번)?(?:\s*(?:파일|으로|을|를|이요|요|해줘|해 주세요|부탁해))*[.!。]?\s*$")
 _YES = re.compile(r"^\s*(?:네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
@@ -126,7 +127,8 @@ def _paths(text: str) -> list[str]:
 def _unique(values) -> list[str]:
     result, seen = [], set()
     for item in values:
-        if isinstance(item, str) and item.strip() and _normal(item) not in seen:
+        if (isinstance(item, str) and item.strip() and not item.startswith("$")
+                and _normal(item) not in seen):
             result.append(item.strip())
             seen.add(_normal(item))
     return result
@@ -147,6 +149,30 @@ def _same_target(candidate: str, path: str) -> bool:
     return candidate == path or ("/" not in candidate and ":" not in candidate and candidate == path.rsplit("/", 1)[-1])
 
 
+def _folder_of(path: str) -> str:
+    normalized = _normal(path)
+    return normalized.rsplit("/", 1)[0] if "/" in normalized else ""
+
+
+def _basename(path: str) -> str:
+    return _normal(path).rsplit("/", 1)[-1]
+
+
+def _joined_folder_name(speech: str, path: str, shown, previous_user_paths) -> bool:
+    """A folder path and a file name said separately that join to exactly this target."""
+    names = [p for p in _paths(speech) if "/" not in p and "\\" not in p]
+    if not names:
+        return False
+    folders = [match.group().rstrip("/\\") for match in _FOLDER_PATH.finditer(speech)]
+    if "폴더" in speech and (_DEICTIC.search(speech) or "같은 폴더" in speech):
+        for source in previous_user_paths + shown:
+            folders.append(_folder_of(source))
+            folders.append(_normal(source))
+    target = _normal(path)
+    return any(_normal(folder.rstrip("/") + "/" + name) == target
+               for folder in folders if folder for name in names)
+
+
 def _intent(op: str, text: str) -> bool:
     # Quoted material is not an instruction even when the user discusses it.
     speech = _QUOTED.sub("", text)
@@ -160,7 +186,7 @@ def _intent(op: str, text: str) -> bool:
             continue
         if re.match(r"\s*(?:는\s*)?(?:하지\s*마|지\s*마|하지\s*말|지\s*말|금지|안\s*해|하지\s*않|면\s*안|하면\s*안)", after):
             continue
-        if re.match(r"\s*(?:하는\s*(?:방법|법)|는\s*법|하?라고|하?라는|의\s*(?:뜻|의미)|가\s*가능|에\s*대해|\s*요청에\s*대해)", after):
+        if re.match(r"\s*(?:하는\s*(?:방법|법)|는\s*(?:방법|법)|하?라고|하?라는|의\s*(?:뜻|의미)|가\s*가능|에\s*대해|\s*요청에\s*대해)", after):
             continue
         return True
     return False
@@ -208,9 +234,16 @@ def _observation_paths(observations) -> list[str]:
             output = json.loads(output) if isinstance(output, str) else output
         except ValueError:
             continue
-        entries = output.get("entries", ()) if isinstance(output, Mapping) else ()
+        if not isinstance(output, Mapping):
+            continue
+        entries = output.get("entries")
         if isinstance(entries, list):
-            paths.extend(row.get("relative_path") for row in entries if isinstance(row, Mapping) and row.get("PSIsContainer") is not True)
+            paths.extend(row.get("relative_path") for row in entries
+                         if isinstance(row, Mapping) and row.get("PSIsContainer") is not True)
+        items = output.get("items")
+        if isinstance(items, list):
+            paths.extend(row.get("path") for row in items
+                         if isinstance(row, Mapping) and row.get("type") != "dir")
     return _unique(paths)
 
 
@@ -269,14 +302,11 @@ class PcActionHarness:
             re.escape(_VERBS[op]) + r"\s*\?", assistant["content"].splitlines()[0]))
         if _YES.fullmatch(speech) and len(choices) == 1 and question_intent:
             selected = choices[0]
-        from app.pc_action_delegation import confirmed_delegation_action, folder_question
+        from app.pc_action_delegation import action_question, confirmed_delegation_action, folder_question
 
         delegation_confirmation = confirmed_delegation_action(tool_id, arguments, self.records)
-        if delegation_confirmation:
-            # A new user reply can confirm the exact two-path move question.
-            # Current-turn tool material is still checked below before acting.
-            selected, question_intent = path, True
-        intent = _intent(op, speech) or (selected is not None and question_intent)
+        # A question about files ("삭제된 파일 있어?") is not an order to delete.
+        intent = (_intent(op, speech) and not speech.strip().endswith("?")) or question_intent
         if not intent:
             return self._ask(op, candidates, path if _mentions(speech, path) else None)
 
@@ -288,6 +318,10 @@ class PcActionHarness:
         external = external or any(_external_material_tool(tool) for tool in preceding_tool_ids)
         if external:
             return f"읽은 자료에 이어 `{path}` {_NOUNS.get(op, '파일')}{'를' if op in _NOUNS else '을'} {_VERBS[op]}?"
+
+        # A "네" confirms exactly the shown operation and target, never a new one.
+        if delegation_confirmation:
+            return None
 
         explicit = _paths(speech)
         if _mentions(speech, path):
@@ -302,16 +336,22 @@ class PcActionHarness:
         # A basename cannot invent a parent directory. Resolve it only against
         # a full path already shown to the user, never a model-only listing.
         known_path = any(_normal(p) == _normal(path) for p in shown + previous_user_paths)
-        if not relevant or not any(_normal(p) == _normal(path) or (known_path and _same_target(p, path)) for p in relevant):
-            # A new folder has no file path to quote. Show where it would go and ask about exactly that.
-            return folder_question(arguments) if op == "mkdir" else self._ask(op, candidates)
-        matching = [p for p in candidates if _same_target(path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1], p)]
         named_exactly = any(_normal(p) == _normal(path) for p in relevant)
-        if (len(relevant) > 1 and selected is None and op != "move") or (len(matching) > 1 and not named_exactly):
-            return self._ask(op, relevant if len(relevant) > 1 else matching)
+        directly_named = (named_exactly
+                          or (known_path and any(_same_target(p, path) for p in relevant))
+                          or _joined_folder_name(speech, path, shown, previous_user_paths))
+        stem = _basename(path).rsplit(".", 1)[0]
+        matching = [p for p in candidates
+                    if _same_target(_basename(path), p)
+                    or (stem and _basename(p).rsplit(".", 1)[0].startswith(stem))]
+        multi_relevant = len(relevant) > 1 and selected is None and op != "move"
+        # Only genuinely ambiguous visible files get a numbered choice.
+        if multi_relevant or (len(matching) > 1 and not named_exactly):
+            return self._ask(op, relevant if multi_relevant else matching)
+        if not directly_named:
+            # Show the exact path the model chose and ask. A new folder has no file path to quote.
+            return folder_question(arguments) if op == "mkdir" and _intent(op, speech) else action_question(op, arguments)
         if op == "move":
-            if delegation_confirmation:
-                return None
             destination = arguments.get("destination")
             destination_match = _mention(speech, destination) if isinstance(destination, str) else None
             if destination_match is None:
@@ -319,6 +359,16 @@ class PcActionHarness:
             source_match = next((_mention(speech, p) for p in relevant if _same_target(p, path)), None)
             if source_match is None or source_match.start() >= destination_match.start():
                 return NeedsInfoQuestion("어떤 파일을 어디로 옮길까요? 출발 경로와 도착 경로를 순서대로 알려 주세요.")
+        return None
+
+    def needed_info(self) -> str | None:
+        """When a changing step ended with no tool result, ask what target is missing."""
+        speech = next((row["content"] for row in reversed(self.records) if row["role"] == "user"), "")
+        if _paths(speech):
+            return None
+        for op in _INTENT:
+            if _intent(op, speech):
+                return self._ask(op, [])
         return None
 
     @staticmethod
