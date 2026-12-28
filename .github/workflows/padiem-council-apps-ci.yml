@@ -31,9 +31,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  council-apps-contracts:
+  council-apps-tests:
+    name: council-apps-tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout exact event head
         uses: actions/checkout@v4
@@ -91,5 +96,22 @@ jobs:
         if: steps.playwright-browser-cache.outputs.cache-hit != 'true'
         run: python -m playwright install --only-shell chromium
 
-      - name: Test the council apps contracts
-        run: python -m pytest apps/padiem-council-apps/tests -q
+      - name: Test the council apps contracts (shard ${{ matrix.shard }} of 3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(python apps/padiem-council-apps/ci_shard_tests.py --shards 3 --shard ${{ matrix.shard }})
+          test "${#files[@]}" -gt 0
+          python -m pytest "${files[@]}" -q
+
+  council-apps-contracts:
+    if: always()
+    needs: council-apps-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require every council apps test shard to succeed
+        run: |
+          result='${{ needs.council-apps-tests.result }}'
+          echo "council-apps-tests result: $result"
+          test "$result" = "success"
