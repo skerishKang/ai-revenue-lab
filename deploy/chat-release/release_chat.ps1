@@ -172,30 +172,135 @@ function Get-PinnedWranglerVersion([string]$VersionFile = "") {
     return $value
 }
 
-function Test-WranglerPreflight([string]$NpxRunner, [string]$WranglerVersion, [string]$Directory = "") {
-    # Returns ok, start_failed, or version_mismatch. Raw Wrangler output is
-    # never returned or printed so no credential or address can leak here.
-    $packageSpec = "wrangler@" + $WranglerVersion
-    $savedPreference = $ErrorActionPreference
-    $exitCode = -1
-    $output = ""
-    $pushed = $false
+function Invoke-BoundedCapture([string]$FilePath, [string[]]$Arguments, [int]$TimeoutSeconds = 60, [string]$Directory = "") {
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("padiem-probe-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $outPath = Join-Path $work "out.txt"
+    $errPath = Join-Path $work "err.txt"
     try {
-        if ($Directory) { Push-Location -LiteralPath $Directory; $pushed = $true }
-        $ErrorActionPreference = "Continue"
-        try {
-            $output = (& $NpxRunner --yes $packageSpec --version 2>$null | Out-String)
-            $exitCode = $LASTEXITCODE
+        $isWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+        $isBatch = $isWindowsHost -and ($FilePath -match '\.(cmd|bat)$')
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $useRedirect = $true
+        if ($isBatch) {
+            $wrapper = Join-Path $work "run.cmd"
+            $parts = @($FilePath) + $Arguments
+            $quoted = ($parts | ForEach-Object { '"' + ([string]$_ -replace '"', '\"') + '"' }) -join ' '
+            $line = $quoted + ' > "' + $outPath + '" 2> "' + $errPath + '"'
+            $ansi = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage)
+            [IO.File]::WriteAllText($wrapper, "@echo off`r`n" + $line + "`r`n", $ansi)
+            $psi.FileName = $env:ComSpec
+            $psi.Arguments = '/d /s /c ""{0}""' -f $wrapper
+            $useRedirect = $false
         }
-        catch { $exitCode = -1; $output = "" }
+        elseif ($isWindowsHost) {
+            $psi.FileName = $FilePath
+            $quoted = ($Arguments | ForEach-Object { '"' + ([string]$_ -replace '"', '\"') + '"' }) -join ' '
+            $psi.Arguments = $quoted
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+            $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+        }
+        else {
+            $psi.FileName = $FilePath
+            foreach ($arg in $Arguments) { $psi.ArgumentList.Add([string]$arg) }
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+            $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+        }
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        if ($Directory) { $psi.WorkingDirectory = $Directory }
+        $process = [System.Diagnostics.Process]::Start($psi)
+        if ($useRedirect -and $isWindowsHost) {
+            $outTask = $process.StandardOutput.ReadToEndAsync()
+            $errTask = $process.StandardError.ReadToEndAsync()
+        }
+        $exited = $process.WaitForExit($TimeoutSeconds * 1000)
+        if (-not $exited) {
+            if ($isWindowsHost) {
+                try { & taskkill /T /F /PID $process.Id 2>&1 | Out-Null } catch { }
+            }
+            if (-not $process.HasExited) { try { $process.Kill() } catch { } }
+            [void]$process.WaitForExit(5000)
+            return [pscustomobject]@{ TimedOut = $true; ExitCode = -1; Output = "" }
+        }
+        $output = ""
+        if ($isBatch) {
+            if (Test-Path -LiteralPath $outPath) {
+                try { $output = [IO.File]::ReadAllText($outPath, [Text.Encoding]::UTF8) } catch { $output = "" }
+            }
+        }
+        elseif ($useRedirect) {
+            $output = [string]$outTask.Result
+            $null = $errTask.Result
+        }
+        return [pscustomobject]@{ TimedOut = $false; ExitCode = $process.ExitCode; Output = $output }
     }
-    catch { $exitCode = -1; $output = "" }
     finally {
-        if ($pushed) { Pop-Location }
-        $ErrorActionPreference = $savedPreference
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if ($exitCode -ne 0) { return "start_failed" }
-    $text = [string]$output
+}
+
+function Find-WranglerEntry([string]$PathValue, [string]$WranglerVersion) {
+    foreach ($dir in ($PathValue -split [IO.Path]::PathSeparator)) {
+        if (-not $dir) { continue }
+        $parent = Split-Path -Path $dir -Parent
+        $candidates = @(
+            (Join-Path $dir "wrangler/package.json"),
+            (Join-Path $parent "wrangler/package.json"),
+            (Join-Path $dir "node_modules/wrangler/package.json")
+        )
+        foreach ($pkgPath in $candidates) {
+            if (-not (Test-Path -LiteralPath $pkgPath -PathType Leaf)) { continue }
+            try { $pkg = [IO.File]::ReadAllText($pkgPath) | ConvertFrom-Json } catch { continue }
+            if ([string]$pkg.name -ne "wrangler") { continue }
+            if ([string]$pkg.version -ne $WranglerVersion) {
+                return [pscustomobject]@{ State = "version_mismatch"; Entry = "" }
+            }
+            $rel = "bin/wrangler.js"
+            if ($pkg.bin -is [string]) { $rel = [string]$pkg.bin }
+            elseif ($pkg.bin -and $pkg.bin.wrangler) { $rel = [string]$pkg.bin.wrangler }
+            $entry = [IO.Path]::GetFullPath((Join-Path (Split-Path -Path $pkgPath -Parent) $rel))
+            if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) {
+                return [pscustomobject]@{ State = "start_failed"; Entry = "" }
+            }
+            return [pscustomobject]@{ State = "ok"; Entry = $entry }
+        }
+    }
+    return [pscustomobject]@{ State = "start_failed"; Entry = "" }
+}
+
+function Resolve-WranglerEntry([string]$NpxRunner, [string]$WranglerVersion, [string]$Directory = "", [int]$TimeoutSeconds = 60) {
+    $packageSpec = "wrangler@" + $WranglerVersion
+    $result = Invoke-BoundedCapture -FilePath $NpxRunner -Arguments @("--yes", "--package", $packageSpec, "node", "-p", "process.env.PATH") -TimeoutSeconds $TimeoutSeconds -Directory $Directory
+    if ($result.TimedOut) { return [pscustomobject]@{ State = "timeout"; Entry = "" } }
+    if ($result.ExitCode -ne 0) { return [pscustomobject]@{ State = "start_failed"; Entry = "" } }
+    return Find-WranglerEntry ([string]$result.Output).Trim() $WranglerVersion
+}
+
+function Assert-WranglerResolution($Resolved, [string]$WranglerVersion) {
+    if ($Resolved.State -eq "timeout") {
+        throw "WRANGLER_TIMEOUT: wrangler가 제한 시간 안에 답하지 않음"
+    }
+    if ($Resolved.State -eq "version_mismatch") {
+        throw "WRANGLER_VERSION_FAIL: wrangler 판이 다름 (required $WranglerVersion)"
+    }
+    if ($Resolved.State -ne "ok") {
+        throw "WRANGLER_START_FAIL: wrangler가 켜지지 않음"
+    }
+    return $Resolved.Entry
+}
+
+function Test-WranglerPreflight([string]$NodeRunner, [string]$WranglerEntry, [string]$WranglerVersion, [string]$Directory = "", [int]$TimeoutSeconds = 60) {
+    # Returns ok, start_failed, timeout, or version_mismatch. Raw Wrangler
+    # output is never returned or printed so no credential can leak here.
+    $result = Invoke-BoundedCapture -FilePath $NodeRunner -Arguments @($WranglerEntry, "--version") -TimeoutSeconds $TimeoutSeconds -Directory $Directory
+    if ($result.TimedOut) { return "timeout" }
+    if ($result.ExitCode -ne 0) { return "start_failed" }
+    $text = [string]$result.Output
     $match = [regex]::Match($text, '(?i)wrangler[^0-9]*([0-9]+\.[0-9]+\.[0-9]+)')
     if (-not $match.Success) {
         $match = [regex]::Match($text, '(?<![0-9])([0-9]+\.[0-9]+\.[0-9]+)(?![0-9])')
@@ -205,8 +310,11 @@ function Test-WranglerPreflight([string]$NpxRunner, [string]$WranglerVersion, [s
     return "ok"
 }
 
-function Assert-WranglerPreflight([string]$NpxRunner, [string]$WranglerVersion, [string]$Directory = "") {
-    $state = Test-WranglerPreflight -NpxRunner $NpxRunner -WranglerVersion $WranglerVersion -Directory $Directory
+function Assert-WranglerPreflight([string]$NodeRunner, [string]$WranglerEntry, [string]$WranglerVersion, [string]$Directory = "", [int]$TimeoutSeconds = 60) {
+    $state = Test-WranglerPreflight -NodeRunner $NodeRunner -WranglerEntry $WranglerEntry -WranglerVersion $WranglerVersion -Directory $Directory -TimeoutSeconds $TimeoutSeconds
+    if ($state -eq "timeout") {
+        throw "WRANGLER_TIMEOUT: wrangler가 제한 시간 안에 답하지 않음"
+    }
     if ($state -eq "start_failed") {
         throw "WRANGLER_START_FAIL: wrangler가 켜지지 않음"
     }
@@ -970,9 +1078,9 @@ function Get-FrontVersionIds {
             # Windows PowerShell can throw for native stderr even when it is
             # redirected. This read is judged by Wrangler's exit code.
             $ErrorActionPreference = "Continue"
-            $npxRunner = $Script:Npx
-            $wranglerSpec = "wrangler@" + $Script:WranglerVersion
-            $out = (& $npxRunner --yes $wranglerSpec deployments list --json 2>$null | Out-String)
+            $nodeRunner = "node"
+            $wranglerEntry = $Script:WranglerEntry
+            $out = (& $nodeRunner $wranglerEntry deployments list --json 2>$null | Out-String)
         }
         finally { $ErrorActionPreference = $preference }
         if ($LASTEXITCODE -ne 0) { return @() }
@@ -984,7 +1092,7 @@ function Get-FrontVersionIds {
     finally { Pop-Location }
 }
 
-function Invoke-FrontRollbackCommand([string]$NpxRunner, [string]$WranglerVersion, [string]$Directory, [string]$Version, [int]$TimeoutSeconds) {
+function Invoke-FrontRollbackCommand([string]$NodeRunner, [string]$WranglerEntry, [string]$Directory, [string]$Version, [int]$TimeoutSeconds) {
     # `wrangler rollback` asks for a message and then for a confirmation, which
     # is why the release used to sit on a prompt in a failure path. The current
     # rollback command defines both `--message` (skips the message and
@@ -1006,7 +1114,7 @@ function Invoke-FrontRollbackCommand([string]$NpxRunner, [string]$WranglerVersio
     $wrapper = Join-Path $work "rollback.cmd"
     $logPath = Join-Path $work "rollback.log"
     try {
-        $command = "`"{0}`" --yes wrangler@{1} rollback {2} --message release-step-failure --yes > `"{3}`" 2>&1" -f $NpxRunner, $WranglerVersion, $Version, $logPath
+        $command = "`"{0}`" `"{1}`" rollback {2} --message release-step-failure --yes > `"{3}`" 2>&1" -f $NodeRunner, $WranglerEntry, $Version, $logPath
         # The wrapper is read by cmd.exe in the ANSI code page, so write it in
         # exactly that — [Text.Encoding]::Default is UTF-8 under PowerShell 7
         # and would garble a non-ASCII temp path.
@@ -1056,9 +1164,9 @@ function Invoke-FrontRollbackIfNeeded {
         return
     }
     Write-Info "rolling the front back to $rollbackVersion"
-    $npxRunner = $Script:Npx
-    $wranglerVersion = $Script:WranglerVersion
-    $rollback = Invoke-FrontRollbackCommand -NpxRunner $npxRunner -WranglerVersion $wranglerVersion -Directory $shaFrontDir -Version $rollbackVersion -TimeoutSeconds $Script:RollbackTimeoutSeconds
+    $nodeRunner = "node"
+    $wranglerEntry = $Script:WranglerEntry
+    $rollback = Invoke-FrontRollbackCommand -NodeRunner $nodeRunner -WranglerEntry $wranglerEntry -Directory $shaFrontDir -Version $rollbackVersion -TimeoutSeconds $Script:RollbackTimeoutSeconds
     if ($rollback.Output) { Write-Host $rollback.Output }
     if ($rollback.TimedOut) {
         Write-Info "FRONT_ROLLBACK_TIMEOUT: wrangler rollback did not finish within $($Script:RollbackTimeoutSeconds)s; continuing"
@@ -1406,7 +1514,9 @@ Write-Info "release log = $Script:ReleaseLogPath (the script owns the number; ex
 $Script:Npx = Resolve-NpxRunner
 Write-Info "npx runner = $Script:Npx (host probe: $([System.Environment]::OSVersion.Platform))"
 $Script:WranglerVersion = Get-PinnedWranglerVersion (Join-Path $PSScriptRoot "wrangler-version.txt")
-Assert-WranglerPreflight -NpxRunner $Script:Npx -WranglerVersion $Script:WranglerVersion
+$wranglerResolved = Resolve-WranglerEntry -NpxRunner $Script:Npx -WranglerVersion $Script:WranglerVersion
+$Script:WranglerEntry = Assert-WranglerResolution $wranglerResolved $Script:WranglerVersion
+Assert-WranglerPreflight -NodeRunner "node" -WranglerEntry $Script:WranglerEntry -WranglerVersion $Script:WranglerVersion
 
 # (가): resolve the Cloudflare account BEFORE any wrangler deployments-list
 # call. Get-FrontVersionIds runs in step 3; with more than one account in the
@@ -1695,7 +1805,7 @@ else {
 # ── step 2b ──────────────────────────────────────────────────────────────────
 Write-Step "2b/6 private STT and Chat edge Worker workflows"
 $workerScript = Join-Path $PSScriptRoot "release_workers.py"
-$workerArgs = @("--repo", $RepoRoot, "--target-sha", $shaCommit, "--npx", $Script:Npx)
+$workerArgs = @("--repo", $RepoRoot, "--target-sha", $shaCommit, "--npx", $Script:Npx, "--wrangler-entry", $Script:WranglerEntry)
 if (-not $DryRun) { $workerArgs += "--apply" }
 & python -B -u $workerScript @workerArgs | ForEach-Object { Write-Info $_; Add-Summary $_ }
 if ($LASTEXITCODE -ne 0) { throw "STEP2_FAIL: Worker release stopped; see the recorded run and recovery guidance" }
@@ -1797,9 +1907,9 @@ try {
         $env:CLOUDFLARE_ACCOUNT_ID = $Script:CloudflareAccountId
         # The stamped static copy replaces the wrangler.toml [assets] directory
         # for this deploy: the Worker ships the version-stamped index.html.
-        $npxRunner = $Script:Npx
-        $wranglerSpec = "wrangler@" + $Script:WranglerVersion
-        & $npxRunner --yes $wranglerSpec deploy --keep-vars --assets $stampStaticDir
+        $nodeRunner = "node"
+        $wranglerEntry = $Script:WranglerEntry
+        & $nodeRunner $wranglerEntry deploy --keep-vars --assets $stampStaticDir
         if ($LASTEXITCODE -ne 0) { throw "STEP3_FAIL: wrangler deploy failed" }
         $Script:FrontDeployed = $true
         $newIds = @(Get-FrontVersionIds)
@@ -1861,9 +1971,9 @@ try {
             $releaseEap = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             try {
-                $npxRunner = $Script:Npx
-                $wranglerSpec = "wrangler@" + $Script:WranglerVersion
-                $pagesDeployOutput = ([string](& $npxRunner --yes $wranglerSpec pages deploy dist --project-name $pagesProject --branch main 2>&1 | Out-String)).TrimEnd()
+                $nodeRunner = "node"
+                $wranglerEntry = $Script:WranglerEntry
+                $pagesDeployOutput = ([string](& $nodeRunner $wranglerEntry pages deploy dist --project-name $pagesProject --branch main 2>&1 | Out-String)).TrimEnd()
                 $pagesExit = $LASTEXITCODE
             }
             finally { $ErrorActionPreference = $releaseEap }
