@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,6 +59,8 @@ SLEEP = time.sleep
 CP_ROOT = "packages/padiem-control-plane"
 STT_ROOT = "apps/padiem-voice-stt"
 CHAT_ROOT = "apps/padiem-chat"
+WRANGLER_VERSION_FILE = Path(__file__).resolve().parent / "wrangler-version.txt"
+WRANGLER_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,41 @@ STAGES = (VOICE_STAGE, EDGE_STAGE)
 
 class ReleaseError(RuntimeError):
     """A bounded message safe for the release transcript."""
+
+
+def pinned_wrangler_version(path: Path | None = None) -> str:
+    source = Path(path) if path else WRANGLER_VERSION_FILE
+    try:
+        value = source.read_text(encoding="utf-8").strip()
+    except OSError:
+        raise ReleaseError("WRANGLER_VERSION_FAIL: pinned wrangler version file is missing") from None
+    if not WRANGLER_VERSION_RE.fullmatch(value):
+        raise ReleaseError("WRANGLER_VERSION_FAIL: pinned wrangler version is malformed")
+    return value
+
+
+def wrangler_command(npx: str, version: str, *args: str) -> list[str]:
+    return [npx, "--yes", f"wrangler@{version}", *args]
+
+
+def verify_wrangler(npx: str, version: str, *, cwd: Path | None = None) -> str:
+    try:
+        proc = subprocess.run(
+            wrangler_command(npx, version, "--version"),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=cwd, timeout=COMMAND_TIMEOUT, text=True, encoding="utf-8", errors="replace", check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ReleaseError("WRANGLER_START_FAIL: wrangler가 켜지지 않음") from None
+    if proc.returncode != 0:
+        raise ReleaseError("WRANGLER_START_FAIL: wrangler가 켜지지 않음")
+    text = proc.stdout or ""
+    found = re.search(r"(?i)wrangler[^0-9]*([0-9]+\.[0-9]+\.[0-9]+)", text)
+    if found is None:
+        found = re.search(r"(?<![0-9])([0-9]+\.[0-9]+\.[0-9]+)(?![0-9])", text)
+    if found is None or found.group(1) != version:
+        raise ReleaseError(f"WRANGLER_VERSION_FAIL: wrangler 판이 다름 (required {version})")
+    return version
 
 
 class GithubError(ReleaseError):
@@ -352,8 +388,8 @@ class Release:
     def __init__(self, repo: Path, npx: str, cloudflare_cwd: Path, target: str, *,
                  active_sha: str | None = None, set_vars: dict[str, str] | None = None):
         self.repo = repo
-        installed_wrangler = shutil.which("wrangler.cmd" if os.name == "nt" else "wrangler")
-        self.wrangler = [installed_wrangler] if installed_wrangler else [npx, "--yes", "wrangler@4"]
+        self.wrangler_version = pinned_wrangler_version()
+        self.wrangler = wrangler_command(npx, self.wrangler_version)
         self.cloudflare_cwd = cloudflare_cwd
         self.target = target
         self.active_sha = active_sha
@@ -809,8 +845,10 @@ def main() -> int:
         if not os.environ.get("CLOUDFLARE_ACCOUNT_ID") or not has_cloudflare_credentials():
             raise ReleaseError("Cloudflare account configuration or read credentials unavailable")
         os.environ.update({"GH_PROMPT_DISABLED": "1", "WRANGLER_SEND_METRICS": "false", "NO_COLOR": "1"})
+        version = pinned_wrangler_version()
         # An empty cwd keeps Wrangler from loading a checkout's .env or config.
         with tempfile.TemporaryDirectory(prefix="chat-worker-read-") as directory:
+            verify_wrangler(args.npx, version, cwd=Path(directory))
             Release(args.repo.resolve(), args.npx, Path(directory), args.target_sha,
                     active_sha=args.active_sha or None, set_vars=set_vars).execute(apply=args.apply)
     except ReleaseError as error:

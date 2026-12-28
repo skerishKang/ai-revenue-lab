@@ -79,7 +79,7 @@ class ReleaseAccountAndLogStaticContract(unittest.TestCase):
         STEP3 stop sits before the wrangler deploy call, and the dry-run path
         only prints the unreadable-version warning."""
         stop_at = self.text.find("STEP3_FAIL: could not read the current front Version ID")
-        deploy_at = self.text.find("& $Script:Npx wrangler deploy --keep-vars")
+        deploy_at = self.text.find("deploy --keep-vars --assets $stampStaticDir")
         self.assertGreaterEqual(stop_at, 0)
         self.assertGreaterEqual(deploy_at, 0)
         self.assertLess(stop_at, deploy_at)
