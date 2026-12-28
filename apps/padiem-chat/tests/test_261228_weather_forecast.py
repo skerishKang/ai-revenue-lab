@@ -16,6 +16,10 @@ from app.grounding import GroundedChatService
 from app.public_chat import public_evidence
 from app.task_modes import get_task_mode
 from app.tool_presentations import get_tool_presentation
+from pathlib import Path
+import re
+
+DATA_PATH = Path(__file__).resolve().parents[1] / "app" / "kma_grid_regions.tsv"
 
 KST = timezone(timedelta(hours=9))
 KEY = "SECRET-KMA-TEST-KEY-42"
@@ -143,11 +147,31 @@ def _auto(service, question, **kwargs):
     ))
 
 
+def _tsv_rows():
+    rows = []
+    for line in DATA_PATH.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) == 5:
+            rows.append((parts[0], parts[1], parts[2], int(parts[3]), int(parts[4])))
+    return rows
+
+
+def _row(sido, sigungu="", dong=""):
+    for row in _tsv_rows():
+        if row[0] == sido and row[1] == sigungu and row[2] == dong:
+            return row
+    raise AssertionError((sido, sigungu, dong))
+
+
 def test_region_lookup_examples_alias_and_ambiguous_names() -> None:
     module = _wf()
     gwangju = module.resolve_region("광주 내일 날씨 알려 줘")
-    assert gwangju is not None and (gwangju.x, gwangju.y) == (51, 67)
-    assert "광주" in gwangju.label and "전남광주통합특별시" in gwangju.label
+    assert gwangju is not None and (gwangju.x, gwangju.y) == _row(
+        "전남광주통합특별시", "서구", "치평동")[3:5]
+    assert (gwangju.x, gwangju.y) != _row("전남광주통합특별시")[3:5]
+    assert gwangju.label == "광주(전남광주통합특별시)"
     seoul = module.resolve_region("서울 오늘 날씨 알려 줘")
     assert seoul is not None and (seoul.x, seoul.y) == (60, 127)
     suwon = module.resolve_region("수원 영통구 모레 날씨 어때?")
@@ -192,7 +216,7 @@ def test_guangju_tomorrow_evidence_uses_only_target_date(monkeypatch) -> None:
     assert request.url.path.endswith("/VilageFcstInfoService_2.0/getVilageFcst")
     assert request.url.params["base_date"] == "20261228"
     assert request.url.params["base_time"] == "1100"
-    assert request.url.params["nx"] == "51" and request.url.params["ny"] == "67"
+    assert request.url.params["nx"] == "58" and request.url.params["ny"] == "74"
 
 
 def test_seoul_today_suwon_yeongtong_more_and_missing_date(monkeypatch) -> None:
@@ -418,3 +442,203 @@ def test_file_first_and_non_search_questions_skip_forecast(monkeypatch) -> None:
     plan = _auto(_service(provider, now), "내일 회의에서 할 인사말 써 줘")
     assert plan.searched is False and provider.search_queries == []
     assert requests == []
+
+
+def _split_city_expected(sido, city):
+    children = [
+        row for row in _tsv_rows()
+        if row[0] == sido and row[2] == "" and row[1].startswith(city)
+        and row[1] != city and re.fullmatch(re.escape(city) + r".+구", row[1])
+    ]
+    avg_x = sum(row[3] for row in children) / len(children)
+    avg_y = sum(row[4] for row in children) / len(children)
+    best = sorted(children, key=lambda row: (
+        (row[3] - avg_x) * (row[3] - avg_x) + (row[4] - avg_y) * (row[4] - avg_y),
+        row[3], row[4], row[1],
+    ))[0]
+    return best[3], best[4]
+
+
+def test_region_table_examples_alias_short_names_and_false_words() -> None:
+    module = _wf()
+    gwangju_cheongpyeong = _row("전남광주통합특별시", "서구", "치평동")[3:5]
+    unified = _row("전남광주통합특별시")[3:5]
+    seogu = _row("전남광주통합특별시", "서구")[3:5]
+    cases = [
+        ("광주 내일 날씨", "광주(전남광주통합특별시)", gwangju_cheongpyeong),
+        ("광주광역시 내일 날씨", "광주(전남광주통합특별시)", gwangju_cheongpyeong),
+        ("광주 서구 내일 날씨", "전남광주통합특별시 서구", seogu),
+        ("광산구 내일 날씨", "전남광주통합특별시 광산구", _row("전남광주통합특별시", "광산구")[3:5]),
+        ("전남 내일 날씨", "전남광주통합특별시", unified),
+        ("전라남도 내일 날씨", "전남광주통합특별시", unified),
+        ("전남광주통합특별시 내일 날씨", "전남광주통합특별시", unified),
+        ("경기도 광주 내일 날씨", "경기도 광주시", _row("경기도", "광주시")[3:5]),
+        ("경기 광주시 내일 날씨", "경기도 광주시", _row("경기도", "광주시")[3:5]),
+        ("여수 내일 날씨", "전남광주통합특별시 여수시", _row("전남광주통합특별시", "여수시")[3:5]),
+        ("목포 내일 날씨", "전남광주통합특별시 목포시", _row("전남광주통합특별시", "목포시")[3:5]),
+        ("순천 내일 날씨", "전남광주통합특별시 순천시", _row("전남광주통합특별시", "순천시")[3:5]),
+        ("전주 내일 날씨", "전북특별자치도 전주시", _split_city_expected("전북특별자치도", "전주시")),
+        ("춘천 내일 날씨", "강원특별자치도 춘천시", _row("강원특별자치도", "춘천시")[3:5]),
+        ("수원 내일 날씨", "경기도 수원시", _split_city_expected("경기도", "수원시")),
+        ("수원 영통구 내일 날씨", "경기도 수원시영통구", _row("경기도", "수원시영통구")[3:5]),
+        ("창원 내일 날씨", "경상남도 창원시", _split_city_expected("경상남도", "창원시")),
+        ("청주 내일 날씨", "충청북도 청주시", _split_city_expected("충청북도", "청주시")),
+        ("제주 내일 날씨", "제주특별자치도", _row("제주특별자치도")[3:5]),
+        ("세종 내일 날씨", "세종특별자치시", _row("세종특별자치시")[3:5]),
+        ("강릉 내일 날씨", "강원특별자치도 강릉시", _row("강원특별자치도", "강릉시")[3:5]),
+        ("울릉도 내일 날씨", "경상북도 울릉군", _row("경상북도", "울릉군")[3:5]),
+        ("해남 내일 날씨", "전남광주통합특별시 해남군", _row("전남광주통합특별시", "해남군")[3:5]),
+        ("해운대 내일 날씨", "부산광역시 해운대구", _row("부산광역시", "해운대구")[3:5]),
+        ("강남 내일 날씨", "서울특별시 강남구", _row("서울특별시", "강남구")[3:5]),
+        ("대구 중구 내일 날씨", "대구광역시 중구", _row("대구광역시", "중구")[3:5]),
+        ("인천공항 날씨", "인천광역시", _row("인천광역시")[3:5]),
+    ]
+    for question, label, coords in cases:
+        region = module.resolve_region(question)
+        assert region is not None, question
+        assert region.label == label, (question, region.label)
+        assert (region.x, region.y) == coords, (question, region.x, region.y)
+    for question in (
+        "고성 내일 날씨", "중구 내일 날씨", "도쿄 날씨",
+        "이동할 때", "사직서", "중요한", "운동하기", "고성을 질렀어",
+        "서울에서 부산 가는데",
+    ):
+        assert module.resolve_region(question) is None, question
+    assert gwangju_cheongpyeong != unified
+
+
+def test_all_official_region_names_never_resolve_to_another_region() -> None:
+    module = _wf()
+    rows = _tsv_rows()
+    for row in [item for item in rows if item[1] == "" and item[2] == ""]:
+        region = module.resolve_region(f"{row[0]} 내일 날씨")
+        assert region is not None and region.label == row[0], row[0]
+        assert (region.x, region.y) == (row[3], row[4]), row[0]
+
+    level2 = [item for item in rows if item[1] and item[2] == ""]
+    by_name = {}
+    for item in level2:
+        by_name.setdefault(item[1], []).append(item)
+    unresolved = []
+    for name, matches in by_name.items():
+        region = module.resolve_region(f"{name} 내일 날씨")
+        if len(matches) > 1:
+            assert region is None
+            unresolved.append(name)
+            continue
+        match = matches[0]
+        assert region is not None, name
+        assert (region.x, region.y) == (match[3], match[4]), (name, region.label)
+        assert match[1] in region.label, (name, region.label)
+
+    split = {}
+    for sido, sigungu, dong, _x, _y in level2:
+        found = re.fullmatch(r"(.+?시)(.+구)", sigungu)
+        if found and sigungu == found.group(1):
+            continue
+        if found:
+            split.setdefault((sido, found.group(1)), []).append(sigungu)
+    for sido, city in split:
+        if any(item[0] == sido and item[1] == city for item in level2):
+            continue
+        region = module.resolve_region(f"{city} 내일 날씨")
+        assert region is not None and region.label == f"{sido} {city}", city
+        assert (region.x, region.y) == _split_city_expected(sido, city), (sido, city)
+    assert set(unresolved) == {"중구", "동구", "서구", "남구", "북구", "강서구", "고성군"}
+
+
+def test_pagination_continues_until_total_count(monkeypatch) -> None:
+    monkeypatch.setenv("PADIEM_CHAT_KMA_SERVICE_KEY", KEY)
+    requests = []
+
+    async def handler(request):
+        params = request.url.params
+        requests.append(params["pageNo"])
+        nx, ny = params["nx"], params["ny"]
+        if params["pageNo"] == "1":
+            items = [
+                _item(nx, ny, "20261228", "0600", "TMN", "-3"),
+                _item(nx, ny, "20261228", "1500", "TMX", "4"),
+                _item(nx, ny, "20261228", "0900", "SKY", "1"),
+            ]
+        else:
+            items = [
+                _item(nx, ny, "20261229", "0600", "TMN", "-2"),
+                _item(nx, ny, "20261229", "1500", "TMX", "5"),
+                _item(nx, ny, "20261229", "0900", "SKY", "3"),
+            ]
+        payload = {"response": {
+            "header": {"resultCode": "00", "resultMsg": "NORMAL_SERVICE"},
+            "body": {"items": {"item": items}, "totalCount": 6, "pageNo": int(params["pageNo"])},
+        }}
+        return real_httpx.Response(200, json=payload)
+
+    _install_http(monkeypatch, handler)
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=KST)
+    prepared = asyncio.run(_prepare("서울 내일 날씨 알려 줘", now=now))
+    assert requests == ["1", "2"]
+    assert prepared is not None
+    assert "2026-12-29 (화)" in prepared.context
+    assert "최고 기온: 5℃" in prepared.context
+
+
+def test_next_page_failure_falls_back_to_search(monkeypatch) -> None:
+    monkeypatch.setenv("PADIEM_CHAT_KMA_SERVICE_KEY", KEY)
+    requests = []
+
+    async def handler(request):
+        params = request.url.params
+        requests.append(params["pageNo"])
+        nx, ny = params["nx"], params["ny"]
+        if params["pageNo"] == "1":
+            items = [
+                _item(nx, ny, "20261228", "0600", "TMN", "-3"),
+                _item(nx, ny, "20261228", "1500", "TMX", "4"),
+                _item(nx, ny, "20261228", "0900", "SKY", "1"),
+            ]
+            payload = {"response": {
+                "header": {"resultCode": "00", "resultMsg": "NORMAL_SERVICE"},
+                "body": {"items": {"item": items}, "totalCount": 6},
+            }}
+            return real_httpx.Response(200, json=payload)
+        return real_httpx.Response(500, text="page failed")
+
+    _install_http(monkeypatch, handler)
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=KST)
+    provider = SearchProvider()
+    plan = _auto(_service(provider, now), "서울 오늘 날씨 알려 줘")
+    assert requests == ["1", "2"]
+    assert provider.search_queries == ["서울 오늘 날씨 알려 줘"]
+    assert plan.prepared is not None
+
+
+def test_partial_end_date_notes_last_forecast_hour(monkeypatch) -> None:
+    monkeypatch.setenv("PADIEM_CHAT_KMA_SERVICE_KEY", KEY)
+
+    async def handler(request):
+        params = request.url.params
+        nx, ny = params["nx"], params["ny"]
+        items = []
+        for day, times in (("20261228", ("0600", "1200", "1800", "2100")),
+                           ("20261229", ("0600", "1200"))):
+            for time in times:
+                items.extend([
+                    _item(nx, ny, day, time, "SKY", "1"),
+                    _item(nx, ny, day, time, "PTY", "0"),
+                    _item(nx, ny, day, time, "POP", "10"),
+                ])
+            items.extend([
+                _item(nx, ny, day, "0600", "TMN", "1"),
+                _item(nx, ny, day, "1500", "TMX", "7"),
+            ])
+        return real_httpx.Response(200, json=_payload(items))
+
+    _install_http(monkeypatch, handler)
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=KST)
+    prepared = asyncio.run(_prepare("서울 내일 날씨 알려 줘", now=now))
+    assert prepared is not None
+    assert "2026-12-29 (화)" in prepared.context
+    assert "이 날짜는 12시까지만 예보가 있음" in prepared.context
+    today = asyncio.run(_prepare("서울 오늘 날씨 알려 줘", now=now))
+    assert today is not None
+    assert "이 날짜는" not in today.context

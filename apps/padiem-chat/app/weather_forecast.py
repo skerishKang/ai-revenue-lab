@@ -26,7 +26,7 @@ from padiem_ai_core.grounding_runtime import (
     PreparedGrounding,
     prepare_combined_grounding_context,
 )
-from padiem_ai_core.search_decision import asks_weather_forecast
+from padiem_ai_core.search_decision import NOUN_PARTICLES, asks_weather_forecast
 
 from . import httpx_compat as httpx
 from .native_calendar_when import days_in
@@ -39,6 +39,7 @@ _PUBLICATION_HOURS = (2, 5, 8, 11, 14, 17, 20, 23)
 _PUBLICATION_DELAY = timedelta(minutes=10)
 _MISSING_NUMBER = 900
 _PROVINCE_SUFFIXES = ("특별자치시", "특별자치도", "특별시", "광역시", "도")
+_LEVEL2_SUFFIXES = ("도", "시", "군", "구")
 _NEEDED_CATEGORIES = frozenset({"TMN", "TMX", "SKY", "PTY", "POP"})
 _SKY_TEXT = {"1": "맑음", "3": "구름많음", "4": "흐림"}
 _PTY_TEXT = {"0": "없음", "1": "비", "2": "비/눈", "3": "눈", "4": "소나기"}
@@ -77,12 +78,29 @@ class _RegionUnit:
     level: int
     region: ResolvedRegion
     variants: tuple[str, ...]
+    kind: str
+    right_mode: str
+
+
+@dataclass(frozen=True, slots=True)
+class _AliasUnit:
+    region: ResolvedRegion
+    variants: tuple[str, ...]
+    is_province: bool
 
 
 @dataclass(frozen=True, slots=True)
 class _RegionTable:
     units: tuple[_RegionUnit, ...]
-    aliases: dict[str, str]
+    aliases: tuple[_AliasUnit, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Match:
+    region: ResolvedRegion
+    variant: str
+    kind: str
+    level: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +109,13 @@ class _Reading:
     date: str
     time: str
     value: Any
+
+
+@dataclass(frozen=True, slots=True)
+class _Page:
+    readings: tuple[_Reading, ...]
+    total_count: int
+    item_count: int
 
 
 _REGION_TABLE: _RegionTable | None = None
@@ -112,6 +137,20 @@ def _has_two_chars(value: str) -> bool:
     return bool(value[1:])
 
 
+def _more_than_one(values: list[Any]) -> bool:
+    return bool(values[1:])
+
+
+def _compact_with_positions(text: str) -> tuple[str, tuple[int, ...]]:
+    chars: list[str] = []
+    positions: list[int] = []
+    for index, char in enumerate(text):
+        if not char.isspace():
+            chars.append(char)
+            positions.append(index)
+    return "".join(chars), tuple(positions)
+
+
 def _province_variants(name: str) -> tuple[str, ...]:
     variants = {name}
     for suffix in _PROVINCE_SUFFIXES:
@@ -123,16 +162,32 @@ def _province_variants(name: str) -> tuple[str, ...]:
     return tuple(v for v in variants if v)
 
 
+def _alias_short(name: str) -> str:
+    for suffix in _PROVINCE_SUFFIXES:
+        if name.endswith(suffix):
+            trimmed = name.removesuffix(suffix)
+            if _has_two_chars(trimmed):
+                return trimmed
+            break
+    return name
+
+
 def _sigungu_variants(name: str) -> tuple[str, ...]:
     variants = {name}
-    split = re.match(r"^(.+?시)(.+)$", name)
+    split = re.match(r"^(.+?시)(.+구)$", name)
     if split:
         city, rest = split.group(1), split.group(2)
         variants.add(city.removesuffix("시") + rest)
-    if name.endswith(("구", "군")):
-        short = name.removesuffix("구").removesuffix("군")
-        if _has_two_chars(short):
-            variants.add(short)
+        variants.add(rest)
+        rest_short = rest.removesuffix("구")
+        if _has_two_chars(rest_short):
+            variants.add(rest_short)
+    for suffix in ("시", "군", "구"):
+        if name.endswith(suffix):
+            short = name.removesuffix(suffix)
+            if _has_two_chars(short):
+                variants.add(short)
+            break
     return tuple(v for v in variants if _has_two_chars(v))
 
 
@@ -141,16 +196,20 @@ def _load_regions() -> _RegionTable:
     if _REGION_TABLE is not None:
         return _REGION_TABLE
     path = Path(__file__).with_name("kma_grid_regions.tsv")
-    aliases: dict[str, str] = {}
+    alias_rows: list[tuple[tuple[str, ...], str, str, str]] = []
     raw_rows: list[tuple[str, str, str, int, int]] = []
     for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line:
             continue
         if line.startswith("# 별칭:"):
-            parts = line.split(":", 1)[1].strip().split("\t")
+            parts = line.split(":", 1)[1].lstrip().split("\t")
             if parts[1:]:
-                aliases[parts[0].strip()] = parts[1].strip()
+                names = tuple(part.strip() for part in parts[0].split(",") if part.strip())
+                sigungu = parts[2].strip() if parts[2:] else ""
+                dong = parts[3].strip() if parts[3:] else ""
+                if names:
+                    alias_rows.append((names, parts[1].strip(), sigungu, dong))
             continue
         if line.startswith("#"):
             continue
@@ -160,50 +219,206 @@ def _load_regions() -> _RegionTable:
         sido, sigungu, dong = parts[0].strip(), parts[1].strip(), parts[2].strip()
         raw_rows.append((sido, sigungu, dong, int(parts[3]), int(parts[4])))
 
+    row_lookup = {
+        (sido, sigungu, dong): (x, y)
+        for sido, sigungu, dong, x, y in raw_rows
+    }
     units: list[_RegionUnit] = []
     for sido, sigungu, dong, x, y in raw_rows:
-        level = 3 if dong else 2 if sigungu else 1
-        if level == 1:
-            label = sido
-            for alias, target in aliases.items():
-                if target == sido and _normalize(alias) != _normalize(sido):
-                    label = f"{alias}({sido})"
-                    break
-            variants = set(_province_variants(sido))
-            for alias, target in aliases.items():
-                if target == sido:
-                    variants.update(_province_variants(alias))
-                elif alias == sido:
-                    variants.update(_province_variants(target))
-            variants = tuple(sorted((v for v in variants if v), key=len, reverse=True))
-        elif level == 2:
-            label = f"{sido} {sigungu}"
-            variants = _sigungu_variants(sigungu)
+        if not sigungu and not dong:
+            region = ResolvedRegion(sido, "", "", x, y, sido)
+            unit = _RegionUnit(1, region, _province_variants(sido), "explicit", "loose")
+        elif sigungu and not dong:
+            region = ResolvedRegion(sido, sigungu, "", x, y, f"{sido} {sigungu}")
+            unit = _RegionUnit(2, region, _sigungu_variants(sigungu), "explicit", "level2")
         else:
-            label = f"{sido} {sigungu} {dong}"
-            variants = (dong,) if dong[1:] else ()
-        if not variants:
+            variants = (dong,) if _has_two_chars(dong) else ()
+            if not variants:
+                continue
+            region = ResolvedRegion(sido, sigungu, dong, x, y, f"{sido} {sigungu} {dong}")
+            unit = _RegionUnit(3, region, variants, "explicit", "dong")
+        units.append(unit)
+
+    explicit_cities = {
+        (sido, sigungu) for sido, sigungu, dong, _x, _y in raw_rows
+        if sigungu and not dong
+    }
+    split_groups: dict[tuple[str, str], list[tuple[str, str, str, int, int]]] = {}
+    for sido, sigungu, dong, x, y in raw_rows:
+        if dong or not sigungu:
             continue
-        region = ResolvedRegion(sido, sigungu, dong, x, y, label)
-        units.append(_RegionUnit(level, region, variants))
-    _REGION_TABLE = _RegionTable(tuple(units), aliases)
+        found = re.match(r"^(.+?시)(.+구)$", sigungu)
+        if not found:
+            continue
+        city = found.group(1)
+        if (sido, city) in explicit_cities:
+            continue
+        split_groups.setdefault((sido, city), []).append((sido, sigungu, "", x, y))
+    for (sido, city), children in split_groups.items():
+        avg_x = sum(child[3] for child in children) / len(children)
+        avg_y = sum(child[4] for child in children) / len(children)
+        best = sorted(children, key=lambda child: (
+            (child[3] - avg_x) * (child[3] - avg_x) + (child[4] - avg_y) * (child[4] - avg_y),
+            child[3], child[4], child[1],
+        ))[0]
+        region = ResolvedRegion(sido, city, "", best[3], best[4], f"{sido} {city}")
+        units.append(_RegionUnit(
+            2, region, _sigungu_variants(city), "synthetic", "level2",
+        ))
+
+    aliases: list[_AliasUnit] = []
+    for names, target_sido, target_sigungu, target_dong in alias_rows:
+        target = row_lookup.get((target_sido, target_sigungu, target_dong))
+        if target is None:
+            continue
+        x, y = target
+        is_province = not target_sigungu and not target_dong
+        if is_province:
+            label = target_sido
+        else:
+            label = f"{_alias_short(names[0])}({target_sido})"
+        region = ResolvedRegion(target_sido, target_sigungu, target_dong, x, y, label)
+        variants: set[str] = set()
+        for name in names:
+            variants.update(_province_variants(name))
+        aliases.append(_AliasUnit(region, tuple(variants), is_province))
+    _REGION_TABLE = _RegionTable(tuple(units), tuple(aliases))
     return _REGION_TABLE
 
 
-def _matching(units: list[_RegionUnit], level: int, normalized: str) -> list[ResolvedRegion]:
-    found: dict[tuple[str, str, str, int, int], ResolvedRegion] = {}
-    for unit in units:
-        if unit.level != level:
+def _suffix_boundary(remainder: str, suffixes: tuple[str, ...]) -> bool:
+    for suffix in sorted(suffixes, key=len, reverse=True):
+        if remainder.startswith(suffix):
+            rest = remainder[len(suffix):]
+            if not rest or not rest[0].isalnum():
+                return True
+    return False
+
+
+def _left_ok(text: str, original_index: int) -> bool:
+    if original_index == 0:
+        return True
+    return not text[original_index - 1].isalnum()
+
+
+def _right_ok(text: str, next_index: int, mode: str) -> bool:
+    if next_index >= len(text):
+        return True
+    char = text[next_index]
+    if not char.isalnum():
+        return True
+    if mode == "loose":
+        return True
+    remainder = text[next_index:]
+    if mode == "level2" and _suffix_boundary(remainder, _LEVEL2_SUFFIXES):
+        return True
+    return _suffix_boundary(remainder, NOUN_PARTICLES)
+
+
+def _match_variant(
+    variants: tuple[str, ...], text: str, normalized: str,
+    positions: tuple[int, ...], right_mode: str,
+) -> str | None:
+    best = None
+    for variant in variants:
+        candidate = _normalize(variant)
+        if not candidate:
             continue
-        if any(variant in normalized for variant in unit.variants):
-            region = unit.region
-            found[(region.sido, region.sigungu, region.dong, region.x, region.y)] = region
+        start = 0
+        while True:
+            index = normalized.find(candidate, start)
+            if index < 0:
+                break
+            last = index + len(candidate) - 1
+            if (_left_ok(text, positions[index])
+                    and _right_ok(text, positions[last] + 1, right_mode)):
+                if best is None or len(candidate) > len(best):
+                    best = candidate
+                break
+            start = index + 1
+    return best
+
+
+def _collect_matches(
+    table: _RegionTable, text: str, normalized: str, positions: tuple[int, ...],
+) -> tuple[list[_Match], list[_Match], list[_Match], list[_Match]]:
+    provinces: list[_Match] = []
+    level2: list[_Match] = []
+    level3: list[_Match] = []
+    for unit in table.units:
+        variant = _match_variant(unit.variants, text, normalized, positions, unit.right_mode)
+        if variant is None:
+            continue
+        match = _Match(unit.region, variant, unit.kind, unit.level)
+        if unit.level == 1:
+            provinces.append(match)
+        elif unit.level == 2:
+            level2.append(match)
+        else:
+            level3.append(match)
+    alias_provinces: list[_Match] = []
+    alias_places: list[_Match] = []
+    for alias in table.aliases:
+        variant = _match_variant(alias.variants, text, normalized, positions, "alias")
+        if variant is None:
+            continue
+        kind = "alias_province" if alias.is_province else "alias_place"
+        match = _Match(alias.region, variant, kind, 1 if alias.is_province else 3)
+        if alias.is_province:
+            alias_provinces.append(match)
+        else:
+            alias_places.append(match)
+    return provinces + alias_provinces, level2, level3, alias_places
+
+
+def _unique_matches(matches: list[_Match]) -> list[_Match]:
+    found: dict[tuple[str, str, str, int, int, str], _Match] = {}
+    for match in matches:
+        region = match.region
+        key = (region.sido, region.sigungu, region.dong, region.x, region.y, region.label)
+        previous = found.get(key)
+        if previous is None or len(match.variant) > len(previous.variant):
+            found[key] = match
     return list(found.values())
 
 
-def _pick_unique(candidates: list[ResolvedRegion]) -> ResolvedRegion | None:
-    if len(candidates) == 1:
-        return candidates[0]
+def _drop_synthetic(matches: list[_Match]) -> list[_Match]:
+    explicit = [match for match in matches if match.kind != "synthetic"]
+    kept = []
+    for match in matches:
+        if match.kind == "synthetic":
+            has_child = any(
+                other.region.sido == match.region.sido
+                and other.region.sigungu != match.region.sigungu
+                and other.region.sigungu.startswith(match.region.sigungu)
+                for other in explicit
+            )
+            if has_child:
+                continue
+        kept.append(match)
+    return _unique_matches(kept)
+
+
+def _choose_explicit(level2: list[_Match], level3: list[_Match]) -> ResolvedRegion | None:
+    level2 = _drop_synthetic(_unique_matches(level2))
+    level3 = _unique_matches(level3)
+    if level3:
+        if level2:
+            pairs = {(match.region.sido, match.region.sigungu) for match in level2}
+            sidos = {match.region.sido for match in level2}
+            related = [
+                match for match in level3
+                if (match.region.sido, match.region.sigungu) in pairs
+                or match.region.sido in sidos
+            ]
+            if not related:
+                return None
+            level3 = related
+        unique = _unique_matches(level3)
+        return unique[0].region if len(unique) == 1 else None
+    if level2:
+        unique = _unique_matches(level2)
+        return unique[0].region if len(unique) == 1 else None
     return None
 
 
@@ -211,26 +426,93 @@ def resolve_region(question: str) -> ResolvedRegion | None:
     if not isinstance(question, str) or not question.strip():
         return None
     table = _load_regions()
-    normalized = _normalize(question)
-    units = list(table.units)
-    level1 = _matching(units, 1, normalized)
-    level2 = _matching(units, 2, normalized)
-    level3 = _matching(units, 3, normalized)
-    sidos1 = {item.sido for item in level1}
-    if sidos1:
-        level2 = [item for item in level2 if item.sido in sidos1]
-    level3 = [
-        item for item in level3
-        if (not sidos1 or item.sido in sidos1)
-        and (not level2 or (item.sido, item.sigungu) in {(r.sido, r.sigungu) for r in level2})
-    ]
-    if level3:
-        return _pick_unique(level3)
-    if level2:
-        return _pick_unique(level2)
-    if level1:
-        return _pick_unique(level1)
-    return None
+    text = " ".join(question.casefold().split())
+    normalized, positions = _compact_with_positions(text)
+    provinces, level2, level3, alias_spec = _collect_matches(
+        table, text, normalized, positions,
+    )
+    provinces = _unique_matches(provinces)
+    level2 = _unique_matches(level2)
+    level3 = _unique_matches(level3)
+    alias_spec = _unique_matches(alias_spec)
+
+    if provinces:
+        if _more_than_one(provinces):
+            return None
+        province = provinces[0]
+        province_sido = province.region.sido
+        level2_in = [match for match in level2 if match.region.sido == province_sido]
+        level3_in = [match for match in level3 if match.region.sido == province_sido]
+        outside = [
+            match for match in level2 + level3
+            if match.region.sido != province_sido
+        ]
+        alias_same = [match for match in alias_spec if match.region.sido == province_sido]
+        alias_other = [match for match in alias_spec if match.region.sido != province_sido]
+        if level2_in or level3_in:
+            inside_variants = {
+                _normalize(match.variant) for match in level2_in + level3_in
+            }
+            if any(_normalize(match.variant) not in inside_variants for match in outside):
+                return None
+            if any(_normalize(match.variant) not in inside_variants for match in alias_other):
+                return None
+            if level2_in and not level3_in:
+                province_variant = _normalize(province.variant)
+                if all(_normalize(match.variant) == province_variant for match in level2_in):
+                    return province.region
+            chosen = _choose_explicit(level2_in, level3_in)
+            if chosen is not None:
+                return chosen
+            if alias_same:
+                unique_alias = _unique_matches(alias_same)
+                if len(unique_alias) == 1:
+                    return unique_alias[0].region
+                return None
+            return province.region
+        if outside or alias_other:
+            return None
+        if alias_same:
+            unique_alias = _unique_matches(alias_same)
+            if len(unique_alias) == 1:
+                return unique_alias[0].region
+            return None
+        return province.region
+
+    level2 = _drop_synthetic(level2)
+    if alias_spec:
+        unique_aliases = _unique_matches(alias_spec)
+        if _more_than_one(unique_aliases):
+            return None
+        alias = unique_aliases[0]
+        target_sido = alias.region.sido
+        explicit = level2 + level3
+        inside = [match for match in explicit if match.region.sido == target_sido]
+        outside = [match for match in explicit if match.region.sido != target_sido]
+        if inside:
+            chosen = _choose_explicit(
+                [match for match in level2 if match.region.sido == target_sido],
+                [match for match in level3 if match.region.sido == target_sido],
+            )
+            if chosen is None:
+                return None
+            inside_variants = {_normalize(match.variant) for match in inside}
+            alias_variant = _normalize(alias.variant)
+            outside_other = [
+                match for match in outside
+                if _normalize(match.variant) != alias_variant
+            ]
+            if any(_normalize(match.variant) not in inside_variants
+                   for match in outside_other):
+                return None
+            return chosen
+        if explicit:
+            if all(_normalize(match.variant) == _normalize(alias.variant)
+                   for match in explicit):
+                return alias.region
+            return None
+        return alias.region
+    return _choose_explicit(level2, level3)
 
 
 def latest_forecast_base(now: datetime | None = None) -> tuple[str, str]:
@@ -265,7 +547,7 @@ def _target_dates(question: str, today: date) -> tuple[date, ...] | None:
     return tuple(sorted(out))
 
 
-def _parse_payload(payload: Any, nx: int, ny: int) -> tuple[_Reading, ...] | None:
+def _parse_payload(payload: Any, nx: int, ny: int) -> _Page | None:
     if not isinstance(payload, dict):
         return None
     response = payload.get("response")
@@ -304,7 +586,19 @@ def _parse_payload(payload: Any, nx: int, ny: int) -> tuple[_Reading, ...] | Non
         if not re.fullmatch(r"\d{8}", fcst_date) or not re.fullmatch(r"\d{4}", fcst_time):
             return None
         readings.append(_Reading(category, fcst_date, fcst_time, raw.get("fcstValue")))
-    return tuple(readings) if readings else None
+    if not readings:
+        return None
+    total_raw = body.get("totalCount")
+    if total_raw in (None, ""):
+        total_count = len(items)
+    else:
+        try:
+            total_count = int(total_raw)
+        except (TypeError, ValueError):
+            return None
+        if total_count < 0:
+            return None
+    return _Page(tuple(readings), total_count, len(items))
 
 
 def _number(value: Any) -> float | None:
@@ -338,22 +632,27 @@ def _code_text(value: Any, mapping: dict[str, str]) -> str | None:
     return mapping.get(text)
 
 
-def _day_lines(day: date, readings: tuple[_Reading, ...], region: ResolvedRegion) -> list[str] | None:
+def _day_slots(readings: tuple[_Reading, ...], key: str) -> dict[str, dict[str, Any]]:
+    slots: dict[str, dict[str, Any]] = {}
+    for item in readings:
+        if item.date == key and item.category in {"SKY", "PTY", "POP"}:
+            slots.setdefault(item.time, {})[item.category] = item.value
+    return slots
+
+
+def _day_lines(day: date, readings: tuple[_Reading, ...]) -> list[str] | None:
     key = day.strftime("%Y%m%d")
     day_readings = [item for item in readings if item.date == key]
     if not day_readings:
         return None
     tmn = None
     tmx = None
-    slots: dict[str, dict[str, Any]] = {}
     for item in day_readings:
         if item.category == "TMN" and tmn is None:
             tmn = _number(item.value)
         elif item.category == "TMX" and tmx is None:
             tmx = _number(item.value)
-        elif item.category in {"SKY", "PTY", "POP"}:
-            slots.setdefault(item.time, {})[item.category] = item.value
-
+    slots = _day_slots(readings, key)
     lines = [
         f"날짜: {day.isoformat()} ({_WEEKDAYS[day.weekday()]})",
         f"최저 기온: {_format_number(tmn) + '℃' if tmn is not None else '없음'}",
@@ -378,6 +677,28 @@ def _day_lines(day: date, readings: tuple[_Reading, ...], region: ResolvedRegion
     return lines if usable else None
 
 
+def _partial_end_note(
+    day: date, readings: tuple[_Reading, ...],
+) -> str | None:
+    key = day.strftime("%Y%m%d")
+    last_date = max(item.date for item in readings)
+    if key != last_date:
+        return None
+    day_times = sorted(_day_slots(readings, key))
+    if not day_times:
+        return None
+    other_times = [
+        time_key for item in readings
+        if item.date != key and item.category in {"SKY", "PTY", "POP"}
+        for time_key in (item.time,)
+    ]
+    compare_max = max(other_times) if other_times else "2400"
+    if int(day_times[-1]) >= int(compare_max):
+        return None
+    hour, _minute = divmod(int(day_times[-1]), 100)
+    return f"이 날짜는 {hour}시까지만 예보가 있음"
+
+
 def _build_snippet(
     region: ResolvedRegion,
     base_date: str,
@@ -400,11 +721,14 @@ def _build_snippet(
         f"발표 시각: {base_display} ({base_time}, KST)",
     ]
     for day in targets:
-        day_lines = _day_lines(day, readings, region)
+        day_lines = _day_lines(day, readings)
         if day_lines is None:
             return None
         lines.append("")
         lines.extend(day_lines)
+        note = _partial_end_note(day, readings)
+        if note is not None:
+            lines.append(note)
     lines.append("")
     lines.append(f"출처: 기상청 단기예보 ({KMA_SOURCE_URL})")
     return "\n".join(lines)
@@ -441,10 +765,13 @@ async def _get_json(url: str, timeout_seconds: float, service_key: str) -> Any:
             logger.removeFilter(secret_filter)
 
 
-def _request_url(region: ResolvedRegion, base_date: str, base_time: str, service_key: str) -> str:
+def _request_url(
+    region: ResolvedRegion, base_date: str, base_time: str,
+    service_key: str, page_no: int,
+) -> str:
     params = {
         "numOfRows": "1000",
-        "pageNo": "1",
+        "pageNo": str(page_no),
         "dataType": "JSON",
         "base_date": base_date,
         "base_time": base_time,
@@ -452,6 +779,36 @@ def _request_url(region: ResolvedRegion, base_date: str, base_time: str, service
         "ny": str(region.y),
     }
     return KMA_ENDPOINT + "?serviceKey=" + quote(service_key, safe="%") + "&" + urlencode(params)
+
+
+async def _fetch_readings(
+    region: ResolvedRegion, base_date: str, base_time: str,
+    service_key: str, timeout_seconds: float,
+) -> tuple[_Reading, ...] | None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_seconds
+    page_no = 1
+    readings: list[_Reading] = []
+    received = 0
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return None
+        url = _request_url(region, base_date, base_time, service_key, page_no)
+        payload = await _get_json(url, remaining, service_key)
+        if payload is None:
+            return None
+        page = _parse_payload(payload, region.x, region.y)
+        if page is None:
+            return None
+        readings.extend(page.readings)
+        received += page.item_count
+        if received >= page.total_count:
+            break
+        if not page.item_count:
+            return None
+        page_no += 1
+    return tuple(readings) if readings else None
 
 
 async def _load_readings(
@@ -466,11 +823,9 @@ async def _load_readings(
     if key in _FORECAST_CACHE:
         return _FORECAST_CACHE[key]
     timeout_seconds = KMA_REQUEST_TIMEOUT_SECONDS
-    payload = await _get_json(
-        _request_url(region, base_date, base_time, service_key),
-        timeout_seconds, service_key,
+    readings = await _fetch_readings(
+        region, base_date, base_time, service_key, timeout_seconds,
     )
-    readings = _parse_payload(payload, region.x, region.y)
     if readings is not None:
         _FORECAST_CACHE[key] = readings
     return readings
