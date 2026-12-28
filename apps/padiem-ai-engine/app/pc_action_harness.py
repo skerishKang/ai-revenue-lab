@@ -12,6 +12,8 @@ import json
 import re
 from typing import Any
 
+from padiem_ai_core.pc_look_words import LOOK_WORD
+
 _ROLES = {"user", "assistant", "tool_result"}
 _SOURCES = {"list", "file", "web", "mail", "unknown"}
 _KEYS = {"role", "content", "source", "visible", "paths"}
@@ -215,6 +217,28 @@ def _observation_paths(observations) -> list[str]:
 class PcActionHarness:
     def __init__(self, records=()):
         self.records = parse_pc_action_context(records)
+
+    def read_material(self, observations=()) -> bool:
+        """이번 말 뒤에 파일, 웹, 메일의 내용을 읽었는가."""
+        last = max((i for i, row in enumerate(self.records) if row["role"] == "user"), default=-1)
+        return (any(row["role"] == "tool_result" and row.get("source") != "list" for row in self.records[last + 1:])
+                or any(_external_material_observation(row) for row in observations))
+
+    def asked_for(self, tool_id: str, path=None, observations=()) -> bool:
+        """회원이 이번 말로 이 작업을 시켰는가. 내용을 읽은 뒤에는 그 파일의 이름까지 회원의 말에 있어야 한다.
+
+        "저장된 견적서 읽어 줘"처럼 바꾸는 말 뒤에 보는 말이 오면 보려는 부탁으로 읽는다.
+        """
+        speech = next((row["content"] for row in reversed(self.records) if row["role"] == "user"), "")
+        if tool_id not in _OPS or not _intent(_OPS[tool_id], speech):
+            return False
+        plain = _QUOTED.sub("", speech)
+        if LOOK_WORD.search(plain, max(match.end() for match in _INTENT[_OPS[tool_id]].finditer(plain))):
+            return False
+        if not self.read_material(observations):
+            return True
+        name = _normal(path).rsplit("/", 1)[-1].rsplit(".", 1)[0] if isinstance(path, str) else ""
+        return bool(name) and name in _normal(speech)
 
     def question(self, tool_id: str, arguments: Mapping[str, Any], *, observations=(), preceding_tool_ids=()) -> str | None:
         op = _OPS.get(tool_id)
