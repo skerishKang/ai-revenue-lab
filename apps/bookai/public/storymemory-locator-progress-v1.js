@@ -19,10 +19,13 @@ function unitKeyOfLocator(locator){
 function sanitizeOpenedUnits(raw){
   if(!Array.isArray(raw)) return [];
   var out=[];
+  var seen=new Set();
   for(var i=0;i<raw.length && out.length<MAX_OPENED_UNITS;i++){
     var v=raw[i];
     if(typeof v!=='string' || !v || v.length>160) continue;
-    if(out.indexOf(v)<0) out.push(v);
+    if(seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
   }
   return out;
 }
@@ -87,6 +90,25 @@ function compareLocators(a,b){
   }
   return 0;
 }
+// The account (or the server on a pull) keeps its order and its places at the cap.
+// Ignore differences in revision, field order and chapter order when comparing content.
+function mergeProgress(base, extra, preferExtra){
+  const first = sanitizeOpenedUnits(base.opened_units);
+  const units = sanitizeOpenedUnits(first.concat(sanitizeOpenedUnits(extra.opened_units)));
+  const mode = value => READING_MODES.includes(value.reading_mode) ? value.reading_mode : null;
+  const reading = preferExtra ? mode(extra) || mode(base) : mode(base) || mode(extra);
+  function later(field){
+    const a = typeof base[field] === 'string' ? base[field] : null;
+    const b = typeof extra[field] === 'string' ? extra[field] : null;
+    return compareLocators(a, b) < 0 ? b : a;
+  }
+  const furthest = later('furthest_read_locator');
+  const ceiling = later('knowledge_ceiling_locator');
+  if(units.length === first.length && furthest === base.furthest_read_locator &&
+      ceiling === base.knowledge_ceiling_locator && reading === mode(base)) return base;
+  return {...base, opened_units:units, reading_mode:reading,
+    furthest_read_locator:furthest, knowledge_ceiling_locator:ceiling};
+}
 function loadStore(){
   try{
     var raw=BookAIStorage.getItem(STORAGE_KEY);
@@ -94,7 +116,22 @@ function loadStore(){
     var p=JSON.parse(raw);
     if(!p || typeof p!=='object' || p.version!==VERSION || typeof p.works!=='object' || Array.isArray(p.works)) return {version:VERSION, works:{}};
     var out={version:VERSION, works:{}};
-    for(var k in p.works){ if(!Object.prototype.hasOwnProperty.call(p.works,k)) continue; var v=p.works[k]; if(!v || typeof v!=='object') continue; if(typeof v.furthest_read_locator!=='string' || !v.furthest_read_locator) continue; if(typeof v.knowledge_ceiling_locator!=='string' || !v.knowledge_ceiling_locator) continue; var fr=String(v.furthest_read_locator), kc=String(v.knowledge_ceiling_locator); if(!isLocatorCompatibleWithWork(fr,k) || !isLocatorCompatibleWithWork(kc,k)) continue; if(locatorWorkFamily(fr)!==locatorWorkFamily(kc)) continue; if(fr!==kc) continue; out.works[k]={furthest_read_locator:fr, knowledge_ceiling_locator:kc, opened_units:sanitizeOpenedUnits(v.opened_units), reading_mode:(READING_MODES.indexOf(v.reading_mode)>=0?v.reading_mode:null), updatedAt: Number(v.updatedAt)||Date.now()}; }
+    for(var k in p.works){
+      if(!Object.prototype.hasOwnProperty.call(p.works,k)) continue;
+      const v=p.works[k];
+      if(!v || typeof v!=='object') continue;
+      // Both fields must be the same nonempty locator. Check its work once.
+      const locator=v.furthest_read_locator;
+      if(typeof locator!=='string' || !locator || locator!==v.knowledge_ceiling_locator) continue;
+      if(!isLocatorCompatibleWithWork(locator,k)) continue;
+      out.works[k]={
+        furthest_read_locator:locator,
+        knowledge_ceiling_locator:locator,
+        opened_units:sanitizeOpenedUnits(v.opened_units),
+        reading_mode:READING_MODES.includes(v.reading_mode)?v.reading_mode:null,
+        updatedAt:Number(v.updatedAt)||Date.now()
+      };
+    }
     return out;
   }catch(_){ return {version:VERSION, works:{}}; }
 }
@@ -175,7 +212,7 @@ function syncVisibleToProgress(){
     return advanceProgress(wk, latest);
   }catch(_){ return null; }
 }
-window.storyMemoryReadingProgress={ STORAGE_KEY:STORAGE_KEY, VERSION:VERSION };
+window.storyMemoryReadingProgress={ STORAGE_KEY:STORAGE_KEY, VERSION:VERSION, mergeProgress:mergeProgress };
 window.storyMemoryGetReadingProgressV1=getProgress;
 window.storyMemoryAdvanceReadingProgressV1=advanceProgress;
 window.storyMemoryResetReadingProgressV1=resetProgress;
