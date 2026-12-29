@@ -75,7 +75,16 @@
       return !!body&&body.error==='auth_unavailable';
     }catch(_){return false;}
   }
-  async function refreshSession(){
+  let generation=0;
+  let leaving=false;
+  let checking=null;
+  function refreshSession(){
+    if(leaving)return Promise.resolve(authenticated);
+    if(checking)return checking;
+    checking=readSession(++generation).finally(()=>{checking=null;});
+    return checking;
+  }
+  async function readSession(serial){
     try {
       let response=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store'});
       if(await authUnavailable(response))return authenticated;
@@ -90,9 +99,30 @@
           data=await response.json();
         }
       }
-      authenticated=data.authenticated===true;
-      accountId=authenticated&&/^sub_[A-Za-z0-9_-]+$/.test(data.account_id||'')?data.account_id:null;
-    } catch(_){authenticated=false;accountId=null;}
+      if(serial!==generation||leaving)return authenticated;
+      const signed=data.authenticated===true;
+      const next=signed&&/^sub_[A-Za-z0-9_-]+$/.test(data.account_id||'')?data.account_id:null;
+      if(next&&next!==accountId){
+        await window.BookAISync?.pause();
+        if(serial!==generation||leaving)return authenticated;
+        try{
+          const move=await window.BookAILocalDB.selectAccount(next);
+          if(move.reloading)return false;
+        }catch(error){
+          // Never present the previous person's DOM as a successful new login.
+          window.BookAILocalDB.block();
+          return false;
+        }
+      }
+      if(serial!==generation||leaving)return authenticated;
+      authenticated=signed;
+      accountId=next;
+      if(next)window.BookAISync?.resume();
+    }catch(_){
+      if(leaving||serial!==generation)return authenticated;
+      authenticated=false;
+      accountId=null;
+    }
     show();updateAccountDot();maybeCelebrateLogin();
     window.dispatchEvent(new CustomEvent('bookai-session',{detail:{authenticated,accountId}}));
     return authenticated;
@@ -109,31 +139,45 @@
       else location.assign('/auth/login');
       return;
     }
+    if(leaving)return;
+    leaving=true;
+    generation++;
     primary.disabled=true;
+    let closed=false;
     try{
-      /* #10601: 로그아웃하면 이 기기에 남은 그 사람 기록을 지운다. 서버에 이미 올라간 기록은
-         다시 로그인할 때 그대로 내려받는다. 올리지 못한 기록이 남아 있으면 지우지 않고 알린다. */
-      let released={released:false,pending:0};
-      try{
-        if(window.BookAISync&&typeof window.BookAISync.syncNow==='function')await window.BookAISync.syncNow();
-      }catch(_){}
-      try{
-        if(window.BookAILocalDB&&typeof window.BookAILocalDB.releaseAccount==='function')released=await window.BookAILocalDB.releaseAccount();
-      }catch(_){}
+      const sync=window.BookAISync;
+      try{await sync?.syncNow();}catch(_){}
+      await sync?.pause();
+      await window.BookAILocalDB.flush();
       const result=await fetch('/auth/logout',{method:'POST',credentials:'same-origin'});
       if(!result.ok)throw Error('logout_failed');
-      authenticated=false;accountId=null;show();updateAccountDot();window.dispatchEvent(new CustomEvent('bookai-session',{detail:{authenticated:false,accountId:null}}));
-      if(released&&released.released===true){
-        /* 새로 열지 않고 그 자리에서 손님 화면으로 다시 그린다(시험이 보는 로그인 표시를 그대로 지킨다). */
-        try{window.loadUserMemories?.();window.renderUserMemoryList?.();}catch(_){}
-        try{window.loadAnnotations?.();}catch(_){}
-        try{window.showScreen?.('library');window.renderLibrary?.();}catch(_){}
-      }else if(released&&released.pending)copy.textContent='아직 계정에 올리지 못한 기록 '+released.pending+'개가 이 기기에 남아 있습니다. 연결이 되면 다시 로그인해 주세요.';
-    }catch(_){primary.disabled=false;copy.textContent='로그아웃하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.';}
+      closed=true;
+      const switched=await window.BookAILocalDB.releaseAccount();
+      if(switched.reloading)return;
+      authenticated=false;
+      accountId=null;
+      show();
+      updateAccountDot();
+      window.dispatchEvent(new CustomEvent('bookai-session',{detail:{authenticated:false,accountId:null}}));
+    }catch(_){
+      if(closed){
+        window.BookAILocalDB.block();
+        return;
+      }
+      copy.textContent='로그아웃하지 못했습니다. 연결과 저장 공간을 확인한 뒤 다시 시도해 주세요.';
+    }finally{
+      if(!closed||!authenticated){
+        leaving=false;
+        primary.disabled=false;
+        window.BookAISync?.resume();
+      }
+    }
   },true);
   document.getElementById('todayCloudButton')?.addEventListener('click',()=>queueMicrotask(show));
   new MutationObserver(()=>{if(document.body.classList.contains('auth-gate-open'))show();}).observe(document.body,{attributes:true,attributeFilter:['class']});
   function deleted(){
+    generation++;
+    leaving=true;
     authenticated=false;accountId=null;show();updateAccountDot();
     window.dispatchEvent(new CustomEvent('bookai-session',{detail:{authenticated:false,accountId:null}}));
   }

@@ -4837,7 +4837,9 @@ function setReaderContext(ctx={}){
   const stored=readStoredReaderProgress();
   // A phone reader gets the scroll view until it has chosen otherwise; 'page' is
   // only implied once a progress record exists for this context.
-  const defaultMode=(stored.mode==='flow'||stored.mode==='page')?stored.mode:(__smReaderCompactMode()?'flow':'page');
+  const deviceMode=BookAIStorage.getItem('storymemory.viewDefault.v1');
+  const fallbackMode=deviceMode==='flow'||deviceMode==='page'?deviceMode:(__smReaderCompactMode()?'flow':'page');
+  const defaultMode=(stored.mode==='flow'||stored.mode==='page')?stored.mode:fallbackMode;
   readerViewMode=defaultMode;
   if(Number.isFinite(stored.page))readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,stored.page));
   applyReaderViewMode(readerViewMode,{restore:true});

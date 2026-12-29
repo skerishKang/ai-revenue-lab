@@ -89,7 +89,13 @@
       try{preloadScripts(scripts);}
       catch(error){console.warn('bookai_preload_unavailable',error.name);}
       try{await BookAILocalDB.init();}
-      catch(error){console.error('bookai_storage_failed',error&&error.message||error);}
+      catch(error){
+        clearTimeout(deadlineTimer);
+        gate.textContent='기록을 안전하게 열 수 없습니다. 저장 공간을 확인하고 다시 열어 주세요.';
+        if(!gate.isConnected)document.body.append(gate);
+        console.error('bookai_storage_failed',error.name);
+        return false;
+      }
       // 부팅 태그 뒤에 선언되는 탐색 스크립트까지 포함한 뒤 원래 문서 순서로 실행한다.
       if(document.readyState==='loading'){
         await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));

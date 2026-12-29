@@ -5,7 +5,7 @@
   const db = root.BookAILocalDB, endpoint = '/api/bookai/records';
   const enc = new TextEncoder(), MAX_BYTES = 5 * 1024 * 1024;
   let running = null, timer = null, controller = null, epoch = 0, paused = false;
-  let observedAccount = null, rerun = false, booted = false, fullPullRequired = true, lastResult = {state:'idle'};
+  let observedAccount = null, booted = false, fullPullRequired = true, lastResult = {state:'idle'};
   const ready = Promise.resolve(root.BookAIReady).then(() => { booted = true; });
   function showAccountMismatch(show) {
     const doc = root.document;
@@ -27,11 +27,21 @@
     if (paused) return;
     timer = setTimeout(() => { timer = null; syncNow(); }, delay);
   }
+  async function verifyTarget(id,generation,signal){
+    if(!db.isCurrent)return;
+    if(!await db.isCurrent(id))throw Error('session_changed');
+    const response=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store',signal});
+    if(!response.ok)throw Error('session_unavailable');
+    const session=await response.json();
+    if(session.authenticated!==true||session.account_id!==id)throw Error('session_changed');
+    assertSession(id,generation);
+  }
   async function request(path, options, id, generation) {
     assertSession(id, generation);
     controller = new AbortController();
     const timeout = setTimeout(() => controller?.abort(), 15000);
     try {
+      await verifyTarget(id,generation,controller.signal);
       const response = await fetch(path, {
         ...options, credentials:'same-origin', cache:'no-store', signal:controller.signal
       });
@@ -39,6 +49,7 @@
       if (!response.ok) throw Error(response.status === 401 ? 'session_expired' : 'sync_unavailable');
       const data = await response.json();
       assertSession(id, generation);
+      await verifyTarget(id,generation,controller.signal);
       return data;
     } finally { clearTimeout(timeout); controller = null; }
   }
@@ -134,7 +145,13 @@
     if (paused) return Promise.resolve({state:'paused'});
     if (!booted) return ready.then(syncNow);
     clearTimeout(timer); timer = null;
-    if (running) { rerun = true; return running; }
+    if (running) {
+      // A request already in flight can have taken its outbox snapshot before
+      // the caller's edit. Wait for the follow-up, not the old acknowledgement.
+      const id=account();
+      const generation=epoch;
+      return running.then(result=>generation===epoch&&account()===id?syncNow():result);
+    }
     const id = account();
     if (!id || navigator.onLine === false) {
       lastResult = {state:id ? 'offline' : 'local'};
@@ -151,7 +168,6 @@
     }).finally(() => {
       running = null;
       hideBootSyncNote();
-      if (rerun) { rerun = false; schedule(); }
     });
     return running;
   }
@@ -170,6 +186,7 @@
     try { await root.BookAISession?.refresh(); } catch (_) {}
     schedule(0);
   }
+  root.addEventListener('bookai-slot-retired',pause);
   root.addEventListener('bookai-session', sessionChanged);
   root.addEventListener('bookai-storage-change', () => schedule());
   function syncSignedIn(){
@@ -188,7 +205,11 @@
   root.addEventListener('focus',onReturn);
   root.document?.addEventListener?.('visibilitychange',onReturn);
   async function pause(){
-    paused=true;epoch++;rerun=false;clearTimeout(timer);timer=null;controller?.abort();
+    paused=true;
+    epoch++;
+    clearTimeout(timer);
+    timer=null;
+    controller?.abort();
     if(running)await running;
   }
   function resume(){paused=false;fullPullRequired=true;schedule(0);}

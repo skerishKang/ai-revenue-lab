@@ -149,7 +149,10 @@ test('#10601 로그아웃하면 이 기기의 그 사람 기록이 지워지고 
 
   // 다시 로그인하면 서버 기록이 돌아온다.
   srv.state.signedIn = true;
-  await p.reload({ waitUntil: 'domcontentloaded' }); await ready(p);
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  // 계정 칸 전환으로 문서가 교체된다. 이전 문서의 준비 신호를 쓰지 않는다.
+  await p.waitForFunction(()=>window.BookAISession?.getAccountId()===null?false:window.BookAISession?.isAuthenticated());
+  await ready(p);
   await sync(p);
   const back = await p.evaluate(async () => { await BookAILocalDB.flush(); return (JSON.parse(BookAIStorage.getItem('storymemory.userMemories.v1') || '[]')).some((m) => String(m.body || '').includes('로그아웃 시험 메모')); });
   assert.equal(back, true, '기대값: 다시 로그인하면 서버 기록이 그대로 돌아옴');
