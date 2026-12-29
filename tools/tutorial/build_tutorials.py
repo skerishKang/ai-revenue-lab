@@ -71,7 +71,7 @@ ACCOUNT_ENV = "PADIEM_LIVE_STORAGE_STATE"
 #: Media keys, not relative paths: the same text has to work when the files move
 #: to R2 or the Worker's static assets.
 MEDIA_KEY_ROOT = "chat-tutorial"
-PLACEHOLDER = "[화면 준비 중 — 시험 계정 확정 후 촬영]"
+PLACEHOLDER = "이 단계는 글로 안내해요."
 #: help.html carries this marker as an HTML comment until the real connector
 #: flow has been exercised on the deployed host. The unit test ties the two
 #: files together so neither side can drop it alone.
@@ -130,7 +130,7 @@ HELP_COMPARISON = (
         "표현만 다름 — 도움말은 저장 위치까지, 튜토리얼은 결과만 적습니다.",
     ),
     (
-        "로그인이 필요한 항목은 로그인 안내로 안전하게 막아요.",
+        "지난 대화를 보려면 로그인해요.",
         "로그인이 필요한 화면은 열기 전에 로그인 안내로 막습니다.",
         "같음 — 도움말이 로그인 차단과 실행 전 확인을 함께 말합니다.",
     ),
@@ -361,13 +361,10 @@ def _preparation(document: dict) -> str:
     account = _format_numbers(document["account"])
     if guest and account:
         return (
-            f"로그인 없이 {guest}단계까지 볼 수 있어요. "
-            f"{account}단계는 준비된 계정이 필요해 지금은 화면 자리를 비워 두었습니다."
+            f"{guest}단계는 로그인 없이 따라 할 수 있어요. {account}단계는 로그인해 주세요."
         )
     if account:
-        return (
-            "계정이 필요합니다. 시험 계정이 확정되기 전까지는 화면 자리를 비워 두었습니다."
-        )
+        return "로그인한 뒤 따라 해 보세요."
     return "로그인 없이 볼 수 있어요."
 
 
@@ -409,8 +406,6 @@ def render(document: dict) -> str:
                 "",
             ]
         )
-        if step["checked"]:
-            lines.extend([f"**화면에서 확인하는 것:** {step['checked']}", ""])
         if shown:
             lines.extend(
                 [
@@ -425,7 +420,6 @@ def render(document: dict) -> str:
     lines.extend(["## 영상과 자막", ""])
     if document["guest"]:
         guest = _format_numbers(document["guest"])
-        account = _format_numbers(document["account"])
         lines.extend(
             [
                 f"- 영상: `asset://{MEDIA_KEY_ROOT}/{document['key']}/video.webm`",
@@ -433,8 +427,6 @@ def render(document: dict) -> str:
                 f"- 촬영 범위: 게스트 {guest}단계.",
             ]
         )
-        if account:
-            lines.append(f"- 계정 {account}단계는 {PLACEHOLDER}로 두고 같은 키에 이어 찍습니다.")
         lines.append("")
     elif document["key"] in MEDIA_SCENES:
         lines.extend(
@@ -594,11 +586,6 @@ def _step_section(document: dict, step: dict) -> list[str]:
             ),
         ]
     )
-    if step["checked"]:
-        lines.append(
-            '        <p class="chat-help-detail"><strong>화면에서 확인하는 것:</strong> '
-            f'{escape(step["checked"])}</p>'
-        )
     if guest:
         image = f"./assets/{document['key']}/step-{step['number']:02d}.webp"
         lines.extend(
@@ -716,24 +703,13 @@ def render_page(document: dict) -> str:
         )
     if document["guest"]:
         lines.append(
-            f'        <p class="chat-help-detail">촬영 범위: 게스트 '
-            f'{_format_numbers(document["guest"])}단계.</p>'
-        )
-        if document["account"]:
-            lines.append(
-                f'        <p class="chat-help-detail">계정 {_format_numbers(document["account"])}단계는 '
-                f'{escape(PLACEHOLDER)}로 두고 같은 자리에 이어 붙입니다.</p>'
-            )
-    elif media is None:
-        lines.append(
-            '        <p class="chat-help-detail">아직 촬영하지 않았습니다 — 이 시나리오는 계정 '
-            '단계로만 이루어져 있습니다.</p>'
+            f'        <p class="chat-help-detail">로그인 없이 따라 하는 '
+            f'{_format_numbers(document["guest"])}단계 영상이에요.</p>'
         )
     lines.extend(
         [
             '      </section>',
             '    <p class="chat-help-foot">',
-            '      이 안내는 대본에서 자동으로 만들어집니다.',
             '      <a href="./index.html">튜토리얼 목록</a>',
             '      <a href="../help.html">사용 안내</a>',
             '    </p>',
@@ -751,11 +727,11 @@ def render_index(documents: list[dict]) -> str:
         guest = _format_numbers(document["guest"])
         account = _format_numbers(document["account"])
         if guest and account:
-            scope = f"로그인 없이 {guest}단계, {account}단계는 화면 준비 중"
+            scope = f"{guest}단계는 로그인 없이, {account}단계는 로그인한 뒤 따라 해요."
         elif guest:
             scope = f"로그인 없이 {guest}단계"
         else:
-            scope = "계정 준비 중 — 화면 자리만 있습니다"
+            scope = "로그인한 뒤 따라 해요."
         items.extend(
             [
                 '        <li>',
@@ -796,8 +772,7 @@ def render_index(documents: list[dict]) -> str:
         '  </header>',
         '  <main id="tutorialMain" class="chat-help-main">',
         '    <h1>단계별 튜토리얼</h1>',
-        '    <p class="chat-help-lede">화면을 따라가며 익히는 안내입니다. 모든 문서는 시나리오 '
-        '대본에서 자동으로 만들어지고, 로그인이 필요한 단계는 화면 자리만 비워 두었습니다.</p>',
+        '    <p class="chat-help-lede">배우고 싶은 일을 골라 한 단계씩 따라 해 보세요.</p>',
         '    <ul class="tutorial-index">',
     ]
     lines.extend(items)
