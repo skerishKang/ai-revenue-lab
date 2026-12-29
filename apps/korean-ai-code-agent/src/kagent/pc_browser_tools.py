@@ -99,7 +99,10 @@ _SNAPSHOT_LINE = re.compile(
 _PAGE_TITLE = re.compile(r"^-\s*Page Title:\s*(?P<title>.+?)\s*$", re.MULTILINE)
 _PAGE_URL = re.compile(r"^-\s*Page URL:\s*(?P<url>\S+)\s*$", re.MULTILINE)
 _URL_LINE = re.compile(r"^\s*-\s*/url:\s*(?P<url>\S+)\s*$")
+_TEXT_LINE = re.compile(r"^\s*-\s*text:\s*(?P<text>.*)$")
 _HANDLE = re.compile(r"^[0-9a-f]{64}$")
+_CELL_ROLES = frozenset({"cell", "columnheader", "rowheader", "gridcell"})
+_TABLE_ROLES = frozenset({"table", "grid", "treegrid"})
 
 
 class PcBrowserError(RuntimeError):
@@ -446,17 +449,34 @@ def parse_snapshot(snapshot: str, *, preserve_body_text: bool = False) -> list[d
                 nodes[-1]["url"] = pending_url
             pending_url = ""
             continue
+        if preserve_body_text:
+            text_match = _TEXT_LINE.match(line)
+            if text_match:
+                text = text_match.group("text").strip()
+                if text:
+                    nodes.append({
+                        "role": "text", "name": text, "ref": "", "url": "",
+                        "_depth": str(len(line) - len(line.lstrip())), "_text": "",
+                    })
+                continue
         match = _SNAPSHOT_LINE.match(line)
         if not match:
             continue
         name = (match.group("name") or match.group("text") or "").strip()
         role = match.group("role")
-        nodes.append({
+        node = {
             "role": role,
             "name": name if preserve_body_text and role not in _SKIP_ROLES else name[:1024],
             "ref": match.group("ref"),
             "url": "",
-        })
+        }
+        if preserve_body_text:
+            node["_depth"] = str(len(line) - len(line.lstrip()))
+            # Form and other interactive lines carry their current value after
+            # the colon; keep the colon text only for read-only body roles.
+            node["_text"] = ((match.group("text") or "").strip()
+                             if role not in _SKIP_ROLES else "")
+        nodes.append(node)
     return nodes
 
 
@@ -473,16 +493,124 @@ def _links(nodes: list[dict[str, str]]) -> list[dict[str, str]]:
 _SKIP_ROLES = frozenset({"link", "button", "textbox", "checkbox", "radio", "combobox", "tab"})
 
 
-def _body_text(nodes: list[dict[str, str]]) -> str:
-    seen: set[str] = set()
-    lines: list[str] = []
+def _node_segments(node: dict[str, str], *, include_actions: bool = False) -> list[str]:
+    role = node.get("role", "")
+    if role in _SKIP_ROLES and not (include_actions and role in {"link", "button"}):
+        return []
+    name = (node.get("name") or "").strip()
+    text = (node.get("_text") or "").strip()
+    if not name:
+        return [text] if text else []
+    if not text or name == text:
+        return [name]
+    if name in text:
+        return [text]
+    if text in name:
+        return [name]
+    return [name, text]
+
+
+def _cell_parts(node: dict[str, str], parent_segments: tuple[str, ...] = ()) -> list[str]:
+    parts: list[str] = []
+    segments = _node_segments(node, include_actions=True)
+    for segment in segments:
+        if not any(segment == parent or segment in parent for parent in parent_segments):
+            parts.append(segment)
+    child_parent = tuple(segments) if segments else parent_segments
+    for child in node.get("_children", ()):
+        parts.extend(_cell_parts(child, child_parent))
+    return parts
+
+
+def _node_tree(nodes: list[dict[str, str]]) -> list[dict[str, object]]:
+    roots: list[dict[str, object]] = []
+    stack: list[tuple[int, dict[str, object]]] = []
     for node in nodes:
-        name = node["name"]
-        if not name or name in seen or node["role"] in _SKIP_ROLES:
-            continue
-        seen.add(name)
-        lines.append(name)
+        copy: dict[str, object] = dict(node)
+        copy["_children"] = []
+        try:
+            depth = int(copy.get("_depth", "0"))
+        except ValueError:
+            depth = 0
+        while stack and stack[-1][0] >= depth:
+            stack.pop()
+        if stack:
+            stack[-1][1]["_children"].append(copy)  # type: ignore[union-attr]
+        else:
+            roots.append(copy)
+        stack.append((depth, copy))
+    return roots
+
+
+def _structured_body(nodes: list[dict[str, str]]) -> str:
+    roots = _node_tree(nodes)
+    lines: list[str] = []
+
+    def walk(node: dict[str, object], parent_segments: tuple[str, ...],
+             in_table: bool) -> None:
+        role = str(node.get("role", ""))
+        if role in _SKIP_ROLES:
+            return
+        children = node.get("_children", [])
+        if in_table and role == "row":
+            cells = [child for child in children if child.get("role") in _CELL_ROLES]
+            if cells:
+                values = [" ".join(_cell_parts(cell)) for cell in cells]
+                lines.append(" | ".join(values))
+                return
+        segments = _node_segments(node)  # type: ignore[arg-type]
+        emitted: list[str] = []
+        for segment in segments:
+            if any(segment == parent or segment in parent for parent in parent_segments):
+                continue
+            lines.append(segment)
+            emitted.append(segment)
+        child_parent = tuple(emitted) if emitted else parent_segments
+        next_table = in_table or role in _TABLE_ROLES
+        for child in children:
+            walk(child, child_parent, next_table)
+
+    for root in roots:
+        walk(root, (), False)
     return "\n".join(lines)
+
+
+def _flat_body(nodes: list[dict[str, str]]) -> str:
+    lines: list[str] = []
+    index = 0
+    while index < len(nodes):
+        node = nodes[index]
+        if node["role"] == "row":
+            cells: list[str] = []
+            index += 1
+            while index < len(nodes):
+                role = nodes[index]["role"]
+                if role in _CELL_ROLES:
+                    cell: dict[str, object] = dict(nodes[index])
+                    cell["_children"] = []
+                    index += 1
+                    while index < len(nodes) and nodes[index]["role"] in {"link", "button"}:
+                        child = dict(nodes[index])
+                        child["_children"] = []
+                        cell["_children"].append(child)  # type: ignore[union-attr]
+                        index += 1
+                    cells.append(" ".join(_cell_parts(cell)))  # type: ignore[arg-type]
+                    continue
+                break
+            if cells:
+                lines.append(" | ".join(cells))
+                continue
+            lines.extend(_node_segments(node))
+            continue
+        lines.extend(_node_segments(node))
+        index += 1
+    return "\n".join(lines)
+
+
+def _body_text(nodes: list[dict[str, str]]) -> str:
+    if any("_depth" in node for node in nodes):
+        return _structured_body(nodes)
+    return _flat_body(nodes)
 
 
 def store_text(text: str) -> dict[str, str]:
