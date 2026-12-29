@@ -364,6 +364,9 @@ function openGrid(options){
   x.textContent='×';
   x.addEventListener('click',closeGrid);
   head.append(title,count);if(!onSelect)head.append(other);head.append(x);
+  var reading=document.createElement('div');
+  reading.className='sm7573-grid-reading';
+  reading.textContent='읽던 장: '+ctx.chapter+'장';
   var cells=document.createElement('div');
   cells.className='sm7573-grid-cells';
   for(var i=1;i<=ctx.count;i++){
@@ -388,7 +391,7 @@ function openGrid(options){
   var fade=document.createElement('div');
   fade.className='sm7573-grid-fade';
   fade.setAttribute('aria-hidden','true');
-  card.append(head,cells,fadeTop,fade);
+  card.append(head,reading,cells,fadeTop,fade);
   ov.append(card);
   ov.addEventListener('click',function(e){if(e.target===ov)closeGrid();});
   document.body.append(ov);

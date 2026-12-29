@@ -31,6 +31,7 @@ body.smr-open #reader.active .srsg-panel{display:block}
 #reader .ai-panel :is(#aiReadingContext,.ai-t-desk){font-size:12px}
 .srsg-sw button{width:38px;height:24px;border-radius:7px;border:1px solid rgba(45,34,24,.24);padding:0}
 .srsg-sw button.on{outline:2px solid var(--accent);outline-offset:1px}
+.srsg-sw button.on::after{content:"✓";display:inline-block;margin-left:4px;font-weight:700}
 .srsg-reset{width:100%;font:600 12px/1.35 var(--sans);padding:7px;border-radius:8px;border:1px dashed rgba(45,34,24,.32);background:transparent;color:#6b6459;margin-top:2px}
 .srsg-panel button:focus-visible,.srsg-btn:focus-visible,.smal-overflow-btn:focus-visible{outline:3px solid #7b3f2a;outline-offset:2px}
 @media(max-width:768px){
@@ -125,6 +126,10 @@ body.smr-theme-dark .smal-overflow-menu .smal-ov-item:hover{background:rgba(255,
 @media(max-width:768px){
   .smal-overflow-btn{right:10px;bottom:10px}
   .smal-overflow-menu{left:10px;right:10px;width:auto;bottom:56px;max-height:calc(100% - 130px)}
+  /* 설정·기억·AI 질문 창이 열려 있는 동안에는 ⋯ 단추가 창 위에 떠 보이지 않는다. */
+  body.smr-open #reader.active .smal-overflow-btn,
+  body.memory-open #reader.active .smal-overflow-btn,
+  body.ai-open #reader.active .smal-overflow-btn{display:none}
 }
 /* ===== B61 #1936 REWORK (2026-09-07) — overlap + header-clip fixes =====
    [수정2] AI 패널이 열린 조합(ai-open)에서 우측 하단 메뉴/버튼이 패널
