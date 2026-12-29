@@ -377,6 +377,74 @@
   function isSlotKey(key){
     return typeof key==='string'&&(key.startsWith('account:')||key.startsWith(rowKey(GUEST,'')));
   }
+  // Validate independently. A damaged outbox row must not replace a valid
+  // stored row with the same id, or hide the rest of the migration.
+  function usableItem(item){
+    if(!item||typeof item!=='object'||Array.isArray(item))return false;
+    // A malformed key that cannot be converted to text would reject the whole
+    // collection in the record builder. Validate each candidate first.
+    try{
+      for(const field of ['id','clientRecordId','book_id','bookId','current_work_key','contentId',
+        'canonicalLocator','canonical_locator','locator','furthest_read_locator','context','unit',
+        'contentKey','book','updatedAt','clientUpdatedAt','createdAt']){
+        if(item[field]!=null)String(item[field]);
+      }
+      return true;
+    }catch(_){return false;}
+  }
+  function validLegacy(row,id){
+    if(!api.valid(row)||row.record_id!==id)return false;
+    if(!api.isPurgedRecord(row)&&!usableItem(row.payload.value))return false;
+    try{
+      const serialized=JSON.stringify(row);
+      return api.valid(JSON.parse(serialized));
+    }catch(_){return false;}
+  }
+  function legacyRows(input,stats){
+    const result=new Map();
+    for(const [id,row] of input){
+      if(isSlotKey(id))continue;
+      if(validLegacy(row,id))result.set(id,row);
+      else stats.skipped++;
+    }
+    return result;
+  }
+  function cleanLegacy(key,raw,stats){
+    if(typeof raw!=='string'){
+      stats.skipped++;
+      return null;
+    }
+    const mode=api.shape(key);
+    if(!mode&&key!==snapshotKey)return raw;
+    let value;
+    try{value=JSON.parse(raw);}
+    catch(_){
+      stats.skipped++;
+      return null;
+    }
+    const object=item=>item!==null&&typeof item==='object'&&!Array.isArray(item);
+    const keep=item=>{
+      if(usableItem(item))return true;
+      stats.skipped++;
+      return false;
+    };
+    const count=stats.skipped;
+    if(mode==='array'&&Array.isArray(value))value=value.filter(keep);
+    else if(mode==='items'&&object(value)&&Array.isArray(value.items))value.items=value.items.filter(keep);
+    else if(mode==='works'&&object(value)&&object(value.works)){
+      for(const [id,item] of Object.entries(value.works)){
+        if(!keep(item))delete value.works[id];
+      }
+    }else if(key===snapshotKey&&object(value)){
+      for(const name of ['memories','annotations']){
+        if(Array.isArray(value[name]))value[name]=value[name].filter(keep);
+      }
+    }else if(mode!=='value'||!usableItem(value)){
+      stats.skipped++;
+      return null;
+    }
+    return stats.skipped===count?raw:JSON.stringify(value);
+  }
   async function legacySnapshot(){
     const db=await open(LEGACY);
     try{
@@ -389,10 +457,14 @@
       await done;
       const [entries,records,pending,meta]=requests.map(([keys,values])=>new Map(keys.result.map((k,i)=>[k,values.result[i]])));
       const owner=meta.get('sync-owner');
-      const slot=owner?await slotFor(owner):GUEST;
+      const stats={skipped:0};
+      const knownOwner=!owner||typeof owner==='string';
+      // Without a trustworthy owner, keep the original in place rather than
+      // assigning private content to the next guest.
+      const slot=knownOwner&&owner?await slotFor(owner):GUEST;
       const removed=[];
       for(const [key,v] of meta){
-        if(v&&key.startsWith('deleted:')&&!key.startsWith('deleted:account:'))removed.push(await slotFor(key.slice('deleted:'.length)));
+        if(v&&typeof key==='string'&&key.startsWith('deleted:')&&!key.startsWith('deleted:account:'))removed.push(await slotFor(key.slice('deleted:'.length)));
       }
       const incoming=new Map([...entries].filter(([key])=>typeof key==='string'&&allowed(key)));
       const fromNative=new Map();
@@ -404,36 +476,53 @@
           if(raw!==null&&!incoming.has(key))fromNative.set(key,raw);
         }
       }
-      const rows=new Map([...records].filter(([key])=>!isSlotKey(key)));
-      const queued=new Map([...pending].filter(([key])=>!isSlotKey(key)));
+      if(!knownOwner){
+        stats.skipped=records.size+pending.size+incoming.size+fromNative.size;
+        return {slot,incoming:new Map(),fromNative:new Map(),rows:new Map(),queued:new Map(),removed,stats};
+      }
+      const rows=legacyRows(records,stats);
+      const queued=legacyRows(pending,stats);
       for(const [id,row] of queued){
-        if(!rows.has(id)||rows.get(id).updated_at<row.updated_at)rows.set(id,row);
+        const stored=rows.get(id);
+        if(!stored||stored.updated_at<row.updated_at)rows.set(id,row);
+        else if(stored.updated_at>row.updated_at)queued.delete(id);
       }
-      for(const [id,row] of rows){
-        if(!api.valid(row)||row.record_id!==id)throw Error('invalid_legacy_record');
-      }
-      return {slot,incoming,fromNative,rows,queued,removed};
+      return {slot,incoming,fromNative,rows,queued,removed,stats};
     }finally{db.close();}
   }
   async function prepare(source,history){
-    const {slot,incoming,rows,queued,fromNative}=source;
+    const {slot,incoming,rows,queued,fromNative,stats}=source;
     if(!history?.nativeDone){
       for(const [key,value] of fromNative)incoming.set(key,value);
     }
     const stamps=new Map();
-    for(const [key,raw] of incoming){
+    for(const [key,original] of incoming){
+      const raw=cleanLegacy(key,original,stats);
+      if(raw===null){
+        incoming.delete(key);
+        fromNative.delete(key);
+        continue;
+      }
+      incoming.set(key,raw);
+      if(fromNative.has(key))fromNative.set(key,raw);
       if(!api.shape(key)){
         stamps.set(key,await digest(raw));
         continue;
       }
       for(const record of await api.records(key,raw)){
         const id=record.record_id;
+        if(!api.valid(record)){
+          stats.skipped++;
+          fromNative.delete(key);
+          continue;
+        }
         if(!rows.has(id)){
           rows.set(id,record);
           queued.set(id,record);
         }
       }
     }
+    if(stats.skipped)root.console?.warn('bookai_legacy_skipped',stats.skipped);
     return {...source,slot,stamps};
   }
   function importInto(ctx,source){

@@ -41,7 +41,7 @@ test('위치 한 건의 변경은 다른 메모와 미전송 목록을 읽거나
     ['entries','outbox','records'],'기대값: 위치와 해당 기록·대기분 각 1회');
 });
 
-for(const source of ['records','outbox','localStorage']){
+for(const source of ['records','outbox','localStorage','invalid-id']){
   test(`기존 ${source}에 정상 5개와 손상 1개가 섞여도 두 번 열림`,bounded,async t=>{
     const s=await fixture(t);
     s.who=0;
@@ -54,8 +54,8 @@ for(const source of ['records','outbox','localStorage']){
     await p.addScriptTag({url:'/bookai-records.js'});
     await p.evaluate(async({source,notes})=>{
       const rows=Array.from({length:5},(_,i)=>({id:crypto.randomUUID(),body:'정상 '+i,kind:'note',updatedAt:Date.now()}));
-      if(source==='localStorage'){
-        rows.splice(2,0,['잘못된 자료']);
+      if(source==='localStorage'||source==='invalid-id'){
+        rows.splice(2,0,source==='invalid-id'?{id:{toString:null}}:['잘못된 자료']);
         localStorage.setItem(notes,JSON.stringify(rows));
         return;
       }
@@ -88,7 +88,7 @@ for(const source of ['records','outbox','localStorage']){
       assert.equal(got.records,5,'기대값: 중복 없음');
     }
     const kept=await p.evaluate(async({source,notes})=>{
-      if(source==='localStorage')return JSON.parse(localStorage.getItem(notes)).length;
+      if(source==='localStorage'||source==='invalid-id')return JSON.parse(localStorage.getItem(notes)).length;
       return new Promise((resolve,reject)=>{
         const request=indexedDB.open('bookai-local-v1');
         request.onerror=()=>reject(request.error);
