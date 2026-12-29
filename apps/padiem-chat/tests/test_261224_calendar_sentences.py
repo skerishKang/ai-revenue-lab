@@ -144,6 +144,54 @@ def test_the_reply_lists_appointments_without_internal_words(screen):
     assert asyncio.run(scenario()) == "일정 1건입니다:\n- 회의 (12월 25일 금요일 오전 9시 30분)"
 
 
+@pytest.mark.parametrize(("text", "start_at", "title"), [
+    ("2027년 1월 12일 오전 10시에 답변서 마감이라고 내 캘린더에 넣어 줘", "2027-01-12T10:00", "답변서 마감"),
+    ("내일 오후 3시 치과라고 캘린더에 등록해줘", "2026-12-25T15:00", "치과"),
+    ("내일 오후 3시에 치과 내 캘린더에 넣어줘", "2026-12-25T15:00", "치과"),
+    ("내일 오후 3시에 캘린더에 치과 넣어줘", "2026-12-25T15:00", "치과"),
+    ("내일 오후 3시에 내 캘린더에 치과 넣어줘", "2026-12-25T15:00", "치과"),
+])
+def test_calendar_words_are_kept_out_of_the_title(text, start_at, title):
+    turn = judge(text)
+    assert (turn.op, turn.plan["args"]["title"], turn.plan["args"]["start_at"][:16]) == (
+        "create_appointment", title, start_at)
+
+
+@pytest.mark.parametrize("words", [
+    "그날 오전 10시로 캘린더에 답변서 마감 넣어 줘",
+    "오전 10시로 캘린더에 답변서 마감 넣어 줘",
+])
+def test_a_missing_date_is_asked_then_filled_with_the_earlier_clock_and_title(words):
+    first = judge(words)
+    assert (first.op, first.plan["question"]) == ("clarify", ASK_DATE)
+    done = judge(words, ASK_DATE, "2027년 1월 12일")
+    args = done.plan["args"]
+    assert done.op == "create_appointment"
+    assert (args["title"], args["date"], args["start_at"][11:16]) == ("답변서 마감", "2027-01-12", "10:00")
+
+
+@pytest.mark.parametrize("text", [
+    "이 표에 답변서 마감 넣어 줘",
+    "캘린더에 일정 넣는 방법 알려줘",
+    "캘린더에 넣을 만한 일정 추천해줘",
+])
+def test_calendar_leaves_these_to_the_model(text):
+    assert judge(text).op == "none"
+
+
+@pytest.mark.parametrize("lane", ["chat", "completed"])
+def test_the_date_answer_registers_the_saved_clock_and_title(screen, lane):
+    words = "그날 오전 10시로 캘린더에 답변서 마감 넣어 줘"
+
+    async def scenario():
+        assert await screen.answer(lane, body(text=words, **ZONE, calendar_turn_id="turn-a")) == ASK_DATE
+        reply = {"messages": talk(words, ASK_DATE, "2027년 1월 12일"), **ZONE, "calendar_turn_id": "turn-b"}
+        return await screen.answer(lane, reply)
+
+    assert asyncio.run(scenario()) == "일정을 등록했습니다: 답변서 마감 (2027년 1월 12일 화요일 오전 10시)"
+    assert screen.appointments() == ["답변서 마감"]
+
+
 def test_a_connected_google_calendar_also_answers_after_the_range_question(screen, monkeypatch):
     google_calendar(monkeypatch, connected=True)
     payload = {"messages": talk("일정 보여줘", ASK_RANGE, "이번 주"), **ZONE}
