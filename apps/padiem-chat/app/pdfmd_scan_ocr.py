@@ -13,7 +13,7 @@ What this module does
 ---------------------
 * S1 ``plan_scan_pages`` decides, per page, whether the canonical Core reader
   found a native text layer. Text pages are left to the existing conversion;
-  scan pages are rasterised to one JPEG whose long edge is 1,000 px.
+  scan pages are rasterised to one JPEG whose long edge is 1,700 px.
 * S2 ``B14PageReader`` sends exactly one page image to the B14 platform lane
   and returns a closed result: ``ok``, ``partial_length`` or ``failed``, with
   the served-model check, token accounting and one retry limited to 502/504
@@ -62,8 +62,9 @@ PAGE_KIND_TEXT = "text"
 #: A page with this kind is rasterised and read by the adapter.
 PAGE_KIND_SCAN = "scan"
 
-#: Long edge of the one image one page is reduced to.
-DEFAULT_PAGE_LONG_EDGE_PX = 1000
+#: Long edge of the one image one page is reduced to. 1700 px keeps small print
+#: readable for the scan reader; the compare view keeps its own preview size.
+DEFAULT_PAGE_LONG_EDGE_PX = 1700
 MIN_PAGE_LONG_EDGE_PX = 400
 MAX_PAGE_LONG_EDGE_PX = 2000
 #: Default and hard ceilings for one scan conversion.
