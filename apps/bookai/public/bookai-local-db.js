@@ -56,8 +56,13 @@
       error:error?String(error.message||error):null,pending:writes.length>0
     }}));
   }
-  function enqueue(task,durable=false){
-    const result=tail.then(task);
+  function enqueue(task,durable=false,mode=null){
+    const previous=tail;
+    // Reserve a place before asynchronous record preparation. A handoff waits
+    // for accepted edits in all tabs, not just those with an open transaction.
+    const run=()=>previous.then(task);
+    const locks=root.navigator?.locks;
+    const result=mode&&locks?locks.request(NAME,{mode},run):run();
     tail=result.catch(error=>{
       if(durable){
         failure=error;
@@ -235,7 +240,7 @@
     update(key,after,cache);
     const write={key,before,after};
     writes.push(write);
-    enqueue(()=>localWrite(write),true).catch(()=>{});
+    enqueue(()=>localWrite(write),true,'shared').catch(()=>{});
   }
   function keys(){
     const other=Array.from({length:native.length},(_,i)=>native.key(i)).filter(k=>k&&!allowed(k));
@@ -538,7 +543,7 @@
         else restoreCache(result.target,result.device);
         return {released:logout,pending:result.pending,reloading:retired};
       }finally{switching=false;}
-    });
+    },false,'exclusive');
   }
   function markExit(start){
     return enqueue(async()=>{

@@ -10,6 +10,11 @@ async function opened(t){
   const p=await s.open();
   assert.equal(await p.evaluate(()=>typeof BookAILocalDB.selectAccount),'undefined','기대값: 기존 판에서 생성');
   await save(p);
+  // 실제 구판의 첫 저장 시 붙는 동기화 메타데이터도 전송 전에 확정한다.
+  await p.evaluate(async()=>{
+    ensureLocalSyncIdentities();
+    await BookAILocalDB.flush();
+  });
   await sync(p);
   s.legacy=false;
   return {p,s};
@@ -45,6 +50,10 @@ async function legacyKeys(p){
 
 test('옛 판에서 만든 일곱 종류와 미전송분을 두 번 열고 재로그인',bounded,async t=>{
   const {p,s}=await opened(t);
+  s.blocked=false;
+  await sync(p);
+  assert.equal(s.rows[1].size,2,'기대값: 두 항목은 먼저 전송 완료');
+  s.blocked=true;
   await p.evaluate(async()=>{
     const data=[{kind:'note',body:'두 번째 메모'},{kind:'ai',body:'저장한 답'},{kind:'note',body:'휴지통 대상'}];
     const items=data.map(row=>createUserMemory({...row,context:'창세기 5장'}));
@@ -60,10 +69,13 @@ test('옛 판에서 만든 일곱 종류와 미전송분을 두 번 열고 재�
   const before=await counts(p);
   const pending=await p.evaluate(async()=>(await BookAILocalDB.pending(BookAISession.getAccountId())).length);
   assert.ok(pending>0,'기대값: 옛 판 미전송 기록 있음');
+  assert.equal(pending,5,'기대값: 먼저 보낸 두 항목 외에 다섯 항목 대기');
   assert.deepEqual(before,[2,1,1,1,1,1,1],'기대값: 옛 판 일곱 종류');
   const originals=await legacyKeys(p);
   await s.open(p);
   const moved=await counts(p);
+  assert.equal(await p.evaluate(async()=>(await BookAILocalDB.pending(BookAISession.getAccountId())).length),pending,
+    '기대값: 전송한 것과 아직 안 보낸 것 구분 유지');
   assert.deepEqual(moved,before,'기대값: 이전 직후 종류별 동일');
   await s.open(p);
   assert.deepEqual(await counts(p),before,'기대값: 두 번째 이전 중복 0개');
