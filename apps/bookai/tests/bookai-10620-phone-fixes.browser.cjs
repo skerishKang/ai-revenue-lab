@@ -610,3 +610,84 @@ for(const v of VIEWPORTS){
     });
   }
 }
+
+/* #10620-7: 장 고르기의 안내 글은 읽은 기록이 있을 때만 나오고,
+   책을 읽는 중에 연 고르기에서는 '지금 읽는 장' 이라고 적는다. */
+test('#10620-7 읽던 장 안내와 지금 읽는 장',{timeout:300000},async t=>{
+  const v=VIEWPORTS[0];
+  const ctx=await openApp(t,v);
+  const {p,tap}=ctx;
+  const gridInfo=()=>p.evaluate(()=>{
+    const g=document.getElementById('sm7573ChapterGrid');
+    const note=g.querySelector('.sm7573-grid-reading');
+    return {hasNote:!!note,note:note?note.textContent.trim():'',
+      cardText:g.querySelector('.sm7573-grid-card').textContent,
+      on:[...g.querySelectorAll('.sm7573-grid-cell.on')].map(x=>x.textContent.trim()),
+      current:g.querySelectorAll('.sm7573-grid-cell[aria-current="true"]').length};
+  });
+  const openByName=async name=>{
+    await tap(p.locator('#bookNamePick'));
+    await p.waitForSelector('#sm7573BookPicker');
+    const btn=p.locator('.sm7573-book-btn',{hasText:new RegExp(`^${name}$`)});
+    await btn.scrollIntoViewIfNeeded();
+    await tap(btn);
+    await p.waitForSelector('#sm7573ChapterGrid');
+    await p.waitForTimeout(220);
+    return gridInfo();
+  };
+  const closeGrid=async()=>{
+    await tap(p.locator('#sm7573ChapterGrid .sm7573-grid-x'));
+    await p.waitForFunction(()=>!document.getElementById('sm7573ChapterGrid'));
+  };
+
+  await tap(p.locator('#openBook'));
+  await p.waitForSelector('#index.active',{timeout:15000});
+  await p.waitForTimeout(250);
+
+  /* 기록 없는 새 손님: 읽은 적 없는 시편·룻기에는 안내도 고른 장도 없다. */
+  const freshPsalms=await openByName('시편');
+  assert.equal(freshPsalms.hasNote,false,`새 손님 시편 안내 없음 ${JSON.stringify(freshPsalms)}`);
+  assert.equal(freshPsalms.cardText.includes('읽던 장'),false,`새 손님 시편 '읽던 장' 글자 없음 ${JSON.stringify(freshPsalms)}`);
+  assert.deepEqual(freshPsalms.on,[],`새 손님 시편 고른 장 없음 ${JSON.stringify(freshPsalms)}`);
+  assert.equal(freshPsalms.current,0,`새 손님 시편 aria-current 없음 ${JSON.stringify(freshPsalms)}`);
+  await shot(ctx,'10620-fix7-grid-fresh-psalms');
+  await closeGrid();
+  const freshRuth=await openByName('룻기');
+  assert.equal(freshRuth.hasNote,false,`새 손님 룻기 안내 없음 ${JSON.stringify(freshRuth)}`);
+  assert.equal(freshRuth.cardText.includes('읽던 장'),false,`새 손님 룻기 '읽던 장' 글자 없음 ${JSON.stringify(freshRuth)}`);
+  assert.deepEqual(freshRuth.on,[],`새 손님 룻기 고른 장 없음 ${JSON.stringify(freshRuth)}`);
+  await shot(ctx,'10620-fix7-grid-fresh-ruth');
+  await closeGrid();
+
+  /* 시편 23장을 읽는다. */
+  const psalm=BOOKS[0];
+  const before=await openByName('시편');
+  assert.deepEqual(before.on,[],`읽기 전 시편 고른 장 없음 ${JSON.stringify(before)}`);
+  await tap(p.locator('#sm7573ChapterGrid .sm7573-grid-cell').nth(psalm.chapter-1));
+  await p.waitForSelector('#reader.active',{timeout:20000});
+  await p.waitForFunction(lbl=>__smCurrentReaderLabel===lbl,psalm.label,{timeout:15000});
+  await p.waitForSelector('#readerPageBody .verse',{timeout:20000});
+  await p.waitForTimeout(600);
+
+  /* 23장을 읽는 중에 연 고르기. */
+  await tap(p.locator('#v2ChapterChip'));
+  await p.waitForSelector('#sm7573ChapterGrid',{timeout:10000});
+  await p.waitForTimeout(220);
+  const nowReading=await gridInfo();
+  assert.equal(nowReading.note,'지금 읽는 장: 23장',`읽는 중 안내 ${JSON.stringify(nowReading)}`);
+  assert.deepEqual(nowReading.on,['23'],`읽는 중 고른 장 ${JSON.stringify(nowReading)}`);
+  await shot(ctx,'10620-fix7-grid-reading-now');
+  await tap(p.locator('.sm7573-grid-otherbooks'));
+  await p.waitForSelector('#index.active',{timeout:15000});
+  await p.waitForTimeout(250);
+
+  /* 읽은 뒤에 책 이름으로 시편을 다시 고른다. */
+  const after=await openByName('시편');
+  assert.equal(after.hasNote,true,`읽은 뒤 시편 안내 있음 ${JSON.stringify(after)}`);
+  assert.equal(after.note,'읽던 장: 23장',`읽은 뒤 안내 ${JSON.stringify(after)}`);
+  assert.deepEqual(after.on,['23'],`읽은 뒤 고른 장 ${JSON.stringify(after)}`);
+  assert.ok(after.cardText.includes('읽던 장: 23장'),`읽은 뒤 안내 글자 ${JSON.stringify(after)}`);
+  await shot(ctx,'10620-fix7-grid-read-psalms');
+  await closeGrid();
+  METRICS.others['fix7']={freshPsalms,freshRuth,nowReading,after};
+});
