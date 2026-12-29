@@ -80,7 +80,7 @@
   let checking=null;
   function refreshSession(){
     if(leaving)return Promise.resolve(authenticated);
-    if(checking)return checking;
+    if(checking)return checking.then(()=>refreshSession());
     checking=readSession(++generation).finally(()=>{checking=null;});
     return checking;
   }
