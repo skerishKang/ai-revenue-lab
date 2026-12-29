@@ -186,5 +186,8 @@
     window.dispatchEvent(new CustomEvent('bookai-session',{detail:{authenticated:false,accountId:null}}));
   }
   window.BookAISession=Object.freeze({refresh:refreshSession,deleted,isAuthenticated:()=>authenticated,getAccountId:()=>accountId});
-  show();refreshSession();
+  show();
+  // A confirmed logout is authoritative for the document it just opened.
+  // Focus, login and the next ordinary visit still recheck the session.
+  if(!window.BookAILocalDB?.consumeGuestReload?.())refreshSession();
 })();

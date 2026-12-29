@@ -84,8 +84,11 @@
     }
     root.dispatchEvent(new CustomEvent('bookai-slot-retired'));
   }
-  function retire(reload){
+  function retire(reload,next){
     if(retired)return;
+    if(reload&&next?.slot===GUEST){
+      try{root.sessionStorage.setItem('bookai.guestReload.v1',String(next.epoch));}catch(_){}
+    }
     retired=true;
     cache?.clear();
     writes=[];
@@ -101,7 +104,7 @@
       if(retired||switching||!active)return;
       try{
         const marker=await readControl(ACTIVE);
-        if(!switching&&!same(marker,active))retire(true);
+        if(!switching&&!same(marker,active))retire(true,marker);
       }catch(_){retire(false);}
     };
     if(root.BroadcastChannel){
@@ -539,7 +542,7 @@
         announce();
         // An empty destination adopting the exact guest snapshot has no former
         // reader state to restore. Every other switch retires the document.
-        if(result.changedView&&!manual)retire(true);
+        if(result.changedView&&!manual)retire(true,active);
         else restoreCache(result.target,result.device);
         return {released:logout,pending:result.pending,reloading:retired};
       }finally{switching=false;}
@@ -783,5 +786,13 @@
   }
   root.BookAILocalDB=Object.freeze({migrate,get,set,init,flush,bindAccount,pending,acknowledge,merge,cursor,setCursor,
     selectAccount,markExit,releaseAccount:()=>switchTo(null,{logout:true}),
+    consumeGuestReload(){
+      try{
+        const key='bookai.guestReload.v1';
+        const saved=root.sessionStorage.getItem(key);
+        root.sessionStorage.removeItem(key);
+        return active?.slot===GUEST&&saved===String(active.epoch);
+      }catch(_){return false;}
+    },
     block:()=>retire(false),isCurrent,clearDeletedAccount,listRecords,getRecord,purgeTrashRecords,purgeExpiredTombstones});
 })(window);

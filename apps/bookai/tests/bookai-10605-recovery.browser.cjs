@@ -1,7 +1,28 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {fixture,save,empty,sync,snapshot}=require('./slots-fixture.cjs');
+const {fixture,save,empty,sync,snapshot,wait}=require('./slots-fixture.cjs');
 const bounded={timeout:45000};
+
+test('로그아웃 직후 오래된 세션 응답으로 이전 계정이 다시 열리지 않음',bounded,async t=>{
+  const s=await fixture(t);
+  const p=await s.open();
+  await save(p);
+  await sync(p);
+  // 로그아웃의 성공 응답과 달리 이전 조회 결과가 남은 경우다.
+  await p.route('**/auth/logout',route=>route.fulfill({json:{}}));
+  await p.evaluate(()=>window.openStoryMemoryAuth());
+  const navigated=p.waitForEvent('domcontentloaded');
+  await p.click('#authGatePrimary');
+  await navigated;
+  await p.waitForFunction(()=>window.BookAIReady&&window.BookAISession&&!document.getElementById('bookai-startup'));
+  await wait(500);
+  assert.equal(await p.locator('#todayCloudLabel').textContent(),'기기 저장','기대값: 로그아웃 직후 손님 안내');
+  await empty(p);
+  s.who=2;
+  await p.evaluate(()=>{void BookAISession.refresh()});
+  await p.waitForFunction(id=>window.BookAISession?.getAccountId()===id,s.accounts[2]);
+  await empty(p);
+});
 
 test('서버가 로그아웃을 마친 순간 창을 닫아도 다음 시작은 손님 칸',bounded,async t=>{
   const s=await fixture(t);
