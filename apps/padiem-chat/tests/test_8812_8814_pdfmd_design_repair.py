@@ -502,6 +502,29 @@ def test_the_retry_button_reruns_the_same_item(band_url):
         BandHandler.do_POST = original_do_post
 
 
+@pytest.mark.skipif(sync_playwright is None or not CHROME,
+                    reason="playwright or Chrome is not installed")
+def test_the_retry_button_shows_the_existing_working_card(band_url):
+    BandHandler.scenario = {
+        "items": [_item(id="it1", status="failed", has_markdown=False, error_code="convert_failed")],
+        "run": {"status": 202, "body": {"item": _item(id="it1", status="working", has_markdown=False)}},
+    }
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, executable_path=CHROME)
+        try:
+            _ctx, page = _open(browser, band_url)
+            page.wait_for_selector(".pdfmd-history-item", timeout=8000)
+            page.locator(".pdfmd-history-item").first.click()
+            page.wait_for_selector(".pdfmd-item", timeout=8000)
+            page.locator(".pdfmd-item button", has_text="다시 하기").first.click()
+            page.wait_for_selector('.pdfmd-status-chip[data-status="working"]', timeout=8000)
+            card = page.locator(".pdfmd-item").first.inner_text()
+            assert "바꾸는 중 — 잠시 후 결과가 이 자리에 생깁니다." in card, card
+            assert "다시 하기" not in card, card
+        finally:
+            browser.close()
+
+
 @pytest.mark.skipif(sync_playwright is None or not CHROME or Image is None,
                     reason="playwright, Chrome or PIL is not installed")
 def test_the_failed_badge_paints_at_least_3_to_1_in_all_five_themes(band_url):
