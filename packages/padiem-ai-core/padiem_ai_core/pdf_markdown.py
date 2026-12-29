@@ -112,9 +112,16 @@ _ADVANCE_PER_GLYPH = 0.5
 _PARAGRAPH_LEADING_RATIO = 1.4
 _PARAGRAPH_BODY_RATIO = 1.5
 #: A document whose ordinary line spacing is at least this many glyph heights
-#: apart is laid out as spaced lines, not as wrapped prose: every line of that
-#: spacing stays its own line.
+#: apart is laid out as spaced lines, not as wrapped prose: a line of that
+#: spacing starts its own line only when the line above it clearly ended early.
 _PARAGRAPH_WIDE_LEADING_RATIO = 2.0
+#: A line ending this close to the text box's right edge is a wrapped line, not
+#: a paragraph end. Anything shorter is a definite line end; turned text and
+#: missing geometry stay on the older join rule.
+_WIDE_LINE_FILL_TOLERANCE_EM = 2.0
+_PARAGRAPH_UPRIGHT_TOLERANCE_DEG = 1.0
+#: Coordinate rounding: a line placed at one leading can read back a hair under it.
+_LEADING_ROUNDING_PT = 1e-3
 #: A page whose prose sits under this share of its characters is layout-heavy:
 #: rules, stamps and artwork dominate, so structural guessing is unreliable.
 _SPARSE_PAGE_SHARE = 0.5
@@ -400,9 +407,86 @@ def _leading(lines: list[_Line]) -> float:
     return _median(gaps)
 
 
+def _glyph_units(text: str) -> int:
+    """Count Latin glyphs as one and East Asian (Korean) glyphs as two."""
+
+    return sum(
+        2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+        for char in text
+    )
+
+
+def _run_right_end(run: _Run) -> float | None:
+    if abs(run.angle) > _PARAGRAPH_UPRIGHT_TOLERANCE_DEG:
+        return None
+    size = run.font_height if run.font_height > 0 else run.height
+    if size <= 0:
+        return None
+    return run.x + _glyph_units(run.text.rstrip()) * size * _ADVANCE_PER_GLYPH
+
+
+def _line_right_end(line: _Line) -> float | None:
+    ends = []
+    for run in line.runs:
+        end = _run_right_end(run)
+        if end is None:
+            return None
+        ends.append(end)
+    return max(ends) if ends else None
+
+
+def _page_text_right(lines: list[_Line], page_width: float) -> float | None:
+    starts = [min(run.x for run in line.runs) for line in lines if line.runs]
+    if not starts or page_width <= 0:
+        return None
+    left = _median(starts)
+    if left < 0 or left >= page_width * 0.5:
+        return None
+    return page_width - left
+
+
+def _segment_right_edges(
+    segment: list[_Line], page_width: float, page_right: float | None,
+    split_columns: bool,
+) -> list[float | None]:
+    if page_right is None:
+        return [None] * len(segment)
+    if not split_columns:
+        return [page_right] * len(segment)
+    starts = [
+        min(run.x for run in line.runs) if line.runs else 0.0 for line in segment
+    ]
+    ordered = sorted(set(starts))
+    gap = 0.0
+    split = 0.0
+    for previous, current in zip(ordered, ordered[1:]):
+        if current - previous > gap:
+            gap = current - previous
+            split = (previous + current) / 2.0
+    if gap < page_width * _COLUMN_ANCHOR_MIN_SEPARATION:
+        return [page_right] * len(segment)
+    ends = [_line_right_end(line) for line in segment]
+    if any(end is None for end in ends):
+        return [None] * len(segment)
+    left_ends = [end for start, end in zip(starts, ends) if start < split]
+    right_ends = [end for start, end in zip(starts, ends) if start >= split]
+    if not left_ends or not right_ends:
+        return [page_right] * len(segment)
+    left_edge = min(max(left_ends), page_right)
+    right_edge = min(max(right_ends), page_right)
+    return [
+        left_edge if start < split else right_edge for start in starts
+    ]
+
+
+def _wide_leading(leading: float, body: float, font_body: float = 0.0) -> bool:
+    glyph = font_body if font_body > 0 else body
+    return glyph > 0 and leading >= glyph * _PARAGRAPH_WIDE_LEADING_RATIO
+
+
 def _starts_paragraph(
     previous: _Line | None, line: _Line, body: float, leading: float,
-    font_body: float = 0.0,
+    font_body: float = 0.0, right_edge: float | None = None,
 ) -> bool:
     """True when the whitespace above this line is wider than the page's leading."""
 
@@ -411,11 +495,17 @@ def _starts_paragraph(
     gap = line.y - previous.y
     if gap > body * _PARAGRAPH_BODY_RATIO and gap > leading * _PARAGRAPH_LEADING_RATIO:
         return True
+    if not _wide_leading(leading, body, font_body):
+        return False
+    if gap < leading - _LEADING_ROUNDING_PT:
+        return False
+    if right_edge is None:
+        return False
+    previous_end = _line_right_end(previous)
+    if previous_end is None:
+        return False
     glyph = font_body if font_body > 0 else body
-    return (
-        leading >= glyph * _PARAGRAPH_WIDE_LEADING_RATIO
-        and gap >= leading
-    )
+    return previous_end < right_edge - glyph * _WIDE_LINE_FILL_TOLERANCE_EM
 
 
 def _digit_fragmented(lines: list[_Line]) -> bool:
@@ -857,9 +947,10 @@ def _page_lines(
     lines = _group_lines(runs, page_height)
     # #5568 field measurement: a two-column page is read column by column;
     # a page that is not proven two-column keeps the whole-page path.
-    segments = _column_plan(lines, page_width)
-    if segments is None:
-        segments = [lines]
+    planned = _column_plan(lines, page_width)
+    split_columns = planned is not None
+    segments = planned if planned is not None else [lines]
+    page_right = _page_text_right(lines, page_width)
     out: list[str] = [_anchor(number)]
     pending: list[str] = []
     ordered: list[_Line] = []
@@ -870,10 +961,13 @@ def _page_lines(
         body = _body_size(segment)
         leading = _leading(segment)
         font_body = _font_body_size(segment)
+        edges = _segment_right_edges(segment, page_width, page_right, split_columns)
         sparse = _is_sparse(segment, body)
         index = 0
         while index < len(segment):
             line = segment[index]
+            previous = segment[index - 1] if index else None
+            previous_edge = edges[index - 1] if index else None
             text = line.text
             if not text:
                 index += 1
@@ -911,8 +1005,22 @@ def _page_lines(
                 out.append(item)
                 index += 1
                 continue
+            if (
+                not pending
+                and out
+                and _MD_ITEM.match(out[-1])
+                and _wide_leading(leading, body, font_body)
+                and previous is not None
+                and line.y - previous.y >= leading - _LEADING_ROUNDING_PT
+                and not _starts_paragraph(
+                    previous, line, body, leading, font_body, previous_edge
+                )
+            ):
+                out[-1] = f"{out[-1]} {text}"
+                index += 1
+                continue
             if pending and _starts_paragraph(
-                segment[index - 1] if index else None, line, body, leading, font_body
+                previous, line, body, leading, font_body, previous_edge
             ):
                 out.append(" ".join(pending).strip())
                 out.append("")
