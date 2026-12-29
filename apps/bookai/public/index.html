@@ -7211,9 +7211,8 @@ let __smReaderSessionOpened=false;
 const __smV326CurrentSessionSnapshot=currentSessionSnapshot;
 currentSessionSnapshot=function(){
   const base=__smV326CurrentSessionSnapshot();
+  let exact=storyMemoryExactResumeSnapshot();
   const readerActive=!!document.getElementById('reader')?.classList.contains('active');
-  const anchor=readerActive&&!__smFlowResumePending?storyMemoryFlowResumePreserveExtra():{};
-  let exact=storyMemoryExactResumeSnapshot(anchor);
   if(!readerActive&&__smReaderSessionOpened){
     try{
       const content=storyMemoryResumeContent();
@@ -7269,24 +7268,14 @@ function storyMemoryBeginFlowResume(record,content){
   return token;
 }
 function storyMemoryFlowResumePreserveExtra(extra={}){
-  const hold=window.__smPageResumeHold;
-  if(hold&&readerViewMode==='page'&&hold.page===readerPageIndex&&
-    hold.generation===__smDynamicReaderState?.generation&&hold.contentId===storyMemoryResumeContent()?.id){
-    return {...hold.anchor,...extra};
-  }
   const preserve=__smFlowResumePreserve;
   if(!preserve)return extra;
   try{
     const content=storyMemoryResumeContent();
     if(!content||content.id!==preserve.contentId){__smFlowResumePreserve=null;return extra;}
   }catch(_){return extra;}
-  const inner=document.querySelector('.paper-inner');
-  const range=inner?inner.scrollHeight-inner.clientHeight:0;
-  const ratio=Number(extra.scrollRatio??(range>0?inner.scrollTop/range:preserve.ratio));
-  if(readerViewMode!=='flow'||!Number.isFinite(ratio)||Math.abs(ratio-preserve.ratio)>0.0005){
-    __smFlowResumePreserve=null;
-    return extra;
-  }
+  const ratio=Number(extra.scrollRatio);
+  if(!Number.isFinite(ratio)||Math.abs(ratio-preserve.ratio)>0.0005){__smFlowResumePreserve=null;return extra;}
   const out={...extra};
   if(preserve.canonicalLocator&&!out.canonicalLocator)out.canonicalLocator=preserve.canonicalLocator;
   if(preserve.sourcePassageId!=null&&(out.sourcePassageId==null||out.sourcePassageId===''))out.sourcePassageId=preserve.sourcePassageId;
@@ -7417,14 +7406,7 @@ storyMemoryBindReaderContext=async function(ctx={},options={}){
         readerPageIndex=wantedPage;
         renderReaderPage(0);
       }
-      // A later font/layout pass may choose another first verse on the same
-      // page. Keep the restored anchor until the reader actually moves.
-      const anchor={};
-      for(const name of ['canonicalLocator','sourcePassageId','sourceSequence']){
-        if(pending.record[name]!=null)anchor[name]=pending.record[name];
-      }
-      window.__smPageResumeHold={contentId:pending.contentId,page:wantedPage,
-        generation:__smDynamicReaderState.generation,anchor};
+      window.__smPageResumeHold={contentId:pending.contentId,page:wantedPage};
       if(__smPageResumePending===pageToken)__smPageResumePending=null;
       const contentNow=storyMemoryResumeContent();
       if(contentNow&&contentNow.id===pending.contentId){
