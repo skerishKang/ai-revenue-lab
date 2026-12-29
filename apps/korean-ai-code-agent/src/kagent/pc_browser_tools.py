@@ -433,6 +433,20 @@ def _text_of(result: Mapping[str, Any]) -> str:
     return "\n".join(parts)
 
 
+def _unquote(value: str) -> str:
+    text = (value or "").strip()
+    if text.startswith('"') and text.endswith('"'):
+        try:
+            decoded = json.loads(text)
+        except ValueError:
+            decoded = text.removeprefix('"').removesuffix('"')
+        if isinstance(decoded, str):
+            text = decoded
+    elif text.startswith("'") and text.endswith("'"):
+        text = text.removeprefix("'").removesuffix("'").replace("''", "'")
+    return text.strip()
+
+
 def parse_snapshot(snapshot: str, *, preserve_body_text: bool = False) -> list[dict[str, str]]:
     """Accessibility nodes, bounded action labels, optionally full body text.
 
@@ -452,7 +466,7 @@ def parse_snapshot(snapshot: str, *, preserve_body_text: bool = False) -> list[d
         if preserve_body_text:
             text_match = _TEXT_LINE.match(line)
             if text_match:
-                text = text_match.group("text").strip()
+                text = _unquote(text_match.group("text"))
                 if text:
                     nodes.append({
                         "role": "text", "name": text, "ref": "", "url": "",
@@ -462,8 +476,12 @@ def parse_snapshot(snapshot: str, *, preserve_body_text: bool = False) -> list[d
         match = _SNAPSHOT_LINE.match(line)
         if not match:
             continue
-        name = (match.group("name") or match.group("text") or "").strip()
+        quoted = match.group("name")
+        colon = _unquote(match.group("text") or "")
+        name = (quoted if quoted else colon).strip()
         role = match.group("role")
+        if preserve_body_text and role in _INPUT_ROLES and not quoted:
+            name = ""
         node = {
             "role": role,
             "name": name if preserve_body_text and role not in _SKIP_ROLES else name[:1024],
@@ -474,8 +492,7 @@ def parse_snapshot(snapshot: str, *, preserve_body_text: bool = False) -> list[d
             node["_depth"] = str(len(line) - len(line.lstrip()))
             # Form and other interactive lines carry their current value after
             # the colon; keep the colon text only for read-only body roles.
-            node["_text"] = ((match.group("text") or "").strip()
-                             if role not in _SKIP_ROLES else "")
+            node["_text"] = colon if role not in _SKIP_ROLES else ""
         nodes.append(node)
     return nodes
 
@@ -491,14 +508,24 @@ def _links(nodes: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 _SKIP_ROLES = frozenset({"link", "button", "textbox", "checkbox", "radio", "combobox", "tab"})
+_INPUT_ROLES = frozenset({"textbox", "searchbox", "spinbutton", "combobox", "slider"})
+_CELL_ACTIONS = frozenset({"link", "button"})
 
 
-def _node_segments(node: dict[str, str], *, include_actions: bool = False) -> list[str]:
-    role = node.get("role", "")
-    if role in _SKIP_ROLES and not (include_actions and role in {"link", "button"}):
+def _node_segments(node: dict[str, object], *, include_actions: bool = False,
+                   skip_own: bool = False) -> list[str]:
+    if skip_own:
         return []
-    name = (node.get("name") or "").strip()
-    text = (node.get("_text") or "").strip()
+    role = str(node.get("role", ""))
+    if role in _INPUT_ROLES:
+        if role in _SKIP_ROLES:
+            return []
+        name = str(node.get("name") or "").strip()
+        return [name] if name else []
+    if role in _SKIP_ROLES and not (include_actions and role in _CELL_ACTIONS):
+        return []
+    name = str(node.get("name") or "").strip()
+    text = str(node.get("_text") or "").strip()
     if not name:
         return [text] if text else []
     if not text or name == text:
@@ -510,16 +537,11 @@ def _node_segments(node: dict[str, str], *, include_actions: bool = False) -> li
     return [name, text]
 
 
-def _cell_parts(node: dict[str, str], parent_segments: tuple[str, ...] = ()) -> list[str]:
-    parts: list[str] = []
-    segments = _node_segments(node, include_actions=True)
-    for segment in segments:
-        if not any(segment == parent or segment in parent for parent in parent_segments):
-            parts.append(segment)
-    child_parent = tuple(segments) if segments else parent_segments
+def _has_input_descendant(node: dict[str, object]) -> bool:
     for child in node.get("_children", ()):
-        parts.extend(_cell_parts(child, child_parent))
-    return parts
+        if child.get("role") in _INPUT_ROLES or _has_input_descendant(child):
+            return True
+    return False
 
 
 def _node_tree(nodes: list[dict[str, str]]) -> list[dict[str, object]]:
@@ -542,33 +564,107 @@ def _node_tree(nodes: list[dict[str, str]]) -> list[dict[str, object]]:
     return roots
 
 
+def _cell_content(node: dict[str, object], parent_segments: tuple[str, ...] = (),
+                  suppress_text: bool = False) -> tuple[list[str], list[str]]:
+    parts: list[str] = []
+    nested: list[str] = []
+    role = str(node.get("role", ""))
+    if role in _TABLE_ROLES:
+        nested.extend(_table_lines(node, (), suppress_text))
+        return parts, nested
+    if not (suppress_text and role == "text"):
+        segments = _node_segments(node, include_actions=True,
+                                  skip_own=_has_input_descendant(node))
+        for segment in segments:
+            if not any(segment == parent or segment in parent for parent in parent_segments):
+                parts.append(segment)
+        child_parent = tuple(segments) if segments else parent_segments
+    else:
+        child_parent = parent_segments
+    child_suppress = suppress_text or role in _INPUT_ROLES
+    for child in node.get("_children", ()):
+        if child.get("role") in _TABLE_ROLES:
+            nested.extend(_table_lines(child, (), child_suppress))
+            continue
+        child_parts, child_nested = _cell_content(child, child_parent, child_suppress)
+        parts.extend(child_parts)
+        nested.extend(child_nested)
+    return parts, nested
+
+
+def _row_content(row: dict[str, object], suppress_text: bool) -> tuple[str | None, list[str]]:
+    children = row.get("_children", [])
+    cells = [child for child in children if child.get("role") in _CELL_ROLES]
+    if not cells:
+        segments = _node_segments(row, skip_own=_has_input_descendant(row))
+        return (" ".join(segments) if segments else None), []
+    values: list[str] = []
+    nested: list[str] = []
+    for cell in cells:
+        parts, cell_nested = _cell_content(cell, (), suppress_text)
+        values.append(" ".join(parts))
+        nested.extend(cell_nested)
+    return " | ".join(values), nested
+
+
+def _table_lines(node: dict[str, object], parent_segments: tuple[str, ...] = (),
+                 suppress_text: bool = False) -> list[str]:
+    lines: list[str] = []
+
+    def visit(current: dict[str, object], context: tuple[str, ...],
+              current_suppress: bool) -> None:
+        role = str(current.get("role", ""))
+        if role == "row":
+            line, nested = _row_content(current, current_suppress)
+            if line is not None:
+                lines.append(line)
+            lines.extend(nested)
+            return
+        if current is not node and role in _TABLE_ROLES:
+            lines.extend(_table_lines(current, context, current_suppress))
+            return
+        if not (current_suppress and role == "text"):
+            segments = _node_segments(current, skip_own=_has_input_descendant(current))
+            emitted: list[str] = []
+            for segment in segments:
+                if not any(segment == parent or segment in parent for parent in context):
+                    lines.append(segment)
+                    emitted.append(segment)
+            child_context = tuple(emitted) if emitted else context
+        else:
+            child_context = context
+        child_suppress = current_suppress or role in _INPUT_ROLES
+        for child in current.get("_children", ()):
+            visit(child, child_context, child_suppress)
+
+    visit(node, parent_segments, suppress_text)
+    return lines
+
+
 def _structured_body(nodes: list[dict[str, str]]) -> str:
     roots = _node_tree(nodes)
     lines: list[str] = []
 
     def walk(node: dict[str, object], parent_segments: tuple[str, ...],
-             in_table: bool) -> None:
+             suppress_text: bool) -> None:
         role = str(node.get("role", ""))
-        if role in _SKIP_ROLES:
+        if role in _TABLE_ROLES:
+            lines.extend(_table_lines(node, parent_segments, suppress_text))
             return
-        children = node.get("_children", [])
-        if in_table and role == "row":
-            cells = [child for child in children if child.get("role") in _CELL_ROLES]
-            if cells:
-                values = [" ".join(_cell_parts(cell)) for cell in cells]
-                lines.append(" | ".join(values))
-                return
-        segments = _node_segments(node)  # type: ignore[arg-type]
-        emitted: list[str] = []
-        for segment in segments:
-            if any(segment == parent or segment in parent for parent in parent_segments):
-                continue
-            lines.append(segment)
-            emitted.append(segment)
-        child_parent = tuple(emitted) if emitted else parent_segments
-        next_table = in_table or role in _TABLE_ROLES
-        for child in children:
-            walk(child, child_parent, next_table)
+        if not (suppress_text and role == "text"):
+            segments = _node_segments(node, skip_own=_has_input_descendant(node))
+            emitted: list[str] = []
+            for segment in segments:
+                if any(segment == parent or segment in parent for parent in parent_segments):
+                    continue
+                lines.append(segment)
+                emitted.append(segment)
+            child_parent = tuple(emitted) if emitted else parent_segments
+        else:
+            child_parent = parent_segments
+        child_suppress = suppress_text or role in _INPUT_ROLES
+        for child in node.get("_children", ()):
+            walk(child, child_parent, child_suppress)
 
     for root in roots:
         walk(root, (), False)
@@ -583,20 +679,18 @@ def _flat_body(nodes: list[dict[str, str]]) -> str:
         if node["role"] == "row":
             cells: list[str] = []
             index += 1
-            while index < len(nodes):
-                role = nodes[index]["role"]
-                if role in _CELL_ROLES:
-                    cell: dict[str, object] = dict(nodes[index])
-                    cell["_children"] = []
+            while index < len(nodes) and nodes[index]["role"] in _CELL_ROLES:
+                cell: dict[str, object] = dict(nodes[index])
+                cell["_children"] = []
+                index += 1
+                while (index < len(nodes) and nodes[index]["role"] in
+                       _CELL_ACTIONS | _INPUT_ROLES | {"option"}):
+                    child: dict[str, object] = dict(nodes[index])
+                    child["_children"] = []
+                    cell["_children"].append(child)  # type: ignore[union-attr]
                     index += 1
-                    while index < len(nodes) and nodes[index]["role"] in {"link", "button"}:
-                        child = dict(nodes[index])
-                        child["_children"] = []
-                        cell["_children"].append(child)  # type: ignore[union-attr]
-                        index += 1
-                    cells.append(" ".join(_cell_parts(cell)))  # type: ignore[arg-type]
-                    continue
-                break
+                parts, _ = _cell_content(cell)
+                cells.append(" ".join(parts))
             if cells:
                 lines.append(" | ".join(cells))
                 continue
