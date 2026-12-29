@@ -76,11 +76,14 @@
     if(failure)throw failure;
   }
   function same(a,b){return a?.slot===b?.slot&&a?.epoch===b?.epoch;}
-  function hide(){
+  function hide(reload){
     if(root.document?.body){
+      // Retire the whole document before navigation. Removing every control
+      // during unload breaks handlers still completing in the outgoing page.
+      root.document.documentElement.style.display='none';
       root.document.body.inert=true;
       root.document.body.hidden=true;
-      root.document.body.replaceChildren();
+      if(!reload)root.document.body.replaceChildren();
     }
     root.dispatchEvent(new CustomEvent('bookai-slot-retired'));
   }
@@ -92,7 +95,7 @@
     retired=true;
     cache?.clear();
     writes=[];
-    hide();
+    hide(reload);
     if(reload)root.location?.reload();
   }
   function announce(){
