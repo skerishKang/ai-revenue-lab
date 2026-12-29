@@ -72,7 +72,11 @@
   }
   function same(a,b){return a?.slot===b?.slot&&a?.epoch===b?.epoch;}
   function hide(){
-    if(root.document?.body)root.document.body.hidden=true;
+    if(root.document?.body){
+      root.document.body.inert=true;
+      root.document.body.hidden=true;
+      root.document.body.replaceChildren();
+    }
     root.dispatchEvent(new CustomEvent('bookai-slot-retired'));
   }
   function retire(reload){
@@ -96,8 +100,10 @@
       }catch(_){retire(false);}
     };
     if(root.BroadcastChannel){
-      channel=new root.BroadcastChannel(NAME);
-      channel.onmessage=check;
+      try{
+        channel=new root.BroadcastChannel(NAME);
+        channel.onmessage=check;
+      }catch(_){channel=null;}
     }
     root.addEventListener?.('storage',event=>{
       if(event.key==='bookai.slotNotice.v1')check();
@@ -125,6 +131,7 @@
     const read=(name,key)=>tx.objectStore(name).get(key);
     const pointer=meta.get(ACTIVE);
     const device=meta.get(DEVICE);
+    const exit=meta.get('exit-intent');
     const parts=ids.map(id=>[read(STORE,id),read(RECORDS,id),read(OUTBOX,id),meta.get('deleted:'+id),meta.get('aux:'+id)]);
     let output,problem;
     // The last request runs synchronously inside the transaction; never await a
@@ -152,7 +159,7 @@
             else store.delete(id);
           }
         };
-        output=work({meta,scopes,device:deviceMap,pointer:pointer.result,legacy:finish.result,save});
+        output=work({meta,scopes,device:deviceMap,pointer:pointer.result,legacy:finish.result,exit:exit.result,save});
       }catch(error){
         problem=error;
         tx.abort();
@@ -320,7 +327,7 @@
       for(const [key,v] of meta){
         if(v&&key.startsWith('deleted:')&&!key.startsWith('deleted:account:'))removed.push(await slotFor(key.slice('deleted:'.length)));
       }
-      const incoming=new Map([...entries].filter(([key])=>allowed(key)));
+      const incoming=new Map([...entries].filter(([key])=>typeof key==='string'&&allowed(key)));
       const fromNative=new Map();
       if(!meta.get(MARKER)){
         for(let i=0;i<native.length;i++){
@@ -368,7 +375,17 @@
     const home=slot===GUEST&&legacy.guestHome?legacy.guestHome:slot;
     const state=scopes.get(home);
     if(!state)throw Error('migration_changed');
-    const pointer=ctx.pointer||{slot:home,epoch:0};
+    const pointer={...(ctx.pointer||{slot:home,epoch:0})};
+    if(ctx.exit){
+      // A logout response can be lost when the tab closes. Do not reveal the
+      // former slot or delete it until that same account is confirmed again.
+      if(same(ctx.exit,pointer)&&pointer.slot!==GUEST){
+        pointer.slot=GUEST;
+        pointer.epoch++;
+      }
+      meta.delete('exit-intent');
+      source.interruptedExit=true;
+    }
     for(const id of removed){
       meta.put(true,'deleted:'+id);
       save(id,unpack());
@@ -387,6 +404,7 @@
       }
       const versions=new Map(legacy.versions);
       const seen=new Map(legacy.stamps);
+      let changed=false;
       const delta=new Map();
       for(const [id,row] of rows){
         const stamp=slot+'/'+id;
@@ -405,6 +423,7 @@
           combine(state.entries,key,raw);
         }
         seen.set(stamp,hash);
+        changed=true;
       }
       if(!device.has(VIEW)){
         const session=parse(incoming.get(snapshotKey)).activeSession;
@@ -422,7 +441,7 @@
           if(!deviceKeys.has(key)&&api.shape(key)&&!rawKeys.has(key)&&!state.entries.has(key))state.entries.set(key,value);
         }
       }
-      if((!legacy.nativeDone&&source.fromNative.size)||delta.size||[...stamps].some(([key,hash])=>new Map(legacy.stamps).get(slot+'/'+key)!==hash)){
+      if((!legacy.nativeDone&&source.fromNative.size)||delta.size||changed){
         mergeRows(state,delta,queued);
         syncCopies(state.entries);
         save(home,state);
@@ -443,6 +462,7 @@
     const source=await prepare(await legacySnapshot(),history);
     const home=source.slot===GUEST&&history?.guestHome?history.guestHome:source.slot;
     active=await transaction([home],'readwrite',ctx=>importInto(ctx,source),null);
+    if(source.interruptedExit)announce();
     listen();
     const loaded=await current('readonly',(state,{device})=>({state,device}));
     restoreCache(loaded.state,loaded.device);
@@ -471,6 +491,7 @@
     if(target.deleted)throw Error('account_deleted');
     const pointer={slot:to,epoch:ctx.pointer.epoch+1};
     const pending=previous.pending.size;
+    meta.delete('exit-intent');
     const changedView=from!==GUEST||target.entries.size||target.records.size||target.aux.size;
     if(target.aux.size){
       for(const [key,value] of target.aux)combine(target.entries,key,value);
@@ -517,6 +538,15 @@
         else restoreCache(result.target,result.device);
         return {released:logout,pending:result.pending,reloading:retired};
       }finally{switching=false;}
+    });
+  }
+  function markExit(start){
+    return enqueue(async()=>{
+      if(failure)throw failure;
+      await current('readwrite',(_,{meta})=>{
+        if(start)meta.put(active,'exit-intent');
+        else meta.delete('exit-intent');
+      });
     });
   }
   async function selectAccount(account){
@@ -747,6 +777,6 @@
     return same(active,await readControl(ACTIVE))&&!switching&&!retired;
   }
   root.BookAILocalDB=Object.freeze({migrate,get,set,init,flush,bindAccount,pending,acknowledge,merge,cursor,setCursor,
-    selectAccount,releaseAccount:()=>switchTo(null,{logout:true}),
+    selectAccount,markExit,releaseAccount:()=>switchTo(null,{logout:true}),
     block:()=>retire(false),isCurrent,clearDeletedAccount,listRecords,getRecord,purgeTrashRecords,purgeExpiredTombstones});
 })(window);

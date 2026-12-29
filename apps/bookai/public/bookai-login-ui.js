@@ -149,8 +149,12 @@
       try{await sync?.syncNow();}catch(_){}
       await sync?.pause();
       await window.BookAILocalDB.flush();
+      await window.BookAILocalDB.markExit(true);
       const result=await fetch('/auth/logout',{method:'POST',credentials:'same-origin'});
-      if(!result.ok)throw Error('logout_failed');
+      if(!result.ok){
+        await window.BookAILocalDB.markExit(false);
+        throw Error('logout_failed');
+      }
       closed=true;
       const switched=await window.BookAILocalDB.releaseAccount();
       if(switched.reloading)return;
