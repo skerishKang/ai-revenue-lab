@@ -22,17 +22,20 @@ _PREFIXES = (
 _YES = re.compile(r"^\s*(?:네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
 
 
-def _question(prefix, operation, arguments):
+def action_question(operation, arguments):
+    """The canonical yes/no question for one file action and its exact target."""
     path = arguments.get("path", "")
     if operation == "move":
-        action = f"`{path}` 파일을 `{arguments.get('destination', '')}`로 옮길까요?"
-    elif operation == "mkdir":
-        action = f"`{path}` 폴더를 만들까요?"
-    else:
-        verb = {"write": "저장할까요", "edit": "이렇게 바꿀까요",
-                "mkdir": "만들까요"}.get(operation, "지울까요")
-        action = f"`{path}` 파일을 {verb}?"
-    return prefix + " " + action
+        return f"`{path}` 파일을 `{arguments.get('destination', '')}`로 옮길까요?"
+    if operation == "mkdir":
+        return f"`{path}` 폴더를 만들까요?"
+    verb = {"write": "저장할까요", "edit": "이렇게 바꿀까요",
+            "delete": "지울까요"}.get(operation, "지울까요")
+    return f"`{path}` 파일을 {verb}?"
+
+
+def _question(prefix, operation, arguments):
+    return prefix + " " + action_question(operation, arguments)
 
 
 def folder_question(arguments) -> str:
@@ -40,11 +43,22 @@ def folder_question(arguments) -> str:
     return _question(_PREFIXES[1], "mkdir", arguments)
 
 
+def _normal_question(text: str) -> str:
+    return text.strip().replace("\r\n", "\n").replace("\\", "/").casefold()
+
+
+def _same_question(shown: str, expected: str) -> bool:
+    shown, expected = _normal_question(shown), _normal_question(expected)
+    return shown == expected or shown.startswith(expected + "\n\n")
+
+
 def confirmed_delegation_action(tool_id, arguments, records) -> bool:
     """An owner's next affirmative turn confirms exactly the shown action.
 
     There is no pause/resume token or browser-supplied approval bit. Callers
     must still run the first-stage evidence check, including current tool data.
+    Path spelling with either slash is the same target; a changed path, target,
+    or operation never matches.
     """
     operation = _OPS.get(tool_id)
     if operation is None:
@@ -55,9 +69,13 @@ def confirmed_delegation_action(tool_id, arguments, records) -> bool:
     before = records[:last_user]
     if not before or before[-1].get("role") != "assistant":
         return False
-    shown = before[-1].get("content", "").strip()
-    return any(shown == question or shown.startswith(question + "\n\n")
-               for prefix in _PREFIXES if (question := _question(prefix, operation, arguments)))
+    shown = before[-1].get("content", "")
+    if not isinstance(shown, str):
+        return False
+    action = action_question(operation, arguments)
+    forms = [action, "읽은 자료에 이어 " + action]
+    forms.extend(_question(prefix, operation, arguments) for prefix in _PREFIXES)
+    return any(_same_question(shown, question) for question in forms)
 
 
 def _absolute(path):

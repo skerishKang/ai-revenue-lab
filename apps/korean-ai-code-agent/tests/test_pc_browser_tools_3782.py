@@ -2,8 +2,14 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 
 import pytest
+
+_LOCAL_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_LOCAL_SRC) not in sys.path:
+    sys.path.insert(0, str(_LOCAL_SRC))
 
 from kagent import pc_browser_child, pc_browser_tools
 from kagent.pc_browser_tools import (

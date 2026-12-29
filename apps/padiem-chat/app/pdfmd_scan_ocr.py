@@ -443,7 +443,10 @@ class B14PageReader:
             "max_tokens": self._max_tokens,
             "stream": False,
         }
-        if self._reasoning:
+        if self._reasoning and self._product_tier is None:
+            # A grade request lets B14 choose its image-order model, so this
+            # page reader cannot assert a model-native option for an exact
+            # model it did not choose. The legacy fixed-model request keeps it.
             payload["reasoning_effort"] = self._reasoning
         if self._product_tier is not None:
             payload["business14"] = {"product_tier": self._product_tier}
