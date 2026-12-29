@@ -131,7 +131,38 @@ def test_a_scanned_pdf_reports_one_jpeg_per_page_at_the_bounded_long_edge() -> N
         assert page.image_jpeg is not None
         assert page.image_jpeg.startswith(b"\xff\xd8\xff")
         with Image.open(io.BytesIO(page.image_jpeg)) as decoded:
-            assert max(decoded.size) == 1000
+            assert max(decoded.size) == 1700
+
+
+def _scan_pdf(width: int, height: int, image_size: tuple[int, int]) -> bytes:
+    image = Image.new("RGB", image_size, (245, 244, 240))
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=85)
+    document = fitz.open()
+    try:
+        page = document.new_page(width=width, height=height)
+        page.insert_image(fitz.Rect(0, 0, width, height), stream=buffer.getvalue())
+        return document.tobytes()
+    finally:
+        document.close()
+
+
+def test_the_default_scan_image_long_edge_is_1700_and_bounds_stay() -> None:
+    assert ocr.DEFAULT_PAGE_LONG_EDGE_PX == 1700
+    assert (ocr.MIN_PAGE_LONG_EDGE_PX, ocr.MAX_PAGE_LONG_EDGE_PX) == (400, 2000)
+
+
+@pytest.mark.parametrize(("page_size", "image_size", "expected"), [
+    ((842, 595), (2400, 1700), [1700, 1202]),
+    ((200, 283), (400, 566), [1202, 1700]),
+    ((595, 842), (300, 400), [1202, 1700]),
+])
+def test_landscape_and_small_source_scans_use_the_same_long_edge(page_size, image_size, expected) -> None:
+    payload = _scan_pdf(*page_size, image_size)
+    plan = plan_scan_pages(name=NAME, media_type=MEDIA, payload=payload, enabled=True)
+    assert (plan.long_edge_px, len(plan.scan_pages)) == (1700, 1)
+    with Image.open(io.BytesIO(plan.pages[0].image_jpeg)) as decoded:
+        assert list(decoded.size) == expected
 
 
 def test_a_mixed_pdf_renders_only_the_scan_page() -> None:
