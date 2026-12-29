@@ -377,6 +377,120 @@ async function main() {
     assert.deepEqual(calls, []);
   }
 
+  // Restore through Settings with the real memory reader, editor and refresh listener.
+  {
+    const { win, doc, elements, mod } = setup({ fetchImpl: async () => jsonResponse({ ok: true }) });
+    const session = { authenticated: true, ownerKey: "first" };
+    win.PadiemAuthSession.get = () => ({ ...session });
+    doc.createElement = (tag) => {
+      const node = new Node(tag);
+      node.querySelector = (selector) => walk(node).find(child => "." + child.className === selector);
+      node.remove = () => node.parentNode.children.splice(node.parentNode.children.indexOf(node), 1);
+      return node;
+    };
+    for (const id of ["Memory", "Refresh", "List", "Error", "Loading", "Empty"]) {
+      elements["clawApproved" + id] = doc.createElement(id === "Refresh" ? "button" : "div");
+    }
+    const reads = [];
+    const fetch = url => url === "/api/claw/memory/editing"
+      ? jsonResponse({ memory: { memory_id: "editing" } })
+      : new Promise(resolveRead => reads.push(resolveRead));
+    const context = vm.createContext({ window: win, document: doc, fetch });
+    for (const filename of ["chat-memory-render-module.js", "chat-memory-module.js"]) {
+      vm.runInContext(readFileSync(resolve(staticDir, filename), "utf8"), context, { filename });
+    }
+    const deps = { authState: session, clawT: key => key, uiT: key => key,
+      safeLocalUiMessage: () => "failed", failureCodeNote: () => null };
+    Object.assign(deps, win.PadiemChatMemoryModule.create(deps));
+    deps.wireMemoryListeners();
+    deps.wireMemoryReviewContract();
+    await deps.loadApprovedMemoryDetail("editing", { editing: true });
+    const list = elements.clawApprovedList;
+    const form = list.querySelector(".claw-approved-edit");
+    const name = form.querySelector(".claw-approved-edit-name");
+    const note = form.querySelector(".claw-approved-edit-note");
+    name.value = "draft";
+    note.value = "unsaved";
+    const restore = id => mod.restore({ type: "approved_memory", id });
+    const rows = (...ids) => jsonResponse({ memories: ids.map(memory_id => ({ memory_id })) });
+    await restore("one");
+    assert.equal(list.hidden, false);
+    assert.equal(list.querySelector(".claw-approved-edit"), form);
+    note.value = "edited while waiting";
+    await restore("two");
+    assert.equal(reads.length, 1);
+    reads[0](rows("one", "editing"));
+    await tick();
+    assert.deepEqual(cards(list).map(card => card.dataset.memoryId), ["one", "editing"]);
+    assert.equal(reads.length, 2);
+    reads[1](rows("two", "one", "editing"));
+    await tick();
+    assert.deepEqual(cards(list).map(card => card.dataset.memoryId), ["two", "one", "editing"]);
+    assert.equal(list.querySelector(".claw-approved-edit"), form);
+    assert.equal(list.querySelector(".claw-approved-edit-name"), name);
+    assert.equal(list.querySelector(".claw-approved-edit-note"), note);
+    assert.equal(name.value, "draft");
+    assert.equal(note.value, "edited while waiting");
+    await restore("three");
+    reads[2](Promise.reject(new Error("offline")));
+    await tick();
+    assert.equal(elements.clawApprovedError.hidden, false);
+    assert.equal(list.hidden, false);
+    assert.equal(list.querySelector(".claw-approved-edit"), form);
+    assert.equal(note.value, "edited while waiting");
+    await restore("four");
+    await restore("five");
+    session.ownerKey = "second";
+    win.dispatch("padiem:auth-state", { authenticated: true });
+    reads[3](rows("four"));
+    await tick();
+    assert.equal(reads.length, 4);
+    assert.equal(list.children.length, 0);
+  }
+
+  // 기대값: 복원에 성공한 종류의 목록만 갱신한다. 실패한 행은 남긴다.
+  {
+    let ok = true;
+    const { win, elements, mod, api } = setup({
+      fetchImpl: async () => jsonResponse({ restored: ok }, { ok, status: ok ? 200 : 503 }),
+    });
+    const calls = [];
+    win.CustomEvent = class {
+      constructor(type, options) { this.type = type; this.detail = options?.detail; }
+    };
+    win.dispatchEvent = event => win.dispatch(event.type, event.detail);
+    win.addEventListener("padiem:trash-restored", ({ detail }) => {
+      calls.push(detail.type === "project_file" ? detail.projectId : detail.type);
+    });
+    win.addEventListener("padiem:library-saved-open", () => calls.push("outputs"));
+    win.addEventListener("padiem:account-skill-changed", () => calls.push("reference"));
+    win.PadiemAccountSkills = { openLibrary: () => calls.push("library") };
+    win.PadiemByokOneScreenHost = { refreshCustomStatus: () => calls.push("providers") };
+    win.PadiemChatMemoryReview = { refreshAfterRestore: () => calls.push("memory") };
+    elements.calendarView = { hidden: false };
+    elements.calendarRefresh = { click: () => calls.push("calendar") };
+    elements.utilPdfmdPanel = { refreshAfterRestore: type => calls.push("pdf:" + type) };
+    const expected = {
+      conversation: ["conversation"], project: ["project"], project_file: ["parent"],
+      approved_memory: ["memory"], byok_key: ["providers"], saved_output: ["outputs"],
+      calendar_appointment: ["calendar"], calendar_work_log: ["calendar"],
+      document_convert_job: ["pdf:document_convert_job"], document_convert_item: ["pdf:document_convert_item"],
+      meeting_record: ["meeting_record"], account_skill: ["reference", "library"],
+    };
+    const observed = {};
+    for (const type of api.KINDS) {
+      await mod.restore({type, id: "one", project_id: "parent"});
+      observed[type] = calls.splice(0);
+    }
+    assert.deepEqual(observed, expected);
+    elements.calendarView.hidden = true;
+    await mod.restore({type: "calendar_work_log", id: "two"});
+    ok = false;
+    await mod.restore({type: "conversation", id: "three"});
+    assert.deepEqual(calls, []);
+    assert.equal(elements.trashError.hidden, false);
+  }
+
   process.stdout.write("TRASH_SETTINGS_RUNTIME_CONTRACT=PASS\n");
 }
 

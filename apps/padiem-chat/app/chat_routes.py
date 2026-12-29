@@ -484,7 +484,7 @@ async def _connector_tool_lane(
         return
     timing.set_outcome("tool_lane")
     stored_answer = strip_turn_status_footer(answer)
-    done_payload: dict[str, Any] = {"done": True, **turn_status_fields(answer)}
+    done_payload: dict[str, Any] = {"done": True, "tool": {"id": "connector"}, **turn_status_fields(answer)}
     guard = guard or TurnSaveGuard(store, uid, conversation_id, latest_user)
     if answer_cut_short(event):
         done_payload.update(await keep_cut_answer(guard, answer))
@@ -1012,6 +1012,13 @@ def _calendar_turn_key(request, raw, uid, conversation_id, messages, latest_user
     place = "turn" if client_turn_id is not None else str(conversation_id or "anon") + "-" + str(len(messages))
     return "chat-" + str(uid) + "-" + place + "-" + (__import__("hashlib").sha256("|".join((str(latest_user_text), str(timezone_name or ""), material)).encode("utf-8")).hexdigest()[:16])
 
+def _calendar_work_marker(native_result):
+    """Expose only the fact of a calendar action or follow-up, not its records."""
+    if native_result.get("native_calendar") is not None or native_result.get("tool") == "native_calendar":
+        return {"native_calendar": True}
+    return {}
+
+
 async def _api_chat_stream_calendar(request, timing, uid, messages, conversation_id, store, latest_user_text, raw, browser_project_id):
     timezone_name = raw.get("timezone") if isinstance(raw.get("timezone"), str) else None
     calendar_store = getattr(request.app.state, "calendar_store", None)
@@ -1079,8 +1086,8 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
             answer = strip_turn_status_footer(str(native_result.get("answer", ""))); native_turn_fields = turn_status_fields(str(native_result.get("answer", "")))
             async def native_body_iterator():
                 yield _public_sse("delta", {"delta": answer})
+                done_payload = {"done": True, **_calendar_work_marker(native_result), **native_turn_fields}
                 if uid is not None and store is not None and latest_user_text:
-                    done_payload = {"done": True, **native_turn_fields}
                     try:
                         saved_id = await TurnSaveGuard(store, uid, conversation_id, latest_user_text).success(answer, retry=True)
                     except Exception as exc:
@@ -1088,9 +1095,7 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
                         done_payload.update(answer_not_saved(request, exc, stage="calendar_stream_answer"))
                     if saved_id is not None:
                         done_payload["conversation_id"] = saved_id
-                    yield _public_sse("done", done_payload)
-                    return
-                yield _public_sse("done", {"done": True, **native_turn_fields})
+                yield _public_sse("done", done_payload)
             async def native_timing_iterator():
                 try:
                     async for chunk in native_body_iterator():
@@ -1651,7 +1656,9 @@ async def api_chat(request: Request) -> JSONResponse:
             else:
                 saved_id = None
             await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
-            return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
+            public = public_chat_result(result)
+            public.update(_calendar_work_marker(native_result))
+            return with_history_reference_header(JSONResponse(public), history_use)
     await record_util_for_request(request, util_scope)
     reference_context = join_system_context(reference_context, declared_card_guide(raw))
     try:

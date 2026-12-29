@@ -256,10 +256,34 @@
       }
     }
 
+    function refreshRestored(item) {
+      const type = item.type;
+      if (type === "approved_memory") {
+        void win?.PadiemChatMemoryReview?.refreshAfterRestore?.();
+      } else if (type === "calendar_appointment" || type === "calendar_work_log") {
+        if (byId("calendarView")?.hidden === false) byId("calendarRefresh")?.click();
+      } else if (type === "byok_key") {
+        void win?.PadiemByokOneScreenHost?.refreshCustomStatus?.();
+      } else if (type === "document_convert_job" || type === "document_convert_item") {
+        void byId("utilPdfmdPanel")?.refreshAfterRestore?.(type);
+      } else if (typeof win?.dispatchEvent === "function" && typeof win.CustomEvent === "function") {
+        if (type === "account_skill") {
+          win.dispatchEvent(new win.CustomEvent("padiem:account-skill-changed"));
+          void win.PadiemAccountSkills?.openLibrary?.();
+        } else if (type === "saved_output") {
+          win.dispatchEvent(new win.CustomEvent("padiem:library-saved-open"));
+        } else {
+          const detail = type === "project_file" ? { type, projectId: item.project_id } : { type };
+          win.dispatchEvent(new win.CustomEvent("padiem:trash-restored", { detail }));
+        }
+      }
+    }
+
     async function restore(item) {
       const path = restorePath(item);
       const key = itemKey(item);
       if (!path || !fetchImpl || loading || restoring.has(key)) return;
+      const owner = win?.PadiemAuthSession?.get?.()?.ownerKey;
       restoring.add(key);
       setError(null);
       render();
@@ -270,22 +294,22 @@
           cache: "no-store",
           headers: { Accept: "application/json" },
         });
+        if (!signedIn() || owner !== win?.PadiemAuthSession?.get?.()?.ownerKey) return;
         if (!response.ok) {
           setError("trash-restore-failed");
           return;
-        }
-        if (item.type === "account_skill" && win && typeof win.dispatchEvent === "function"
-            && typeof win.CustomEvent === "function") {
-          win.dispatchEvent(new win.CustomEvent("padiem:account-skill-changed"));
         }
         items = items.filter((row) => itemKey(row) !== key);
         setStatus("trash-restored");
       } catch (_) {
         setError("trash-restore-failed");
+        return;
       } finally {
         restoring.delete(key);
         render();
       }
+      // The write succeeded even if the destination has to report a read error.
+      refreshRestored(item);
     }
 
     function onAuthState(event) {

@@ -931,13 +931,14 @@
       fileInput.value = "";
     });
 
-    async function loadJob() {
+    async function loadJob(restoredJobId = null) {
       if (!currentJobId) {
         renderItems();
         return;
       }
       try {
         const data = await api("/api/document-conversions/" + currentJobId);
+        if (restoredJobId && restoredJobId !== currentJobId) return;
         currentItems = data.items || [];
         itemNames.set(currentJobId, currentItems.map((item) => item.name).filter(Boolean));
         renderItems();
@@ -947,7 +948,7 @@
             void pollItemUntilTerminal(currentJobId, item);
           }
         });
-        void runQueuedItems();
+        if (!restoredJobId) void runQueuedItems();
       } catch (e) {
         uploadStatus.textContent = "작업을 불러오지 못했습니다. " + describeError(e);
       }
@@ -995,7 +996,7 @@
     }
 
     const trash = window.PadiemPdfMdTrash && window.PadiemPdfMdTrash.create({
-      api, el, uploadStatus, describeError, copy, itemNames, formatWhen, modeLabel, loadJob, loadHistory,
+      panel, api, el, uploadStatus, describeError, copy, itemNames, formatWhen, modeLabel, loadJob, loadHistory,
       getCurrentJobId: () => currentJobId,
       clearCurrentJob: () => { currentItems = []; setJobId(null); renderItems(); },
     });
@@ -1336,7 +1337,7 @@
       if (histFold.open) markActiveHistory();
     });
 
-    async function loadHistory() {
+    async function loadHistory(restored = false) {
       histList.replaceChildren(el("p", "pdfmd-empty", "작업 기록을 불러오는 중..."));
       try {
         const data = await api("/api/document-conversions?limit=50");
@@ -1350,6 +1351,7 @@
           (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
         historyJobs.forEach((job) => { if (!itemNames.has(job.id) && job.first_item_name) itemNames.set(job.id, [job.first_item_name]); });
         syncHistoryFold(); renderHistory();
+        if (restored) return;
         // Only restore a finished job when the owner-scoped list names its file.
         const recent = !currentJobId && historyJobs.find((job) => job.first_item_name && /^(done|reviewed|failed)$/.test(job.status)); if (recent) { setJobId(recent.id); await loadJob(); }
         historyJobs.forEach((job) => { if (job.status === "working") pollWorkingItemsOfJob(job.id); });

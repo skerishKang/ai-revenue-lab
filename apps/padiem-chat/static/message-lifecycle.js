@@ -364,6 +364,7 @@
     if (!article || typeof article.querySelector !== "function") return false;
     const status = fields && typeof fields.turn_status === "string" && TURN_STATE_CATALOG[fields.turn_status] ? fields.turn_status : (article.dataset.lifecycle === "failed" ? "failed" : "unknown");
     const detail = fields && typeof fields.turn_status_detail === "string" ? fields.turn_status_detail.trim().slice(0, 500) : ""; // tier-limit-keep: 3 칩 한 줄 상세 표시 절단
+    window.PadiemStageTimeline?.noteTurnResult?.(article, fields);
     let chip = article.querySelector("[data-turn-status-chip]");
     if (!chip) {
       const card = statusCardElement(article);
@@ -435,6 +436,7 @@
     set(article, state) {
       if (!article || !Object.values(states).includes(state)) return;
       const pcLiveLabel = pcProgressByArticle.has(article) ? taskStatusFor(article, null)?.label : null;
+      window.PadiemStageTimeline?.settleCard?.(article, state, taskTimeline, pcProgressByArticle.has(article));
       if (terminalCatalog[state]) pcProgressByArticle.delete(article);
       const leftTheLine = terminalCatalog[state] && queueLineByArticle.delete(article);
       if (terminalCatalog[state]) stopTurnClock(article);

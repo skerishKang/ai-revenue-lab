@@ -18,6 +18,16 @@
     const { api, el, uploadStatus, describeError, copy, itemNames, formatWhen, modeLabel,
       loadJob, loadHistory, getCurrentJobId, clearCurrentJob } = deps;
 
+    // The panel is replaced on navigation. Do not retain a global listener
+    // or start queued conversions just to refresh the restored list.
+    if (deps.panel) {
+      deps.panel.refreshAfterRestore = async (type) => {
+        const jobId = getCurrentJobId();
+        if (type === "document_convert_item" && jobId) await loadJob(jobId);
+        if (deps.panel.isConnected) await loadHistory(true);
+      };
+    }
+
     async function confirmTrash(message) {
       const dialog = root.PadiemConfirmDialog;
       if (!dialog || typeof dialog.confirm !== "function") return false;
