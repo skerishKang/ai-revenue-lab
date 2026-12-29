@@ -328,10 +328,32 @@ function openBookPicker(options){
   document.body.append(ov);
   return true;
 }
+/* 이미 저장된 읽기 기록만 본다. 새 값을 만들지 않고, 기록이 없으면 null 이다. */
+function storedReadRecordFor(volume){
+  try{
+    if(typeof bibleVolumeResumeRecord!=='function')return null;
+    var row=bibleVolumeResumeRecord(volume);
+    if(!row)return null;
+    var chapter=0;
+    try{
+      if(typeof storyMemoryBiblePosition==='function')chapter=Number(storyMemoryBiblePosition(row).chapter)||0;
+    }catch(_){chapter=0;}
+    if(!chapter)chapter=Number(row.bibleChapter||row.chapter)||0;
+    return {chapter:chapter>0?chapter:1};
+  }catch(_){return null}
+}
 function openGrid(options){
-  var ctx=options&&options.volume&&options.count?{volume:String(options.volume),chapter:Number(options.chapter),count:Number(options.count)}:currentBibleContext();
+  var explicit=!!(options&&options.volume&&options.count);
+  var ctx=explicit?{volume:String(options.volume),chapter:Number(options.chapter),count:Number(options.count)}:currentBibleContext();
   if(!ctx||!Number.isFinite(ctx.count)||ctx.count<1)return false;
   var onSelect=options&&typeof options.onSelect==='function'?options.onSelect:null;
+  /* 책을 읽는 중에 연 고르기에서는 지금 장을, 책·장 고르기에서는 읽은 기록이 있을 때만
+     읽던 장을 적는다. 읽은 적 없는 책에서는 안내를 넣지 않고 1장을 고른 것처럼 칠하지 않는다. */
+  var readingNow=!explicit;
+  var readRecord=readingNow?null:storedReadRecordFor(ctx.volume);
+  var noteChapter=readingNow?ctx.chapter:(readRecord?readRecord.chapter:0);
+  var noteText=readingNow?'지금 읽는 장: '+noteChapter+'장':(readRecord?'읽던 장: '+noteChapter+'장':'');
+  var markChapter=(readingNow||readRecord||ctx.chapter>1)?ctx.chapter:0;
   closeBookPicker();
   closeGrid();
   var ov=document.createElement('div');
@@ -364,15 +386,18 @@ function openGrid(options){
   x.textContent='×';
   x.addEventListener('click',closeGrid);
   head.append(title,count);if(!onSelect)head.append(other);head.append(x);
+  var reading=document.createElement('div');
+  reading.className='sm7573-grid-reading';
+  reading.textContent=noteText;
   var cells=document.createElement('div');
   cells.className='sm7573-grid-cells';
   for(var i=1;i<=ctx.count;i++){
     var b=document.createElement('button');
     b.type='button';
-    b.className='sm7573-grid-cell'+(i===ctx.chapter?' on':'');
+    b.className='sm7573-grid-cell'+(i===markChapter?' on':'');
     b.textContent=String(i);
-    b.setAttribute('aria-label',ctx.volume+' '+i+'장'+(i===ctx.chapter?' · 지금 장':''));
-    if(i===ctx.chapter)b.setAttribute('aria-current','true');
+    b.setAttribute('aria-label',ctx.volume+' '+i+'장'+(i===markChapter?' · 지금 장':''));
+    if(i===markChapter)b.setAttribute('aria-current','true');
     b.addEventListener('click',function(n){
       return function(){
         closeGrid();
@@ -388,7 +413,8 @@ function openGrid(options){
   var fade=document.createElement('div');
   fade.className='sm7573-grid-fade';
   fade.setAttribute('aria-hidden','true');
-  card.append(head,cells,fadeTop,fade);
+  if(noteText)card.append(head,reading,cells,fadeTop,fade);
+  else card.append(head,cells,fadeTop,fade);
   ov.append(card);
   ov.addEventListener('click',function(e){if(e.target===ov)closeGrid();});
   document.body.append(ov);

@@ -476,7 +476,7 @@
 
     /* #8812·#8814 수리 모듈: 경고 상자는 진행 목록 다음, PC 링크 줄 앞. */
     const recovery = Recovery.create({
-      el, api, describeError, loadJob, pollItemUntilTerminal,
+      el, api, describeError, loadJob, pollItemUntilTerminal, renderItems,
       uploadStatus, quotaNote, currentJobId: () => currentJobId,
       onExhausted: () => {
         quotaExhausted = true;

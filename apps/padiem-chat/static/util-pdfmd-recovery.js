@@ -69,7 +69,10 @@
           const data = await deps.api("/api/document-conversions/items/" + item.id + "/run", { method: "POST" });
           hide();
           if (data && data.item && data.item.status === "working") {
-            void deps.pollItemUntilTerminal(deps.currentJobId(), data.item);
+            Object.assign(item, data.item);
+            if (typeof deps.renderItems === "function") deps.renderItems();
+            void deps.pollItemUntilTerminal(deps.currentJobId(), item);
+            return;
           }
           await deps.loadJob();
         } catch (e) {
