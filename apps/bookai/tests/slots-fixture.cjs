@@ -16,7 +16,10 @@ after(async()=>browser?.close());
 
 async function fixture(t){
   const context = await browser.newContext({locale:'ko-KR',reducedMotion:'reduce',serviceWorkers:'block'});
-  t.after(()=>context.close());
+  t.after(async()=>{
+    await context.unrouteAll({behavior:'wait'});
+    await context.close();
+  });
   const accounts = [null, 'sub_'+randomUUID(), 'sub_'+randomUUID()];
   const rows = accounts.map(()=>new Map());
   const state = {who:1,blocked:false,delay:0,unavailable:false,posts:[],loads:0,rows,accounts,context};
@@ -41,8 +44,7 @@ async function fixture(t){
       if(!state.legacy)return route.continue();
       const old=new URL(process.env.B61_LEGACY_URL);
       assert.equal(old.hostname,base.hostname,'기대값: 같은 로컬 호스트의 이전 판');
-      const response=await route.fetch({url:new URL(url.pathname+url.search,old).href,maxRedirects:0});
-      return route.fulfill({response});
+      return route.continue({url:new URL(url.pathname+url.search,old).href});
     }
     if(!who)return send({},401);
     const records = rows[who];

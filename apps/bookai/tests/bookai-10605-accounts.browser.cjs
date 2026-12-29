@@ -72,6 +72,11 @@ test('5 손님 기록은 첫 로그인에만 이동',bounded,async t=>{
   s.blocked=true;
   await s.open(p,1);
   assert.equal((await snapshot(p)).count,1,'기대값: 로그인한 사람 칸에 있음');
+  const owned=await p.evaluate(async()=>{
+    const rows=await BookAILocalDB.pending(BookAISession.getAccountId());
+    return rows.map(row=>row.kind).sort();
+  });
+  assert.deepEqual(owned,['note','progress'],'기대값: 로그인한 사람 칸의 미전송 메모와 위치');
   await logout(p);
   await empty(p);
   s.blocked=false;
