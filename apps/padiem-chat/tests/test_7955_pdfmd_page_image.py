@@ -271,6 +271,14 @@ async def _upload(client, job_id, payload, *, name):
     )
 
 
+def test_the_compare_preview_keeps_its_own_long_edge() -> None:
+    from app.document_convert_page_image import PREVIEW_PAGE_LONG_EDGE_PX
+    from app.pdfmd_scan_ocr import DEFAULT_PAGE_LONG_EDGE_PX
+
+    assert PREVIEW_PAGE_LONG_EDGE_PX == 1200
+    assert DEFAULT_PAGE_LONG_EDGE_PX == 1700
+
+
 def test_the_route_serves_an_owner_scoped_jpeg() -> None:
     async def journey():
         client, _app = await _client()
