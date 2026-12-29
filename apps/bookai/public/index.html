@@ -7376,6 +7376,10 @@ storyMemoryBindReaderContext=async function(ctx={},options={}){
         const finalExtra={mode:'flow',scrollRatio:ratio};
         const canonical=saved.canonicalLocator||saved.locator||saved.canonical_locator;
         if(canonical)finalExtra.canonicalLocator=canonical;
+        /* #10620: 복원이 끝난 뒤에도 이 자리를 지킨다. 본문을 취합해 섹션을 다시 묶으면
+           같은 자리의 첫 절이 바뀌어, 넘기지 않았는데 저장 자리가 밀렸다. */
+        __smFlowResumePreserve={contentId:pending.contentId,ratio:ratio,canonicalLocator:String(canonical||''),
+          sourcePassageId:saved.sourcePassageId??null,sourceSequence:Number(saved.sourceSequence)};
         if(saved.sourcePassageId!=null)finalExtra.sourcePassageId=saved.sourcePassageId;
         if(Number.isFinite(Number(saved.sourceSequence)))finalExtra.sourceSequence=Number(saved.sourceSequence);
         try{saveReaderProgress(finalExtra)}catch(_){}
@@ -8429,6 +8433,12 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
     var inner=document.querySelector('.paper-inner');
     var body=document.getElementById('readerPageBody');
     if(!list||!inner||!body||inner.clientHeight<160)return false;
+    // #10620 쪽 나눔은 화면에 그려질 모양(쪽 보기)·장 머리 숨김 상태에서 재야 한다.
+    // 흐름 보기에서 넘어온 클래스가 남아 있으면 같은 책이 길에 따라 다르게 나뉘어
+    // 다시 열었을 때 읽던 절이 다른 쪽으로 밀렸다.
+    var readerEl=document.getElementById('reader');
+    if(readerEl&&readerEl.classList.contains('flow-mode'))readerEl.classList.remove('flow-mode');
+    applyPageChrome();
     var anchorRef=null;
     try{anchorRef=(st.pageSourceRefs&&st.pageSourceRefs[readerPageIndex]&&st.pageSourceRefs[readerPageIndex][0])||null;}catch(e){}
     var content=st.content;
@@ -8519,7 +8529,12 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
     try{inner.classList.toggle('sm-page-scroll',pageMode&&overflowPages[readerPageIndex]===true);}catch(e){}
     // The phone's chapter title is already carried by the header chip and the
     // per-page source note, so page mode gives that height to the text.
-    document.body.classList.toggle('sm-page-head-hidden',compact&&pageMode);
+    var hideHead=compact&&pageMode;
+    var headChanged=document.body.classList.contains('sm-page-head-hidden')!==hideHead;
+    document.body.classList.toggle('sm-page-head-hidden',hideHead);
+    // #10620: 숨기는 장 머리만큼 본문 자리가 늘어난다. 쪽 나눔을 다시 재지 않으면
+    // 이어 보기에서 쪽 보기로 바꾼 화면만 낡은 쪽 나눔을 그대로 보여 준다.
+    if(headChanged)scheduleRefit();
   }
   function ensureChip(){
     var head=document.querySelector('.paper-head');
