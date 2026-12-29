@@ -113,12 +113,16 @@ _PARAGRAPH_LEADING_RATIO = 1.4
 _PARAGRAPH_BODY_RATIO = 1.5
 #: A document whose ordinary line spacing is at least this many glyph heights
 #: apart is laid out as spaced lines, not as wrapped prose: a line of that
-#: spacing starts its own line only when the line above it clearly ended early.
+#: spacing starts its own line only when the next word would have fit on it.
 _PARAGRAPH_WIDE_LEADING_RATIO = 2.0
-#: A line ending this close to the text box's right edge is a wrapped line, not
-#: a paragraph end. Anything shorter is a definite line end; turned text and
-#: missing geometry stay on the older join rule.
-_WIDE_LINE_FILL_TOLERANCE_EM = 2.0
+#: A paragraph's shared right edge is the furthest line end when at least two
+#: lines stop within this many glyph widths of it and the text spans half the
+#: page; otherwise the page's own margin remains the edge.
+_WIDE_EDGE_TOP_WINDOW_EM = 3.0
+_WIDE_EDGE_MIN_LINES = 2
+_WIDE_EDGE_MIN_PAGE_SHARE = 0.5
+#: Wrap decisions allow half a glyph width for measurement error.
+_PARAGRAPH_MEASURE_TOLERANCE_EM = 0.5
 _PARAGRAPH_UPRIGHT_TOLERANCE_DEG = 1.0
 #: Coordinate rounding: a line placed at one leading can read back a hair under it.
 _LEADING_ROUNDING_PT = 1e-3
@@ -452,6 +456,24 @@ def _segment_right_edges(
     if page_right is None:
         return [None] * len(segment)
     if not split_columns:
+        ends = [_line_right_end(line) for line in segment]
+        starts = [
+            min(run.x for run in line.runs) if line.runs else 0.0
+            for line in segment
+        ]
+        em = _font_body_size(segment)
+        if any(end is None for end in ends) or em <= 0:
+            return [page_right] * len(segment)
+        top = max(ends)
+        near = sum(
+            1 for end in ends
+            if end >= top - em * _WIDE_EDGE_TOP_WINDOW_EM
+        )
+        if (
+            near >= _WIDE_EDGE_MIN_LINES
+            and top - min(starts) >= page_width * _WIDE_EDGE_MIN_PAGE_SHARE
+        ):
+            return [top] * len(segment)
         return [page_right] * len(segment)
     starts = [
         min(run.x for run in line.runs) if line.runs else 0.0 for line in segment
@@ -501,11 +523,23 @@ def _starts_paragraph(
         return False
     if right_edge is None:
         return False
+    # A columnar row is table geometry, not the next line of wrapped prose;
+    # leave it on the older join decision until table parsing owns the row.
+    if _is_columnar(line):
+        return False
     previous_end = _line_right_end(previous)
     if previous_end is None:
         return False
     glyph = font_body if font_body > 0 else body
-    return previous_end < right_edge - glyph * _WIDE_LINE_FILL_TOLERANCE_EM
+    if glyph <= 0:
+        return False
+    words = line.text.split()
+    first_word = (
+        _glyph_units(words[0]) * glyph * _ADVANCE_PER_GLYPH if words else 0.0
+    )
+    space = glyph * _ADVANCE_PER_GLYPH
+    tolerance = glyph * _PARAGRAPH_MEASURE_TOLERANCE_EM
+    return previous_end + space + first_word < right_edge - tolerance
 
 
 def _digit_fragmented(lines: list[_Line]) -> bool:
