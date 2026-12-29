@@ -60,6 +60,7 @@ _CREATE = re.compile(
 _OBJECT = re.compile(
     rf"(?P<noun>{_NOUN}|회의|미팅)\s*(?P<particle>을|를|으로|에다|에도|에|도|좀)?\s*(?:하나만?\s*|좀\s*)?$", re.I)
 _INTO_CALENDAR = re.compile(rf"^\s*(?:내\s|제\s|나의\s)?\s*{_NOUN}에\s", re.I)
+_CALENDAR_WORD = re.compile(r"(?:(?<![가-힣])(?:내|제|나의)\s+)?캘린더에(?!서)\s*")
 _REQUEST = re.compile(r"(?:줘|주세요|줄래|주십시오|주실|까요?|나요|어때|뭐야)|[?？]")
 
 _CHANGE = re.compile(
@@ -107,7 +108,8 @@ def _create_request(text: str) -> str | None:
             continue
         verb, target = found["verb"], _OBJECT.search(before)
         if target is None:
-            into_calendar = dated and _INTO_CALENDAR.search(_WHEN.sub(" ", before))
+            plain = _WHEN.sub(" ", before)
+            into_calendar = _INTO_CALENDAR.search(plain) and (dated or _CALENDAR_WORD.search(plain))
             if not into_calendar and not (verb == "잡아" and dated and timed):
                 continue
             if into_calendar:
@@ -121,8 +123,9 @@ def _create_request(text: str) -> str | None:
                 before = before[:target.start("particle")] + " "
         if verb == "등록":
             before = re.sub(r"(?:일정|스케줄)\s*$", " ", before)
-        before = re.sub(r"^\s*(?:(?:내|제|나의)\s+)?캘린더에\s", " ", _WHEN_IN_TITLE.sub(" ", before))
-        title = re.sub(r"\s+", " ", before + " " + _WHEN_IN_TITLE.sub(" ", after)).strip(" .,!~")
+        title = _WHEN_IN_TITLE.sub(" ", before) + " " + _WHEN_IN_TITLE.sub(" ", after)
+        title = re.sub(r"(?:이)?라고(?=\s|$)", " ", _CALENDAR_WORD.sub(" ", title))
+        title = re.sub(r"\s+", " ", title).strip(" .,!~")
         return "" if title in {"일정", "스케줄", "캘린더", "캘린더에"} else title
     return None
 
