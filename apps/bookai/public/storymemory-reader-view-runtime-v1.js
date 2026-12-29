@@ -1,6 +1,25 @@
 /* B61 #1337 R4 CENTRAL PREP/HOLD — behavior-preserving Reader view runtime extraction. */
 (function(g){
   'use strict';
+  function flowActiveSection(inner){
+    const sections=[...document.querySelectorAll('.reader-flow-section')];
+    if(!sections.length)return -1;
+    const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
+    /* 끝까지 내렸으면 마지막 쪽이 지금 쪽이다. 마지막 쪽이 짧아도
+       윗선까지 올라오지 못한다는 이유로 앞 쪽에 머물지 않는다. */
+    if(max>0&&inner.scrollTop>=max-1)return sections.length-1;
+    const topLine=inner.getBoundingClientRect().top+26;
+    for(let i=0;i<sections.length;i++){
+      const r=sections[i].getBoundingClientRect();
+      if(r.height>0&&r.top<=topLine&&r.bottom>topLine)return i;
+    }
+    let active=0,best=Infinity;
+    sections.forEach((sec,i)=>{
+      const d=Math.abs(sec.getBoundingClientRect().top-topLine);
+      if(d<best){best=d;active=i}
+    });
+    return active;
+  }
   const api={
     readerProgressStorageKey: function(){
  return 'storymemory.readerProgress.'+encodeURIComponent(__smCurrentReaderLabel);
@@ -65,7 +84,11 @@
       void inner.offsetHeight;
       inner.style.scrollBehavior=previous;
     }else if(focusPage!==null){
+      const previous=inner.style.scrollBehavior;
+      inner.style.scrollBehavior='auto';
       body.querySelector(`[data-flow-page="${focusPage}"]`)?.scrollIntoView({block:'start'});
+      void inner.offsetHeight;
+      inner.style.scrollBehavior=previous;
     }else if(Number.isFinite(restoreRatio)){
       const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
       const prevBehavior=inner.style.scrollBehavior;
@@ -88,13 +111,8 @@
  const inner=document.querySelector('.paper-inner');
  const max=Math.max(1,inner.scrollHeight-inner.clientHeight);
  const ratio=Math.max(0,Math.min(1,inner.scrollTop/max));
- const innerRect=inner.getBoundingClientRect();
- let active=0,best=Infinity;
- document.querySelectorAll('.reader-flow-section').forEach((sec,i)=>{
-   const d=Math.abs(sec.getBoundingClientRect().top-(innerRect.top+26));
-   if(d<best){best=d;active=i}
- });
-  readerPageIndex=active;
+ const active=flowActiveSection(inner);
+  readerPageIndex=active>=0?active:readerPageIndex;
   document.getElementById('readerPageCount').textContent='흐름 · '+Math.round(ratio*100)+'%';
   document.documentElement.style.setProperty('--page-progress',(ratio*100)+'%');
   saveReaderProgress({scrollRatio:ratio});
