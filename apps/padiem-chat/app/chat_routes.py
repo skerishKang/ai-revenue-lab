@@ -484,7 +484,8 @@ async def _connector_tool_lane(
         return
     timing.set_outcome("tool_lane")
     stored_answer = strip_turn_status_footer(answer)
-    done_payload: dict[str, Any] = {"done": True, "tool": {"id": "connector"}, **turn_status_fields(answer)}
+    done_payload: dict[str, Any] = {"done": True, **turn_status_fields(answer)}
+    done_payload["tool"] = {"id": "connector"}
     guard = guard or TurnSaveGuard(store, uid, conversation_id, latest_user)
     if answer_cut_short(event):
         done_payload.update(await keep_cut_answer(guard, answer))

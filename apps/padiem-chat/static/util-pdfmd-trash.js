@@ -21,10 +21,11 @@
     // The panel is replaced on navigation. Do not retain a global listener
     // or start queued conversions just to refresh the restored list.
     if (deps.panel) {
-      deps.panel.refreshAfterRestore = async (type) => {
-        const jobId = getCurrentJobId();
-        if (type === "document_convert_item" && jobId) await loadJob(jobId);
-        if (deps.panel.isConnected) await loadHistory(true);
+      deps.panel.refreshAfterRestore = (type) => {
+        if (!deps.panel.isConnected) return;
+        const reads = [loadHistory(true)];
+        if (type === "document_convert_item" && getCurrentJobId()) reads.push(loadJob(true));
+        return Promise.all(reads);
       };
     }
 
@@ -57,6 +58,16 @@
         }
       });
       uploadStatus.appendChild(undo);
+    }
+
+    function bindItemDelete(button, item, menu) {
+      button.type = "button";
+      button.setAttribute("aria-label", item.name + " 삭제");
+      if (menu) button.setAttribute("role", "menuitem");
+      button.addEventListener("click", async () => {
+        menu?.removeAttribute("open");
+        await deleteItem(item);
+      });
     }
 
     async function deleteItem(item) {
@@ -111,7 +122,7 @@
       return delBtn;
     }
 
-    return Object.freeze({ deleteItem, deleteJob, rowButton });
+    return Object.freeze({ bindItemDelete, deleteItem, deleteJob, rowButton });
   }
 
   return Object.freeze({ create });

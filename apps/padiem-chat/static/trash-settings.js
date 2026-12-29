@@ -274,6 +274,14 @@
           win.dispatchEvent(new win.CustomEvent("padiem:library-saved-open"));
         } else {
           const detail = type === "project_file" ? { type, projectId: item.project_id } : { type };
+          if (type === "project" || type === "project_file") {
+            const view = requestId;
+            const owner = win.PadiemAuthSession?.get?.()?.ownerKey;
+            detail.refreshFailed = () => {
+              if (view !== requestId || !signedIn() || owner !== win.PadiemAuthSession?.get?.()?.ownerKey) return;
+              if (!errorKey) setError("project-refresh-failed");
+            };
+          }
           win.dispatchEvent(new win.CustomEvent("padiem:trash-restored", { detail }));
         }
       }
