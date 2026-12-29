@@ -132,45 +132,80 @@
   function unpack(entries,records,pending){
     return {entries:new Map(entries),records:new Map(records),pending:new Map(pending)};
   }
-  // The slot key selects the three maps. Never scan other people's records.
-  // All reads, the pointer check and writes share one IndexedDB transaction.
-  async function transaction(slots,mode,work,expected=active){
+  // Slot names are either guest or fixed-length hex digests, never reader keys.
+  // A slash and its immediate successor bound the entire slot, even for Unicode.
+  const rowKey=(slot,key)=>slot+'/'+key;
+  const fullSlot={entries:null,records:null,pending:null,device:true,history:true};
+  function readRows(store,slot,keys){
+    if(keys!==null){
+      const requests=(keys||[]).map(key=>[key,store.get(rowKey(slot,key))]);
+      return ()=>new Map(requests.filter(([,q])=>q.result!==undefined).map(([key,q])=>[key,q.result]));
+    }
+    const prefix=rowKey(slot,'');
+    const range=root.IDBKeyRange?.bound(prefix,slot+'0',false,true);
+    const names=store.getAllKeys(range);
+    const values=store.getAll(range);
+    return ()=>{
+      const rows=new Map();
+      names.result.forEach((key,index)=>{
+        if(typeof key==='string'&&key.startsWith(prefix))rows.set(key.slice(prefix.length),values.result[index]);
+      });
+      return rows;
+    };
+  }
+  function writeRows(store,slot,prior,next){
+    for(const [key,value] of next){
+      if(prior.get(key)!==value)store.put(value,rowKey(slot,key));
+    }
+    for(const key of prior.keys()){
+      if(!next.has(key))store.delete(rowKey(slot,key));
+    }
+  }
+  // A normal edit asks only for its touched keys. Full ranges are for startup,
+  // handoff and explicit list operations. Never await inside an IDB callback.
+  async function transaction(slots,mode,work,expected=active,plan=fullSlot){
     const tx=connection.transaction(stores,mode);
     const done=complete(tx);
     const meta=tx.objectStore(META);
     const ids=[...new Set(slots)];
-    const read=(name,key)=>tx.objectStore(name).get(key);
-    const pointer=meta.get(ACTIVE);
-    const device=meta.get(DEVICE);
-    const exit=meta.get('exit-intent');
-    const parts=ids.map(id=>[read(STORE,id),read(RECORDS,id),read(OUTBOX,id),meta.get('deleted:'+id),meta.get('aux:'+id)]);
+    const device=plan.device?meta.get(DEVICE):null;
+    const history=plan.history?meta.get('legacy'):null;
+    const exit=plan.history?meta.get('exit-intent'):null;
+    const requests=ids.map(id=>({
+      entries:readRows(tx.objectStore(STORE),id,plan.entries),
+      records:readRows(tx.objectStore(RECORDS),id,plan.records),
+      pending:readRows(tx.objectStore(OUTBOX),id,plan.pending),
+      deleted:meta.get('deleted:'+id),
+      aux:plan.history?meta.get('aux:'+id):null
+    }));
     let output,problem;
-    // The last request runs synchronously inside the transaction; never await a
-    // hash, a session response or UI work between the decision and the write.
-    const finish=meta.get('legacy');
-    finish.onsuccess=()=>{
+    const pointer=meta.get(ACTIVE);
+    pointer.onsuccess=()=>{
       try{
         if(expected&&!same(expected,pointer.result)){
           tx.abort();
           return;
         }
         const scopes=new Map();
+        const originals=new Map();
         ids.forEach((id,i)=>{
-          const [entries,records,pending,deleted,aux]=parts[i];
-          const scope=unpack(entries.result,records.result,pending.result);
-          scope.deleted=!!deleted.result;
-          scope.aux=new Map(aux.result);
+          const q=requests[i];
+          const scope={entries:q.entries(),records:q.records(),pending:q.pending(),
+            deleted:!!q.deleted.result,aux:new Map(q.aux?.result)};
           scopes.set(id,scope);
+          if(mode==='readwrite')originals.set(id,unpack(scope.entries,scope.records,scope.pending));
         });
-        const deviceMap=new Map(device.result);
-        const save=(id,state)=>{
-          for(const [name,map] of [[STORE,state.entries],[RECORDS,state.records],[OUTBOX,state.pending]]){
-            const store=tx.objectStore(name);
-            if(map.size)store.put([...map],id);
-            else store.delete(id);
-          }
-        };
-        output=work({meta,scopes,device:deviceMap,pointer:pointer.result,legacy:finish.result,exit:exit.result,save});
+        const updates=new Map();
+        const save=(id,state)=>updates.set(id,state);
+        output=work({meta,scopes,device:new Map(device?.result),pointer:pointer.result,
+          legacy:history?.result,exit:exit?.result,save});
+        for(const [id,state] of updates){
+          const before=originals.get(id);
+          if(!before)throw Error('missing_slot');
+          writeRows(tx.objectStore(STORE),id,before.entries,state.entries);
+          writeRows(tx.objectStore(RECORDS),id,before.records,state.records);
+          writeRows(tx.objectStore(OUTBOX),id,before.pending,state.pending);
+        }
       }catch(error){
         problem=error;
         tx.abort();
@@ -184,56 +219,74 @@
     cache=new Map([...state.entries,...device]);
     for(const w of writes)api.patch(cache,w.key,w.before,w.after);
   }
-  async function current(mode,action){
+  async function current(mode,action,plan={}){
     if(!active||retired)throw Error('inactive_slot');
     return transaction([active.slot],mode,ctx=>{
       const state=ctx.scopes.get(active.slot);
       if(state.deleted)throw Error('account_deleted');
       return action(state,ctx);
-    });
+    },active,plan);
   }
   function update(key,value,map){
     if(value===null)map.delete(key);
     else map.set(key,value);
   }
+  // Update only the affected cache cells. In particular a progress write never
+  // materializes the snapshot, the notes array or a different pending record.
+  function patchCache(state,keys){
+    if(retired)return;
+    for(const key of keys){
+      const fresh=new Map();
+      if(state.entries.has(key))fresh.set(key,state.entries.get(key));
+      for(const w of writes){
+        if(w.key===key)api.patch(fresh,key,w.before,w.after);
+      }
+      update(key,fresh.get(key)??null,cache);
+    }
+  }
   async function localWrite(write){
     if(retired)return;
     const {key,before,after}=write;
+    if(deviceKeys.has(key)){
+      await current('readwrite',(_,{device,meta})=>{
+        update(key,after,device);
+        meta.put([...device],DEVICE);
+      },{device:true});
+      writes=writes.filter(item=>item!==write);
+      status(null);
+      return;
+    }
     const previous=new Map((await api.records(key,before)).map(row=>[row.record_id,row]));
     const next=new Map((await api.records(key,after)).map(row=>[row.record_id,row]));
-    let changed=false;
-    const result=await current('readwrite',(state,{device,meta,save})=>{
-      if(deviceKeys.has(key)){
-        update(key,preference(key,after),device);
-        meta.put([...device],DEVICE);
-      }else{
-        const stage=record=>{
-          const prior=state.records.get(record.record_id);
-          record.updated_at=Math.max(Date.now(),record.updated_at,(prior?.updated_at||0)+1);
-          state.records.set(record.record_id,record);
-          state.pending.set(record.record_id,record);
-          changed=true;
-        };
-        for(const [id,record] of next){
-          const prior=previous.get(id);
-          if(prior&&JSON.stringify(prior.payload)===JSON.stringify(record.payload))continue;
-          stage(record);
-        }
-        for(const [id,record] of previous){
-          if(!next.has(id))stage({...record,deleted:true});
-        }
-        if((state.entries.get(key)??null)===before){
-          update(key,after,state.entries);
-          if(api.shape(key))syncCopies(state.entries);
-        }else api.patch(state.entries,key,before,after);
-        save(active.slot,state);
+    const edits=[];
+    for(const [id,record] of next){
+      const prior=previous.get(id);
+      if(prior&&JSON.stringify(prior.payload)===JSON.stringify(record.payload))continue;
+      edits.push(record);
+    }
+    for(const [id,record] of previous){
+      if(!next.has(id))edits.push({...record,deleted:true});
+    }
+    const keys=[key];
+    if(key==='storymemory.userMemories.v1'||key==='storymemory.annotations.v2')keys.push(snapshotKey);
+    const result=await current('readwrite',(state,{save})=>{
+      for(const record of edits){
+        const prior=state.records.get(record.record_id);
+        record.updated_at=Math.max(Date.now(),record.updated_at,(prior?.updated_at||0)+1);
+        state.records.set(record.record_id,record);
+        state.pending.set(record.record_id,record);
       }
-      return {state,device};
-    });
+      if((state.entries.get(key)??null)===before){
+        update(key,after,state.entries);
+        if(api.shape(key))syncCopies(state.entries);
+      }else api.patch(state.entries,key,before,after);
+      save(active.slot,state);
+      return state;
+    },{entries:keys,records:edits.map(record=>record.record_id)});
     writes=writes.filter(item=>item!==write);
-    restoreCache(result.state,result.device);
+    patchCache(result,keys);
     status(null);
-    if(changed)root.dispatchEvent(new CustomEvent('bookai-storage-change'));
+    if(edits.length)root.dispatchEvent(new CustomEvent('bookai-storage-change',{detail:{key}}));
   }
   function edit(key,value){
     if(applyingRemote||retired)return;
@@ -321,6 +374,9 @@
       else state.pending.delete(id);
     }
   }
+  function isSlotKey(key){
+    return typeof key==='string'&&(key.startsWith('account:')||key.startsWith(rowKey(GUEST,'')));
+  }
   async function legacySnapshot(){
     const db=await open(LEGACY);
     try{
@@ -348,8 +404,8 @@
           if(raw!==null&&!incoming.has(key))fromNative.set(key,raw);
         }
       }
-      const rows=new Map([...records].filter(([,row])=>!Array.isArray(row)));
-      const queued=new Map([...pending].filter(([,row])=>!Array.isArray(row)));
+      const rows=new Map([...records].filter(([key])=>!isSlotKey(key)));
+      const queued=new Map([...pending].filter(([key])=>!isSlotKey(key)));
       for(const [id,row] of queued){
         if(!rows.has(id)||rows.get(id).updated_at<row.updated_at)rows.set(id,row);
       }
@@ -472,10 +528,10 @@
     const history=await readControl('legacy');
     const source=await prepare(await legacySnapshot(),history);
     const home=source.slot===GUEST&&history?.guestHome?history.guestHome:source.slot;
-    active=await transaction([home],'readwrite',ctx=>importInto(ctx,source),null);
+    active=await transaction([home,...source.removed],'readwrite',ctx=>importInto(ctx,source),null);
     if(source.interruptedExit)announce();
     listen();
-    const loaded=await current('readonly',(state,{device})=>({state,device}));
+    const loaded=await current('readonly',(state,{device})=>({state,device}),{entries:null,device:true});
     restoreCache(loaded.state,loaded.device);
     root.BookAIStorage=Object.freeze(storage);
     return {migrated:true,preserved:source.incoming.size};
@@ -488,8 +544,11 @@
   }
   function migrateGuest(guest,destination){
     const keys=new Set([...guest.records.values()].map(row=>row.payload._bookai.key));
+    const empty=!destination.records.size;
     for(const [key,raw] of guest.entries){
-      if(!keys.has(key))combine(destination.entries,key,raw);
+      // Record keys sort by hash, not reader order. Adopt the original ordering
+      // when the destination is empty, then reconcile revisions and tombstones.
+      if(empty||!keys.has(key))combine(destination.entries,key,raw);
     }
     mergeRows(destination,guest.records,guest.pending);
     syncCopies(destination.entries);
@@ -573,7 +632,7 @@
   async function pending(account){
     await flush();
     await verify(account);
-    return current('readonly',state=>[...state.pending.values()]);
+    return current('readonly',state=>[...state.pending.values()],{pending:null});
   }
   function acknowledge(account,records){
     return enqueue(async()=>{
@@ -583,16 +642,24 @@
           if(state.pending.get(record.record_id)?.updated_at===record.updated_at)state.pending.delete(record.record_id);
         }
         save(slot,state);
-      });
+      },{pending:records.map(row=>row.record_id)});
     });
   }
   function merge(account,records){
     return enqueue(async()=>{
       const slot=await verify(account);
-      const result=await current('readwrite',(state,{device,save})=>{
+      const keys=new Set();
+      const ids=[];
+      for(const record of records){
+        if(!api.valid(record))throw Error('invalid_bookai_record');
+        ids.push(record.record_id);
+        keys.add(record.payload._bookai.key);
+      }
+      if(!ids.length)return;
+      keys.add(snapshotKey);
+      const result=await current('readwrite',(state,{save})=>{
         const changed=new Map();
         for(const record of records){
-          if(!api.valid(record))throw Error('invalid_bookai_record');
           const prior=changed.get(record.record_id)||state.records.get(record.record_id);
           if(!prior||record.updated_at>prior.updated_at)changed.set(record.record_id,record);
         }
@@ -600,10 +667,10 @@
           mergeRows(state,changed,new Map());
           save(slot,state);
         }
-        return {state,device,keys:[...new Set([...changed.values()].map(row=>row.payload._bookai.key))]};
-      });
+        return {state,keys:[...new Set([...changed.values()].map(row=>row.payload._bookai.key))]};
+      },{entries:[...keys],records:ids,pending:ids});
       if(retired)return;
-      restoreCache(result.state,result.device);
+      patchCache(result.state,keys);
       if(result.keys.length){
         applyingRemote=true;
         try{root.dispatchEvent(new CustomEvent('bookai-storage-remote',{detail:{keys:result.keys}}));}
@@ -625,11 +692,11 @@
   }
   async function listRecords(){
     await flush();
-    return current('readonly',state=>[...state.records.values()]);
+    return current('readonly',state=>[...state.records.values()],{records:null});
   }
   async function getRecord(id){
     await flush();
-    return current('readonly',state=>state.records.get(id)||null);
+    return current('readonly',state=>state.records.get(id)||null,{records:[id]});
   }
   function purgeTrashRecords(ids,now=Date.now()){
     return enqueue(async()=>{
@@ -649,7 +716,7 @@
         }
         if(removed.length)save(active.slot,state);
         return {state,device,removed};
-      });
+      },{entries:null,records:Array.isArray(ids)?ids:[],device:true});
       restoreCache(state,device);
       if(removed.length){
         root.dispatchEvent(new CustomEvent('bookai-storage-change'));
@@ -671,7 +738,7 @@
         }
         if(count)save(active.slot,state);
         return count;
-      });
+      },{records:null,pending:null});
       if(purged)root.dispatchEvent(new CustomEvent('bookai-trash-change'));
       return {purged};
     });
@@ -701,7 +768,7 @@
             const keys=store.getAllKeys();
             keys.onsuccess=()=>{
               for(const key of keys.result){
-                if(key!==GUEST&&!key.startsWith('account:'))store.delete(key);
+                if(!isSlotKey(key))store.delete(key);
               }
             };
           }
@@ -746,7 +813,7 @@
         meta.put({...legacy,guestHome:ownsGuest?null:legacy.guestHome,
           versions:(legacy.versions||[]).filter(keep),stamps:(legacy.stamps||[]).filter(keep)},'legacy');
         return task;
-      });
+      },fullSlot);
       retired=true;
       cache.clear();
       writes=[];
@@ -759,7 +826,8 @@
     if(!allowed(key))return null;
     if(!connection)await init();
     await flush();
-    return current('readonly',(state,{device})=>(deviceKeys.has(key)?device:state.entries).get(key)??null);
+    return current('readonly',(state,{device})=>(deviceKeys.has(key)?device:state.entries).get(key)??null,
+      deviceKeys.has(key)?{device:true}:{entries:[key]});
   }
   async function set(key,value){
     if(!allowed(key)||typeof value!=='string')throw Error('invalid_entry');

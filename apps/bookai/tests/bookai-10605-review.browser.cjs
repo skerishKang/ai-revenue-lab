@@ -9,6 +9,7 @@ test('위치 한 건의 변경은 다른 메모와 미전송 목록을 읽거나
   const p=await s.open(null,0);
   await save(p,700);
   const result=await p.evaluate(async()=>{
+    await new Promise(resolve=>setTimeout(resolve,250));
     const accesses=[];
     const store=IDBObjectStore.prototype;
     const key='storymemory.readerProgress.'+encodeURIComponent('창세기 5장');
@@ -27,6 +28,7 @@ test('위치 한 건의 변경은 다른 메모와 미전송 목록을 읽거나
     try{
       BookAIStorage.setItem(key,JSON.stringify({page:7,context:'창세기 5장'}));
       await BookAILocalDB.flush();
+      await new Promise(resolve=>setTimeout(resolve,200));
     }finally{Object.assign(store,original);}
     const rows=await BookAILocalDB.listRecords();
     return {accesses,saved:rows.find(row=>row.record_id===id)?.payload.value.page,

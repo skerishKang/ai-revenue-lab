@@ -58,7 +58,7 @@ test('전송 완료한 칸의 세 저장소에서 사본 제거, 손님 칸으�
       const all=names.map(name=>tx.objectStore(name).getAllKeys());
       tx.oncomplete=()=>{
         db.close();
-        resolve(all.map(keys=>keys.result.filter(key=>key!=='guest').length));
+        resolve(all.map(keys=>keys.result.filter(key=>!key.startsWith('guest/')).length));
       };
     };
   }));
