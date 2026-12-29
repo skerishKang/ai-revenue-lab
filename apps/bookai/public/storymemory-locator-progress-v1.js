@@ -138,10 +138,15 @@ function getReadingMode(workKey){
   if(!workKey) return null;
   var s=loadStore(); var w=s.works[workKey];
   if(w && w.reading_mode) return w.reading_mode;
+  try{
+    const mode=BookAIStorage.getItem('storymemory.answerDefault.v1');
+    if(READING_MODES.includes(mode))return mode;
+  }catch(_){}
   return String(workKey)==='bible-web' ? 'browse' : 'first_read';
 }
 function setReadingMode(workKey, mode){
   if(!workKey || READING_MODES.indexOf(mode)<0) return null;
+  BookAIStorage.setItem('storymemory.answerDefault.v1',mode);
   var s=loadStore();
   var w=s.works[workKey];
   if(!w) return null;
@@ -161,6 +166,8 @@ function getCeiling(workKey){
 }
 function syncVisibleToProgress(){
   try{
+    // Hidden startup content is not a reading event.
+    if(typeof document!=='undefined'&&document.getElementById?.('reader')&&!document.querySelector('#reader.active'))return null;
     var rc=window.storyMemoryGetReaderContextV1 ? window.storyMemoryGetReaderContextV1() : null;
     if(!rc || !rc.authoritative_reader) return null;
     var wk=rc.current_work_key; if(!wk) return null;

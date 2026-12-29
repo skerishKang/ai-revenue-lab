@@ -56,6 +56,7 @@
   <div class="scene-meta scene-meta-right"><span></span><b>기억</b></div>
   <div class="lib-head">
     <div>
+      <div id="bookaiExitCheck" role="status" hidden>로그아웃을 확인하는 중입니다. 인터넷에 연결되면 기록이 다시 보입니다.</div>
       <div class="kicker">북AI · 읽고, 묻고, 기억하는 책</div>
       <h1 class="hero-title">읽은 것은 기억으로,<br><em>기억은 대화로.</em></h1>
     </div>
@@ -113,7 +114,7 @@
     <button type="button" class="today-back" id="todayBack">← 서재</button>
     <div class="today-wordmark">북AI</div>
     <div class="today-top-actions">
-      <button type="button" class="today-cloud-button" id="todayCloudButton"><span>●</span><b id="todayCloudLabel">클라우드</b></button>
+      <button type="button" class="today-cloud-button" id="todayCloudButton"><span>●</span><b id="todayCloudLabel">기기 저장</b></button>
       <span class="today-data-status" id="todayDataStatus" role="status" aria-live="polite" title="기기 저장 · 계정 기록 동기화">이 기기에 저장됨</span>
       <button type="button" class="today-memory-link" id="todayOpenGlobal">전체 기억</button>
     </div>
@@ -3100,7 +3101,7 @@ function updateAuthGateUI({syncing=false,error=false}={}){
     primary.textContent='지금 동기화';
     if(secondary)    secondary.textContent='로그아웃';
   }else{
-    label.textContent='클라우드';
+    label.textContent='기기 저장';
     state.querySelector('b').textContent='기기 우선';
     state.querySelector('span').textContent='지금은 이 기기에만 저장 중';
     title.innerHTML=__smAuthBridge.installed?'기억을 기기 밖에도<br>이어두시겠어요?':'기억은 지금<br>이 기기에 저장됩니다.';
@@ -4837,7 +4838,9 @@ function setReaderContext(ctx={}){
   const stored=readStoredReaderProgress();
   // A phone reader gets the scroll view until it has chosen otherwise; 'page' is
   // only implied once a progress record exists for this context.
-  const defaultMode=(stored.mode==='flow'||stored.mode==='page')?stored.mode:(__smReaderCompactMode()?'flow':'page');
+  const deviceMode=BookAIStorage.getItem('storymemory.viewDefault.v1');
+  const fallbackMode=deviceMode==='flow'||deviceMode==='page'?deviceMode:(__smReaderCompactMode()?'flow':'page');
+  const defaultMode=(stored.mode==='flow'||stored.mode==='page')?stored.mode:fallbackMode;
   readerViewMode=defaultMode;
   if(Number.isFinite(stored.page))readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,stored.page));
   applyReaderViewMode(readerViewMode,{restore:true});
@@ -7347,9 +7350,18 @@ storyMemoryBindReaderContext=async function(ctx={},options={}){
   const masterBefore=storyMemoryInferResumeRecord(content,resumeVolume);
   let unitBefore=null;
   try{unitBefore=readStoredReaderProgress()}catch(_){}
-  __smExactResumeBinding=true;
+  const bindingToken={};
+  __smExactResumeBinding=bindingToken;
   let result;
-  try{result=await __smV326BindReaderContextForResume(ctx,options)}finally{__smExactResumeBinding=false}
+  const bindingGeneration=options.generation??__smDynamicReaderState.generation;
+  try{
+    result=await __smV326BindReaderContextForResume(ctx,options);
+  }finally{
+    if(__smExactResumeBinding===bindingToken)__smExactResumeBinding=false;
+  }
+  // An earlier hidden chapter can finish after the user opens another chapter
+  // in the same book. Its completion does not own the new resume token.
+  if(bindingGeneration!==__smDynamicReaderState.generation||result?.mode==='stale')return result;
   const pending=__smExplicitOpenTarget;
   if(pending&&pending===pendingAtStart&&storyMemoryExplicitTargetMatches(pending,ctx,content)){
     __smExplicitOpenTarget=null;
