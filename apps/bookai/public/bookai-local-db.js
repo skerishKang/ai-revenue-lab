@@ -102,12 +102,33 @@
     channel?.postMessage('changed');
     try{native.setItem('bookai.slotNotice.v1',String(active.epoch)+':'+Date.now());}catch(_){}
   }
+  function checkingExit(){
+    return !retired&&active?.slot===GUEST&&active.checkingExit===true;
+  }
+  async function confirmGuest(){
+    if(!checkingExit())return;
+    await enqueue(async()=>{
+      if(!checkingExit())return;
+      active=await current('readwrite',(_,{meta,pointer})=>{
+        const next={slot:pointer.slot,epoch:pointer.epoch};
+        meta.put(next,ACTIVE);
+        return next;
+      });
+      root.dispatchEvent(new CustomEvent('bookai-exit-check'));
+      announce();
+    });
+  }
   function listen(){
     const check=async()=>{
       if(retired||switching||!active)return;
       try{
         const marker=await readControl(ACTIVE);
-        if(!switching&&!same(marker,active))retire(true,marker);
+        if(switching||retired)return;
+        if(!same(marker,active))retire(true,marker);
+        else if(checkingExit()&&!marker.checkingExit){
+          active=marker;
+          root.dispatchEvent(new CustomEvent('bookai-exit-check'));
+        }
       }catch(_){retire(false);}
     };
     if(root.BroadcastChannel){
@@ -538,6 +559,7 @@
       if(same(ctx.exit,pointer)&&pointer.slot!==GUEST){
         pointer.slot=GUEST;
         pointer.epoch++;
+        pointer.checkingExit=true;
       }
       meta.delete('exit-intent');
       source.interruptedExit=true;
@@ -945,13 +967,13 @@
     return same(active,await readControl(ACTIVE))&&!switching&&!retired;
   }
   root.BookAILocalDB=Object.freeze({migrate,get,set,init,flush,bindAccount,pending,acknowledge,merge,cursor,setCursor,
-    selectAccount,markExit,releaseAccount:()=>switchTo(null,{logout:true}),
+    selectAccount,markExit,checkingExit,confirmGuest,releaseAccount:()=>switchTo(null,{logout:true}),
     consumeGuestReload(){
       try{
         const key='bookai.guestReload.v1';
         const saved=root.sessionStorage.getItem(key);
         root.sessionStorage.removeItem(key);
-        return active?.slot===GUEST&&saved===String(active.epoch);
+        return active?.slot===GUEST&&!checkingExit()&&saved===String(active.epoch);
       }catch(_){return false;}
     },
     block:()=>retire(false),isCurrent,clearDeletedAccount,listRecords,getRecord,purgeTrashRecords,purgeExpiredTombstones});

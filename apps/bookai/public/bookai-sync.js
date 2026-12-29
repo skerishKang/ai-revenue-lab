@@ -190,7 +190,8 @@
   root.addEventListener('bookai-session', sessionChanged);
   root.addEventListener('bookai-storage-change', () => schedule());
   function syncSignedIn(){
-    if(root.BookAISession?.isAuthenticated())return reconnect();
+    // A guest awaiting logout confirmation needs a session check on reconnect.
+    if(root.BookAISession?.isAuthenticated()||db.checkingExit?.())return reconnect();
   }
   // 다른 창에서 로그인한 경우에도 복귀 시에는 계정을 다시 확인한다.
   let returning=null;

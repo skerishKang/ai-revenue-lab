@@ -75,6 +75,12 @@
       return !!body&&body.error==='auth_unavailable';
     }catch(_){return false;}
   }
+  function showExitCheck(){
+    const banner=document.getElementById('bookaiExitCheck');
+    if(banner)banner.hidden=!window.BookAILocalDB?.checkingExit?.();
+  }
+  window.addEventListener('bookai-exit-check',showExitCheck);
+  showExitCheck();
   let generation=0;
   let leaving=false;
   let checking=null;
@@ -90,16 +96,20 @@
       if(await authUnavailable(response))return authenticated;
       if(!response.ok)throw Error('session_unavailable');
       let data=await response.json();
+      let guestConfirmed=false;
       if(!data.authenticated){
         const refreshed=await fetch('/auth/refresh',{method:'POST',credentials:'same-origin'});
         if(await authUnavailable(refreshed))return authenticated;
         if(refreshed.ok){
           response=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store'});
           if(await authUnavailable(response))return authenticated;
+          if(!response.ok)throw Error('session_unavailable');
           data=await response.json();
-        }
+          guestConfirmed=data.authenticated===false;
+        }else guestConfirmed=data.authenticated===false&&refreshed.status===401;
       }
       if(serial!==generation||leaving)return authenticated;
+      if(guestConfirmed)await window.BookAILocalDB?.confirmGuest?.();
       const signed=data.authenticated===true;
       const next=signed&&/^sub_[A-Za-z0-9_-]+$/.test(data.account_id||'')?data.account_id:null;
       if(next&&next!==accountId){
