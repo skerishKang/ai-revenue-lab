@@ -100,6 +100,7 @@ _PAGE_TITLE = re.compile(r"^-\s*Page Title:\s*(?P<title>.+?)\s*$", re.MULTILINE)
 _PAGE_URL = re.compile(r"^-\s*Page URL:\s*(?P<url>\S+)\s*$", re.MULTILINE)
 _URL_LINE = re.compile(r"^\s*-\s*/url:\s*(?P<url>\S+)\s*$")
 _TEXT_LINE = re.compile(r"^\s*-\s*text:\s*(?P<text>.*)$")
+_OPTION_LINE = re.compile(r'^\s*-\s*option\b(?:\s+"(?P<name>[^"]*)")?(?P<attrs>.*)$')
 _HANDLE = re.compile(r"^[0-9a-f]{64}$")
 _CELL_ROLES = frozenset({"cell", "columnheader", "rowheader", "gridcell"})
 _TABLE_ROLES = frozenset({"table", "grid", "treegrid"})
@@ -474,26 +475,42 @@ def parse_snapshot(snapshot: str, *, preserve_body_text: bool = False) -> list[d
                     })
                 continue
         match = _SNAPSHOT_LINE.match(line)
-        if not match:
+        if match:
+            quoted = match.group("name")
+            colon = _unquote(match.group("text") or "")
+            name = (quoted if quoted else colon).strip()
+            role = match.group("role")
+            if preserve_body_text and role in _INPUT_ROLES and not quoted:
+                name = ""
+            node = {
+                "role": role,
+                "name": name if preserve_body_text and role not in _SKIP_ROLES else name[:1024],
+                "ref": match.group("ref"),
+                "url": "",
+            }
+            if preserve_body_text:
+                node["_depth"] = str(len(line) - len(line.lstrip()))
+                # Form and other interactive lines carry their current value after
+                # the colon; keep the colon text only for read-only body roles.
+                node["_text"] = colon if role not in _SKIP_ROLES else ""
+                if role == "option":
+                    node["_selected"] = "true" if "[selected]" in line else ""
+            nodes.append(node)
             continue
-        quoted = match.group("name")
-        colon = _unquote(match.group("text") or "")
-        name = (quoted if quoted else colon).strip()
-        role = match.group("role")
-        if preserve_body_text and role in _INPUT_ROLES and not quoted:
-            name = ""
-        node = {
-            "role": role,
-            "name": name if preserve_body_text and role not in _SKIP_ROLES else name[:1024],
-            "ref": match.group("ref"),
-            "url": "",
-        }
         if preserve_body_text:
-            node["_depth"] = str(len(line) - len(line.lstrip()))
-            # Form and other interactive lines carry their current value after
-            # the colon; keep the colon text only for read-only body roles.
-            node["_text"] = colon if role not in _SKIP_ROLES else ""
-        nodes.append(node)
+            option_match = _OPTION_LINE.match(line)
+            if option_match:
+                option_name = _unquote(option_match.group("name") or "")
+                if option_name:
+                    nodes.append({
+                        "role": "option", "name": option_name,
+                        "ref": "", "url": "",
+                        "_depth": str(len(line) - len(line.lstrip())),
+                        "_text": "",
+                        "_selected": ("true" if "[selected]" in option_match.group("attrs")
+                                      else ""),
+                    })
+        continue
     return nodes
 
 
@@ -509,6 +526,7 @@ def _links(nodes: list[dict[str, str]]) -> list[dict[str, str]]:
 
 _SKIP_ROLES = frozenset({"link", "button", "textbox", "checkbox", "radio", "combobox", "tab"})
 _INPUT_ROLES = frozenset({"textbox", "searchbox", "spinbutton", "combobox", "slider"})
+_INPUT_NAME_ROLES = frozenset({"row", "cell", "columnheader", "rowheader", "gridcell"})
 _CELL_ACTIONS = frozenset({"link", "button"})
 
 
@@ -544,6 +562,24 @@ def _has_input_descendant(node: dict[str, object]) -> bool:
     return False
 
 
+def _drop_value_name(node: dict[str, object]) -> bool:
+    return (str(node.get("role", "")) in _INPUT_NAME_ROLES
+            and _has_input_descendant(node))
+
+
+def _selected_options(node: dict[str, object]) -> list[str]:
+    names: list[str] = []
+    for child in node.get("_children", ()):
+        if child.get("role") == "option":
+            if child.get("_selected"):
+                name = str(child.get("name") or "").strip()
+                if name:
+                    names.append(name)
+        else:
+            names.extend(_selected_options(child))
+    return names
+
+
 def _node_tree(nodes: list[dict[str, str]]) -> list[dict[str, object]]:
     roots: list[dict[str, object]] = []
     stack: list[tuple[int, dict[str, object]]] = []
@@ -572,9 +608,11 @@ def _cell_content(node: dict[str, object], parent_segments: tuple[str, ...] = ()
     if role in _TABLE_ROLES:
         nested.extend(_table_lines(node, (), suppress_text))
         return parts, nested
+    if role == "combobox":
+        return _selected_options(node), nested
     if not (suppress_text and role == "text"):
         segments = _node_segments(node, include_actions=True,
-                                  skip_own=_has_input_descendant(node))
+                                  skip_own=_drop_value_name(node))
         for segment in segments:
             if not any(segment == parent or segment in parent for parent in parent_segments):
                 parts.append(segment)
@@ -596,7 +634,7 @@ def _row_content(row: dict[str, object], suppress_text: bool) -> tuple[str | Non
     children = row.get("_children", [])
     cells = [child for child in children if child.get("role") in _CELL_ROLES]
     if not cells:
-        segments = _node_segments(row, skip_own=_has_input_descendant(row))
+        segments = _node_segments(row, skip_own=_drop_value_name(row))
         return (" ".join(segments) if segments else None), []
     values: list[str] = []
     nested: list[str] = []
@@ -623,8 +661,10 @@ def _table_lines(node: dict[str, object], parent_segments: tuple[str, ...] = (),
         if current is not node and role in _TABLE_ROLES:
             lines.extend(_table_lines(current, context, current_suppress))
             return
+        if role == "combobox":
+            return
         if not (current_suppress and role == "text"):
-            segments = _node_segments(current, skip_own=_has_input_descendant(current))
+            segments = _node_segments(current, skip_own=_drop_value_name(current))
             emitted: list[str] = []
             for segment in segments:
                 if not any(segment == parent or segment in parent for parent in context):
@@ -651,8 +691,10 @@ def _structured_body(nodes: list[dict[str, str]]) -> str:
         if role in _TABLE_ROLES:
             lines.extend(_table_lines(node, parent_segments, suppress_text))
             return
+        if role == "combobox":
+            return
         if not (suppress_text and role == "text"):
-            segments = _node_segments(node, skip_own=_has_input_descendant(node))
+            segments = _node_segments(node, skip_own=_drop_value_name(node))
             emitted: list[str] = []
             for segment in segments:
                 if any(segment == parent or segment in parent for parent in parent_segments):

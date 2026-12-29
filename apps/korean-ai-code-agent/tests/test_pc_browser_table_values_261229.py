@@ -205,7 +205,7 @@ def test_searchbox_and_spinbutton_keep_names_without_values():
     result = read_body(
         '- searchbox "검색" [ref=e1]: SECRETVAL\n'
         '- spinbutton "수량" [ref=e2]: "777"\n'
-        '- generic "검색 SECRETVAL" [ref=e3]:\n'
+        '- generic "검색" [ref=e3]:\n'
         '  - searchbox "검색" [ref=e4]: SECRETVAL\n'
         '- searchbox [ref=e5]: UNLABELEDSECRET\n',
         title="입력",
@@ -308,6 +308,110 @@ def test_quoted_values_lose_yaml_quotes():
     assert result["text"].splitlines() == ["777", "토요일: 맑음"]
 
 
+def test_table_combobox_exports_only_selected_option():
+    result = read_body(
+        '- table [ref=e1]:\n'
+        '  - row "주문1 배송중" [ref=e2]:\n'
+        '    - cell "주문1" [ref=e3]\n'
+        '    - cell "배송중" [ref=e4]:\n'
+        '      - combobox [ref=e5]:\n'
+        '        - option "준비중"\n'
+        '        - option "배송중" [selected]\n'
+        '        - option "완료"\n',
+        title="주문",
+    )
+    assert result["text"].splitlines() == ["주문1 | 배송중"]
+    encoded = json.dumps(result, ensure_ascii=False)
+    assert "준비중" not in encoded
+    assert "완료" not in encoded
+
+
+def test_table_combobox_without_selected_option_is_blank():
+    result = read_body(
+        '- table [ref=e1]:\n'
+        '  - row "주문2" [ref=e2]:\n'
+        '    - cell "주문2" [ref=e3]\n'
+        '    - cell "상태" [ref=e4]:\n'
+        '      - combobox [ref=e5]:\n'
+        '        - option "준비중"\n'
+        '        - option "완료"\n',
+        title="주문",
+    )
+    assert result["text"].splitlines() == ["주문2 | "]
+    encoded = json.dumps(result, ensure_ascii=False)
+    assert "준비중" not in encoded
+    assert "완료" not in encoded
+
+
+def test_table_combobox_without_options_hides_typed_value():
+    result = read_body(
+        '- table [ref=e1]:\n'
+        '  - row "검색" [ref=e2]:\n'
+        '    - cell "검색" [ref=e3]\n'
+        '    - cell "검색" [ref=e4]:\n'
+        '      - combobox "검색" [ref=e5]: SECRETVAL\n',
+        title="검색",
+    )
+    assert result["text"].splitlines() == ["검색 | "]
+    assert "SECRETVAL" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_table_cell_with_combobox_and_input_hides_text_value():
+    result = read_body(
+        '- table [ref=e1]:\n'
+        '  - row [ref=e2]:\n'
+        '    - cell "주문" [ref=e3]\n'
+        '    - cell [ref=e4]:\n'
+        '      - combobox [ref=e5]:\n'
+        '        - option "준비중"\n'
+        '        - option "배송중" [selected]\n'
+        '        - option "완료"\n'
+        '      - textbox "메모" [ref=e6]: SECRETVAL\n',
+        title="주문",
+    )
+    assert result["text"].splitlines() == ["주문 | 배송중"]
+    encoded = json.dumps(result, ensure_ascii=False)
+    assert "SECRETVAL" not in encoded
+    assert "준비중" not in encoded
+    assert "완료" not in encoded
+
+
+def test_named_containers_with_inputs_keep_their_names():
+    result = read_body(
+        '- dialog "배송지 바꾸기" [ref=e1]:\n'
+        '  - heading "주소" [level=2] [ref=e2]\n'
+        '  - textbox "받는 분" [ref=e3]: SECRETVAL\n'
+        '- group "배송 묶음" [ref=e4]:\n'
+        '  - textbox "전화" [ref=e5]: SECRETVAL\n'
+        '- form "주문 폼" [ref=e6]:\n'
+        '  - textbox "메모" [ref=e7]: SECRETVAL\n'
+        '- region "결제 영역" [ref=e8]:\n'
+        '  - textbox "이름" [ref=e9]: SECRETVAL\n',
+        title="배송",
+    )
+    assert result["text"].splitlines() == [
+        "배송지 바꾸기", "주소", "배송 묶음", "주문 폼", "결제 영역",
+    ]
+    assert "SECRETVAL" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_named_table_with_input_keeps_table_name():
+    result = read_body(
+        '- table "재고 표" [ref=e1]:\n'
+        '  - rowgroup [ref=e2]:\n'
+        '    - row [ref=e3]:\n'
+        '      - columnheader "항목" [ref=e4]\n'
+        '      - columnheader "값" [ref=e5]\n'
+        '    - row [ref=e6]:\n'
+        '      - cell "비번" [ref=e7]\n'
+        '      - cell [ref=e8]:\n'
+        '        - textbox "비밀번호" [ref=e9]: SECRETVAL\n',
+        title="표",
+    )
+    assert result["text"].splitlines() == ["재고 표", "항목 | 값", "비번 | "]
+    assert "SECRETVAL" not in json.dumps(result, ensure_ascii=False)
+
+
 SCREEN_BODY = """\
 - generic [active] [ref=e1]:
   - heading "시험 화면" [level=1] [ref=e2]
@@ -396,7 +500,7 @@ def test_real_screen_hides_all_input_values_across_the_whole_read_result():
         assert secret not in encoded
     lines = result["text"].splitlines()
     for expected in ("시험 화면", "링크 제목", "링크 설명", "재고", "3건",
-                     "사과 | 5", "배 | 5", "바깥 글 | 안쪽 뒤 글",
+                     "색 | 빨강", "사과 | 5", "배 | 5", "바깥 글 | 안쪽 뒤 글",
                      "합친 머리", "세로 | 첫째", "둘째", "검색"):
         assert expected in lines
     assert not any("사과 5 배 5" in line for line in lines)
