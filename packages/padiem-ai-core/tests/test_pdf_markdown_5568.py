@@ -228,6 +228,94 @@ def test_list_markers_become_markdown_lists() -> None:
     assert "2. Second phase" in result.markdown
 
 
+def test_wide_line_spacing_keeps_each_of_six_lines_separate() -> None:
+    lines = [
+        "Item   Asset   Place   Amount",
+        "1   Deposit   Bank   3,000,000",
+        "2   Car   Home   5,000,000",
+        "3   Deposit   Rental   50,000,000",
+        "4   Insurance   Office   3,000,000",
+        "5   Goods   Home   1,000,000",
+    ]
+    ops = [
+        TextOp(text, 72, 760 - index * 30, size=11)
+        for index, text in enumerate(lines)
+    ]
+    result = convert(build_pdf([ops]))
+
+    emitted = [
+        line for line in result.markdown.splitlines()
+        if line.strip() and not line.startswith("<!--")
+    ]
+    assert emitted == lines
+    assert "|" not in result.markdown
+
+
+def test_double_spaced_lines_stay_separate() -> None:
+    lines = ["First line", "Second line", "Third line"]
+    ops = [
+        TextOp(text, 72, 760 - index * 22, size=11)
+        for index, text in enumerate(lines)
+    ]
+    result = convert(build_pdf([ops]))
+
+    emitted = [
+        line for line in result.markdown.splitlines()
+        if line.strip() and not line.startswith("<!--")
+    ]
+    assert emitted == lines
+
+
+def test_normal_leading_lines_still_join_as_a_paragraph() -> None:
+    lines = ["First wrapped", "second wrapped", "third wrapped"]
+    ops = [
+        TextOp(text, 72, 760 - index * 18, size=11)
+        for index, text in enumerate(lines)
+    ]
+    result = convert(build_pdf([ops]))
+
+    assert "First wrapped second wrapped third wrapped" in result.markdown
+
+
+def test_wide_line_spacing_reads_the_font_size_from_the_font_operator() -> None:
+    lines = [
+        "Item   Asset   Place   Amount",
+        "1   Deposit   Bank   3,000,000",
+        "2   Car   Home   5,000,000",
+    ]
+    writer = PdfWriter()
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    font_ref = writer._add_object(font)
+    page = writer.add_blank_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref}),
+    })
+    chunks = []
+    for index, text in enumerate(lines):
+        y = 760 - index * 30
+        chunks.append(
+            b"BT\n/F1 11 Tf\n"
+            + f"1 0 0 1 72 {y} Tm\n".encode("ascii")
+            + b"(" + _literal(text) + b") Tj\nET\n"
+        )
+    content = DecodedStreamObject()
+    content.set_data(b"".join(chunks))
+    page[NameObject("/Contents")] = writer._add_object(content)
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    result = convert(buffer.getvalue())
+    emitted = [
+        line for line in result.markdown.splitlines()
+        if line.strip() and not line.startswith("<!--")
+    ]
+    assert emitted == lines
+
+
 # ---------------------------------------------------------------------------
 # Page provenance
 # ---------------------------------------------------------------------------

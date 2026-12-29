@@ -111,6 +111,10 @@ _ADVANCE_PER_GLYPH = 0.5
 #: this is measured from the document, never assumed from a template.
 _PARAGRAPH_LEADING_RATIO = 1.4
 _PARAGRAPH_BODY_RATIO = 1.5
+#: A document whose ordinary line spacing is at least this many glyph heights
+#: apart is laid out as spaced lines, not as wrapped prose: every line of that
+#: spacing stays its own line.
+_PARAGRAPH_WIDE_LEADING_RATIO = 2.0
 #: A page whose prose sits under this share of its characters is layout-heavy:
 #: rules, stamps and artwork dominate, so structural guessing is unreliable.
 _SPARSE_PAGE_SHARE = 0.5
@@ -260,6 +264,7 @@ class _Run:
     y: float
     height: float
     angle: float
+    font_height: float = 0.0
 
 
 @dataclass(slots=True)
@@ -306,7 +311,15 @@ def _collect_runs(page: Any) -> tuple[list[_Run], str]:
         x, y, height, angle = _matrix_point(cm, tm)
         if not height:
             return
-        runs.append(_Run(text=text, x=x, y=y, height=height, angle=angle))
+        try:
+            size = float(font_size or 1.0)
+        except (TypeError, ValueError):
+            size = 1.0
+        font_height = height * size if size > 0 else height
+        runs.append(_Run(
+            text=text, x=x, y=y, height=height, angle=angle,
+            font_height=font_height,
+        ))
 
     layer = page.extract_text(visitor_text=visit) or ""
     return runs, layer
@@ -323,7 +336,10 @@ def _group_lines(runs: list[_Run], page_height: float) -> list[_Line]:
             (candidate for candidate in lines if abs(candidate.y - y) <= tolerance),
             None,
         )
-        moved = _Run(text=run.text, x=run.x, y=y, height=run.height, angle=run.angle)
+        moved = _Run(
+            text=run.text, x=run.x, y=y, height=run.height, angle=run.angle,
+            font_height=run.font_height,
+        )
         if placed is None:
             lines.append(_Line(y=y, height=run.height, runs=[moved]))
         else:
@@ -368,6 +384,11 @@ def _body_size(lines: list[_Line]) -> float:
     return _median([height for height in heights if height])
 
 
+def _font_body_size(lines: list[_Line]) -> float:
+    heights = [run.font_height for line in lines for run in line.runs if run.font_height]
+    return _median(heights) or _body_size(lines)
+
+
 def _leading(lines: list[_Line]) -> float:
     """The page's own typical baseline-to-baseline distance."""
 
@@ -379,13 +400,22 @@ def _leading(lines: list[_Line]) -> float:
     return _median(gaps)
 
 
-def _starts_paragraph(previous: _Line | None, line: _Line, body: float, leading: float) -> bool:
+def _starts_paragraph(
+    previous: _Line | None, line: _Line, body: float, leading: float,
+    font_body: float = 0.0,
+) -> bool:
     """True when the whitespace above this line is wider than the page's leading."""
 
     if previous is None:
         return False
     gap = line.y - previous.y
-    return gap > body * _PARAGRAPH_BODY_RATIO and gap > leading * _PARAGRAPH_LEADING_RATIO
+    if gap > body * _PARAGRAPH_BODY_RATIO and gap > leading * _PARAGRAPH_LEADING_RATIO:
+        return True
+    glyph = font_body if font_body > 0 else body
+    return (
+        leading >= glyph * _PARAGRAPH_WIDE_LEADING_RATIO
+        and gap >= leading
+    )
 
 
 def _digit_fragmented(lines: list[_Line]) -> bool:
@@ -839,6 +869,7 @@ def _page_lines(
         ordered.extend(segment)
         body = _body_size(segment)
         leading = _leading(segment)
+        font_body = _font_body_size(segment)
         sparse = _is_sparse(segment, body)
         index = 0
         while index < len(segment):
@@ -880,7 +911,9 @@ def _page_lines(
                 out.append(item)
                 index += 1
                 continue
-            if pending and _starts_paragraph(segment[index - 1] if index else None, line, body, leading):
+            if pending and _starts_paragraph(
+                segment[index - 1] if index else None, line, body, leading, font_body
+            ):
                 out.append(" ".join(pending).strip())
                 out.append("")
                 pending = []
