@@ -1043,6 +1043,7 @@ def _page_lines(
                 not pending
                 and out
                 and _MD_ITEM.match(out[-1])
+                and not _is_columnar(line)
                 and _wide_leading(leading, body, font_body)
                 and previous is not None
                 and line.y - previous.y >= leading - _LEADING_ROUNDING_PT

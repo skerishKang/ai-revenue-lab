@@ -476,3 +476,14 @@ def test_short_fragment_before_columnar_row_keeps_previous_join() -> None:
     ]
     result = convert(_authoring_pdf(ops))
     assert _nonblank(result.markdown) == ["second beta 3 90 three"]
+
+def test_columnar_line_after_list_does_not_join_list_item() -> None:
+    ops = [
+        ("- first", 60, 760, 9),
+        ("beta", 60, 730, 9),
+        ("3", 181, 730, 9),
+        ("90", 302, 730, 9),
+        ("three", 422, 730, 9),
+    ]
+    result = convert(_authoring_pdf(ops))
+    assert _nonblank(result.markdown) == ["- first", "beta 3 90 three"]
