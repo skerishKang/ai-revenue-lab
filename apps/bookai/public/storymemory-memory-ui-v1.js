@@ -278,10 +278,13 @@ function renderRecallView(host){
 
 function renderGlobalContextEntry(entry){
   const shownText=memoryUiDisplayText(entry.text);
+  const preview=shownText.slice(0,80); // tier-limit-keep: 3 화면 미리보기 길이이며 사용 한도가 아님
+  const previewTail=shownText.length>80?'…':''; // tier-limit-keep: 3 화면 미리보기 길이이며 사용 한도가 아님
+  const clipped=previewTail!=='';
   if(!entry.isAi){
     const b=document.createElement('button');
     b.type='button';
-    b.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(entry.kind))}</b> · ${escapeHtml(shownText.slice(0,80))}${shownText.length>80?'…':''}<small>${escapeHtml(memoryUiDisplayText(entry.source))}</small>`;
+    b.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(entry.kind))}</b> · ${escapeHtml(preview)}${previewTail}<small>${escapeHtml(memoryUiDisplayText(entry.source))}</small>`;
     b.onclick=ev=>{ev.stopPropagation();entry.jump()};
     return b;
   }
@@ -291,8 +294,7 @@ function renderGlobalContextEntry(entry){
   toggle.type='button';
   toggle.className='global-ai-entry-toggle';
   toggle.setAttribute('aria-expanded','false');
-  const clipped=shownText.length>80;
-  toggle.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(entry.kind))}</b> · ${escapeHtml(shownText.slice(0,80))}${clipped?'…':''}<small>${escapeHtml(memoryUiDisplayText(entry.source))}</small>`;
+  toggle.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(entry.kind))}</b> · ${escapeHtml(preview)}${previewTail}<small>${escapeHtml(memoryUiDisplayText(entry.source))}</small>`;
   const label=document.createElement('span');
   label.className='global-ai-toggle-label';
   label.textContent='전체 보기';
