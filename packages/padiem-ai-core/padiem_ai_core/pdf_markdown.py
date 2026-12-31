@@ -111,6 +111,21 @@ _ADVANCE_PER_GLYPH = 0.5
 #: this is measured from the document, never assumed from a template.
 _PARAGRAPH_LEADING_RATIO = 1.4
 _PARAGRAPH_BODY_RATIO = 1.5
+#: A document whose ordinary line spacing is at least this many glyph heights
+#: apart is laid out as spaced lines, not as wrapped prose: a line of that
+#: spacing starts its own line only when the next word would have fit on it.
+_PARAGRAPH_WIDE_LEADING_RATIO = 2.0
+#: A paragraph's shared right edge is the furthest line end when at least two
+#: lines stop within this many glyph widths of it and the text spans half the
+#: page; otherwise the page's own margin remains the edge.
+_WIDE_EDGE_TOP_WINDOW_EM = 3.0
+_WIDE_EDGE_MIN_LINES = 2
+_WIDE_EDGE_MIN_PAGE_SHARE = 0.5
+#: Wrap decisions allow half a glyph width for measurement error.
+_PARAGRAPH_MEASURE_TOLERANCE_EM = 0.5
+_PARAGRAPH_UPRIGHT_TOLERANCE_DEG = 1.0
+#: Coordinate rounding: a line placed at one leading can read back a hair under it.
+_LEADING_ROUNDING_PT = 1e-3
 #: A page whose prose sits under this share of its characters is layout-heavy:
 #: rules, stamps and artwork dominate, so structural guessing is unreliable.
 _SPARSE_PAGE_SHARE = 0.5
@@ -260,6 +275,7 @@ class _Run:
     y: float
     height: float
     angle: float
+    font_height: float = 0.0
 
 
 @dataclass(slots=True)
@@ -306,7 +322,15 @@ def _collect_runs(page: Any) -> tuple[list[_Run], str]:
         x, y, height, angle = _matrix_point(cm, tm)
         if not height:
             return
-        runs.append(_Run(text=text, x=x, y=y, height=height, angle=angle))
+        try:
+            size = float(font_size or 1.0)
+        except (TypeError, ValueError):
+            size = 1.0
+        font_height = height * size if size > 0 else height
+        runs.append(_Run(
+            text=text, x=x, y=y, height=height, angle=angle,
+            font_height=font_height,
+        ))
 
     layer = page.extract_text(visitor_text=visit) or ""
     return runs, layer
@@ -323,7 +347,10 @@ def _group_lines(runs: list[_Run], page_height: float) -> list[_Line]:
             (candidate for candidate in lines if abs(candidate.y - y) <= tolerance),
             None,
         )
-        moved = _Run(text=run.text, x=run.x, y=y, height=run.height, angle=run.angle)
+        moved = _Run(
+            text=run.text, x=run.x, y=y, height=run.height, angle=run.angle,
+            font_height=run.font_height,
+        )
         if placed is None:
             lines.append(_Line(y=y, height=run.height, runs=[moved]))
         else:
@@ -368,6 +395,11 @@ def _body_size(lines: list[_Line]) -> float:
     return _median([height for height in heights if height])
 
 
+def _font_body_size(lines: list[_Line]) -> float:
+    heights = [run.font_height for line in lines for run in line.runs if run.font_height]
+    return _median(heights) or _body_size(lines)
+
+
 def _leading(lines: list[_Line]) -> float:
     """The page's own typical baseline-to-baseline distance."""
 
@@ -379,13 +411,135 @@ def _leading(lines: list[_Line]) -> float:
     return _median(gaps)
 
 
-def _starts_paragraph(previous: _Line | None, line: _Line, body: float, leading: float) -> bool:
+def _glyph_units(text: str) -> int:
+    """Count Latin glyphs as one and East Asian (Korean) glyphs as two."""
+
+    return sum(
+        2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+        for char in text
+    )
+
+
+def _run_right_end(run: _Run) -> float | None:
+    if abs(run.angle) > _PARAGRAPH_UPRIGHT_TOLERANCE_DEG:
+        return None
+    size = run.font_height if run.font_height > 0 else run.height
+    if size <= 0:
+        return None
+    return run.x + _glyph_units(run.text.rstrip()) * size * _ADVANCE_PER_GLYPH
+
+
+def _line_right_end(line: _Line) -> float | None:
+    ends = []
+    for run in line.runs:
+        end = _run_right_end(run)
+        if end is None:
+            return None
+        ends.append(end)
+    return max(ends) if ends else None
+
+
+def _page_text_right(lines: list[_Line], page_width: float) -> float | None:
+    starts = [min(run.x for run in line.runs) for line in lines if line.runs]
+    if not starts or page_width <= 0:
+        return None
+    left = _median(starts)
+    if left < 0 or left >= page_width * 0.5:
+        return None
+    return page_width - left
+
+
+def _segment_right_edges(
+    segment: list[_Line], page_width: float, page_right: float | None,
+    split_columns: bool,
+) -> list[float | None]:
+    if page_right is None:
+        return [None] * len(segment)
+    if not split_columns:
+        ends = [_line_right_end(line) for line in segment]
+        starts = [
+            min(run.x for run in line.runs) if line.runs else 0.0
+            for line in segment
+        ]
+        em = _font_body_size(segment)
+        if any(end is None for end in ends) or em <= 0:
+            return [page_right] * len(segment)
+        top = max(ends)
+        near = sum(
+            1 for end in ends
+            if end >= top - em * _WIDE_EDGE_TOP_WINDOW_EM
+        )
+        if (
+            near >= _WIDE_EDGE_MIN_LINES
+            and top - min(starts) >= page_width * _WIDE_EDGE_MIN_PAGE_SHARE
+        ):
+            return [top] * len(segment)
+        return [page_right] * len(segment)
+    starts = [
+        min(run.x for run in line.runs) if line.runs else 0.0 for line in segment
+    ]
+    ordered = sorted(set(starts))
+    gap = 0.0
+    split = 0.0
+    for previous, current in zip(ordered, ordered[1:]):
+        if current - previous > gap:
+            gap = current - previous
+            split = (previous + current) / 2.0
+    if gap < page_width * _COLUMN_ANCHOR_MIN_SEPARATION:
+        return [page_right] * len(segment)
+    ends = [_line_right_end(line) for line in segment]
+    if any(end is None for end in ends):
+        return [None] * len(segment)
+    left_ends = [end for start, end in zip(starts, ends) if start < split]
+    right_ends = [end for start, end in zip(starts, ends) if start >= split]
+    if not left_ends or not right_ends:
+        return [page_right] * len(segment)
+    left_edge = min(max(left_ends), page_right)
+    right_edge = min(max(right_ends), page_right)
+    return [
+        left_edge if start < split else right_edge for start in starts
+    ]
+
+
+def _wide_leading(leading: float, body: float, font_body: float = 0.0) -> bool:
+    glyph = font_body if font_body > 0 else body
+    return glyph > 0 and leading >= glyph * _PARAGRAPH_WIDE_LEADING_RATIO
+
+
+def _starts_paragraph(
+    previous: _Line | None, line: _Line, body: float, leading: float,
+    font_body: float = 0.0, right_edge: float | None = None,
+) -> bool:
     """True when the whitespace above this line is wider than the page's leading."""
 
     if previous is None:
         return False
     gap = line.y - previous.y
-    return gap > body * _PARAGRAPH_BODY_RATIO and gap > leading * _PARAGRAPH_LEADING_RATIO
+    if gap > body * _PARAGRAPH_BODY_RATIO and gap > leading * _PARAGRAPH_LEADING_RATIO:
+        return True
+    if not _wide_leading(leading, body, font_body):
+        return False
+    if gap < leading - _LEADING_ROUNDING_PT:
+        return False
+    if right_edge is None:
+        return False
+    # A columnar row is table geometry, not the next line of wrapped prose;
+    # leave it on the older join decision until table parsing owns the row.
+    if _is_columnar(line):
+        return False
+    previous_end = _line_right_end(previous)
+    if previous_end is None:
+        return False
+    glyph = font_body if font_body > 0 else body
+    if glyph <= 0:
+        return False
+    words = line.text.split()
+    first_word = (
+        _glyph_units(words[0]) * glyph * _ADVANCE_PER_GLYPH if words else 0.0
+    )
+    space = glyph * _ADVANCE_PER_GLYPH
+    tolerance = glyph * _PARAGRAPH_MEASURE_TOLERANCE_EM
+    return previous_end + space + first_word < right_edge - tolerance
 
 
 def _digit_fragmented(lines: list[_Line]) -> bool:
@@ -827,9 +981,10 @@ def _page_lines(
     lines = _group_lines(runs, page_height)
     # #5568 field measurement: a two-column page is read column by column;
     # a page that is not proven two-column keeps the whole-page path.
-    segments = _column_plan(lines, page_width)
-    if segments is None:
-        segments = [lines]
+    planned = _column_plan(lines, page_width)
+    split_columns = planned is not None
+    segments = planned if planned is not None else [lines]
+    page_right = _page_text_right(lines, page_width)
     out: list[str] = [_anchor(number)]
     pending: list[str] = []
     ordered: list[_Line] = []
@@ -839,10 +994,14 @@ def _page_lines(
         ordered.extend(segment)
         body = _body_size(segment)
         leading = _leading(segment)
+        font_body = _font_body_size(segment)
+        edges = _segment_right_edges(segment, page_width, page_right, split_columns)
         sparse = _is_sparse(segment, body)
         index = 0
         while index < len(segment):
             line = segment[index]
+            previous = segment[index - 1] if index else None
+            previous_edge = edges[index - 1] if index else None
             text = line.text
             if not text:
                 index += 1
@@ -880,7 +1039,24 @@ def _page_lines(
                 out.append(item)
                 index += 1
                 continue
-            if pending and _starts_paragraph(segment[index - 1] if index else None, line, body, leading):
+            if (
+                not pending
+                and out
+                and _MD_ITEM.match(out[-1])
+                and not _is_columnar(line)
+                and _wide_leading(leading, body, font_body)
+                and previous is not None
+                and line.y - previous.y >= leading - _LEADING_ROUNDING_PT
+                and not _starts_paragraph(
+                    previous, line, body, leading, font_body, previous_edge
+                )
+            ):
+                out[-1] = f"{out[-1]} {text}"
+                index += 1
+                continue
+            if pending and _starts_paragraph(
+                previous, line, body, leading, font_body, previous_edge
+            ):
                 out.append(" ".join(pending).strip())
                 out.append("")
                 pending = []
