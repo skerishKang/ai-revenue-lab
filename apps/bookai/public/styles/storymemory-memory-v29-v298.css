@@ -2005,3 +2005,21 @@ body.global-memory-scope .system-memory{
   #today .today-top{grid-template-columns:auto auto minmax(0,1fr);gap:8px}
   #today .today-primary{height:44px}
 }
+
+/* #10631 저장한 AI 답은 그 자리에서 펼치고, 긴 답 끝 단추가 입력줄에 가리지 않게 한다. */
+.ai-panel .chat-thread{padding-bottom:48px}
+.msg.ai .save-ai-memory{margin-bottom:4px}
+.user-memory-ai .user-memory-body{max-height:4.4em;overflow:hidden}
+.user-memory-ai.is-open .user-memory-body{max-height:none;overflow:visible}
+.user-memory-ai-detail{display:none;padding:0 11px 10px}
+.user-memory-ai.is-open .user-memory-ai-detail{display:block}
+.user-memory-question,.global-ai-question{margin:0 0 8px;padding:7px 9px;border-radius:8px;background:rgba(255,255,255,.6);font:400 10px/1.5 var(--serif);color:#4c4741}
+.user-memory-question b,.global-ai-question b{display:block;margin:0 0 3px;color:#806957;font:600 7px var(--sans);letter-spacing:.08em}
+.user-memory-jump,.global-context-preview .global-ai-jump{width:auto;border:1px solid rgba(130,89,64,.18);border-radius:999px;background:#fffaf4;color:#8c654f;padding:6px 10px;font:600 7px var(--sans);letter-spacing:.07em}
+.global-ai-entry{border-top:1px solid rgba(88,67,50,.08);padding-top:7px}
+.global-ai-entry+.global-ai-entry,.global-ai-entry+button,button+.global-ai-entry{margin-top:6px}
+.global-context-preview .global-ai-entry-toggle{width:100%;border:0;background:transparent;padding:0;text-align:left;color:#766b62;font:400 8px/1.42 var(--serif)}
+.global-ai-entry-detail{padding-top:7px}
+.global-ai-entry-detail[hidden]{display:none}
+.global-ai-answer{margin:0 0 7px;color:#4c4741;font:400 10px/1.48 var(--serif)}
+.global-context-preview .global-ai-jump{display:inline-block;width:auto}

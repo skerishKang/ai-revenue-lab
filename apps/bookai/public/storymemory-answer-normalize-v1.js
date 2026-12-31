@@ -7,6 +7,10 @@
      '답을 정리하지 못했어요 · 다시 시도' 안내를 보여 준다. */
 (function(){
 'use strict';
+function stripLeadingAddressRole(raw){
+  var text=String(raw==null?'':raw);
+  return text.replace(/^\s*(?:(?:사랑하는|친애하는)\s+)?(?:독자\s*님들?|독자\s*여러분|독자들|여러분)(?:\s*께)?\s*(?:[,，:：!！]\s*|\r?\n+)/,'');
+}
 function normalizeCompanionAnswer(raw){
   var text=String(raw==null?'':raw).trim();
   if(!text) return null;
@@ -27,7 +31,7 @@ function normalizeCompanionAnswer(raw){
     out.push(t);
   }
   if(!out.length) return null;
-  return out.join('\n\n');
+  return stripLeadingAddressRole(out.join('\n\n'));
 }
 /* 261106 · 배지 결정: 근거 칩이 없는 GROUNDED 답은 '근거 답변' 대신 '대화'로
    표시한다(일반 대화·칩 0개 공통). 나머지 상태는 기존 표기를 유지한다. */
@@ -36,5 +40,6 @@ function companionBadgeKey(state,hasChips){
   return state;
 }
 window.storyMemoryNormalizeCompanionAnswerV1=normalizeCompanionAnswer;
+window.storyMemoryStripLeadingAddressV1=stripLeadingAddressRole;
 window.storyMemoryCompanionBadgeV1=companionBadgeKey;
 })();

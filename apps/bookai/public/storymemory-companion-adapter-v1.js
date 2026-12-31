@@ -212,7 +212,6 @@ function appendPendingBubble(){
     d.setAttribute('aria-live','polite');
     d.textContent='답을 준비하고 있어요';
     thread.append(d);
-    thread.scrollTop=thread.scrollHeight;
     return d;
   }catch(_){return null;}
 }
