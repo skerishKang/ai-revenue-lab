@@ -636,11 +636,16 @@ body.council-body {
 /* #10580 6: '만드는 중' is text, not colour alone. */
 .council-meeting-tab-busy { margin-left: 6px; font-size: 14px; font-weight: 700; }
 .council-meeting-tab-busy[hidden] { display: none; }
-.council-meeting-panel { min-width: 0; }
+/* #10640 2: 탭 줄과 바로 아래 내용 사이를 띄운다. 활동집 탭은.archive 의
+   margin-top(16px)만큼 이미 떠 있어, 회의 정리 탭도 같은 간격을 쓴다. */
+.council-meeting-panel { min-width: 0; margin-top: 16px; }
 .council-meeting-panel[hidden], .council-archive[hidden] { display: none; }
 /* #10580 3: the period range folds under '기간으로 고르기'; its result stays outside. */
 .council-book-period-more { margin: 4px 0 8px; }
-.council-book-period-status { margin: 0 0 10px; font-size: 14px; color: var(--council-muted); }
+.council-book-period-status,
+.council-book-period-help { margin: 0 0 10px; font-size: 14px; color: var(--council-muted); }
+/* #10640 6: 펼침 안의 설명은 <p> 이므로 위 마진을 자신의 여백으로 쓴다. */
+.council-book-period-help { margin: 8px 0; }
 /* #10580 3·4: '회의 정리하기' under the empty list, '활동집 만들기' in the saved notice. */
 .council-meeting-tab-go,
 .council-notice-go {
@@ -872,6 +877,9 @@ body.council-body {
   background: var(--council-bg);
 }
 .council-preview-para { margin: 0; font-size: 16px; line-height: 1.7; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+/* #10640 3: 미리보기에서 '#낱말' 하나를 한 덩어리로 둔다. 한 줄보다 긴
+   해시태그만 제 안에서 나뉜다(max-width 100%). 복사·저장 글에는 영향이 없다. */
+.council-preview-tag { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .council-preview-photo {
   max-width: 100%;
   max-height: 260px;
@@ -2774,8 +2782,12 @@ html[data-style="minimal"] .council-workspace-bar {
     justify-content: flex-start;
   }
 }
+/* #10640 1: 390px 이하에서도 단추는 글과 같은 선에서 시작하고 좌우 여백이
+   같아야 한다. 왼쪽은 .council-hero-copy 의 padding 20px 이 이미 만든다.
+   여기 있던 margin-inline: 16px 가 왼쪽만 20+16=36px 로 밀고 오른쪽은 16px 로
+   남겼다. 오른쪽만 같은 20px 로 맞춘다. */
 @media (max-width: 390px) {
-  .council-hero-actions { margin-inline: 16px; }
+  .council-hero-actions { margin-inline: 0 20px; }
 }
 
 html.council-in-workspace body .council-workspace-bar {
@@ -3699,6 +3711,9 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   }
   .council-saved-meta { display: inline-block; white-space: nowrap; font-size: 14px; }
   .council-saved-meta-sep { font-size: 14px; }
+  /* #10640 4: 좁은 화면에서는 둘째 줄이 날짜부터 시작한다. 앞 가운뎃점만 숨기고
+     넓은 화면의 한 줄 모양은 그대로 둔다. */
+  .council-saved-meta > .council-saved-meta-sep:first-child { display: none; }
 }
 
 /* #10192 4: the reference box folds into one line on a phone; opening it

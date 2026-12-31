@@ -3191,6 +3191,18 @@
         return out;
       }
 
+      // #10640 3: '#낱말' 하나가 줄 끝에서 갈라지지 않게 미리보기에서만
+      // 덩어리로 묶는다. 글자는 한 글자도 바꾸지 않는다(복사·저장은 원문 그대로).
+      function previewTextPara(text) {
+        const p = el("p", "council-preview-para");
+        String(text).split(/(#[^\s#]+)/g).forEach((part) => {
+          if (!part) return;
+          const isTag = part.charAt(0) === "#" && part.length > 1 && !/\s/.test(part);
+          p.appendChild(el("span", isTag ? "council-preview-tag" : null, part));
+        });
+        return p;
+      }
+
       function renderPreview() {
         const box = previewBox;
         if (!box || box.hidden) return;
@@ -3202,7 +3214,7 @@
             else { const im = document.createElement("img"); im.className = "council-preview-photo"; im.src = seg.value.dataUrl; im.alt = seg.value.name; box.appendChild(im); }
           });
         } else {
-          if (text.trim()) { const p = el("p", "council-preview-para", text); box.appendChild(p); }
+          if (text.trim()) { box.appendChild(previewTextPara(text)); }
           const grid = el("div", "council-sns-media-grid" + (platform === "instagram" ? " insta" : ""));
           photos.forEach((ph) => { const im = document.createElement("img"); im.src = ph.dataUrl; im.alt = ph.name; grid.appendChild(im); });
           box.appendChild(grid);
@@ -4242,7 +4254,13 @@
           const bookGo = el("button", "council-notice-go", "활동집 만들기");
           bookGo.type = "button";
           bookGo.id = "councilMeetingBookGo";
-          bookGo.addEventListener("click", () => showMeetingTab("book", { scroll: true }));
+          // #10640 5: 이 단추로 온 순간에만 방금 저장한 기록을 고른다. 목록을
+          // 아직 불러오는 중이면 다 불러온 뒤(refreshArchive 끝)에 고른다.
+          bookGo.addEventListener("click", () => {
+            pendingBookPick = String(outcome.file.id);
+            showMeetingTab("book", { scroll: true });
+            if (!applyPendingBookPick()) void refreshArchive(archive);
+          });
           notice.appendChild(bookGo);
           // #10578 3: the just-saved record is drawn at once; its date comes
           // from the form so no other record has to be read first.
@@ -4263,6 +4281,23 @@
       const ARCHIVE_DATE_CHARS = 10; // tier-limit-keep: 3 받는 쪽 한계 — YYYY-MM-DD 날짜 앞자리
       const ARCHIVE_READ_LANES = 4; // tier-limit-keep: 3 받는 쪽 한계 — 기록 본문을 함께 읽는 줄기 수
       let pendingArchiveSeed = null;
+      // #10640 5: '활동집 만들기' 로 온 직후 한 번만 방금 저장한 기록을 고른다.
+      // 이미 골라 둔 기록은 그대로 둔다(하나만 더한다). 탭을 직접 누를 때는
+      // 이 값이 비어 있어 아무것도 바꾸지 않는다.
+      let pendingBookPick = null;
+      let recountBookSelection = null;
+      function applyPendingBookPick() {
+        if (!pendingBookPick) return true;
+        const value = String(pendingBookPick).replace(/["\\]/g, "");
+        const box = archive.querySelector('.council-book-check[value="' + value + '"]');
+        if (!box) return false;
+        pendingBookPick = null;
+        if (!box.checked) {
+          box.checked = true;
+          if (typeof recountBookSelection === "function") recountBookSelection();
+        }
+        return true;
+      }
       // #10580 5: the 기간으로 고르기 fold keeps its open state across redraws and tabs.
       let bookPeriodOpen = false;
       async function refreshArchive(arc, reset = false, seed = null) {
@@ -4320,6 +4355,7 @@
         await Promise.all(workers);
         if (run !== archiveRun) return;
         draw();
+        applyPendingBookPick();
       }
 
       // 화면에서 바꾼 장 순서를 먼저 적용하고 새 기록만 뒤에 붙인다.
@@ -4352,6 +4388,11 @@
           periodMore.open = bookPeriodOpen;
           periodMore.appendChild(el("summary", null, "기간으로 고르기"));
           periodMore.addEventListener("toggle", () => { bookPeriodOpen = !!periodMore.open; });
+          // #10640 6: 설명은 접어 두었을 때는 안 보이고 펼쳤을 때만 보인다.
+          // 기간을 골라 나온 결과 안내(#councilBookPeriodStatus)는 접어도 보인다.
+          const periodHelp = el("p", "council-book-period-help",
+            "기간을 선택하면 회의 일시가 있는 기록을 찾습니다. 날짜가 없는 기록은 직접 확인해 선택해 주세요.");
+          periodMore.appendChild(periodHelp);
           const range = el("div", "council-book-period");
           const startLabel = el("label", null, "시작일 ");
           const start = document.createElement("input");
@@ -4368,7 +4409,8 @@
           const selectPeriod = el("button", null, "기간에 맞는 기록 선택");
           selectPeriod.type = "button";
           selectPeriod.id = "councilBookSelectPeriod";
-          const periodStatus = el("p", "council-book-period-status", "기간을 선택하면 회의 일시가 있는 기록을 찾습니다. 날짜가 없는 기록은 직접 확인해 선택해 주세요.");
+          // #10640 6: 이 칸에는 기간을 고른 결과만 적는다(처음에는 빈 칸).
+          const periodStatus = el("p", "council-book-period-status", "");
           periodStatus.id = "councilBookPeriodStatus";
           periodStatus.setAttribute("role", "status");
           range.append(startLabel, endLabel, selectPeriod);
@@ -4442,6 +4484,7 @@
             bookBtn.disabled = isBusy() || count === 0;
             selectHint.hidden = count > 0;
           };
+          recountBookSelection = countSelected;
           const moveStatus = el("p", "council-visually-hidden");
           moveStatus.id = "councilBookMoveStatus";
           moveStatus.setAttribute("aria-live", "polite");
@@ -4479,6 +4522,9 @@
             btn.append(nameSpan, dateSpan);
             btn.setAttribute("aria-label", meta.name + " " + (meta.date || "일시 없음"));
             btn.addEventListener("click", async () => {
+              // #10640 7: 기록 제목 어디를 눌러도 그 기록을 고른다.
+              cb.checked = !cb.checked;
+              countSelected();
               const content = await fetchProjectFile(pid, f.id);
               if (typeof content === "string") {
                 headings.clear();

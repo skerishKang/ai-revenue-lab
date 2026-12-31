@@ -471,7 +471,7 @@ def test_meeting_tab_busy_label_and_hidden_textarea_height(browser):
         assert size["length"] > 200 and size["scroll"] > 96, size
         assert abs(size["style"] - max(96, size["scroll"])) <= 2, size
 
-def test_saved_notice_offers_activity_book_without_ticking_anything(browser):
+def test_saved_notice_offers_activity_book_and_ticks_only_after_the_click(browser):
     with _open(browser, 390, files=_shelf()) as (page, state):
         _tool(page, "meeting")
         _wait_records(page, 5)
@@ -496,7 +496,9 @@ def test_saved_notice_offers_activity_book_without_ticking_anything(browser):
         assert page.locator("#councilMeetingPanelNotes").is_hidden()
         names = page.locator("#councilMeetingArchive .council-archive-name").all_inner_texts()
         assert any("겨울 독서 행사" in name for name in names), names
-        assert page.locator("#councilMeetingArchive .council-book-check:checked").count() == 0
+        # #10640 5: 이 단추로 온 순간에만 방금 저장한 회의가 골라진다(누르기 전에는 0건).
+        assert page.locator("#councilMeetingArchive .council-book-check:checked").count() == 1
+        assert page.locator("#councilBookSelectedCount").inner_text().strip() == "1건 선택됨"
 
 def test_book_tab_busy_label_and_draft_stay_across_tabs(browser):
     with _open(browser, 390, files=_shelf(), chat_delay={"book": 0.4}) as (page, state):
