@@ -365,7 +365,9 @@ def test_archive_tab_opens_first_screen_and_tabs_have_roles(browser):
         assert first["foldOpen"] is False and first["foldLabel"] == "기간으로 고르기", first
         assert first["foldDir"].strip('"') == "▼", first
         assert first["startShown"] is False and first["statusShown"] is True, first
-        assert first["rows"] == ["H3", "councilBookPeriodMore", "councilBookPeriodStatus", "DIV", "UL",
+        # #10640 7: 기록을 열지 못했을 때 보이는 안내 자리가 목록 맨 위에 더 있다.
+        assert first["rows"] == ["H3", "councilMeetingArchiveNotice", "councilBookPeriodMore",
+                                 "councilBookPeriodStatus", "DIV", "UL",
                                  "councilBookMoveStatus"], first["rows"]
         page.locator("#councilBookPeriodMore summary").click()
         opened = page.evaluate("""() => { const fold = document.querySelector('#councilBookPeriodMore');

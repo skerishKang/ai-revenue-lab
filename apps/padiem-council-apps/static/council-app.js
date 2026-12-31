@@ -3214,7 +3214,9 @@
         const text = output.value || "";
         if (platform === "blog") {
           interleaveBlog(text).forEach((seg) => {
-            if (seg.type === "text") { const p = el("p", "council-preview-para", seg.value); box.appendChild(p); }
+            // #10640 3: 블로그 미리보기 글에도 같은 해시태그 묶기를 쓴다.
+            // 사진 넣는 자리와 문단 모양은 그대로다.
+            if (seg.type === "text") { box.appendChild(previewTextPara(seg.value)); }
             else { const im = document.createElement("img"); im.className = "council-preview-photo"; im.src = seg.value.dataUrl; im.alt = seg.value.name; box.appendChild(im); }
           });
         } else {
@@ -4089,7 +4091,11 @@
         const busyTag = el("span", "council-meeting-tab-busy", "만드는 중");
         busyTag.hidden = true;
         tab.appendChild(busyTag);
-        tab.addEventListener("click", () => showMeetingTab(key, { scroll: true }));
+        tab.addEventListener("click", () => {
+          // #10640 5: 사람이 탭을 직접 누를 때는 골라 둔 것을 바꾸지 않는다.
+          pendingBookPick = null;
+          showMeetingTab(key, { scroll: true });
+        });
         tab.addEventListener("keydown", (event) => {
           const index = MEETING_TABS.indexOf(key);
           let next = -1;
@@ -4099,6 +4105,7 @@
           else if (event.key === "End") next = MEETING_TABS.length - 1;
           if (next < 0) return;
           if (typeof event.preventDefault === "function") event.preventDefault();
+          pendingBookPick = null;
           showMeetingTab(MEETING_TABS[next], { focus: true, scroll: true });
         });
         tabs[key] = { tab: tab, busy: busyTag };
@@ -4155,6 +4162,18 @@
       function refreshSave() {
         formSaveB.disabled = busy || failed || !String(output.value || "").trim();
       }
+      // #10640 7: '회의 정리' 탭에 저장하지 않은 글이 있는지 본다.
+      // 저장을 마쳤거나 기록을 열기만 한 순간을 '깨끗한 상태'로 적어 둔다.
+      function meetingNotesDraft() {
+        return JSON.stringify(["title", "when", "attendees", "content"].map((name) => {
+          const field = form.querySelector("[name=" + name + "]");
+          return field ? String(field.value || "") : "";
+        }).concat([String(output.value || "")]));
+      }
+      let meetingNotesClean = meetingNotesDraft();
+      function meetingNotesHasUnsaved() { return meetingNotesDraft() !== meetingNotesClean; }
+      // #10640 7: 여러 번 빨리 눌러도 마지막에 누른 기록만 연다.
+      let archiveOpenRun = 0;
 
       async function runGeneration() {
         if (busy) return;
@@ -4252,6 +4271,8 @@
           formSaveB.textContent = "저장됨";
           setTimeout(() => { formSaveB.textContent = "내 기록에 저장"; }, 1500);
           markSaved();
+          // #10640 7: 방금 저장한 상태는 '저장하지 않은 글'이 아니다.
+          meetingNotesClean = meetingNotesDraft();
           showSavedName(notice, outcome.file);
           // #10580 4: the saved notice carries a shortcut to the 활동집 tab.
           // Nothing is ticked for the owner — they still choose the records.
@@ -4290,11 +4311,16 @@
       // 이 값이 비어 있어 아무것도 바꾸지 않는다.
       let pendingBookPick = null;
       let recountBookSelection = null;
-      function applyPendingBookPick() {
+      // giveUp: 목록을 다 불러온 뒤에도 그 기록이 없으면 적어 둔 값을 비운다.
+      // 남겨 두면 나중에 엉뚱한 때에 골라진다(#10640 5).
+      function applyPendingBookPick(giveUp) {
         if (!pendingBookPick) return true;
         const value = String(pendingBookPick).replace(/["\\]/g, "");
         const box = archive.querySelector('.council-book-check[value="' + value + '"]');
-        if (!box) return false;
+        if (!box) {
+          if (giveUp) pendingBookPick = null;
+          return false;
+        }
         pendingBookPick = null;
         if (!box.checked) {
           box.checked = true;
@@ -4359,7 +4385,7 @@
         await Promise.all(workers);
         if (run !== archiveRun) return;
         draw();
-        applyPendingBookPick();
+        applyPendingBookPick(true);
       }
 
       // 화면에서 바꾼 장 순서를 먼저 적용하고 새 기록만 뒤에 붙인다.
@@ -4373,6 +4399,8 @@
         const to = arc.querySelector("#councilBookEnd")?.value || "";
         arc.replaceChildren();
         arc.appendChild(el("h3", null, "저장된 회의 기록"));
+        // #10640 7: 기록을 열지 못했을 때 이 탭 안에서 보이는 안내 자리.
+        arc.appendChild(noticeLine("councilMeetingArchiveNotice"));
         if (!meetingFiles.length) {
           arc.appendChild(el("p", "council-empty", "저장된 회의 기록이 없습니다."));
           arc.appendChild(el("p", "council-empty-hint", "초안을 만든 뒤 저장하면 여기 모입니다."));
@@ -4500,6 +4528,73 @@
             moveStatus.textContent = pos + "번째로 옮겼습니다";
             setTimeout(() => { if (li.classList) li.classList.remove("council-record-just-moved"); }, 1000);
           };
+          // #10640 7: 기록을 읽어 '회의 정리' 탭으로 옮겨 가는 길.
+          const archiveNoticeEl = () => arc.querySelector("#councilMeetingArchiveNotice");
+          let openAsk = null;
+          function closeOpenAsk() {
+            if (openAsk && openAsk.parentNode && typeof openAsk.parentNode.removeChild === "function") {
+              openAsk.parentNode.removeChild(openAsk);
+            }
+            openAsk = null;
+          }
+          async function openArchiveRecord(file) {
+            const run = ++archiveOpenRun;
+            let content = null;
+            try { content = await fetchProjectFile(pid, file.id); } catch (_) { content = null; }
+            if (run !== archiveOpenRun) return;
+            if (typeof content !== "string") {
+              setNotice(archiveNoticeEl(), "저장된 회의 기록의 본문을 읽을 수 없습니다.", "error");
+              return;
+            }
+            headings.clear();
+            const savedDate = content.match(/^회의 일시: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\n\n/);
+            if (savedDate) {
+              form.querySelector("[name=when]").value = savedDate[1];
+              setResultValue(output, content.slice(savedDate[0].length));
+            } else {
+              form.querySelector("[name=when]").value = "";
+              setResultValue(output, content);
+            }
+            // 다시 열기는 본문만이 아니라 회의명까지 되돌린다. 제목 칸을 비워 두면
+            // 내보내기 기본 이름이 "회의_회의_날짜"가 되고, 이어서 저장하면 이미 있는
+            // 기록과 겹쳐 엉뚱한 이름을 묻는다. 저장 이름은 <회의명>.txt 이므로
+            // 확장자만 떼어 그대로 제목 칸에 되돌린다.
+            const titleField = form.querySelector("[name=title]");
+            if (titleField) titleField.value = storedName(file).replace(/\.txt$/i, "");
+            result.hidden = false;
+            failed = false;
+            topicWatch.clear();
+            setNotice(notice, file.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
+            refreshSave();
+            closeOpenAsk();
+            setNotice(archiveNoticeEl(), "", "");
+            // 기록을 열기만 한 상태는 '저장하지 않은 글'이 아니다.
+            meetingNotesClean = meetingNotesDraft();
+            showMeetingTab("notes", { scroll: true });
+          }
+          function askOpenRecord(file, li) {
+            closeOpenAsk();
+            const box = el("div", "council-archive-open-confirm");
+            box.id = "councilArchiveOpenConfirm";
+            box.setAttribute("role", "group");
+            box.appendChild(el("p", "council-archive-open-text",
+              "저장하지 않은 내용이 있습니다. 이 기록을 열까요?"));
+            const yes = el("button", "council-archive-open-yes", "열기");
+            yes.type = "button";
+            yes.id = "councilArchiveOpenYes";
+            yes.addEventListener("click", () => { closeOpenAsk(); void openArchiveRecord(file); });
+            const no = el("button", "council-archive-open-no", "취소");
+            no.type = "button";
+            no.id = "councilArchiveOpenNo";
+            no.addEventListener("click", () => { closeOpenAsk(); });
+            box.append(yes, no);
+            openAsk = box;
+            if (li && li.parentNode && typeof li.parentNode.insertBefore === "function") {
+              li.parentNode.insertBefore(box, li.nextSibling);
+            } else if (arc && typeof arc.appendChild === "function") {
+              arc.appendChild(box);
+            }
+          }
           meetingFiles.forEach((f) => {
             const li = document.createElement("li");
             li.className = "council-archive-item";
@@ -4525,35 +4620,15 @@
                                 meta.date ? "(" + meta.date + ")" : "(일시 없음)");
             btn.append(nameSpan, dateSpan);
             btn.setAttribute("aria-label", meta.name + " " + (meta.date || "일시 없음"));
-            btn.addEventListener("click", async () => {
-              // #10640 7: 기록 제목 어디를 눌러도 그 기록을 고른다.
-              cb.checked = !cb.checked;
-              countSelected();
-              const content = await fetchProjectFile(pid, f.id);
-              if (typeof content === "string") {
-                headings.clear();
-                const savedDate = content.match(/^회의 일시: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\n\n/);
-                if (savedDate) {
-                  form.querySelector("[name=when]").value = savedDate[1];
-                  setResultValue(output, content.slice(savedDate[0].length));
-                } else {
-                  form.querySelector("[name=when]").value = "";
-                  setResultValue(output, content);
-                }
-                // 다시 열기는 본문만이 아니라 회의명까지 되돌린다. 제목 칸을 비워 두면
-                // 내보내기 기본 이름이 "회의_회의_날짜"가 되고, 이어서 저장하면 이미 있는
-                // 기록과 겹쳐 엉뚱한 이름을 묻는다. 저장 이름은 <회의명>.txt 이므로
-                // 확장자만 떼어 그대로 제목 칸에 되돌린다.
-                const titleField = form.querySelector("[name=title]");
-                if (titleField) titleField.value = storedName(f).replace(/\.txt$/i, "");
-                result.hidden = false;
-                failed = false;
-                topicWatch.clear();
-                setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
-                refreshSave();
-              } else {
-                setNotice(notice, "저장된 회의 기록의 본문을 읽을 수 없습니다.", "error");
+            btn.addEventListener("click", () => {
+              // #10640 7: 제목을 누르면 고르기(네모 칸)는 그대로 두고, 기록을 읽어
+              // '회의 정리' 탭으로 옮겨 간다. 쓰던 글이 있으면 먼저 묻는다.
+              if (busy) {
+                setNotice(archiveNoticeEl(), "요약을 만드는 중입니다. 끝난 뒤 열어 주세요.", "info");
+                return;
               }
+              if (meetingNotesHasUnsaved()) { askOpenRecord(f, li); return; }
+              void openArchiveRecord(f);
             });
             li.appendChild(btn);
             const moveUp = el("button", "council-record-move", "↑");

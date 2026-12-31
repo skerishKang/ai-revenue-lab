@@ -2677,6 +2677,13 @@ html.council-in-workspace .council-card.active {
 .council-sns-newpost-text { flex: 1 1 100%; margin: 0; color: var(--text); font-size: 14px; line-height: 1.45; }
 .council-sns-newpost-confirm button { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 44px; padding: 9px 16px; border: 1px solid color-mix(in srgb, var(--text) 75%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, var(--council-surface) 92%); color: var(--text); font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; }
 .council-sns-newpost-confirm button:hover { background: color-mix(in srgb, var(--text) 14%, var(--council-surface) 86%); }
+/* #10640 7: 기록 제목을 눌렀을 때 쓰던 글이 있으면 묻는 상자.
+   SNS 의 '새로 시작할까요?' 와 같은 모양이다. */
+.council-archive-open-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 6px 0; border: 1px solid color-mix(in srgb, var(--text) 55%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--text) 6%, var(--council-surface) 94%); }
+.council-archive-open-confirm[hidden] { display: none; }
+.council-archive-open-text { flex: 1 1 100%; margin: 0; color: var(--text); font-size: 14px; line-height: 1.45; }
+.council-archive-open-confirm button { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 44px; padding: 9px 16px; border: 1px solid color-mix(in srgb, var(--text) 75%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, var(--council-surface) 92%); color: var(--text); font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; }
+.council-archive-open-confirm button:hover { background: color-mix(in srgb, var(--text) 14%, var(--council-surface) 86%); }
 .council-nav {
   border-radius: 999px;
   padding: 0 12px;
