@@ -17,6 +17,7 @@
   let rows = [];
   let nextCursor = null;
   let loading = false;
+  let libraryOpenPending = false;
   let trashMode = false;
 
   function text(key, vars) {
@@ -67,6 +68,8 @@
     trashMode = false;
     syncTrashToggle();
     listGeneration += 1;
+    loading = false;
+    libraryOpenPending = false;
     if (list) list.replaceChildren();
     if (libraryPanel && !libraryPanel.hidden) {
       message(libraryStatus, key ? "skill-library-empty" : "skill-library-signin");
@@ -452,10 +455,14 @@
     }
   }
 
-  async function loadLibrary(more = false) {
+  async function loadLibrary(more = false, opened = false) {
     resetOwner();
-    if (!libraryVisible() || !ownerIdentity || loading) {
+    if (!libraryVisible() || !ownerIdentity) {
       if (!ownerIdentity) drawLibrary();
+      return;
+    }
+    if (loading) {
+      if (opened && !more) libraryOpenPending = true;
       return;
     }
     const generation = ++listGeneration;
@@ -476,7 +483,13 @@
     } catch (_) {
       if (generation === listGeneration) libraryMessage("skill-library-error");
     } finally {
-      loading = false;
+      if (generation === listGeneration) {
+        loading = false;
+        if (libraryOpenPending) {
+          libraryOpenPending = false;
+          if (currentOwner() === owner && libraryVisible()) void loadLibrary();
+        }
+      }
     }
   }
 
@@ -490,6 +503,8 @@
     trashMode = false;
     syncTrashToggle();
     listGeneration++;
+    loading = false;
+    libraryOpenPending = false;
     if (list) list.replaceChildren();
   }
   function toggleTrash() {
@@ -528,7 +543,7 @@
     offerCompleted,
     offerRevision,
     reviewProposal,
-    openLibrary: loadLibrary,
+    openLibrary: (more) => loadLibrary(more, true),
     reset,
   });
   if (typeof module !== "undefined" && module.exports) {

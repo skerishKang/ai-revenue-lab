@@ -203,3 +203,63 @@ def test_unknown_state_chip_says_no_final_report(browser_page) -> None:
     assert result["ok"] is True, result
     assert result["state"] == "unknown", result
     assert "결과 보고 없음" in result["text"], result
+
+
+def test_only_plain_finished_answers_release_the_work_card(browser_page) -> None:
+    page = browser_page
+    page.add_script_tag(url="/static/stage-timeline.js")
+    _add_article(page)
+    result = page.evaluate("""() => {
+      const api = window.PadiemChatLifecycle;
+      const template = document.querySelector('.assistant-message');
+      function finish(extra = {}, stage = '', state = 'completed') {
+        const article = template.cloneNode(true);
+        template.after(article);
+        article.querySelector('.assistant-content').textContent = '본문';
+        api.set(article, 'streaming');
+        api.renderTaskStatus(article);
+        api.recordTaskEvent(article, 'request_sent');
+        api.recordTaskEvent(article, 'request_accepted');
+        if (stage === 'progress') {
+          api.recordProgressFrame(article, {type: 'progress', kind: 'tool_completed',
+            label: 'PC 작업을 마쳤어요', sequence: 1});
+        } else if (stage) api.recordTaskEvent(article, stage);
+        const card = () => !!article.querySelector('.capability-kit')?.getClientRects().length;
+        const live = card();
+        api.renderTurnStateChip(article, {done: true, ...extra});
+        api.set(article, state);
+        if (article.querySelector('.assistant-content').textContent !== '본문') throw Error('body');
+        return {live, card: card(), chip: article.querySelector('[data-turn-status-chip]')?.textContent};
+      }
+      const plain = finish();
+      const tool = finish({}, 'tool_started');
+      const session = finish({decision_status: 'pc_session', pc_session: {status: 'completed'},
+                              turn_status: 'complete'});
+      const confirmation = finish({decision_status: 'pc_session_confirm',
+        pc_session: {status: 'waiting_approval', confirmation_required: true}});
+      const calendarStream = finish({native_calendar: true});
+      const calendarJson = finish({done: undefined, answer: '본문',
+        native_calendar: {ok: true, operation: 'read', items: []}});
+      const connector = finish({tool: {id: 'connector'}});
+      const work = {session, confirmation, calendarStream, calendarJson, connector};
+      const missing = Object.keys(work).filter(key => !work[key].card ||
+        work[key].chip !== (key === 'session' ? '완료' : '결과 보고 없음'));
+      if (missing.length) throw Error('Missing card or chip: ' + missing.join(', '));
+      return {
+        live: plain.live,
+        normal: [plain.card, finish({turn_status: 'complete'}, 'answer_started').card,
+                 finish({done: undefined, answer: '본문'}, 'tool_check').card],
+        retained: [tool, finish({}, 'pc_work'), finish({}, 'progress'), finish({pc_pending: true}),
+                   finish({tool: {id: 'web_search'}}), finish({}, 'retry_completed'),
+                   finish({}, '', 'failed'), finish({}, '', 'timed_out'), finish({turn_status: 'failed'}),
+                   finish({answer_incomplete: true}), finish({turn_status: 'incomplete'}),
+                   finish({turn_status: 'in_progress'}), finish({turn_status: 'needs_confirmation'})]
+                  .map(turn => turn.card),
+        toolUnknown: tool.chip === '결과 보고 없음',
+      };
+    }""")
+    # 기대값: 진행 중에는 보이고 보통 답만 완료 뒤 상자 전체가 사라진다.
+    assert result["live"] is True
+    assert result["retained"] == [True] * 13
+    assert result["toolUnknown"] is True
+    assert result["normal"] == [False, False, False]

@@ -20,6 +20,11 @@
     let trashMode = false;
     let inFlight = false;
 
+    win.addEventListener?.("padiem:trash-restored", (event) => {
+      if (event.detail?.type !== "meeting_record" || doc.getElementById("meetingView")?.hidden !== false) return;
+      void host.loadLive({ afterRestore: true });
+    });
+
     function noteText(value) {
       const status = host.status;
       if (status) status.textContent = value;

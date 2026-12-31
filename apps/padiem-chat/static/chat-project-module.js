@@ -47,6 +47,9 @@
       ]);
 
       let projects = [];
+      let projectListRequest = 0;
+      let dialogFilesRequest = 0;
+      let fileCountRequest = 0;
       // #5882: next-page cursor from the server. When present a "load more" button is
       // appended; on the last page there is none, so the list no longer stops silently at 50.
       let projectsNextCursor = null;
@@ -282,6 +285,10 @@
       // storage was removed, because Library navigation must work for a signed-in
       // owner even when that storage is not provisioned.
       function clearProjectsUI() {
+        projectListRequest++;
+        fileCountRequest++;
+        dialogFilesRequest++;
+        projectsNextCursor = null;
         projects = [];
         deps.projectsReady = false;
         deps.activeProject = null;
@@ -369,6 +376,7 @@
         if (!projectsNextCursor || projectsLoadingMore || !deps.authState.authenticated) return false;
         const epoch = deps.authViewEpoch;
         const cursor = projectsNextCursor;
+        const request = projectListRequest;
         projectsLoadingMore = true;
         renderProjects();
         try {
@@ -377,7 +385,8 @@
             { headers: { "Accept": "application/json" }, cache: "no-store" },
           );
           const data = await response.json().catch(() => null);
-          if (epoch !== deps.authViewEpoch || !deps.authState.authenticated || !response.ok || !data || !Array.isArray(data.projects)) {
+          if (request !== projectListRequest || epoch !== deps.authViewEpoch || !deps.authState.authenticated) return false;
+          if (!response.ok || !data || !Array.isArray(data.projects)) {
             // A cursor this server no longer accepts is answered 400. Refuse to loop:
             // drop it and show what is already on screen with a plain Korean notice.
             if (response.status === 400) {
@@ -400,37 +409,56 @@
           if (epoch === deps.authViewEpoch) renderProjects();
         }
       }
-      async function loadProjects() {
+      function temporaryReadFailure(status) {
+        return !status || status < 400 || status === 408 || status === 429 || status >= 500;
+      }
+      function reportRefreshFailure(restore) {
+        setProjectsListNote(deps.uiT("project-refresh-failed"));
+        restore.refreshFailed?.();
+      }
+      function renderReadyProjects() {
+        if (projectsNavButton) {
+          projectsNavButton.disabled = false;
+          projectsNavButton.setAttribute("aria-disabled", "false");
+        }
+        renderProjects();
+      }
+      async function loadProjects(restore = null) {
         if (!deps.authState.authenticated || !deps.authState.history_ready) {
           clearProjectsUI();
           return false;
         }
+        const request = ++projectListRequest;
         const epoch = deps.authViewEpoch;
-        if (projectsNavButton) {
+        const keep = restore && deps.projectsReady;
+        let response;
+        if (projectsNavButton && !keep) {
           projectsNavButton.disabled = true;
           projectsNavButton.setAttribute("aria-disabled", "true");
         }
-        if (projectsBadge) projectsBadge.textContent = deps.uiT("checking");
+        if (projectsBadge && !keep) projectsBadge.textContent = deps.uiT("checking");
         // A read in flight is not an empty answer: the note stays out of the
         // accessibility tree until the read answers (a guest never gets here).
-        projectsEmpty.hidden = true;
+        if (!keep) projectsEmpty.hidden = true;
         try {
-          const response = await deps.fetch("/api/projects", { headers: { "Accept": "application/json" }, cache: "no-store" });
+          response = await deps.fetch("/api/projects", { headers: { "Accept": "application/json" }, cache: "no-store" });
           const data = await response.json().catch(() => null);
-          if (epoch !== deps.authViewEpoch || !deps.authState.authenticated) return false;
+          if (request !== projectListRequest || epoch !== deps.authViewEpoch || !deps.authState.authenticated) return false;
           if (!response.ok || !data || !Array.isArray(data.projects)) throw new Error("projects unavailable");
           projects = data.projects.filter((item) => item && typeof item.id === "string" && typeof item.name === "string");
           projectsNextCursor = typeof data.next_cursor === "string" && data.next_cursor ? data.next_cursor : null;
           deps.projectsReady = true;
-          if (projectsNavButton) {
-            projectsNavButton.disabled = false;
-            projectsNavButton.setAttribute("aria-disabled", "false");
-          }
           if (deps.activeProject) deps.activeProject = projects.find((item) => item.id === deps.activeProject.id) || deps.activeProject;
-          renderProjects();
+          setProjectsListNote("");
+          renderReadyProjects();
           return true;
         } catch (_) {
-          if (epoch !== deps.authViewEpoch || !deps.authState.authenticated) return false;
+          if (request !== projectListRequest || epoch !== deps.authViewEpoch || !deps.authState.authenticated) return false;
+          if (keep && deps.authState.history_ready && temporaryReadFailure(response?.status)) {
+            renderReadyProjects();
+            reportRefreshFailure(restore);
+            return false;
+          }
           clearProjectsUI();
           // The read failed: that is "unavailable", not "no projects".
           projectsEmpty.hidden = true;
@@ -470,22 +498,41 @@
         if (!deps.authState.authenticated || !deps.authState.project_files_ready || !projectId) return [];
         const response = await deps.fetch(`/api/projects/${encodeURIComponent(projectId)}/files`, { headers: { "Accept": "application/json" }, cache: "no-store" });
         const data = await response.json().catch(() => null);
-        if (!response.ok || !data || !Array.isArray(data.files)) throw deps.mappedUiError(deps.uiT("project-files-load-failed"), data);
+        if (!response.ok || !data || !Array.isArray(data.files)) {
+          const error = deps.mappedUiError(deps.uiT("project-files-load-failed"), data);
+          error.status = response.status;
+          throw error;
+        }
         return data.files.filter((item) => item && typeof item.id === "string" && typeof item.name === "string");
       }
-      async function refreshActiveProjectFileCount() {
+      async function refreshActiveProjectFileCount(restore = null) {
+        const request = ++fileCountRequest;
+        const projectId = deps.activeProject?.id;
+        // The count read also refreshes a matching dialog, but survives its close.
+        const inDialog = () => Boolean(projectDialog?.open && editingProjectId === projectId);
+        const dialogRequest = inDialog() ? ++dialogFilesRequest : null;
         if (!deps.activeProject || !deps.authState.project_files_ready) {
-          deps.activeProjectFileCount = 0;
-          renderProjectState();
+          displayProjectFiles(projectId, [], inDialog());
           return;
         }
+        const epoch = deps.authViewEpoch;
+        const current = () => request === fileCountRequest && epoch === deps.authViewEpoch
+          && deps.authState.authenticated && deps.activeProject?.id === projectId
+          && (!inDialog() || dialogRequest === dialogFilesRequest);
         try {
-          const files = await fetchProjectFiles(deps.activeProject.id);
-          deps.activeProjectFileCount = files.length;
-        } catch (_) {
-          deps.activeProjectFileCount = 0;
+          const files = await fetchProjectFiles(projectId);
+          if (!current()) return;
+          setProjectsListNote("");
+          displayProjectFiles(projectId, files, inDialog());
+        } catch (error) {
+          if (!current()) return;
+          const temporary = deps.authState.project_files_ready && temporaryReadFailure(error?.status);
+          if (restore && temporary) {
+            reportRefreshFailure(restore);
+            return;
+          }
+          displayProjectFiles(projectId, [], inDialog() && !temporary);
         }
-        renderProjectState();
       }
       function renderProjectFiles() {
         projectFilesList.replaceChildren();
@@ -525,23 +572,38 @@
           projectFilesList.appendChild(row);
         });
       }
-      async function loadProjectFilesForDialog(projectId, isCurrent = () => true) {
-        if (!projectId || !deps.authState.project_files_ready) {
-          dialogProjectFiles = [];
-          renderProjectFiles();
-          return;
-        }
-        try {
-          const files = await fetchProjectFiles(projectId);
-          if (!projectDialog.open || editingProjectId !== projectId || !isCurrent()) return;
+      function displayProjectFiles(projectId, result, updateDialog = true) {
+        const files = deps.authState.project_files_ready ? result : [];
+        if (updateDialog) {
+          if (projectFormError.textContent === deps.uiT("project-files-load-failed")) projectFormError.hidden = true;
           dialogProjectFiles = files;
           renderProjectFiles();
-          if (deps.activeProject && deps.activeProject.id === projectId) {
-            deps.activeProjectFileCount = dialogProjectFiles.length;
-            renderProjectState();
-          }
+        }
+        if (deps.activeProject?.id === projectId) {
+          fileCountRequest++;
+          deps.activeProjectFileCount = files.length;
+          renderProjectState();
+        }
+      }
+      async function loadProjectFilesForDialog(projectId, isCurrent = () => true, restore = null) {
+        const request = ++dialogFilesRequest;
+        const epoch = deps.authViewEpoch;
+        const current = () => request === dialogFilesRequest && isCurrent() && epoch === deps.authViewEpoch
+          && deps.authState.authenticated && projectDialog.open && editingProjectId === projectId;
+        if (!projectId || !deps.authState.project_files_ready) {
+          displayProjectFiles(projectId, []);
+          return;
+        }
+        if (restore && deps.activeProject?.id === projectId) fileCountRequest++;
+        try {
+          const files = await fetchProjectFiles(projectId);
+          if (!current()) return;
+          displayProjectFiles(projectId, files);
         } catch (error) {
-          if (isCurrent()) showProjectError(error, deps.uiT("project-files-load-failed"));
+          if (!current()) return;
+          if (!deps.authState.project_files_ready || !temporaryReadFailure(error?.status)) displayProjectFiles(projectId, []);
+          showProjectError(error, deps.uiT("project-files-load-failed"));
+          restore?.refreshFailed?.();
         }
       }
       function projectBinaryMediaType(file) {
@@ -836,6 +898,18 @@
       }
 
       function wireProjectListeners() {
+        window.addEventListener("padiem:trash-restored", (event) => {
+          if (!deps.authState.authenticated) return;
+          const { type, projectId } = event.detail || {};
+          if (type === "project") void loadProjects(event.detail);
+          if (type !== "project_file" || !projectId) return;
+          if (projectDialog.open && editingProjectId === projectId) {
+            const generation = projectDialogGeneration;
+            void loadProjectFilesForDialog(projectId, () => generation === projectDialogGeneration, event.detail);
+          } else if (deps.activeProject?.id === projectId) {
+            void refreshActiveProjectFileCount(event.detail);
+          }
+        });
         if (projectTrashToggle && projectTrashPanel && projectTrashList && projectTrashEmpty) {
           projectTrashToggle.type = "button";
           projectTrashToggle.addEventListener("click", toggleTrash);

@@ -33,6 +33,7 @@
   let outputs = [];
   let activeOutput = null;
   let loadInFlight = false;
+  let savedOpenPending = false;
   let lastAuthenticated = false;
   let outputsGeneration = 0;
   const MAX_OUTPUT_TITLE_CHARS = 100; // tier-limit-keep: 2 저장한 답변 제목 DB CHECK 100자
@@ -182,7 +183,13 @@
       disableOutputs();
       return false;
     } finally {
-      if (generation === outputsGeneration) loadInFlight = false;
+      if (generation === outputsGeneration) {
+        loadInFlight = false;
+        if (savedOpenPending) {
+          savedOpenPending = false;
+          if (isAuthenticated()) void loadOutputs();
+        }
+      }
     }
   }
 
@@ -770,8 +777,9 @@
   // Library.js publishes this when the '저장한 답변' tab opens. Reload from the
   // owner-scoped API so a tab opened after a save shows the current list.
   window.addEventListener("padiem:library-saved-open", () => {
-    if (isAuthenticated()) void loadOutputs();
-    else disableOutputs();
+    if (!isAuthenticated()) disableOutputs();
+    else if (loadInFlight) savedOpenPending = true;
+    else void loadOutputs();
   });
   outputDialogClose.addEventListener("click", closeOutput);
   outputDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeOutput(); });
@@ -852,6 +860,7 @@
     // A pending read must not restore another owner's list or dialog.
     outputsGeneration += 1;
     loadInFlight = false;
+    savedOpenPending = false;
     outputsLoadingMore = false;
     outputsNextCursor = null;
     disableOutputs();

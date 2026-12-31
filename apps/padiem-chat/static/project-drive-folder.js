@@ -116,8 +116,24 @@
       return;
     }
     if (!response.ok) {
+      let message = STATUS_TEXT.error;
+      if (response.status === 401) {
+        message = window.__padiemLocale?.text?.("stream-error-login-required")
+          || "로그인이 필요해요. 로그인한 뒤 다시 시도해 주세요.";
+      } else if (response.status === 404) {
+        const failure = await response.json().catch(() => null);
+        if (token !== state.statusToken) return;
+        if (failure?.error?.code === "no_binding") {
+          applyStatusBody({ configured: false });
+          return;
+        }
+        if (failure?.error?.code === "project_not_found") {
+          message = window.__padiemLocale?.text?.("stream-error-project-not-found")
+            || "프로젝트를 찾을 수 없어요. 프로젝트를 다시 골라 주세요.";
+        }
+      }
       state.configured = false;
-      setStatus(STATUS_TEXT.error, false);
+      setStatus(message, false);
       return;
     }
     let body;

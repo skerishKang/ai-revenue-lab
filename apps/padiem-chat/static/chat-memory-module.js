@@ -24,6 +24,24 @@
       const memoryScreenOpen = () => !settingsDialog || settingsDialog.open === true;
 
       let approvedMemoryInFlight = false;
+      let restoreRefreshPending = false;
+      const currentOwner = () => window.PadiemAuthSession?.get?.()?.ownerKey;
+      let memoryOwner = currentOwner();
+      let memoryGeneration = 0;
+      const sameOwner = () => deps.authState.authenticated === true && memoryOwner === currentOwner();
+
+      function refreshAfterRestore() {
+        if (!sameOwner()) return;
+        restoreRefreshPending = approvedMemoryInFlight;
+        if (!approvedMemoryInFlight) void loadApprovedMemoryList({ afterRestore: true });
+      }
+
+      function finishMemoryRequest() {
+        approvedMemoryInFlight = false;
+        if (!restoreRefreshPending) return;
+        restoreRefreshPending = false;
+        refreshAfterRestore();
+      }
 
       // #9911: card/detail rendering lives in chat-memory-render-module.js.
       const memoryRender = window.PadiemChatMemoryRenderModule.create(deps);
@@ -118,7 +136,7 @@
         } catch (error) {
           setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
         } finally {
-          approvedMemoryInFlight = false;
+          finishMemoryRequest();
         }
       }
 
@@ -141,7 +159,7 @@
         } catch (error) {
           setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
         } finally {
-          approvedMemoryInFlight = false;
+          finishMemoryRequest();
         }
       }
 
@@ -169,7 +187,7 @@
         } catch (error) {
           setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
         } finally {
-          approvedMemoryInFlight = false;
+          finishMemoryRequest();
         }
       }
 
@@ -220,7 +238,7 @@
               } catch (error) {
                 setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
               } finally {
-                approvedMemoryInFlight = false;
+                finishMemoryRequest();
               }
             });
             clawApprovedError.appendChild(undo);
@@ -228,26 +246,38 @@
         } catch (error) {
           setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
         } finally {
-          approvedMemoryInFlight = false;
+          finishMemoryRequest();
         }
       }
 
       // Unguarded fetch: callers hold the single-flight flag while awaiting this.
-      async function fetchApprovedMemoryList() {
+      async function fetchApprovedMemoryList({ afterRestore = false } = {}) {
         if (!clawApprovedMemory) return;
+        const generation = memoryGeneration;
+        const isCurrent = () => generation === memoryGeneration && (!afterRestore || sameOwner());
         setApprovedMemoryStatus("", "");
         if (clawApprovedLoading) clawApprovedLoading.hidden = false;
-        if (clawApprovedList) clawApprovedList.hidden = true;
+        if (clawApprovedList && !afterRestore) {
+          clawApprovedList.hidden = true;
+          clawApprovedList.replaceChildren();
+        }
         if (clawApprovedEmpty) clawApprovedEmpty.hidden = true;
-        if (clawApprovedList) clawApprovedList.replaceChildren();
         try {
           const response = await fetch("/api/claw/memory", { headers: { "Accept": "application/json" }, cache: "no-store" });
           const data = await response.json().catch(() => null);
+          if (!isCurrent()) return;
           if (!response.ok || !data || !Array.isArray(data.memories)) {
             throw deps.mappedUiError(deps.approvedMemoryErrorMessage(data, response), data);
           }
           if (clawApprovedLoading) clawApprovedLoading.hidden = true;
           if (clawApprovedList) clawApprovedList.hidden = false;
+          if (afterRestore && clawApprovedList) {
+            // Keep the live editor attached, including changes made during the read.
+            const detail = clawApprovedList.querySelector(".claw-approved-detail");
+            for (const child of Array.from(clawApprovedList.children)) {
+              if (child !== detail || !child.querySelector(".claw-approved-edit")) child.remove();
+            }
+          }
           if (data.memories.length === 0) {
             if (clawApprovedEmpty) clawApprovedEmpty.hidden = false;
             return;
@@ -268,18 +298,19 @@
             clawApprovedList.appendChild(more);
           }
         } catch (error) {
+          if (!isCurrent()) return;
           if (clawApprovedLoading) clawApprovedLoading.hidden = true;
           setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
         }
       }
 
-      async function loadApprovedMemoryList() {
+      async function loadApprovedMemoryList(options) {
         if (approvedMemoryInFlight) return;
         approvedMemoryInFlight = true;
         try {
-          await fetchApprovedMemoryList();
+          await fetchApprovedMemoryList(options);
         } finally {
-          approvedMemoryInFlight = false;
+          finishMemoryRequest();
         }
       }
 
@@ -313,7 +344,7 @@
             more.remove();
           }
         } finally {
-          approvedMemoryInFlight = false;
+          finishMemoryRequest();
         }
       }
 
@@ -341,7 +372,7 @@
           if (clawApprovedLoading) clawApprovedLoading.hidden = true;
           setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
         } finally {
-          approvedMemoryInFlight = false;
+          finishMemoryRequest();
         }
       }
 
@@ -365,6 +396,15 @@
 
       // R5 A2 (rule (b)): registered from app.js at the original listener block.
       function wireMemoryListeners() {
+        window.addEventListener?.("padiem:auth-state", ({ detail }) => {
+          const owner = currentOwner();
+          if (detail?.authenticated && owner === memoryOwner) return;
+          memoryOwner = owner;
+          memoryGeneration++;
+          restoreRefreshPending = false;
+          clawApprovedList?.replaceChildren();
+          if (clawApprovedLoading) clawApprovedLoading.hidden = true;
+        });
         if (clawApprovedRefresh) {
           clawApprovedRefresh.addEventListener("click", () => loadApprovedMemoryList());
         }
@@ -378,6 +418,7 @@
       function wireMemoryReviewContract() {
         window.PadiemChatMemoryReview = Object.freeze({
           render: renderMemoryProposalReview,
+          refreshAfterRestore,
           sync: () => {
             syncApprovedMemoryVisibility();
             deps.syncClawRunHistoryVisibility();

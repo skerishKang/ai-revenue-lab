@@ -209,6 +209,42 @@ const scenarioRuns = {
     return out;
   },
 
+  async status_guidance() {
+    const api = boot();
+    const out = {};
+    for (const [name, status, code] of [
+      ["login", 401, "unauthorized"], ["missing", 404, "project_not_found"],
+      ["empty", 404, "no_binding"], ["other", 404, "folder_not_found"],
+      ["unavailable", 503, "identity_workspace_unavailable"],
+    ]) {
+      route = () => makeResponse(status, { error: { code } });
+      await api.loadStatus("proj_a");
+      out[name] = statusText();
+    }
+    windowShim.__padiemLocale = { text: key => "en:" + key };
+    route = () => makeResponse(401, { error: { code: "unauthorized" } });
+    await api.loadStatus("proj_a");
+    out.translated = registry.projectDriveStatusLive.textContent;
+    out.busy = registry.projectDriveStatusLive.getAttribute("aria-busy");
+    const gate = deferred();
+    route = () => makeResponse(404, { error: { code: "project_not_found" } }, { delayJson: gate.promise });
+    const pending = api.loadStatus("proj_a");
+    await sleep();
+    api.reset();
+    route = () => okStatus(true, "my_drive");
+    await api.loadStatus("proj_b");
+    gate.release();
+    await pending;
+    out.switched = statusText();
+    route = () => { throw new Error("offline"); };
+    await api.loadStatus("proj_b");
+    out.offline = statusText();
+    route = () => ({ok: true, status: 200, json: async () => { throw new SyntaxError(); }});
+    await api.loadStatus("proj_b");
+    out.malformed = statusText();
+    return out;
+  },
+
   async loading() {
     const api = boot();
     route = () => new Promise(() => {});
