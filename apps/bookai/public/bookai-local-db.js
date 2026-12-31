@@ -40,6 +40,15 @@
       tx.onabort=tx.onerror=()=>reject(tx.error||new Error('indexeddb_failed'));
     });
   }
+  function warmLocks(){
+    const locks=root.navigator?.locks;
+    if(!locks||typeof locks.request!=='function')return Promise.resolve();
+    try{
+      return Promise.resolve(locks.request(NAME+'-ready',()=>{})).catch(()=>{});
+    }catch(_){
+      return Promise.resolve();
+    }
+  }
   async function digest(value){
     const sum=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
     return Array.from(new Uint8Array(sum),v=>v.toString(16).padStart(2,'0')).join('');
@@ -634,6 +643,9 @@
   async function init(storageSource=root.localStorage){
     native=storageSource;
     connection=await open(NAME);
+    // Use a differently named lock first so the initial lock requests cannot
+    // be granted out of order. Never wait on NAME here: another tab may hold it.
+    await warmLocks();
     const cleanup=await readControl('pending-cleanup');
     if(cleanup)await finishDeletion(cleanup);
     const history=await readControl('legacy');
