@@ -118,11 +118,12 @@ class _Input:
 
     def click(self, layout: Any) -> None:
         op = self.request.op
-        if op["screen"] != layout.token:
-            raise _Stop("layout_changed")
-        point = layout.to_screen(op["x"], op["y"])
+        point = (layout.to_screen(op["x"], op["y"]) if op["screen"] == layout.token
+                 else layout.picture_to_screen(op["x"], op["y"], op["screen"]))
         if point is None:
-            raise _Stop("outside_screens")
+            raise _Stop("outside_screens" if op["screen"] == layout.token else "layout_changed" if op["screen"] not in {
+                layout.monitor_token(monitor) for monitor in layout.monitors
+            } else "outside_screens")
         self._reachable(self.win.window_at(*point))
         move = ("move", layout.to_pointer(*point), False)
         self.hands.send([move])

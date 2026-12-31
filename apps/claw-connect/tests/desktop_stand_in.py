@@ -27,6 +27,10 @@ class StandIn:
         self.pixels = None
         self.jpegs = lambda pixels, width, height, quality: b"\xff\xd8\xff" + bytes([quality])
         self.window, self.front, self.higher = 101, 101, set()
+        self.foreground_monitor_index = None
+        self.foreground_rect = None
+        self.foreground_available = True
+        self.grabbed_layouts = []
         self.held, self.swapped, self.at = False, False, None
         self.sent, self.calls, self.accept = [], 0, None
         self.before_send = lambda call: None
@@ -54,7 +58,24 @@ class StandIn:
 
     def grab(self, layout):
         assert self.real_pixels
+        self.grabbed_layouts.append(layout)
         return b"\x01\x02\x03\x00" * 4 if self.pixels is None else self.pixels
+
+    def foreground_monitor(self, layout):
+        assert self.real_pixels
+        if not self.foreground_available:
+            return None
+        if self.foreground_monitor_index == "none":
+            return next((item for item in layout.monitors if item.primary), None)
+        if isinstance(self.foreground_rect, tuple):
+            left, top, right, bottom = self.foreground_rect
+            def overlap(item):
+                return max(0, min(right, item.right) - max(left, item.left)) * max(
+                    0, min(bottom, item.bottom) - max(top, item.top))
+            return max(layout.monitors, key=overlap)
+        if self.foreground_monitor_index is None:
+            return next((item for item in layout.monitors if item.primary), None)
+        return layout.monitors[self.foreground_monitor_index]
 
     def jpeg(self, pixels, width, height, quality):
         return self.jpegs(pixels, width, height, quality)

@@ -70,7 +70,8 @@ def test_a_look_a_click_a_text_and_a_combo_are_done_once_and_land(pc, capfd, cap
                 assert await pc.for_the_executor() is None
             assert [job["desktop_op"]["op"] for job in pc.jobs_seen] == ["capture", "click", "type", "keys"]
             assert all(job["command_text"] is None and job["kind"] == "desktop" for job in pc.jobs_seen)
-            assert pc.jobs_seen[1]["desktop_op"]["screen"] == pc.win.layouts[-1].token
+            assert pc.jobs_seen[1]["desktop_op"]["screen"] == pc.win.layouts[-1].monitor_token(
+                next(item for item in pc.win.layouts[-1].monitors if item.primary))
             messages = pc.loop.messages()
             assert "연결된 PC: 화면 캡처" in messages[0] and look in messages[0]
             assert "연결된 PC: 마우스 클릭" in messages[1] and "PC에 입력을 보냈습니다" in messages[1]
@@ -368,7 +369,8 @@ def test_a_look_is_known_to_its_click_once_somebody_has_it_to_store(make_loop, t
                 assert (await commands.read_helper_result(dispatch_id=look, **names))["kind"] == "desktop"
             else:
                 assert (await commands.next_final())["kind"] == "desktop"
-            assert pc.jobs.screens.of(look) == pc.win.layouts[-1].token
+            assert pc.jobs.screens.of(look) == pc.win.layouts[-1].monitor_token(
+                next(item for item in pc.win.layouts[-1].monitors if item.primary))
     _run(go())
 
 
