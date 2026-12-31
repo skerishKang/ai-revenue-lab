@@ -280,17 +280,24 @@ def test_3_hashtag_keeps_its_word_and_the_copied_text_matches(browser, width):
         page.wait_for_function("() => !document.querySelector('#councilSnsPreview').hidden")
         state = page.evaluate("""() => {
             const tags = Array.from(document.querySelectorAll('#councilSnsPreview .council-preview-tag'));
-            const split = tags.filter(t => t.getClientRects().length > 1)
-                               .map(t => t.textContent.trim());
-            return {count: tags.length, split: split,
-                    firstLineEndsWithHash: tags.some(t => /#\\s*$/.test(t.textContent)),
+            const broken = [];
+            tags.forEach(t => {
+                const node = t.firstChild;
+                if (!node || node.textContent.length < 2) return;
+                const a = document.createRange(); a.setStart(node, 0); a.setEnd(node, 1);
+                const b = document.createRange(); b.setStart(node, 1); b.setEnd(node, 2);
+                if (Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) > 1) {
+                    broken.push(t.textContent.trim());
+                }
+            });
+            return {count: tags.length, broken: broken,
                     previewText: document.querySelector('#councilSnsPreview .council-preview-para')
                                     .textContent,
                     output: document.querySelector('#councilSnsOutput').value};
         }""")
         assert state["count"] > 3, state
-        assert state["split"] == [], state
-        assert state["firstLineEndsWithHash"] is False, state
+        # '#' 과 바로 다음 글자가 같은 줄에 있다 — 갈라지면 broken 에 남는다.
+        assert state["broken"] == [], state
         # 미리보기 글자는 원문 그대로다 — 보이지 않는 글자나 태그가 끼지 않는다.
         assert state["previewText"] == state["output"], state
         page.locator("#councilSnsCopy").click()

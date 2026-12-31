@@ -880,6 +880,7 @@ body.council-body {
 /* #10640 3: 미리보기에서 '#낱말' 하나를 한 덩어리로 둔다. 한 줄보다 긴
    해시태그만 제 안에서 나뉜다(max-width 100%). 복사·저장 글에는 영향이 없다. */
 .council-preview-tag { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.council-preview-tag-long { word-break: break-all; }
 .council-preview-photo {
   max-width: 100%;
   max-height: 260px;

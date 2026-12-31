@@ -3198,7 +3198,9 @@
         String(text).split(/(#[^\s#]+)/g).forEach((part) => {
           if (!part) return;
           const isTag = part.charAt(0) === "#" && part.length > 1 && !/\s/.test(part);
-          p.appendChild(el("span", isTag ? "council-preview-tag" : null, part));
+          // 한 줄보다 긴 해시태그만 제 안에서 나뉘게 한다(long 은 break-all).
+          const cls = isTag ? (part.length > 14 ? "council-preview-tag council-preview-tag-long" : "council-preview-tag") : null;
+          p.appendChild(el("span", cls, part));
         });
         return p;
       }
