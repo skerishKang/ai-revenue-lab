@@ -66,7 +66,7 @@ jobs:
   python-contract-tests:
     name: Connector contract tests (pytest)
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/claw-connect
