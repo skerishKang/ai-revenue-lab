@@ -2,8 +2,11 @@
 // 390x844 와 1440x900 · 글씨 '기본'과 '매우 크게'. 화면에 보이는 단추로 움직인다.
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
 const {chromium}=require(process.env.BOOKAI_PLAYWRIGHT||'playwright');
 const base=process.env.B61_BASE_URL;
+const CAPTURE=process.env.B61_CAPTURE_DIR||'';
 
 const VIEWPORTS=[
   {name:'390',width:390,height:844,mobile:true},
@@ -90,15 +93,17 @@ async function setFont(ctx,value){
 async function openGenesis1(ctx){
   const {p,tap}=ctx;
   await tap(p.locator('#openBook'));
-  await p.waitForSelector('#index.active',{timeout:15000});
-  await p.waitForTimeout(250);
-  await tap(p.locator('#bookNamePick'));
-  await p.waitForSelector('#sm7573BookPicker');
-  const btn=p.locator('.sm7573-book-btn',{hasText:/^창세기$/});
-  await btn.scrollIntoViewIfNeeded();
-  await tap(btn);
-  await p.waitForSelector('#sm7573ChapterGrid');
-  await tap(p.locator('#sm7573ChapterGrid .sm7573-grid-cell').nth(0));
+  await p.waitForFunction(()=>document.getElementById('index')?.classList.contains('active')||document.getElementById('reader')?.classList.contains('active'),null,{timeout:15000});
+  if(await p.evaluate(()=>document.getElementById('index')?.classList.contains('active'))){
+    await p.waitForTimeout(250);
+    await tap(p.locator('#bookNamePick'));
+    await p.waitForSelector('#sm7573BookPicker');
+    const btn=p.locator('.sm7573-book-btn',{hasText:/^창세기$/});
+    await btn.scrollIntoViewIfNeeded();
+    await tap(btn);
+    await p.waitForSelector('#sm7573ChapterGrid');
+    await tap(p.locator('#sm7573ChapterGrid .sm7573-grid-cell').nth(0));
+  }
   await p.waitForSelector('#reader.active',{timeout:20000});
   await p.waitForFunction(()=>__smCurrentReaderLabel==='창세기 1장',{timeout:15000});
   await p.waitForSelector('#readerPageBody .verse',{timeout:20000});
@@ -111,6 +116,13 @@ async function openAi(ctx){
   else await tap(p.locator('#aiRailTab'));
   await p.waitForSelector('body.ai-open',{timeout:10000});
   await p.waitForTimeout(250);
+}
+async function closeAi(ctx){
+  const {p,tap}=ctx;
+  if(!(await p.evaluate(()=>document.body.classList.contains('ai-open'))))return;
+  await tap(p.locator('.ai-panel .sheet-close'));
+  await p.waitForFunction(()=>!document.body.classList.contains('ai-open'),null,{timeout:10000});
+  await p.waitForTimeout(200);
 }
 async function openMemory(ctx){
   const {p,tap,v}=ctx;
@@ -127,6 +139,11 @@ async function ask(ctx){
   await p.waitForFunction(text=>[...document.querySelectorAll('#chatThread .msg.ai:not(.sm-pending) .md-body')]
     .some(el=>String(el.innerText||'').includes(text)),FIRST_TEXT.slice(0,12),{timeout:15000});
   await p.waitForTimeout(200);
+}
+async function shot(ctx,name){
+  if(!CAPTURE)return;
+  fs.mkdirSync(CAPTURE,{recursive:true});
+  await ctx.p.screenshot({path:path.join(CAPTURE,`10631-${ctx.v.name}-${ctx.font||'base'}-${name}.png`),animations:'disabled'});
 }
 async function chatLayout(p){
   return p.evaluate(()=>{
@@ -150,6 +167,7 @@ async function chatLayout(p){
 }
 async function verifySavedInCurrent(ctx,expected,chatFont){
   const {p}=ctx;
+  await closeAi(ctx);
   await openMemory(ctx);
   const notice=await p.locator('#annotationGlobalNotice').innerText().catch(()=> '');
   assert.ok(!notice.includes('이 장에는 아직 없습니다'),`${ctx.v.name} 현재 읽기에 빈 안내가 없음`);
@@ -185,6 +203,7 @@ async function verifySavedInCurrent(ctx,expected,chatFont){
   assert.equal(saved.questionFont,chatFont,`${ctx.v.name} 펼친 질문 글씨가 대화창 답과 같음`);
   assert.ok(saved.jumpH>=44,`${ctx.v.name} 본문으로 가기 단추 높이 44px 이상 (${saved.jumpH})`);
   assert.ok(saved.toggleH>=44,`${ctx.v.name} 펼치는 단추 높이 44px 이상 (${saved.toggleH})`);
+  await shot(ctx,'current-open');
   const jump=entry.locator('.user-memory-jump');
   if(await jump.count())await jump.click();
   await p.waitForSelector('#reader.active',{timeout:10000});
@@ -231,12 +250,14 @@ async function verifyGlobal(ctx,expected,chatFont){
   assert.equal(data.questionFont,chatFont,`${ctx.v.name} 전체 기억 펼친 질문 글씨가 대화창 답과 같음`);
   assert.ok(data.jumpH>=44,`${ctx.v.name} 전체 기억 본문으로 가기 높이 44px 이상 (${data.jumpH})`);
   assert.ok(data.toggleH>=44,`${ctx.v.name} 전체 기억 펼치는 단추 높이 44px 이상 (${data.toggleH})`);
+  await shot(ctx,'global-open');
   await p.locator('#globalMemoryOverview .global-ai-jump').first().click();
   await p.waitForSelector('#reader.active',{timeout:10000});
 }
 
 async function runCase(t,v,font){
   const ctx=await openApp(t,v);
+  ctx.font=font.value;
   const {p}=ctx;
   await openGenesis1(ctx);
   await setFont(ctx,font.value);
@@ -248,9 +269,11 @@ async function runCase(t,v,font){
   assert.ok(!layout.rawText.trim().startsWith('독자님'),`${v.name} ${font.label} 답이 부르는 말로 시작하지 않음`);
   assert.equal(layout.answerText,norm(EXPECTED_ANSWER),`${v.name} ${font.label} 받은 답 글 그대로`);
   if(font.value==='xl')assert.ok(layout.chatFont>BASE_FONT[v.name],`${v.name} 매우 크게에서 글씨가 더 커짐 ${layout.chatFont}`);
+  await shot(ctx,'answer-arrived');
 
   await p.evaluate(()=>{const t=document.getElementById('chatThread');t.scrollTop=t.scrollHeight;});
   await p.waitForTimeout(120);
+  await shot(ctx,'answer-bottom');
   const bottom=await p.evaluate(()=>{
     const thread=document.getElementById('chatThread');
     const msg=[...document.querySelectorAll('#chatThread .msg.ai:not(.sm-pending)')].at(-1);
