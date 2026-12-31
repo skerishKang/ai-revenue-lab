@@ -1,0 +1,275 @@
+name: B61 BookAI browser suites (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: Commit to test (7-40 hex)
+        required: true
+        type: string
+      compare_ref:
+        description: Optional second commit to test side by side (7-40 hex, empty is allowed)
+        required: false
+        default: ''
+        type: string
+      test_ref:
+        description: Commit containing the browser test files
+        required: true
+        type: string
+      suites:
+        description: Space-separated .browser.cjs file names under apps/bookai/tests
+        required: true
+        type: string
+      name_pattern:
+        description: Optional node --test-name-pattern
+        required: false
+        default: ''
+        type: string
+      lock_rounds:
+        description: BOOKAI_LOCK_ROUNDS value
+        required: false
+        default: '150'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Validate manual browser run inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      targets: ${{ steps.validate.outputs.targets }}
+    steps:
+      - name: Validate inputs
+        id: validate
+        env:
+          APP_REF: ${{ inputs.app_ref }}
+          COMPARE_REF: ${{ inputs.compare_ref }}
+          TEST_REF: ${{ inputs.test_ref }}
+          SUITES: ${{ inputs.suites }}
+          NAME_PATTERN: ${{ inputs.name_pattern }}
+          LOCK_ROUNDS: ${{ inputs.lock_rounds }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          app_ref = os.environ.get('APP_REF', '').strip()
+          compare_ref = os.environ.get('COMPARE_REF', '').strip()
+          test_ref = os.environ.get('TEST_REF', '').strip()
+          suites = os.environ.get('SUITES', '').split()
+          lock_rounds = os.environ.get('LOCK_ROUNDS', '150').strip()
+
+          ref_re = re.compile(r'^[0-9a-f]{7,40}$')
+          suite_re = re.compile(r'^[a-z0-9.-]+\.browser\.cjs$')
+          errors = []
+
+          if not ref_re.match(app_ref):
+              errors.append('app_ref must be 7-40 lowercase hex characters')
+          if compare_ref and not ref_re.match(compare_ref):
+              errors.append('compare_ref must be 7-40 lowercase hex characters or empty')
+          if not ref_re.match(test_ref):
+              errors.append('test_ref must be 7-40 lowercase hex characters')
+          if not suites:
+              errors.append('suites must list at least one .browser.cjs file')
+          for suite in suites:
+              if not suite_re.match(suite):
+                  errors.append(f'invalid suite name: {suite}')
+          if not lock_rounds.isdigit() or int(lock_rounds) < 1:
+              errors.append('lock_rounds must be a positive integer')
+
+          if errors:
+              print('\n'.join(errors), file=sys.stderr)
+              sys.exit(1)
+
+          targets = [{'label': 'app', 'ref': app_ref}]
+          if compare_ref:
+              targets.append({'label': 'compare', 'ref': compare_ref})
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('targets=' + json.dumps(targets) + '\n')
+          PY
+
+  browser:
+    name: BookAI browser (${{ matrix.label }})
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.targets) }}
+    env:
+      APP_REF: ${{ inputs.app_ref }}
+      COMPARE_REF: ${{ inputs.compare_ref }}
+      TEST_REF: ${{ inputs.test_ref }}
+      SUITES: ${{ inputs.suites }}
+      NAME_PATTERN: ${{ inputs.name_pattern }}
+      LOCK_ROUNDS: ${{ inputs.lock_rounds }}
+      TARGET_REF: ${{ matrix.ref }}
+      TARGET_LABEL: ${{ matrix.label }}
+      B61_BASE_URL: http://127.0.0.1:18782/
+      B61_LEGACY_URL: http://127.0.0.1:18783/
+      B61_CAPTURE_DIR: ${{ github.workspace }}/browser-artifacts/captures
+      BOOKAI_LOCK_ROUNDS: ${{ inputs.lock_rounds }}
+    steps:
+      - name: Checkout test ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.test_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned Playwright (Python)
+        run: python -m pip install --quiet --disable-pip-version-check 'playwright==1.55.0'
+
+      - name: Cache pinned Playwright Chromium
+        id: playwright-browser-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: b61-playwright-headless-shell-1.55.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Select Ubuntu archive for Playwright OS dependencies
+        run: bash .github/scripts/b62_playwright_apt_mirror_3989.sh
+
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
+
+      - name: Install Chromium system libraries
+        run: python -m playwright install-deps chromium
+
+      - name: Install Chromium browser
+        if: steps.playwright-browser-cache.outputs.cache-hit != 'true'
+        run: python -m playwright install --only-shell chromium
+
+      - name: Install Korean fonts for stable browser text width
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install pinned Playwright (Node)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pw"
+          npm install --prefix "$RUNNER_TEMP/pw" --no-package-lock --no-save playwright@1.55.0
+
+      - name: Resolve pinned Chromium path
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          CHROME_PATH="$(find "$HOME/.cache/ms-playwright" -type f -path '*/chrome-linux/headless_shell' -perm -u+x | head -n 1 || true)"
+          if [ -z "$CHROME_PATH" ]; then
+            CHROME_PATH="$(node -e "process.stdout.write(require('playwright').chromium.executablePath())")"
+          fi
+          test -x "$CHROME_PATH"
+          echo "B61_CHROME_PATH=$CHROME_PATH" >> "$GITHUB_ENV"
+          echo "NODE_PATH=$NODE_PATH" >> "$GITHUB_ENV"
+          echo "BOOKAI_PLAYWRIGHT=playwright" >> "$GITHUB_ENV"
+
+      - name: Run selected browser suites
+        run: |
+          set -euo pipefail
+          git cat-file -e "${TARGET_REF}^{commit}"
+          git cat-file -e "${TEST_REF}^{commit}"
+          git cat-file -e "600e8f8f^{commit}"
+          WORK="$(mktemp -d)"
+          ARTIFACTS="$GITHUB_WORKSPACE/browser-artifacts"
+          mkdir -p "$WORK/app" "$WORK/legacy" "$WORK/tests" "$ARTIFACTS/logs" "$B61_CAPTURE_DIR"
+          git archive "$TARGET_REF" apps/bookai/public | tar -x -C "$WORK/app"
+          git archive "600e8f8f" apps/bookai/public | tar -x -C "$WORK/legacy"
+          git archive "$TEST_REF" apps/bookai/tests apps/bookai/public | tar -x -C "$WORK/tests"
+
+          python3 -m http.server 18782 --bind 127.0.0.1 --directory "$WORK/app/apps/bookai/public" > "$ARTIFACTS/server-app.log" 2>&1 &
+          APP_PID=$!
+          python3 -m http.server 18783 --bind 127.0.0.1 --directory "$WORK/legacy/apps/bookai/public" > "$ARTIFACTS/server-legacy.log" 2>&1 &
+          LEGACY_PID=$!
+          trap 'kill "$APP_PID" "$LEGACY_PID" 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18782/ >/dev/null && curl -fsS http://127.0.0.1:18783/ >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18782/ >/dev/null
+          curl -fsS http://127.0.0.1:18783/ >/dev/null
+
+          read -r -a SUITE_LIST <<< "$SUITES"
+          if [ "${#SUITE_LIST[@]}" -eq 0 ]; then
+            echo 'suites is empty' >&2
+            exit 1
+          fi
+
+          SUMMARY="$ARTIFACTS/summary.txt"
+          : > "$SUMMARY"
+          {
+            echo "### BookAI browser suites — $TARGET_LABEL ($TARGET_REF)"
+            echo
+            echo '| suite | pass | fail | skipped | result |'
+            echo '|---|---:|---:|---:|---|'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          total=0
+          failed=0
+          total_tests=0
+          for suite in "${SUITE_LIST[@]}"; do
+            total=$((total + 1))
+            test_file="$WORK/tests/apps/bookai/tests/$suite"
+            if [ ! -f "$test_file" ]; then
+              failed=$((failed + 1))
+              echo "$suite pass=0 fail=0 skipped=0 result=MISSING" >> "$SUMMARY"
+              echo "| $suite | 0 | 0 | 0 | MISSING |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            log="$ARTIFACTS/logs/${suite%.browser.cjs}.tap"
+            args=(--test --test-reporter=tap)
+            if [ -n "$NAME_PATTERN" ]; then
+              args+=(--test-name-pattern="$NAME_PATTERN")
+            fi
+            set +e
+            (cd "$WORK/tests" && node "${args[@]}" "apps/bookai/tests/$suite") > "$log" 2>&1
+            code=$?
+            set -e
+            pass=$(awk '/^# pass [0-9]+/{n=$3} END{print n+0}' "$log")
+            fail=$(awk '/^# fail [0-9]+/{n=$3} END{print n+0}' "$log")
+            skipped=$(awk '/^# skipped [0-9]+/{n=$3} END{print n+0}' "$log")
+            ran=$(awk '/^# tests [0-9]+/{n=$3} END{print n+0}' "$log")
+            total_tests=$((total_tests + ran))
+            if [ "$code" -eq 0 ]; then result=PASS; else result=FAIL; failed=$((failed + 1)); fi
+            echo "$suite pass=$pass fail=$fail skipped=$skipped result=$result" >> "$SUMMARY"
+            echo "| $suite | $pass | $fail | $skipped | $result |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+          echo "files=$total failed=$failed tests=$total_tests" >> "$SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "files=$total failed=$failed tests=$total_tests" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$total" -eq 0 ] || [ "$failed" -gt 0 ] || [ "$total_tests" -eq 0 ]; then
+            exit 1
+          fi
+
+      - name: Upload browser records and captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bookai-browser-${{ matrix.label }}-${{ matrix.ref }}
+          path: browser-artifacts
+          retention-days: 7
+          if-no-files-found: warn
