@@ -1410,6 +1410,9 @@ const SCENARIOS = {
     find(session, "councilMeetingOutput").value = "";
     await archiveButton.dispatch("click");
     await sleep(20);
+    // #10640 7: 저장하지 않은 글이 있으면 먼저 묻는다 — '열기'를 누른다.
+    const openYes = session.root._descendants().find((n) => n.id === "councilArchiveOpenYes");
+    if (openYes) { await openYes.dispatch("click"); await sleep(30); }
     const reopened = find(session, "councilMeetingOutput").value;
 
     // build the book from the selected record

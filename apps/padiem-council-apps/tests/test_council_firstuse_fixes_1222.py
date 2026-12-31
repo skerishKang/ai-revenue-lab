@@ -434,6 +434,9 @@ def test_no_duplicate_ids_with_all_tools_open(browser, url):
         page.locator("#councilMeetingTabBook").click()  # #10580: archive lives in the 활동집 tab
         page.locator("#councilMeetingArchive .council-archive-item button").first.click()
         page.wait_for_timeout(300)
+        # #10640 7: 기록 제목을 누르면 '회의 정리' 탭으로 옮겨 간다 — 책 목록은 활동집 탭에 있다.
+        page.locator("#councilMeetingTabBook").click()
+        page.wait_for_timeout(200)
         page.locator(".council-book-open").first.click()
         page.wait_for_timeout(400)
         state = page.evaluate(
