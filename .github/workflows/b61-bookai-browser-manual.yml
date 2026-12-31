@@ -128,40 +128,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install pinned Playwright (Python)
-        run: python -m pip install --quiet --disable-pip-version-check 'playwright==1.55.0'
-
-      - name: Cache pinned Playwright Chromium
-        id: playwright-browser-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: b61-playwright-headless-shell-1.55.0-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Select Ubuntu archive for Playwright OS dependencies
-        run: bash .github/scripts/b62_playwright_apt_mirror_3989.sh
-
-      - name: Disable Microsoft apt source for Playwright dependencies
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
-
-      - name: Install Chromium system libraries
-        run: python -m playwright install-deps chromium
-
-      - name: Install Chromium browser
-        if: steps.playwright-browser-cache.outputs.cache-hit != 'true'
-        run: python -m playwright install --only-shell chromium
-
-      - name: Install Korean fonts for stable browser text width
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y fonts-noto-cjk
-
       - name: Set up Node 22
         uses: actions/setup-node@v4
         with:
@@ -173,20 +139,51 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/pw"
-          npm install --prefix "$RUNNER_TEMP/pw" --no-package-lock --no-save playwright@1.55.0
+          npm install --prefix "$RUNNER_TEMP/pw" --no-package-lock --no-save playwright@1.63.0
+
+      - name: Cache pinned Playwright Chromium
+        id: playwright-browser-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: b61-playwright-headless-shell-1.63.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Select Ubuntu archive for Playwright OS dependencies
+        run: bash .github/scripts/b62_playwright_apt_mirror_3989.sh
+
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
+
+      - name: Install Chromium system libraries
+        run: (cd "$RUNNER_TEMP/pw" && npx playwright install-deps chromium)
+
+      - name: Install Chromium browser
+        if: steps.playwright-browser-cache.outputs.cache-hit != 'true'
+        run: (cd "$RUNNER_TEMP/pw" && npx playwright install --only-shell chromium)
+
+      - name: Install Korean fonts for stable browser text width
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
 
       - name: Resolve pinned Chromium path
         run: |
           set -euo pipefail
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
-          CHROME_PATH="$(find "$HOME/.cache/ms-playwright" -type f -path '*/chrome-linux/headless_shell' -perm -u+x | head -n 1 || true)"
+          CHROME_PATH="$(find "$HOME/.cache/ms-playwright" -type f \( -name 'chrome-headless-shell' -o -name 'headless_shell' \) -perm -u+x | head -n 1 || true)"
           if [ -z "$CHROME_PATH" ]; then
-            CHROME_PATH="$(node -e "process.stdout.write(require('playwright').chromium.executablePath())")"
+            echo 'Chromium headless shell not found' >&2
+            exit 1
           fi
           test -x "$CHROME_PATH"
+          export B61_CHROME_PATH="$CHROME_PATH"
+          BROWSER_VERSION="$(node -e "const {chromium}=require('playwright'); (async()=>{const b=await chromium.launch({executablePath:process.env.B61_CHROME_PATH,headless:true}); console.log(await b.version()); await b.close();})().catch(e=>{console.error(String(e&&e.message||e));process.exit(1);})")"
           echo "B61_CHROME_PATH=$CHROME_PATH" >> "$GITHUB_ENV"
+          echo "B61_BROWSER_VERSION=$BROWSER_VERSION" >> "$GITHUB_ENV"
           echo "NODE_PATH=$NODE_PATH" >> "$GITHUB_ENV"
           echo "BOOKAI_PLAYWRIGHT=playwright" >> "$GITHUB_ENV"
+          echo "chromium version: $BROWSER_VERSION"
 
       - name: Run selected browser suites
         run: |
@@ -224,8 +221,10 @@ jobs:
 
           SUMMARY="$ARTIFACTS/summary.txt"
           : > "$SUMMARY"
+          echo "browser=$B61_BROWSER_VERSION" >> "$SUMMARY"
           {
             echo "### BookAI browser suites — $TARGET_LABEL ($TARGET_REF)"
+            echo "browser: $B61_BROWSER_VERSION"
             echo
             echo '| suite | pass | fail | skipped | result |'
             echo '|---|---:|---:|---:|---|'
@@ -262,9 +261,9 @@ jobs:
             echo "| $suite | $pass | $fail | $skipped | $result |" >> "$GITHUB_STEP_SUMMARY"
           done
 
-          echo "files=$total failed=$failed tests=$total_tests" >> "$SUMMARY"
+          echo "files=$total failed=$failed tests=$total_tests browser=$B61_BROWSER_VERSION" >> "$SUMMARY"
           echo >> "$GITHUB_STEP_SUMMARY"
-          echo "files=$total failed=$failed tests=$total_tests" >> "$GITHUB_STEP_SUMMARY"
+          echo "files=$total failed=$failed tests=$total_tests browser=$B61_BROWSER_VERSION" >> "$GITHUB_STEP_SUMMARY"
           if [ "$total" -eq 0 ] || [ "$failed" -gt 0 ] || [ "$total_tests" -eq 0 ]; then
             exit 1
           fi
