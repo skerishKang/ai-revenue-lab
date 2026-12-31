@@ -291,19 +291,25 @@ function renderGlobalContextEntry(entry){
   toggle.type='button';
   toggle.className='global-ai-entry-toggle';
   toggle.setAttribute('aria-expanded','false');
-  toggle.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(entry.kind))}</b> · ${escapeHtml(shownText.slice(0,80))}${shownText.length>80?'…':''}<small>${escapeHtml(memoryUiDisplayText(entry.source))}</small>`;
+  const clipped=shownText.length>80;
+  toggle.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(entry.kind))}</b> · ${escapeHtml(shownText.slice(0,80))}${clipped?'…':''}<small>${escapeHtml(memoryUiDisplayText(entry.source))}</small>`;
+  const label=document.createElement('span');
+  label.className='global-ai-toggle-label';
+  label.textContent='전체 보기';
+  toggle.append(label);
   const detail=document.createElement('div');
   detail.className='global-ai-entry-detail';
   detail.hidden=true;
   const answer=shownText;
-  const bodyHtml=typeof storyMemoryRenderCompanionMarkdownV1==='function'
+  const bodyHtml=clipped?(typeof storyMemoryRenderCompanionMarkdownV1==='function'
     ?storyMemoryRenderCompanionMarkdownV1(answer)
-    :escapeHtml(answer).replace(/\n/g,'<br>');
-  detail.innerHTML=`${entry.question?`<div class="global-ai-question"><b>물은 질문</b><span>${escapeHtml(memoryUiDisplayText(entry.question))}</span></div>`:''}<div class="md-body global-ai-answer">${bodyHtml}</div><button type="button" class="global-ai-jump">본문으로 가기</button>`;
+    :escapeHtml(answer).replace(/\n/g,'<br>')):'';
+  detail.innerHTML=`${entry.question?`<div class="global-ai-question"><b>물은 질문</b><span>${escapeHtml(memoryUiDisplayText(entry.question))}</span></div>`:''}${bodyHtml?`<div class="md-body global-ai-answer">${bodyHtml}</div>`:''}<button type="button" class="global-ai-jump">본문으로 가기</button>`;
   toggle.onclick=ev=>{
     ev.stopPropagation();
     detail.hidden=!detail.hidden;
     toggle.setAttribute('aria-expanded',String(!detail.hidden));
+    label.textContent=detail.hidden?'전체 보기':'접기';
   };
   detail.querySelector('.global-ai-jump').onclick=ev=>{ev.stopPropagation();entry.jump()};
   wrap.append(toggle,detail);

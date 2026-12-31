@@ -9,7 +9,7 @@
 'use strict';
 function stripLeadingAddressRole(raw){
   var text=String(raw==null?'':raw);
-  return text.replace(/^\s*(?:(?:사랑하는|친애하는)\s+)?(?:독자\s*님들?|독자\s*여러분|독자들|여러분)(?:\s*께)?\s*(?:[,，:：!！]\s*|\r?\n+)/,'');
+  return text.replace(/^\s*(?:(?:사랑하는|친애하는)\s+)?(?:독자\s*님들?|독자\s*여러분|독자들)(?:\s*께)?\s*(?:[,，:：!！]\s*|\r?\n+)/,'');
 }
 function normalizeCompanionAnswer(raw){
   var text=String(raw==null?'':raw).trim();

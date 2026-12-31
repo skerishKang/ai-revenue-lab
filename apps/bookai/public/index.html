@@ -3772,10 +3772,7 @@ function renderUserMemoryList(){
     }
     if(isAi){
       main.setAttribute('aria-expanded','false');
-      main.onclick=()=>{
-        const open=row.classList.toggle('is-open');
-        main.setAttribute('aria-expanded',String(open));
-      };
+      main.onclick=()=>row.querySelector('.user-memory-toggle')?.click();
     }else{
       main.onclick=()=>jumpToUserMemory(m);
     }
@@ -3793,11 +3790,23 @@ function renderUserMemoryList(){
 
     actions.append(edit,del);
     if(isAi){
+      const toggle=document.createElement('button');
+      toggle.type='button';
+      toggle.className='user-memory-toggle';
+      toggle.textContent='전체 보기';
+      toggle.setAttribute('aria-expanded','false');
+      toggle.onclick=e=>{
+        e.stopPropagation();
+        const open=row.classList.toggle('is-open');
+        main.setAttribute('aria-expanded',String(open));
+        toggle.setAttribute('aria-expanded',String(open));
+        toggle.textContent=open?'접기':'전체 보기';
+      };
       const detail=document.createElement('div');
       detail.className='user-memory-ai-detail';
       detail.innerHTML=`${m.question?`<div class="user-memory-question"><b>물은 질문</b><span>${escapeHtml(storyMemoryDisplayText(m.question))}</span></div>`:''}<button type="button" class="user-memory-jump">본문으로 가기</button>`;
       detail.querySelector('.user-memory-jump').onclick=e=>{e.stopPropagation();jumpToUserMemory(m)};
-      row.append(main,actions,detail);
+      row.append(main,actions,toggle,detail);
     }else{
       row.append(main,actions);
     }

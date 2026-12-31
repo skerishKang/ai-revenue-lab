@@ -10,6 +10,7 @@ const VIEWPORTS=[
   {name:'1440',width:1440,height:900,mobile:false}
 ];
 const FONTS=[{value:'base',label:'기본'},{value:'xl',label:'매우 크게'}];
+const BASE_FONT={'390':16,'1440':17};
 const QUESTION='이 장에서 가장 중요한 것은 무엇인가요?';
 const FIRST_LINE='첫째, 이 장은 창조의 시작과 사람에게 주어진 책임을 보여 줍니다.';
 const LONG_PARTS=[
@@ -22,6 +23,7 @@ const LONG_PARTS=[
 const EXPECTED_ANSWER=LONG_PARTS.join('\n\n');
 const RAW_ANSWER='독자님, '+EXPECTED_ANSWER;
 const FIRST_TEXT='첫째, 이 장은 창조의 시작과 사람에게 주어진 책임을 보여 줍니다.';
+const norm=value=>String(value||'').replace(/\s+/g,' ').trim();
 
 let browser;
 before(async()=>{
@@ -31,7 +33,7 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();});
 
-async function openApp(t,v,font){
+async function openApp(t,v){
   const context=await browser.newContext({
     viewport:{width:v.width,height:v.height},locale:'ko-KR',reducedMotion:'reduce',
     hasTouch:true,isMobile:v.mobile
@@ -57,9 +59,7 @@ async function openApp(t,v,font){
     await locator.waitFor({state:'visible'});
     await locator.tap();
   };
-  const ctx={context,p,tap,v};
-  await setFont(ctx,font.value);
-  return ctx;
+  return {context,p,tap,v};
 }
 
 async function openSettings(ctx){
@@ -143,141 +143,186 @@ async function chatLayout(p){
       questionVisible:qr.top>=tr.top-1&&qr.bottom<=tr.bottom+1,
       answerTopVisible:ar.top>=tr.top-1&&ar.top<tr.bottom-1,
       answerText:norm(md.innerText),
-      rawText:md.innerText
+      rawText:md.innerText,
+      chatFont:parseFloat(getComputedStyle(md).fontSize)
     };
   });
 }
-async function verifySavedInCurrent(ctx,expected){
+async function verifySavedInCurrent(ctx,expected,chatFont){
   const {p}=ctx;
   await openMemory(ctx);
   const notice=await p.locator('#annotationGlobalNotice').innerText().catch(()=> '');
   assert.ok(!notice.includes('이 장에는 아직 없습니다'),`${ctx.v.name} 현재 읽기에 빈 안내가 없음`);
   const entry=p.locator('#userMemoryList .user-memory-entry.user-memory-ai').filter({hasText:'첫째, 이 장은'}).first();
   await entry.waitFor({state:'visible',timeout:10000});
-  await entry.locator('.user-memory-main').click();
+  const toggle=entry.locator('.user-memory-toggle');
+  assert.equal((await toggle.innerText()).trim(),'전체 보기',`${ctx.v.name} 접힌 답은 전체 보기`);
+  await toggle.click();
   await p.waitForFunction(el=>el.classList.contains('is-open'),await entry.elementHandle(),{timeout:5000});
+  assert.equal((await toggle.innerText()).trim(),'접기',`${ctx.v.name} 펼친 답은 접기`);
   const saved=await entry.evaluate(el=>{
     const body=el.querySelector('.user-memory-body');
+    const p=body?.querySelector('p')||body;
     const q=el.querySelector('.user-memory-question');
+    const qText=q?.querySelector('span')||q;
     const jump=el.querySelector('.user-memory-jump');
-    return {body:String(body?.innerText||'').replace(/\s+/g,' ').trim(),question:q?String(q.innerText||'').trim():'',hasJump:!!jump&&jump.getBoundingClientRect().width>0};
+    const toggle=el.querySelector('.user-memory-toggle');
+    const r=e=>{const b=e.getBoundingClientRect();return {height:b.height,width:b.width};};
+    return {
+      body:String(body?.innerText||'').replace(/\s+/g,' ').trim(),
+      question:q?String(q.innerText||'').trim():'',
+      bodyFont:parseFloat(getComputedStyle(p).fontSize),
+      questionFont:parseFloat(getComputedStyle(qText).fontSize),
+      jumpH:r(jump).height,
+      toggleH:r(toggle).height,
+      hasJump:!!jump&&jump.getBoundingClientRect().width>0
+    };
   });
   assert.equal(saved.body,expected,`${ctx.v.name} 저장한 답 글이 받은 답과 같음`);
   assert.ok(saved.question.includes(QUESTION),`${ctx.v.name} 저장한 질문이 함께 보임`);
   assert.equal(saved.hasJump,true,`${ctx.v.name} 본문으로 가기 단추가 펼침 안에 있음`);
+  assert.equal(saved.bodyFont,chatFont,`${ctx.v.name} 펼친 답 글씨가 대화창 답과 같음`);
+  assert.equal(saved.questionFont,chatFont,`${ctx.v.name} 펼친 질문 글씨가 대화창 답과 같음`);
+  assert.ok(saved.jumpH>=44,`${ctx.v.name} 본문으로 가기 단추 높이 44px 이상 (${saved.jumpH})`);
+  assert.ok(saved.toggleH>=44,`${ctx.v.name} 펼치는 단추 높이 44px 이상 (${saved.toggleH})`);
   const jump=entry.locator('.user-memory-jump');
   if(await jump.count())await jump.click();
   await p.waitForSelector('#reader.active',{timeout:10000});
   return entry;
 }
-async function verifyGlobal(ctx,expected){
+async function verifyGlobal(ctx,expected,chatFont){
   const {p,tap}=ctx;
   await openMemory(ctx);
   await tap(p.locator('[data-memory-scope="global"]'));
   await p.waitForFunction(()=>document.querySelectorAll('#globalMemoryOverview .global-context-card').length>0,null,{timeout:10000});
   const toggle=p.locator('#globalMemoryOverview .global-ai-entry-toggle').filter({hasText:'첫째, 이 장은'}).first();
   await toggle.waitFor({state:'visible',timeout:10000});
+  assert.match(await toggle.innerText(),/전체 보기/,`${ctx.v.name} 전체 기억 접힌 답은 전체 보기`);
   await toggle.click();
-  const detail=p.locator('#globalMemoryOverview .global-ai-entry-detail').filter({has: p.locator('.global-ai-answer')}).first();
   await p.waitForFunction(()=>[...document.querySelectorAll('#globalMemoryOverview .global-ai-entry-detail')].some(el=>!el.hidden),null,{timeout:5000});
+  assert.match(await toggle.innerText(),/접기/,`${ctx.v.name} 전체 기억 펼친 답은 접기`);
   const data=await p.evaluate(()=>{
     const entry=[...document.querySelectorAll('#globalMemoryOverview .global-ai-entry')].find(el=>el.innerText.includes('첫째, 이 장은'));
     if(!entry)return null;
     const detail=entry.querySelector('.global-ai-entry-detail');
-    return {hidden:detail.hidden,body:String(detail.querySelector('.global-ai-answer')?.innerText||'').replace(/\s+/g,' ').trim(),
-      q:String(detail.querySelector('.global-ai-question')?.innerText||'').trim(),
-      jump:!!detail.querySelector('.global-ai-jump')};
+    const ans=detail.querySelector('.global-ai-answer');
+    const p=ans?.querySelector('p')||ans;
+    const q=detail.querySelector('.global-ai-question');
+    const qText=q?.querySelector('span')||q;
+    const jump=detail.querySelector('.global-ai-jump');
+    const toggle=entry.querySelector('.global-ai-entry-toggle');
+    const r=e=>{const b=e.getBoundingClientRect();return {height:b.height,width:b.width};};
+    return {
+      hidden:detail.hidden,
+      body:String(ans?.innerText||'').replace(/\s+/g,' ').trim(),
+      q:String(q?.innerText||'').trim(),
+      jump:!!jump,
+      bodyFont:parseFloat(getComputedStyle(p).fontSize),
+      questionFont:parseFloat(getComputedStyle(qText).fontSize),
+      jumpH:r(jump).height,
+      toggleH:r(toggle).height
+    };
   });
   assert.ok(data&&!data.hidden,`${ctx.v.name} 전체 기억에서 답이 그 자리에서 펼쳐짐`);
   assert.equal(data.body,expected,`${ctx.v.name} 전체 기억에서 답 전체가 보임`);
   assert.ok(data.q.includes(QUESTION),`${ctx.v.name} 전체 기억에서 저장한 질문이 함께 보임`);
   assert.equal(data.jump,true,`${ctx.v.name} 전체 기억 안에 본문으로 가기 단추가 있음`);
+  assert.equal(data.bodyFont,chatFont,`${ctx.v.name} 전체 기억 펼친 답 글씨가 대화창 답과 같음`);
+  assert.equal(data.questionFont,chatFont,`${ctx.v.name} 전체 기억 펼친 질문 글씨가 대화창 답과 같음`);
+  assert.ok(data.jumpH>=44,`${ctx.v.name} 전체 기억 본문으로 가기 높이 44px 이상 (${data.jumpH})`);
+  assert.ok(data.toggleH>=44,`${ctx.v.name} 전체 기억 펼치는 단추 높이 44px 이상 (${data.toggleH})`);
   await p.locator('#globalMemoryOverview .global-ai-jump').first().click();
   await p.waitForSelector('#reader.active',{timeout:10000});
 }
 
-test('저장한 AI 답, 긴 답 첫 줄·저장 단추, 현재 읽기, 부르는 말 없음',{timeout:900000},async t=>{
-  for(const v of VIEWPORTS){
-    for(const font of FONTS){
-      const ctx=await openApp(t,v,font);
-      const {p}=ctx;
-      await openGenesis1(ctx);
-      await openAi(ctx);
-      await ask(ctx);
-      const layout=await chatLayout(p);
-      assert.ok(layout.questionVisible,`${v.name} ${font.label} 답이 오면 내 질문이 창 위쪽에 보임`);
-      assert.ok(layout.answerTopVisible,`${v.name} ${font.label} 답의 첫 줄이 창 위쪽에 보임`);
-      assert.ok(!layout.rawText.trim().startsWith('독자님'),`${v.name} ${font.label} 답이 부르는 말로 시작하지 않음`);
-      assert.equal(layout.answerText,EXPECTED_ANSWER.replace(/\s+/g,' ').trim(),`${v.name} ${font.label} 받은 답 글 그대로`);
+async function runCase(t,v,font){
+  const ctx=await openApp(t,v);
+  const {p}=ctx;
+  await openGenesis1(ctx);
+  await setFont(ctx,font.value);
+  await openAi(ctx);
+  await ask(ctx);
+  const layout=await chatLayout(p);
+  assert.ok(layout.questionVisible,`${v.name} ${font.label} 답이 오면 내 질문이 창 위쪽에 보임`);
+  assert.ok(layout.answerTopVisible,`${v.name} ${font.label} 답의 첫 줄이 창 위쪽에 보임`);
+  assert.ok(!layout.rawText.trim().startsWith('독자님'),`${v.name} ${font.label} 답이 부르는 말로 시작하지 않음`);
+  assert.equal(layout.answerText,norm(EXPECTED_ANSWER),`${v.name} ${font.label} 받은 답 글 그대로`);
+  if(font.value==='xl')assert.ok(layout.chatFont>BASE_FONT[v.name],`${v.name} 매우 크게에서 글씨가 더 커짐 ${layout.chatFont}`);
 
-      await p.evaluate(()=>{const t=document.getElementById('chatThread');t.scrollTop=t.scrollHeight;});
-      await p.waitForTimeout(120);
-      const bottom=await p.evaluate(()=>{
-        const thread=document.getElementById('chatThread');
-        const msg=[...document.querySelectorAll('#chatThread .msg.ai:not(.sm-pending)')].at(-1);
-        const save=msg.querySelector('.save-ai-memory');
-        const ask=document.querySelector('.ai-panel .ask');
-        const r=e=>{const b=e.getBoundingClientRect();return {top:b.top,bottom:b.bottom,left:b.left,right:b.right,width:b.width,height:b.height};};
-        return {save:r(save),thread:r(thread),ask:r(ask),text:String(save.textContent||'')};
-      });
-      assert.ok(bottom.save.top>=bottom.thread.top-0.5&&bottom.save.bottom<=bottom.thread.bottom+0.5,
-        `${v.name} ${font.label} 끝까지 내리면 저장 단추가 답 영역 안에 있음`);
-      assert.ok(bottom.save.bottom<=bottom.ask.top+0.5,
-        `${v.name} ${font.label} 저장 단추가 입력칸에 가리지 않음`);
-      const saveBtn=p.locator('#chatThread .msg.ai:not(.sm-pending) .save-ai-memory').last();
-      await ctx.tap(saveBtn);
-      await p.waitForFunction(()=>[...document.querySelectorAll('#chatThread .save-ai-memory')].some(b=>/기억 저장됨/.test(b.textContent||'')),null,{timeout:5000});
-      await p.waitForTimeout(250);
+  await p.evaluate(()=>{const t=document.getElementById('chatThread');t.scrollTop=t.scrollHeight;});
+  await p.waitForTimeout(120);
+  const bottom=await p.evaluate(()=>{
+    const thread=document.getElementById('chatThread');
+    const msg=[...document.querySelectorAll('#chatThread .msg.ai:not(.sm-pending)')].at(-1);
+    const save=msg.querySelector('.save-ai-memory');
+    const ask=document.querySelector('.ai-panel .ask');
+    const r=e=>{const b=e.getBoundingClientRect();return {top:b.top,bottom:b.bottom,left:b.left,right:b.right,width:b.width,height:b.height};};
+    const sr=save.getBoundingClientRect();
+    const hit=document.elementFromPoint(sr.left+sr.width/2,sr.top+sr.height/2);
+    return {save:r(save),thread:r(thread),ask:r(ask),hitIsSave:!!hit&&(hit===save||save.contains(hit)),hitClass:String(hit?.className||'')};
+  });
+  assert.ok(bottom.save.top>=bottom.thread.top-0.5&&bottom.save.bottom<=bottom.thread.bottom+0.5,
+    `${v.name} ${font.label} 끝까지 내리면 저장 단추가 답 영역 안에 있음`);
+  assert.ok(bottom.save.bottom<=bottom.ask.top+0.5,
+    `${v.name} ${font.label} 저장 단추가 입력칸에 가리지 않음`);
+  assert.equal(bottom.hitIsSave,true,`${v.name} ${font.label} 저장 단추 가운데 elementFromPoint 가 그 단추 (${bottom.hitClass})`);
+  const saveBtn=p.locator('#chatThread .msg.ai:not(.sm-pending) .save-ai-memory').last();
+  await ctx.tap(saveBtn);
+  await p.waitForFunction(()=>[...document.querySelectorAll('#chatThread .save-ai-memory')].some(b=>/기억 저장됨/.test(b.textContent||'')),null,{timeout:5000});
+  await p.waitForTimeout(250);
 
-      await verifySavedInCurrent(ctx,EXPECTED_ANSWER.replace(/\s+/g,' ').trim());
-      await verifyGlobal(ctx,EXPECTED_ANSWER.replace(/\s+/g,' ').trim());
+  await verifySavedInCurrent(ctx,norm(EXPECTED_ANSWER),layout.chatFont);
+  await verifyGlobal(ctx,norm(EXPECTED_ANSWER),layout.chatFont);
 
-      // 새로 열어도 저장한 글이 같아야 한다.
-      await p.reload({waitUntil:'domcontentloaded'});
-      await p.waitForFunction(()=>window.BookAIReady,{timeout:30000});
-      await p.evaluate(()=>window.BookAIReady);
-      await openGenesis1(ctx);
-      await openMemory(ctx);
-      const reopened=p.locator('#userMemoryList .user-memory-entry.user-memory-ai').filter({hasText:'첫째, 이 장은'}).first();
-      await reopened.waitFor({state:'visible',timeout:10000});
-      await reopened.locator('.user-memory-main').click();
-      const body=await reopened.locator('.user-memory-body').innerText();
-      assert.equal(body.replace(/\s+/g,' ').trim(),EXPECTED_ANSWER.replace(/\s+/g,' ').trim(),
-        `${v.name} ${font.label} 새로 열어도 저장한 답 전체가 같음`);
+  await p.reload({waitUntil:'domcontentloaded'});
+  await p.waitForFunction(()=>window.BookAIReady,{timeout:30000});
+  await p.evaluate(()=>window.BookAIReady);
+  await openGenesis1(ctx);
+  await openMemory(ctx);
+  const reopened=p.locator('#userMemoryList .user-memory-entry.user-memory-ai').filter({hasText:'첫째, 이 장은'}).first();
+  await reopened.waitFor({state:'visible',timeout:10000});
+  await reopened.locator('.user-memory-toggle').click();
+  const body=await reopened.locator('.user-memory-body').innerText();
+  assert.equal(norm(body),norm(EXPECTED_ANSWER),`${v.name} ${font.label} 새로 열어도 저장한 답 전체가 같음`);
 
-      // 옛 모양(question 없음)으로 저장한 AI 기억도 같은 방법으로 열려야 한다.
-      await p.evaluate(()=>{
-        const key='storymemory.userMemories.v1';
-        const rows=JSON.parse(BookAIStorage.getItem(key)||'[]');
-        rows.push({id:'legacy-ai-10631',kind:'ai',title:'옛 AI 답',body:'옛 저장 답 전체를 여기에서 봅니다.',source:'창세기 1장',context:'창세기 1장',createdAt:Date.now()-1000,updatedAt:Date.now()-1000});
-        BookAIStorage.setItem(key,JSON.stringify(rows));
-        loadUserMemories();
-        renderUserMemoryList();
-      });
-      const legacy=p.locator('#userMemoryList .user-memory-entry.user-memory-ai').filter({hasText:'옛 저장 답 전체'}).first();
-      await legacy.waitFor({state:'visible',timeout:10000});
-      await legacy.locator('.user-memory-main').click();
-      const legacyData=await legacy.evaluate(el=>({
-        body:String(el.querySelector('.user-memory-body')?.innerText||'').trim(),
-        hasJump:!!el.querySelector('.user-memory-jump'),
-        hasQuestion:!!el.querySelector('.user-memory-question')
-      }));
-      assert.ok(legacyData.body.includes('옛 저장 답 전체'),`${v.name} ${font.label} 옛 AI 기억도 열림`);
-      assert.equal(legacyData.hasJump,true,`${v.name} ${font.label} 옛 AI 기억에도 본문으로 가기 단추`);
-      assert.equal(legacyData.hasQuestion,false,`${v.name} ${font.label} 옛 AI 기억에는 질문이 없어도 열림`);
+  await p.evaluate(()=>{
+    const key='storymemory.userMemories.v1';
+    const rows=JSON.parse(BookAIStorage.getItem(key)||'[]');
+    rows.push({id:'legacy-ai-10631',kind:'ai',title:'옛 AI 답',body:'옛 저장 답 전체를 여기에서 봅니다.',source:'창세기 1장',context:'창세기 1장',createdAt:Date.now()-1000,updatedAt:Date.now()-1000});
+    BookAIStorage.setItem(key,JSON.stringify(rows));
+    loadUserMemories();
+    renderUserMemoryList();
+  });
+  const legacy=p.locator('#userMemoryList .user-memory-entry.user-memory-ai').filter({hasText:'옛 저장 답 전체'}).first();
+  await legacy.waitFor({state:'visible',timeout:10000});
+  await legacy.locator('.user-memory-toggle').click();
+  const legacyData=await legacy.evaluate(el=>({
+    body:String(el.querySelector('.user-memory-body')?.innerText||'').trim(),
+    hasJump:!!el.querySelector('.user-memory-jump'),
+    hasQuestion:!!el.querySelector('.user-memory-question')
+  }));
+  assert.ok(legacyData.body.includes('옛 저장 답 전체'),`${v.name} ${font.label} 옛 AI 기억도 열림`);
+  assert.equal(legacyData.hasJump,true,`${v.name} ${font.label} 옛 AI 기억에도 본문으로 가기 단추`);
+  assert.equal(legacyData.hasQuestion,false,`${v.name} ${font.label} 옛 AI 기억에는 질문이 없어도 열림`);
 
-      // 메모와 형광펜을 누르는 길은 그대로여야 한다.
-      await p.evaluate(()=>{
-        const locator=document.querySelector('#readerPageBody [data-source-locator]')?.getAttribute('data-source-locator')||null;
-        __smAnnotations.push({id:'legacy-highlight-10631',seq:999999,context:__smCurrentReaderLabel,page:Number(readerPageIndex||0),
-          verse:'1',source:__smCurrentReaderLabel+' · 페이지 1',text:'빛',type:'hl-mint',locator});
-        saveAnnotations();
-        renderAnnotationMemoryList();
-      });
-      const ann=p.locator('#annotationMemoryList .annotation-memory-entry').first();
-      await ann.waitFor({state:'visible',timeout:10000});
-      await ann.click();
-      await p.waitForSelector('#reader.active',{timeout:10000});
-    }
+  await p.evaluate(()=>{
+    const locator=document.querySelector('#readerPageBody [data-source-locator]')?.getAttribute('data-source-locator')||null;
+    __smAnnotations.push({id:'legacy-highlight-10631',seq:999999,context:__smCurrentReaderLabel,page:Number(readerPageIndex||0),
+      verse:'1',source:__smCurrentReaderLabel+' · 페이지 1',text:'빛',type:'hl-mint',locator});
+    saveAnnotations();
+    renderAnnotationMemoryList();
+  });
+  const ann=p.locator('#annotationMemoryList .annotation-memory-entry').first();
+  await ann.waitFor({state:'visible',timeout:10000});
+  await ann.click();
+  await p.waitForSelector('#reader.active',{timeout:10000});
+  console.log(`#10631 ${v.name} ${font.label}: chat=${layout.chatFont}px`);
+}
+
+for(const v of VIEWPORTS){
+  for(const font of FONTS){
+    test(`#10631-1 저장한 답·긴 답 화면·현재 읽기·부르는 말 ${v.name} ${font.label}`,{timeout:900000},async t=>{
+      await runCase(t,v,font);
+    });
   }
-});
+}

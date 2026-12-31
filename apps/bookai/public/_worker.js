@@ -51,7 +51,7 @@ function removeThoughtBlocks(value) {
   return removeThoughtBlocksReported(value).text;
 }
 function stripLeadingAddressRole(value) {
-  return String(value ?? "").replace(/^\s*(?:(?:사랑하는|친애하는)\s+)?(?:독자\s*님들?|독자\s*여러분|독자들|여러분)(?:\s*께)?\s*(?:[,，:：!！]\s*|\r?\n+)/, "");
+  return String(value ?? "").replace(/^\s*(?:(?:사랑하는|친애하는)\s+)?(?:독자\s*님들?|독자\s*여러분|독자들)(?:\s*께)?\s*(?:[,，:：!！]\s*|\r?\n+)/, "");
 }
 function answerTruncationReason(payload, visible, cutHere, budgetTokens) {
   if (cutHere || payload?.answer_truncated === true) return "thought_unclosed";
