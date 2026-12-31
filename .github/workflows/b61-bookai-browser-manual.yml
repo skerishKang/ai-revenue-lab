@@ -34,6 +34,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: b61-bookai-browser-manual-${{ github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   prepare:
     name: Validate manual browser run inputs
