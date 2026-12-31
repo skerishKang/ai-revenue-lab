@@ -1318,7 +1318,7 @@ from _support.account_delete_copy import (  # noqa: E402
 def test_account_help_describes_both_deletion_paths_and_keeps_brand_wording_guard():
     section = help_account_section()
     for phrase in ("이 서비스에서 탈퇴", "모든 서비스에서 탈퇴", "마지막 연결",
-                   "세션", "CGI 쇼핑몰"):
+                   "로그인 상태도 지워집니다", "CGI 쇼핑몰"):
         assert phrase in section, phrase
     assert help_has_brand() is False
 

@@ -289,8 +289,8 @@ def test_account_deletion_help_explains_replay_record_retention():
         r'<section class="chat-help-section" id="account".*?</section>', HELP, re.S)
     assert section, "the guide must keep its account section"
     body = section.group(0)
-    assert "탈퇴 기록에는 해시(원래 내용을 되돌릴 수 없게 한 줄로 바꾼 값)와 시각만 1년 남아요." in body
-    assert "명령 중복 실행 방지 기록은 계정 식별 정보를 제거한 뒤 남습니다." in body
+    assert "탈퇴 기록에는 원래 계정을 알아볼 수 없게 바꾼 값과 탈퇴 시각만 1년 남아요." in body
+    assert "같은 명령이 두 번 실행되지 않게 하는 기록은 어느 계정인지 알 수 없게 한 뒤 남습니다." in body
 
 
 def test_the_guide_holds_its_phone_floor_in_plain_css():

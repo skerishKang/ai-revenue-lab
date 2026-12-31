@@ -109,7 +109,7 @@ def test_guest_public_screens_and_read_only_auth_gate(live_scenario, live_base_u
         assert body.get("authenticated") is False
         return response
 
-    live_scenario.step("guest-auth-status", "게스트 상태를 확인해요.", auth_status)
+    live_scenario.step("guest-auth-status", "로그인 전 화면을 살펴봐요.", auth_status)
 
     def conversations_requires_login():
         response = page.request.get(f"{live_base_url}/api/conversations", timeout=30_000)
@@ -126,7 +126,7 @@ def test_guest_public_screens_and_read_only_auth_gate(live_scenario, live_base_u
 
     live_scenario.step(
         "guest-login-required-gate",
-        "로그인이 필요한 항목은 로그인 안내로 안전하게 막아요.",
+        "지난 대화를 보려면 로그인해요.",
         conversations_requires_login,
     )
 
@@ -190,7 +190,7 @@ def test_pc_install_guide_and_read_only_xlsx_search(live_storage_state, live_sce
 
     live_scenario.step(
         "verify-preapproved-pc",
-        "준비된 시험 PC 연결을 확인해요.",
+        "내 PC가 연결됐는지 확인해요.",
         connected_device_list,
     )
 
@@ -199,7 +199,7 @@ def test_pc_install_guide_and_read_only_xlsx_search(live_storage_state, live_sce
         _assert_page_response(response)
         return _send_question(live_scenario, live_base_url, "내 컴퓨터에서 xlsx 찾아줘")
 
-    live_scenario.step("search-xlsx-on-pc", "자연어로 컴퓨터의 파일을 찾아봐요.", search_files)
+    live_scenario.step("search-xlsx-on-pc", "말로 내 컴퓨터의 파일을 찾아봐요.", search_files)
 
 
 @pytest.mark.live_storage
@@ -226,7 +226,7 @@ def test_synthetic_document_upload_summary_and_download(live_storage_state, live
         )
         return {"status_code": 200}
 
-    live_scenario.step("attach-synthetic-text", "합성 문서를 대화에 첨부해요.", attach_document)
+    live_scenario.step("attach-synthetic-text", "문서를 대화에 붙여요.", attach_document)
 
     def summarize():
         page.locator("#messageInput").fill(
