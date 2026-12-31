@@ -3197,9 +3197,11 @@
         const p = el("p", "council-preview-para");
         String(text).split(/(#[^\s#]+)/g).forEach((part) => {
           if (!part) return;
-          const isTag = part.charAt(0) === "#" && part.length > 1 && !/\s/.test(part);
+          // '#' 한 글자짜리 조각은 해시태그가 아니다.
+          const isTag = part.charAt(0) === "#" && part.length > 1 && !/\s/.test(part); // tier-limit-keep: 3 받는 쪽 한계 — '#' 한 글자 조각은 해시태그가 아니다
           // 한 줄보다 긴 해시태그만 제 안에서 나뉘게 한다(long 은 break-all).
-          const cls = isTag ? (part.length > 14 ? "council-preview-tag council-preview-tag-long" : "council-preview-tag") : null;
+          const longTag = isTag && part.length > 14; // tier-limit-keep: 3 받는 쪽 한계 — 한 줄(약 20자)보다 긴 해시태그만 나뉜다
+          const cls = isTag ? (longTag ? "council-preview-tag council-preview-tag-long" : "council-preview-tag") : null;
           p.appendChild(el("span", cls, part));
         });
         return p;
