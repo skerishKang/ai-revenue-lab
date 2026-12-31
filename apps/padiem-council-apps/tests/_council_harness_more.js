@@ -882,6 +882,8 @@ Object.assign(SCENARIOS, {
       .find((b) => deepText(b).indexOf("원래 회의") >= 0);
     await mRow.dispatch("click");
     await sleep(50);
+    const openYes = s.root._descendants().find((n) => n.id === "councilArchiveOpenYes");
+    if (openYes) { await openYes.dispatch("click"); await sleep(60); }
     out.meetingReopened = await grab(meetingIds);
 
     // book long first line
