@@ -226,7 +226,38 @@
     return Object.freeze({ ko: `작업 완료 · ${value}`, en: `Completed · ${english}` });
   }
 
+  // A missing report is still meaningful on a work card. Only a real answer
+  // can release the card, and only once the lifecycle confirms completion.
+  const plainAnswers = new WeakSet();
+  const ordinaryStages = new Set([
+    "request_sent", "request_accepted", "question_checked", "reference_context", "planning",
+    "tool_check", "answer_started", "run_started", "context_prepared", "plan_created",
+  ]);
+
+  function noteTurnResult(article, fields) {
+    plainAnswers.delete(article);
+    if (!fields || !(fields.done === true || fields.answer)) return;
+    if (fields.turn_status && !["complete", "unknown"].includes(fields.turn_status)) return;
+    if (fields.answer_incomplete || fields.error_code || fields.pc_pending || fields.run_id
+        || fields.pc_session || fields.native_calendar
+        || fields.decision_status === "pc_session" || fields.decision_status === "pc_session_confirm"
+        || fields.scope_notice || fields.tool || fields.evidence?.length || fields.sources?.length
+        || fields.orchestration || fields.answer_source === "pc_command_result") return;
+    plainAnswers.add(article);
+  }
+
+  function settleCard(article, state, timeline, pcActive) {
+    if (state !== "completed" || !plainAnswers.delete(article) || pcActive) return;
+    if (article.dataset.answerIncomplete === "true" || article.dataset.taskEvidence === "true"
+        || article.dataset.capabilityPreview === "synthetic" || article.dataset.taskHint === "tool") return;
+    if (timeline(article).some(entry => !ordinaryStages.has(entry.key || entry.kind))) return;
+    const card = article.querySelector('[data-orchestration-ui="kit"]');
+    if (card && !card.querySelector('[data-capability-group="tool"], .capability-approval')) card.remove();
+  }
+
   window.PadiemStageTimeline = Object.freeze({
+    noteTurnResult,
+    settleCard,
     taskEventCatalog,
     progressLabelCatalog,
     recordTaskEvent,

@@ -40,7 +40,11 @@ from .bounded_request_body import (
     open_bounded_spooled_request,
     read_bounded_request_body,
 )
-from .b66_grade_models import b66_grade_image_model_ids, b66_grade_model_id_for_request
+from .b66_grade_models import (
+    B66_ADMIN_GRADE,
+    b66_grade_image_model_ids,
+    b66_grade_model_id_for_request,
+)
 from .document_convert_scan import (
     run_scan_pages,
     ScanPublicationUncertain,
@@ -680,6 +684,8 @@ async def _run_conversion(
     scan_limits: TierLimits = MEMBER_LIMITS,
     scan_grade: str | None = None,
     refund_quota=None,
+    scan_restart: bool = False,
+    scan_accepted_models: tuple[str, ...] | None = None,
 ) -> None:
     """Convert, store, record failure and roll the job up — the request-free
     half of convert_item_run. Every state change is the same ledger path the
@@ -725,7 +731,11 @@ async def _run_conversion(
                     reader = scan_page_reader(
                         model=scan_model_id,
                         proof_secret=os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"),
-                        accepted_models=b66_grade_image_model_ids(scan_grade),
+                        accepted_models=(
+                            scan_accepted_models
+                            if scan_accepted_models is not None
+                            else b66_grade_image_model_ids(scan_grade)
+                        ),
                         product_tier=scan_grade,
                     )
                     scan_result = await run_scan_pages(
@@ -738,6 +748,7 @@ async def _run_conversion(
                         reader=reader,
                         base_markdown=result.markdown,
                         daily_limit=scan_daily_limit_for_grade(scan_limits.scan_daily_pages),
+                        restart=scan_restart,
                     )
                     if (isinstance(scan_result, dict)
                             and scan_result.get("status") == JOB_STATUS_FAILED
@@ -894,7 +905,8 @@ async def convert_item_run(request: Request):
     if resolved[-1] is not None:
         return resolved[-1]
     uid, ledger, bucket, item, job, _error = resolved
-    if item.markdown_key is not None:
+    retry_failed = item.status == JOB_STATUS_FAILED
+    if item.markdown_key is not None and not retry_failed:
         return JSONResponse({"item": item.public_dict(), "job": job.public_dict()})
     if item.id in _RUNNING_ITEMS or (
         item.status == JOB_STATUS_WORKING and not _working_stale(item)
@@ -922,6 +934,18 @@ async def convert_item_run(request: Request):
         # Decided from the page count alone, before the claim and before the
         # daily allowance: nothing was converted, so nothing is charged. The
         # code and the wording are the ones the result-time check used.
+        if retry_failed:
+            return JSONResponse(
+                {
+                    "error": {
+                        "code": "document_page_limit",
+                        "message": "회원 등급의 페이지 상한을 넘어 바꾸지 못했습니다.",
+                    },
+                    "item": item.public_dict(),
+                    "job": job.public_dict(),
+                },
+                status_code=422,
+            )
         return await _fail(ledger, uid, item, job, "document_page_limit", 422)
     try:
         working = await ledger.claim_item_run(uid, item)
@@ -939,6 +963,18 @@ async def convert_item_run(request: Request):
         try:
             decision = await usage_gate.authorize_conversion(user_id=uid, grade=grade)
             if not decision.allowed:
+                if retry_failed:
+                    body: dict = {
+                        "error": {
+                            "code": decision.code or "conversion_unavailable",
+                            "message": decision.user_message or "현재 사용 한도를 확인할 수 없습니다.",
+                        },
+                        "item": item.public_dict(),
+                        "job": job.public_dict(),
+                    }
+                    if decision.limit is not None:
+                        body["conversion"] = {"daily_limit": decision.limit, "remaining": 0}
+                    return JSONResponse(body, status_code=decision.status_code or 503)
                 if decision.code != "conversion_quota_exhausted":
                     # #7799: a refusal that is not the daily quota (the usage
                     # check itself failed) is a finished failure, not a queued
@@ -980,13 +1016,23 @@ async def convert_item_run(request: Request):
         except Exception:
             scan_limits = MEMBER_LIMITS
         scan_model_id: str | None = None
+        scan_accepted_models: tuple[str, ...] = ()
         if scan_ocr_enabled() and grade is not None:
             try:
-                scan_model_id = await b66_grade_model_id_for_request(request, grade)
+                if grade == B66_ADMIN_GRADE:
+                    from . import tier_order_runtime
+                    from .model_policy import current_admin_model_id, tier_image_model_ids
+                    await tier_order_runtime.refresh_from_request(request)
+                    scan_model_id = current_admin_model_id() or None
+                    scan_accepted_models = tier_image_model_ids(grade)
+                else:
+                    scan_model_id = await b66_grade_model_id_for_request(request, grade)
+                    scan_accepted_models = b66_grade_image_model_ids(grade)
             except Exception:
                 # A grade with no resolvable model keeps the existing conversion;
                 # it never gets a model this code chose on its own.
                 scan_model_id = None
+                scan_accepted_models = ()
         await record_for_request(request, util_feature("pdfmd"))
         _RUNNING_ITEMS.add(item.id)
         try:
@@ -995,6 +1041,8 @@ async def convert_item_run(request: Request):
                     ledger, bucket, uid, working, job, page_limit, scan_model_id,
                     scan_limits, grade if scan_model_id else None,
                     refund_quota=refund_quota,
+                    scan_restart=retry_failed,
+                    scan_accepted_models=scan_accepted_models,
                 )
             )
         except BaseException:

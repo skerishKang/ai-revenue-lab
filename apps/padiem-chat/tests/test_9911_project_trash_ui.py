@@ -7,6 +7,72 @@ STATIC = Path(__file__).resolve().parents[1] / "static"
 STRICT = Path(__file__).with_name("_r5_strict_deps.js")
 
 
+def test_settings_restore_refreshes_only_the_matching_project_files():
+    script = _DOM_SETUP + r'''
+const files = [];
+const projects = [{id: 'p1', name: 'P'}];
+const calls = [];
+let delay = false;
+let release;
+const deps = {
+  projectsReady: true, inFlight: false, selectedAttachments: [],
+  authState: {authenticated: true, project_files_ready: true, history_ready: true},
+  activeProject: {id: 'p1', name: 'P'}, authViewEpoch: 1,
+  uiT: key => key, idleNote: () => '', setNote() {}, sidebarActionIcon: () => makeElement('i'),
+  fetch: async url => {
+    calls.push(url);
+    const snapshot = {files: files.slice(), projects: projects.slice()};
+    if (delay) {
+      delay = false;
+      await new Promise(resolve => { release = resolve; });
+    }
+    return {ok: true, json: async () => snapshot};
+  },
+};
+async function restored(type, projectId) {
+  const event = new Event('padiem:trash-restored');
+  event.detail = {type, projectId};
+  windowEvents.dispatchEvent(event);
+  await new Promise(resolve => setImmediate(resolve));
+}
+(async () => {
+  const mod = window.PadiemChatProjectModule.create(deps);
+  mod.wireProjectListeners();
+  await restored('project');
+  assert.equal(documentStub.getElementById('projectsList').children.length, 1);
+  mod.openProjectDialog(deps.activeProject);
+  await restored('project_file', 'p2');
+  assert.deepEqual(calls, ['/api/projects', '/api/projects/p1/files']);
+  files.push({id: 'f', name: 'restored.txt', media_type: 'text/plain'});
+  await restored('project_file', 'p1');
+  // 기대값: 열린 파일 목록과 선택한 프로젝트의 개수가 함께 바뀐다.
+  assert.equal(documentStub.getElementById('projectFilesList').children.length, 1);
+  assert.equal(deps.activeProjectFileCount, 1);
+  async function overlap(type, rows, item) {
+    delay = true;
+    await restored(type, 'p1');
+    rows.push(item);
+    await restored(type, 'p1');
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await overlap('project', projects, {id: 'p2', name: 'another'});
+  await overlap('project_file', files, {id: 'new', name: 'new.txt'});
+  const sizes = ['projectsList', 'projectFilesList'].map(id => documentStub.getElementById(id).children.length);
+  assert.deepEqual(sizes, [2, 2]);
+  assert.equal(deps.activeProjectFileCount, 2);
+  mod.closeProjectDialog();
+  await overlap('project_file', files, {id: 'g', name: 'third.txt'});
+  assert.equal(deps.activeProjectFileCount, 3);
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+'''
+    result = _node(script, STATIC / 'chat-project-module.js', STRICT)
+    assert result.returncode == 0, result.stderr
+
+
 def test_project_trash_entry_loads_server_rows():
     script = _DOM_SETUP + r'''
 const calls = [];

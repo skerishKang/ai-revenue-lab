@@ -270,7 +270,7 @@
   // downloads remain available even while new work is hard-paused here.
   const PDFMD_NEW_WORK_DISABLED = true; // #5710 COM2 migration, existing downloads remain.
 
-  window.initPdfMdUtility = function (panel, workState = "checking") {
+  window.initPdfMdUtility = function (panel, workState = "checking", restored = false) {
     // Four states, and only an answer may claim the last three: "checking" is
     // the first paint, "open" and "paused" come from the list route, and
     // "login_required" comes from a 401. A guest is asked to sign in; only the
@@ -476,7 +476,7 @@
 
     /* #8812·#8814 수리 모듈: 경고 상자는 진행 목록 다음, PC 링크 줄 앞. */
     const recovery = Recovery.create({
-      el, api, describeError, loadJob, pollItemUntilTerminal,
+      el, api, describeError, loadJob, pollItemUntilTerminal, renderItems,
       uploadStatus, quotaNote, currentJobId: () => currentJobId,
       onExhausted: () => {
         quotaExhausted = true;
@@ -586,6 +586,8 @@
     resultCol.appendChild(histFold);
 
     let currentJobId = null;
+    let jobRead = 0;
+    let historyRead = 0;
     let currentItems = [];
     let lastUploadError = "";
     let previewItem = null;
@@ -750,6 +752,8 @@
 
     function setJobId(id) {
       if (id !== currentJobId) {
+        jobRead++;
+        historyRead++;
         previewWrap.hidden = true;
         previewItem = null;
         mdView.replaceChildren();
@@ -931,17 +935,21 @@
       fileInput.value = "";
     });
 
-    async function loadJob() {
+    async function loadJob(afterRestore = false) {
+      const request = ++jobRead;
+      const current = () => request === jobRead && itemsWrap.isConnected !== false;
       if (!currentJobId) {
         renderItems();
         return;
       }
       try {
         const data = await api("/api/document-conversions/" + currentJobId);
+        if (!current()) return;
         currentItems = data.items || [];
         itemNames.set(currentJobId, currentItems.map((item) => item.name).filter(Boolean));
         renderItems();
-        if (historyQuery.trim()) renderHistory();
+        if (historyJobs.length && (afterRestore || historyQuery.trim())) renderHistory();
+        if (afterRestore) return;
         currentItems.forEach((item) => {
           if (item.status === "working" && !item.has_markdown) {
             void pollItemUntilTerminal(currentJobId, item);
@@ -949,7 +957,7 @@
         });
         void runQueuedItems();
       } catch (e) {
-        uploadStatus.textContent = "작업을 불러오지 못했습니다. " + describeError(e);
+        if (current()) uploadStatus.textContent = "작업을 불러오지 못했습니다. " + describeError(e);
       }
     }
 
@@ -995,18 +1003,14 @@
     }
 
     const trash = window.PadiemPdfMdTrash && window.PadiemPdfMdTrash.create({
-      api, el, uploadStatus, describeError, copy, itemNames, formatWhen, modeLabel, loadJob, loadHistory,
+      panel, api, el, uploadStatus, describeError, copy, itemNames, formatWhen, modeLabel, loadJob, loadHistory,
       getCurrentJobId: () => currentJobId,
       clearCurrentJob: () => { currentItems = []; setJobId(null); renderItems(); },
     });
-    function deleteItem(item) { return trash ? trash.deleteItem(item) : Promise.resolve(); }
 
-    function deleteButton(item) {
-      /* 실패 카드의 보조 단추(#8814): 이유 한 줄 + 보조 지우기. */
-      const delBtn = el("button", "pdfmd-btn", "지우기");
-      delBtn.type = "button";
-      delBtn.setAttribute("aria-label", item.name + " 삭제");
-      delBtn.addEventListener("click", () => { void deleteItem(item); });
+    function deleteButton(item, more = null) {
+      const delBtn = el("button", more ? "pdfmd-btn pdfmd-menu-item pdfmd-menu-danger" : "pdfmd-btn", "지우기");
+      trash?.bindItemDelete(delBtn, item, more);
       return delBtn;
     }
 
@@ -1086,15 +1090,7 @@
       });
       menu.appendChild(origBtn);
 
-      const delBtn = el("button", "pdfmd-btn pdfmd-menu-item pdfmd-menu-danger", "지우기");
-      delBtn.type = "button";
-      delBtn.setAttribute("role", "menuitem");
-      delBtn.setAttribute("aria-label", item.name + " 삭제");
-      delBtn.addEventListener("click", async () => {
-        more.removeAttribute("open");
-        await deleteItem(item);
-      });
-      menu.appendChild(delBtn);
+      menu.appendChild(deleteButton(item, more));
 
       more.appendChild(menu);
       return more;
@@ -1336,24 +1332,29 @@
       if (histFold.open) markActiveHistory();
     });
 
-    async function loadHistory() {
-      histList.replaceChildren(el("p", "pdfmd-empty", "작업 기록을 불러오는 중..."));
+    async function loadHistory(afterRestore = false) {
+      const request = ++historyRead;
+      const current = () => request === historyRead && histList.isConnected !== false;
+      if (!afterRestore) histList.replaceChildren(el("p", "pdfmd-empty", "작업 기록을 불러오는 중..."));
       try {
         const data = await api("/api/document-conversions?limit=50");
+        if (!current()) return;
         const answer = data.new_work_enabled === true ? "open" : "paused";
         if (answer !== workState) {
           // One repaint, from the answer. The first paint never claims a pause.
-          window.initPdfMdUtility(panel, answer);
+          window.initPdfMdUtility(panel, answer, afterRestore);
           return;
         }
         historyJobs = (data.jobs || []).slice().sort(
           (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
         historyJobs.forEach((job) => { if (!itemNames.has(job.id) && job.first_item_name) itemNames.set(job.id, [job.first_item_name]); });
         syncHistoryFold(); renderHistory();
+        if (afterRestore) return;
         // Only restore a finished job when the owner-scoped list names its file.
         const recent = !currentJobId && historyJobs.find((job) => job.first_item_name && /^(done|reviewed|failed)$/.test(job.status)); if (recent) { setJobId(recent.id); await loadJob(); }
         historyJobs.forEach((job) => { if (job.status === "working") pollWorkingItemsOfJob(job.id); });
       } catch (e) {
+        if (!current()) return;
         if (e.status === 401) {
           // A guest is not a pause: the work itself is open, this session is
           // not. Repaint once as login_required; the repaint's own history read
@@ -1392,6 +1393,6 @@
     }
 
     renderItems();
-    loadHistory();
+    loadHistory(restored);
   };
 })();

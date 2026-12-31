@@ -176,6 +176,7 @@
     [['page','쪽 보기'],['flow','이어 보기']].forEach(function(opt){
       var b=document.createElement('button');b.type='button';b.dataset.value=opt[0];b.textContent=opt[1];b.setAttribute('aria-pressed','false');
       b.onclick=function(){
+        BookAIStorage.setItem('storymemory.viewDefault.v1',opt[0]);
         if(typeof applyReaderViewMode==='function')applyReaderViewMode(opt[0]);
         syncViewModeRow();
       };

@@ -635,7 +635,11 @@
     if (auto && Date.now() - Number(auto.createdAt || 0) < 120000) {
       showActionToast('백업에서 복원했어요', '복원 되돌리기', openAutoBackupUndo, 10000);
     }
-    root.addEventListener('bookai-storage-change', scheduleTrashRefresh);
+    root.addEventListener('bookai-storage-change', event => {
+      // Progress changes still schedule sync, but cannot affect the trash badge.
+      const key = event.detail?.key;
+      if (!key || TRASH_KEYS.has(key)) scheduleTrashRefresh();
+    });
     root.addEventListener('bookai-storage-remote', () => { scheduleTrashRefresh(); renderBackupUndoUI(); });
     root.addEventListener('bookai-trash-change', scheduleTrashRefresh);
     root.addEventListener('keydown', event => {

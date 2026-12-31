@@ -644,6 +644,7 @@
     });
     win.addEventListener("padiem:auth-state", (event) => {
       signedIn = event?.detail?.authenticated === true;
+      if (!signedIn || recordsInFlight?.owner !== win.PadiemAuthSession?.get?.()?.ownerKey) recordsInFlight = null;
       startButton.disabled = !signedIn || controller.snapshot().active;
       if (!signedIn) {
         uploadAbort?.abort();
@@ -726,7 +727,7 @@
     const titleInput = find("meetingTitleInput"), saveTitleButton = find("meetingSaveTitle");
     const trashApi = root && root.PadiemMeetingTrash ? root.PadiemMeetingTrash
       : (typeof require === "function" ? require("./meeting-trash.js") : null);
-    let meetingRef = "", recordsInFlight = false, trashUi = null;
+    let meetingRef = "", recordsInFlight = null, trashUi = null;
     const note = (value) => { if (recordsStatus) recordsStatus.textContent = value; };
     async function ledger(method, path, payload) {
       const response = await win.fetch(path, {
@@ -762,19 +763,26 @@
         recordsList.appendChild(item);
       });
     }
-    async function loadRecords() {
+    async function loadRecords({ afterRestore = false } = {}) {
       if (trashUi && trashUi.showingTrash()) return trashUi.loadTrash();
+      if (afterRestore && recordsInFlight) recordsInFlight.pending = true;
       if (!signedIn || !recordsList || recordsInFlight) return;
-      recordsInFlight = true;
+      const read = { owner: win.PadiemAuthSession?.get?.()?.ownerKey };
+      recordsInFlight = read;
       try {
         // A refresh must not erase the verdict the user just acted on (delete,
         // title saved), so the note is left standing unless this call failed.
-        renderRecords((await ledger("GET", LEDGER)).meetings || []);
+        const data = await ledger("GET", LEDGER);
+        if (read === recordsInFlight && !trashUi?.showingTrash()) renderRecords(data.meetings || []);
       } catch (_) {
+        if (read !== recordsInFlight || trashUi?.showingTrash()) return;
         renderRecords([]);
         note("회의 기록을 불러오지 못했습니다. 녹음과 다운로드는 계속 사용할 수 있습니다.");
       } finally {
-        recordsInFlight = false;
+        if (read === recordsInFlight) {
+          recordsInFlight = null;
+          if (read.pending && !dialog.hidden) void loadRecords();
+        }
       }
     }
     function renderDetail(data) {

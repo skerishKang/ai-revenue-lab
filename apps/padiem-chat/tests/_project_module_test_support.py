@@ -73,7 +73,9 @@ const documentStub = {
   querySelectorAll() { return []; },
   addEventListener() {}, removeEventListener() {},
 };
+const windowEvents = new EventTarget();
 const sandbox = {
+  addEventListener: windowEvents.addEventListener.bind(windowEvents),
   document: documentStub,
   console,
   setTimeout,

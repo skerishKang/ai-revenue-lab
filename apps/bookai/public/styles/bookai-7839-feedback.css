@@ -54,7 +54,7 @@
   align-items: center;
   font-size: 14px;
 }
-.bookai-feedback-screen-label input { width: 16px; height: 16px; margin: 0; }
+.bookai-feedback-screen-label input { width: 20px; height: 20px; margin: 0; }
 .bookai-feedback-screen-label small {
   grid-column: 2;
   color: var(--muted, #78695e);
@@ -153,7 +153,8 @@ body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedba
 .bookai-feedback-screen-label small{grid-column:2;grid-row:2;display:block}
 
 .bookai-feedback-dialog label.bookai-feedback-screen-label{
-  display:grid;grid-template-columns:16px minmax(0,1fr);gap:4px 8px;
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;align-items:center;
+  min-height:44px;padding:6px 0;cursor:pointer;
 }
 body:is(.smr-theme-dark,.smr-theme-glass) .bookai-feedback-dialog .bookai-feedback-screen-text{color:#f2eadc}
 

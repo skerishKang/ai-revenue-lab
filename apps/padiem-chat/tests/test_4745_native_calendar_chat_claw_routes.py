@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -80,6 +81,8 @@ def test_chat_native_create_json_calendar_store():
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert "native_calendar" in body or "일정을 등록" in str(body)
+        # 기대값: 일정 작업 여부만 넘기고 내부 일정 자료는 노출하지 않는다.
+        assert body["native_calendar"] is True
 
 
 def test_chat_native_read_sse():
@@ -91,6 +94,10 @@ def test_chat_native_read_sse():
         assert resp.status_code == 200, resp.text
         assert "text/event-stream" in (resp.headers.get("content-type") or "")
         assert "event:" in resp.text
+        frames = [json.loads(line.removeprefix("data: ")) for line in resp.text.splitlines()
+                  if line.startswith("data: ")]
+        (done,) = [frame for frame in frames if frame.get("done") is True]
+        assert done["native_calendar"] is True
 
 
 def test_duplicate_chat_create_replays_one():

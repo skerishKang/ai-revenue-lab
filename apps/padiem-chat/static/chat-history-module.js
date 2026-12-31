@@ -917,6 +917,12 @@
           expanded.querySelector("summary")?.focus();
           event.stopPropagation();
         });
+        window.addEventListener("padiem:trash-restored", (event) => {
+          if (event.detail?.type !== "conversation" || !deps.authState.authenticated) return;
+          // A first page requested before the restore cannot include the new row.
+          firstPageFlight = null;
+          void loadRecentConversations();
+        });
         window.addEventListener("resize", placeOpenHistoryMenus);
         deps.historyList.addEventListener("scroll", placeOpenHistoryMenus, { passive: true });
         const trashToggle = historyTrashToggle();

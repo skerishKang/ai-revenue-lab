@@ -275,6 +275,7 @@ class _ScanRun:
         base_markdown: str,
         daily_limit: int | None,
         now: Callable[[], datetime],
+        restart: bool = False,
     ) -> None:
         self.ledger = ledger
         self.bucket = bucket
@@ -286,12 +287,17 @@ class _ScanRun:
         self.base_markdown = base_markdown
         self.daily_limit = daily_limit
         self.now = now
+        self.restart = restart
         self.scan_pages: tuple[ScanPage, ...] = tuple(plan.scan_pages)
         self.markdown_key = markdown_object_key(user_id, job.id, item.id)
         self.rows: dict[int, ScanPageRecord] = {}
         self.replacements: dict[int, str] = {}
 
     async def prepare(self) -> None:
+        if self.restart:
+            delete_pages = getattr(self.ledger, "delete_scan_pages", None)
+            if callable(delete_pages):
+                await delete_pages(self.user_id, self.item.id)
         await self.ledger.ensure_scan_pages(
             self.user_id,
             self.item.id,
@@ -506,6 +512,7 @@ async def run_scan_pages(
     base_markdown: str,
     daily_limit: int | None | object = _MEMBER_DEFAULT,
     now: Callable[[], datetime] | None = None,
+    restart: bool = False,
 ) -> dict[str, Any]:
     """Read this document's scan pages sequentially and finalize the item.
 
@@ -526,6 +533,7 @@ async def run_scan_pages(
             base_markdown=base_markdown,
             daily_limit=_resolved_daily_limit(daily_limit),
             now=now or (lambda: datetime.now(UTC)),
+            restart=restart,
         ).finish(failed=False, error_code=None)
     async with _SCAN_DOCUMENT_LOCK:
         return await _ScanRun(
@@ -539,6 +547,7 @@ async def run_scan_pages(
             base_markdown=base_markdown,
             daily_limit=_resolved_daily_limit(daily_limit),
             now=now or (lambda: datetime.now(UTC)),
+            restart=restart,
         ).run()
 
 

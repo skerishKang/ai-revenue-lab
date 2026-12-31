@@ -42,7 +42,7 @@ def _run(scenario: str) -> dict:
         ["node", "-e", driver, module, scenario],
         capture_output=True,
         text=True, encoding="utf-8",
-        check=False,
+        check=False, timeout=30,
     )
     if result.returncode != 0:
         raise AssertionError(f"driver failed: {result.stderr}")
@@ -82,6 +82,19 @@ def test_status_states() -> None:
     assert observed["not_connected"] == "Google Drive 연결을 확인해 주세요."
     assert observed["other_409"] == "사건 폴더 상태를 불러오지 못했습니다."
     assert observed["http_502"] == "사건 폴더 상태를 불러오지 못했습니다."
+
+
+def test_status_distinguishes_login_and_missing_project_from_real_failures() -> None:
+    observed = _run("status_guidance")
+    # 기대값: 다른 창의 늦은 응답은 버리고, 실제 장애는 계속 알린다.
+    assert observed["switched"] == "연결됨 · 내 드라이브"
+    for case in ("other", "unavailable", "offline", "malformed"):
+        assert observed[case] == "사건 폴더 상태를 불러오지 못했습니다."
+    assert observed["login"] == "로그인이 필요해요. 로그인한 뒤 다시 시도해 주세요."
+    assert observed["missing"] == "프로젝트를 찾을 수 없어요. 프로젝트를 다시 골라 주세요."
+    assert observed["empty"] == "사건 폴더가 선택되지 않았습니다."
+    assert observed["translated"] == "en:stream-error-login-required"
+    assert observed["busy"] == "false"
 
 
 def test_loading_state_is_announced_with_aria_busy() -> None:

@@ -713,8 +713,10 @@ class D1DocumentConvertStore:
 
         visible = await self.trash.active(Target.ITEM)
         row = await self._first(
-            "UPDATE document_convert_items SET status = ?, updated_at = ? "
-            "WHERE id = ? AND user_id = ? AND markdown_key IS NULL "
+            "UPDATE document_convert_items SET status = ?, updated_at = ?, "
+            "markdown_key = NULL, report_json = NULL, error_code = NULL, "
+            "character_count = 0 "
+            "WHERE id = ? AND user_id = ? AND (markdown_key IS NULL OR status = ?) "
             "AND status = ? AND updated_at = ?" + visible + " "
             "RETURNING id, job_id, user_id, name, status, page_count, character_count, "
             "original_key, markdown_key, report_json, error_code, created_at, updated_at",
@@ -722,6 +724,7 @@ class D1DocumentConvertStore:
             _claim_timestamp(observed.updated_at),
             observed.id,
             user_id,
+            JOB_STATUS_FAILED,
             observed.status,
             observed.updated_at,
         )
@@ -732,17 +735,23 @@ class D1DocumentConvertStore:
     ) -> bool:
         """Undo a claim whose run was refused before it started.
 
-        Puts back the status and timestamp the claim replaced, and only while
-        the row is still exactly that claim, so a run somebody else has started
-        since is never touched. ``False`` when nothing was put back.
+        Puts back the status, timestamp and result pointer the claim replaced,
+        and only while the row is still exactly that claim, so a run somebody
+        else has started since is never touched. ``False`` when nothing was put
+        back.
         """
 
         row = await self._first(
-            "UPDATE document_convert_items SET status = ?, updated_at = ? "
+            "UPDATE document_convert_items SET status = ?, updated_at = ?, "
+            "markdown_key = ?, report_json = ?, error_code = ?, character_count = ? "
             "WHERE id = ? AND user_id = ? AND markdown_key IS NULL "
             "AND status = ? AND updated_at = ? RETURNING id",
             observed.status,
             observed.updated_at,
+            observed.markdown_key,
+            _encode_report(observed.report),
+            observed.error_code,
+            observed.character_count,
             claimed.id,
             user_id,
             JOB_STATUS_WORKING,

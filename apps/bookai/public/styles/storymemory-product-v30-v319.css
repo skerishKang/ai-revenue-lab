@@ -180,6 +180,13 @@ body.auth-gate-open .auth-gate-sheet{opacity:1;pointer-events:auto;transform:non
 }
 .bookai-offline-banner[hidden],
 .bookai-boot-sync-note[hidden] { display:none; }
+#bookaiExitCheck:not([hidden]){
+  max-width:32em;padding:10px 14px;border-radius:12px;
+  background:rgba(21,23,31,.92);color:rgba(248,240,230,.98);
+  font:600 14px/1.5 var(--sans);word-break:keep-all;
+}
+#bookaiExitCheck:not([hidden]) ~ .kicker,
+#bookaiExitCheck:not([hidden]) ~ .hero-title{display:none;}
 .bookai-offline-banner{
   position:fixed;top:0;left:0;right:0;z-index:150;
   display:flex;align-items:baseline;justify-content:center;gap:10px;

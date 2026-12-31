@@ -18,6 +18,17 @@
     const { api, el, uploadStatus, describeError, copy, itemNames, formatWhen, modeLabel,
       loadJob, loadHistory, getCurrentJobId, clearCurrentJob } = deps;
 
+    // The panel is replaced on navigation. Do not retain a global listener
+    // or start queued conversions just to refresh the restored list.
+    if (deps.panel) {
+      deps.panel.refreshAfterRestore = (type) => {
+        if (!deps.panel.isConnected) return;
+        const reads = [loadHistory(true)];
+        if (type === "document_convert_item" && getCurrentJobId()) reads.push(loadJob(true));
+        return Promise.all(reads);
+      };
+    }
+
     async function confirmTrash(message) {
       const dialog = root.PadiemConfirmDialog;
       if (!dialog || typeof dialog.confirm !== "function") return false;
@@ -47,6 +58,16 @@
         }
       });
       uploadStatus.appendChild(undo);
+    }
+
+    function bindItemDelete(button, item, menu) {
+      button.type = "button";
+      button.setAttribute("aria-label", item.name + " 삭제");
+      if (menu) button.setAttribute("role", "menuitem");
+      button.addEventListener("click", async () => {
+        menu?.removeAttribute("open");
+        await deleteItem(item);
+      });
     }
 
     async function deleteItem(item) {
@@ -101,7 +122,7 @@
       return delBtn;
     }
 
-    return Object.freeze({ deleteItem, deleteJob, rowButton });
+    return Object.freeze({ bindItemDelete, deleteItem, deleteJob, rowButton });
   }
 
   return Object.freeze({ create });
