@@ -1,8 +1,10 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {fixture,ready}=require('./slots-fixture.cjs');
+const {fixture,base}=require('./slots-fixture.cjs');
 
-const bounded={timeout:180000};
+const ROUNDS=Math.max(1,Number(process.env.BOOKAI_LOCK_ROUNDS)||150);
+const ACCOUNT_TIMEOUT=Math.max(60000,ROUNDS*9000+30000);
+const ORDER_TRIALS=400;
 const LOCK='bookai-slots-v1';
 
 function withTimeout(promise,ms,label){
@@ -13,60 +15,93 @@ function withTimeout(promise,ms,label){
   ]).finally(()=>clearTimeout(timer));
 }
 
-test('계정을 여러 번 바꿔 열어도 멈춤 0',bounded,async t=>{
+test('계정을 바꿔 새로 열 때 멈춤 0',{timeout:ACCOUNT_TIMEOUT},async t=>{
   const s=await fixture(t);
+  const page=await s.context.newPage();
+  page.setDefaultTimeout(9000);
   let hangs=0;
-  for(let round=0;round<30;round++){
-    let page;
+  for(let round=0;round<ROUNDS;round++){
+    const who=round%2===0?1:2;
+    s.who=who;
     try{
-      page=await withTimeout(s.open(undefined,0),15000,'open_timeout');
-      await withTimeout(page.evaluate(async value=>{
-        const key='storymemory.userMemories.v1';
-        const rows=JSON.parse(BookAIStorage.getItem(key)||'[]');
-        rows.push({id:crypto.randomUUID(),kind:'note',body:'계정 바꿈 '+value,context:'창세기 1장',updatedAt:Date.now()});
-        BookAIStorage.setItem(key,JSON.stringify(rows));
-        await BookAILocalDB.bindAccount('sub_lock_'+value);
-      },round),8000,'switch_timeout');
+      await withTimeout((async()=>{
+        await page.goto(base.href,{waitUntil:'domcontentloaded'});
+        await page.waitForFunction(id=>window.BookAISession &&
+          BookAISession.getAccountId()===id && !document.getElementById('bookai-startup'),
+          s.accounts[who]);
+      })(),9000,'hang_timeout');
     }catch(error){
-      if(!/timeout/.test(error.message))throw error;
+      if(!/hang_timeout/.test(error.message))throw error;
       hangs++;
-    }finally{
-      await page?.close().catch(()=>{});
+      let lockCounts={held:null,pending:null};
+      try{
+        lockCounts=await withTimeout(page.evaluate(async()=>{
+          const state=await navigator.locks?.query?.();
+          return {held:state?.held?.length??null,pending:state?.pending?.length??null};
+        }),2000,'query_timeout');
+      }catch(_){}
+      console.log('멈춤',round+1,'번째 전환: held',lockCounts.held,'pending',lockCounts.pending);
     }
   }
-  assert.equal(hangs,0,'기대값: 계정 전환 반복 중 멈춤 0');
+  console.log('계정 전환',ROUNDS,'번, 멈춤',hangs,'번');
+  await page.close().catch(()=>{});
+  assert.equal(hangs,0,'기대값: 계정을 바꿔 새로 열 때 멈춤 0');
 });
 
-test('다른 이름 잠금을 먼저 쓴 뒤에도 잠금 순서가 지켜짐',bounded,async t=>{
-  const s=await fixture(t);
-  const page=await s.open(undefined,0);
-  const result=await page.evaluate(async lock=>{
-    const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-    await navigator.locks.request(lock+'-ready',()=>{});
-    let orderViolations=0,stalls=0;
-    for(let i=0;i<400;i++){
-      let exclusiveStarted=false,releaseShared;
-      const hold=new Promise(resolve=>{releaseShared=resolve;});
-      const shared=navigator.locks.request(lock,{mode:'shared'},async()=>{
-        await hold;
-      });
-      const exclusive=navigator.locks.request(lock,{mode:'exclusive'},()=>{
-        exclusiveStarted=true;
-      });
-      await wait(0);
-      if(exclusiveStarted)orderViolations++;
-      releaseShared();
-      try{
-        await Promise.race([
-          Promise.all([shared,exclusive]),
-          wait(2000).then(()=>{throw Error('lock_timeout');}),
-        ]);
-      }catch(error){
-        stalls++;
-        break;
+function blankPage(context){
+  return context.newPage().then(async page=>{
+    await page.route('**/*',route=>route.fulfill({
+      status:200,contentType:'text/html; charset=utf-8',
+      body:'<!doctype html><meta charset="utf-8"><title>lock probe</title>',
+    }));
+    await page.goto(base.href,{waitUntil:'domcontentloaded'});
+    return page;
+  });
+}
+
+async function measureOrder(page,warm){
+  return page.evaluate(async ({name,warm})=>{
+    const pauses=count=>new Promise(resolve=>{
+      if(count<=0){resolve();return;}
+      const channel=new MessageChannel();
+      channel.port1.onmessage=()=>{channel.port1.close();resolve();};
+      channel.port2.postMessage(0);
+    });
+    if(warm)await navigator.locks.request(name+'-ready',()=>{});
+    const order=[];
+    const requests=[];
+    for(let i=0;i<4;i++){
+      requests.push(navigator.locks.request(name,{mode:'shared'},()=>{order.push('s'+i);}));
+      if(i<3){
+        const count=Math.floor(Math.random()*8);
+        for(let pause=0;pause<count;pause++)await pauses(1);
       }
     }
-    return {orderViolations,stalls};
-  },LOCK);
-  assert.deepEqual(result,{orderViolations:0,stalls:0},'기대값: 다른 이름 잠금 선사용 뒤 순서 위반 0, 멈춤 0');
+    requests.push(navigator.locks.request(name,{mode:'exclusive'},()=>{order.push('x');}));
+    await Promise.all(requests);
+    return order;
+  },{name:LOCK,warm});
+}
+
+async function countOrderChanges(context,warm){
+  let changes=0;
+  for(let trial=0;trial<ORDER_TRIALS;trial++){
+    const page=await blankPage(context);
+    try{
+      const order=await measureOrder(page,warm);
+      if(order.at(-1)!=='x')changes++;
+    }finally{
+      await page.close().catch(()=>{});
+    }
+  }
+  return changes;
+}
+
+test('새 문서에서 잠금을 처음 쓸 때 다른 이름 잠금을 먼저 쓴 뒤 순서가 지켜짐',{timeout:900000},async t=>{
+  const s=await fixture(t);
+  const withoutWarm=await countOrderChanges(s.context,false);
+  const withWarm=await countOrderChanges(s.context,true);
+  console.log('잠금 순서 바뀜 — 먼저 쓴 잠금 없음:',withoutWarm,'/',ORDER_TRIALS,
+    '다른 이름 잠금 먼저 쓴 뒤:',withWarm,'/',ORDER_TRIALS);
+  assert.equal(withWarm,0,'기대값: 다른 이름 잠금을 먼저 쓴 뒤 순서 바뀜 0');
 });
