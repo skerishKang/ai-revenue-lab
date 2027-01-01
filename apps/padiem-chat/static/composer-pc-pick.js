@@ -238,8 +238,10 @@
       item.textContent = text(entry.key, entry.fallback);
       item.style.display = "block";
       item.style.width = "100%";
-      item.style.minHeight = "0";
-      item.style.padding = "8px 12px";
+      item.style.minHeight = "44px";
+      item.style.display = "flex";
+      item.style.alignItems = "center";
+      item.style.padding = "10px 12px";
       item.style.border = "0";
       item.style.borderRadius = "6px";
       item.style.background = "transparent";

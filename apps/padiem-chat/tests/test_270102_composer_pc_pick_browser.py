@@ -392,6 +392,9 @@ def main() -> int:
                 if labels != ["이 기기에서 고르기", "내 PC에서 가져오기"]:
                     failures.append("MENU_LABELS " + json.dumps(labels, ensure_ascii=False))
                 page.screenshot(path=str(SHOTS / "1280-menu.png"))
+                heights = [items.nth(i).bounding_box()["height"] for i in range(items.count())]
+                if min(heights) < 44:
+                    failures.append("MENU_ITEM_HEIGHT_1280 " + json.dumps(heights))
                 focused = page.evaluate("() => document.activeElement?.textContent?.trim()")
                 if focused != "이 기기에서 고르기":
                     failures.append("MENU_FIRST_ITEM_NOT_FOCUSED " + str(focused))
@@ -415,6 +418,11 @@ def main() -> int:
                 page.locator("#attachmentButton").click()
                 page.locator("#composerPcMenu").wait_for(state="visible", timeout=5000)
                 page.screenshot(path=str(SHOTS / "390-menu.png"))
+                mobile_items = page.locator("#composerPcMenu [role='menuitem']")
+                mobile_heights = [mobile_items.nth(i).bounding_box()["height"]
+                                  for i in range(mobile_items.count())]
+                if min(mobile_heights) < 44:
+                    failures.append("MENU_ITEM_HEIGHT_390 " + json.dumps(mobile_heights))
                 labels_mobile = [page.locator("#composerPcMenu [role='menuitem']").nth(i).inner_text().strip()
                                  for i in range(page.locator("#composerPcMenu [role='menuitem']").count())]
                 if labels_mobile != ["이 기기에서 고르기", "내 PC에서 가져오기"]:
