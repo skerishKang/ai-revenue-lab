@@ -36,6 +36,7 @@ from _support.pc_file_exchange import (  # noqa: E402
 from app.oracle_mesh_read_return_routes import (                       # noqa: E402
     PC_FILES_LIST_PAGE_SIZE, _pc_files_command,
 )
+from app.chat_pc_drive import _check_mesh_grant as real_check_mesh_grant
 
 
 def _carried(command: str) -> list[str]:
@@ -52,7 +53,19 @@ JSON_ONE = json.dumps([{"Name": "1분기.md", "Length": 2048,
                        ensure_ascii=False)
 JSON_FOUND = json.dumps([{"FullName": "D:/그림/명함.png", "Name": "명함.png", "Length": 100,
                           "LastWriteTimeUtc": "2026-10-03T00:00:00Z", "PSIsContainer": False}],
-                         ensure_ascii=False)
+                          ensure_ascii=False)
+
+
+def test_browse_accepts_the_authenticated_owners_live_link_without_ownership_map(monkeypatch):
+    """A real owner-bound link is sufficient when the legacy map has no row."""
+    state, captured, _link_id, _ = _state(monkeypatch)
+    monkeypatch.setattr(exchange, "_check_mesh_grant", real_check_mesh_grant)
+    status, body = _answer(pairing.run(exchange.pc_file_exchange_browse(
+        _Request(state, body={"path": "."})
+    )))
+
+    assert status == 200 and body["ok"] is True, body
+    assert captured and captured[0]["target"] is not None
 
 
 def test_browse_lists_the_owner_folder_on_the_owner_pc(monkeypatch):
