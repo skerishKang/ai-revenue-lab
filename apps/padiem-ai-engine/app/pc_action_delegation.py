@@ -62,6 +62,7 @@ _CONFIRM_WORDS = {
     "mkdir": r"(?:만들까요|만들|생성)",
 }
 _FOLDER = re.compile(r"(?<!\S)[`'\"“”‘’]?([^\s`'\"“”‘’:,]+?)[`'\"“”‘’]?\s*폴더")
+_GENERIC_FOLDERS = {"이", "그", "저", "같은", "해당", "종류별", "새", "각", "하위", "여러", "빈", "대상"}
 
 
 def _confirm_card_text(content: str) -> str | None:
@@ -91,7 +92,8 @@ def _text_target_state(text: str, target: str):
     from app.pc_action_harness import _normal, _paths, _same_target
 
     paths = _paths(text)
-    folders = [match.group(1) for match in _FOLDER.finditer(text) if match.group(1)]
+    folders = [match.group(1) for match in _FOLDER.finditer(text)
+               if match.group(1) and match.group(1) not in _GENERIC_FOLDERS]
     files = [item for item in paths if "." in item.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]]
     if any(_normal(item) == _normal(target) for item in files + folders):
         return True
