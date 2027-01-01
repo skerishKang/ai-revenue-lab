@@ -755,3 +755,71 @@ def test_confirmation_followup_offers_the_write_tool_on_yes():
     }
     assert "files_write" not in without
     assert "files_write" in with_confirmation
+
+
+def test_confirm_card_in_the_immediately_previous_reply_keeps_the_asked_write():
+    card = ('견적서 5개를 읽었습니다.\n```a2ui\n'
+            '{"card":"confirm","text":"견적서 5개 내용을 읽고 업체별 합계 엑셀을 quotes 폴더에 저장할까요?"}'
+            '\n```')
+    prior = [
+        {"role": "user", "content": "내 PC quotes 폴더의 견적서 5개를 읽어 엑셀로 저장해 줘"},
+        {"role": "assistant", "content": "지금까지 확인된 것은 폴더 목록뿐입니다."},
+        {"role": "user", "content": "네"},
+        {"role": "assistant", "content": card},
+        {"role": "user", "content": "네"},
+    ]
+    asked = lane.confirmation_followup(prior, "네")
+    assert asked == "견적서 5개 내용을 읽고 업체별 합계 엑셀을 quotes 폴더에 저장할까요?"
+    context = {"pc_tools": {"allowed_scopes": ["files_list", "files", "files_write"]}}
+    offered = {tool.name for tool in pc_tools_for_context(context, "네", confirmation_text=asked)}
+    assert "files_write" in offered
+    from app.chat_pc_drive import _pc_confirmation_tool
+    assert _pc_confirmation_tool(asked) == "files_write"  # ①
+    assert "quotes 폴더" in asked
+    assert lane._pc_confirmation_tool("파일을 저장할까요? [이 답으로 확인된 질문이 아님]") is None
+
+    from app.chat_pc_front import pressed_pc_tools
+    request = SimpleNamespace(state=SimpleNamespace(pc_confirmation_text=asked, used_pc_card=False))
+    pressed, choice = pressed_pc_tools(
+        request, (lane.PC_WRITE_TOOL_DEFINITION,), "네", other_tools=(),
+    )
+    assert "files_write" in {tool.name for tool in pressed} and choice == "required"
+
+
+def test_confirmation_card_is_immediate_and_exactly_scoped():
+    from app.pc_yes_answer import change_tool
+
+    def question(content, reply="네"):
+        return lane.confirmation_followup([{"role": "assistant", "content": content}], reply)
+
+    save = '```a2ui\n{"card":"confirm","text":"quotes에 저장할까요?"}\n```'
+    non_confirm = '```a2ui\n{"card":"info","text":"quotes에 저장할까요?"}\n```'
+    read = '```a2ui\n{"card":"confirm","text":"견적서를 읽을까요?"}\n```'
+    assert question(save) == "quotes에 저장할까요?"                      # ②, ⑥
+    assert question(non_confirm) is None
+    assert question(save, "아니요") is None                              # ③
+    assert change_tool(question(read)) is None                            # ④
+    assert lane._pc_confirmation_tool(question(read)) is None              # ④ 읽기만 묻고 쓰기 미허락
+    assert lane._pc_confirmation_tool(question(save)) == "files_write"    # ⑥ 저장 질문은 write 범위로 유지
+    assert change_tool(question("안녕하세요")) is None                    # ⑤
+    assert change_tool(question(save)) == "files_write"                  # ⑥
+    assert "files_write" in {
+        tool.name for tool in pc_tools_for_context(
+            {"pc_tools": {"allowed_scopes": ["files_list", "files", "files_write"]}},
+            "네", confirmation_text=question(save),
+        )
+    }
+    context = {"pc_tools": {"allowed_scopes": ["files_list", "files", "files_write"]}}
+    assert "files_write" not in {
+        tool.name for tool in pc_tools_for_context(context, "네", confirmation_text=question(read))
+    }  # ④
+    assert "files_write" not in {
+        tool.name for tool in pc_tools_for_context(context, "네", confirmation_text=None)
+    }  # ⑤
+    two_messages_later = [
+        {"role": "assistant", "content": save},
+        {"role": "user", "content": "다른 질문"},
+        {"role": "assistant", "content": "목록을 보여 드렸습니다."},
+        {"role": "user", "content": "네"},
+    ]
+    assert lane.confirmation_followup(two_messages_later, "네") is None  # ⑦

@@ -30,6 +30,7 @@ _ALLOWED_EVENT_KINDS = frozenset(item.value for item in OrchestrationEventKind)
 _TERMINAL_EVENT_KINDS = frozenset({"run_completed", "run_failed", "run_cancelled"})
 _PC_OUTCOMES = frozenset({
     "needs_confirmation", "needs_info", "forbidden", "failed", "completed",
+    "plan_incomplete", "stopped",
 })
 
 

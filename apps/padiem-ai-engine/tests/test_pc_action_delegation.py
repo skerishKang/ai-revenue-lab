@@ -127,3 +127,28 @@ def test_wrong_move_destination_cannot_reuse_confirmation():
     changed = {**args, "destination": "else/b.txt"}
     assert not confirmed_delegation_action(MOVE, changed, records)
     assert PcActionHarness(records).question(MOVE, changed)
+
+
+def test_plan_card_yes_accepts_generic_this_or_kind_folder_request():
+    plan = ('```a2ui\n{"card":"confirm","text":"다음 계획을 진행할까요?\\n'
+            '1. `보고서/문서` 폴더를 만들까요?\\n'
+            '2. `보고서/안내.txt`를 `보고서/문서/안내.txt`로 옮길까요?"}\n```')
+    records = [
+        {"role": "user", "content": "이 폴더의 파일을 종류별 폴더로 나눠 줘"},
+        {"role": "assistant", "content": plan},
+        {"role": "user", "content": "네"},
+    ]
+    mkdir_args = {"path": "보고서/문서"}
+    move_args = {"path": "보고서/안내.txt", "destination": "보고서/문서/안내.txt"}
+    assert confirmed_delegation_action("claw.pc.mkdir", mkdir_args, records)
+    assert confirmed_delegation_action(MOVE, move_args, records)
+    write = ('```a2ui\n{"card":"confirm","text":'
+             '"`보고서/견적서_합계.xlsx` 파일을 저장할까요?"}\n```')
+    quote = "이 폴더의 견적서 5개를 읽어서 업체별 합계가 나오는 엑셀로 만들어 같은 폴더에 저장해 줘"
+    write_records = [
+        {"role": "user", "content": quote},
+        {"role": "assistant", "content": write},
+        {"role": "user", "content": "네"},
+    ]
+    assert confirmed_delegation_action(
+        "claw.pc.write_file", {"path": "보고서/견적서_합계.xlsx"}, write_records)
