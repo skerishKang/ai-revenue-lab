@@ -62,6 +62,9 @@ from .claw_local_task_result_projection import result_message_id
 from .history import HistoryError, validate_conversation_id
 from .pc_device_pairing_store import is_pc_device_id
 from padiem_ai_core.pc_action_verification import PC_READ_CHANGED_ANSWER, PC_READ_DENIED_ANSWER, REFUSAL_ANSWERS
+from padiem_ai_core.pc_file_result import (
+    PC_ORIGINAL_ENVELOPE_PREFIX, is_original_ref, mark_original_ref, original_from_transport,
+)
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -421,11 +424,11 @@ async def _staged(answer: JSONResponse, *, run: tuple[str, str], extra: dict[str
     return _response(payload)
 
 
-def _call_ref(run_id: str, *parts: str) -> str:
+def _call_ref(run_id: str, *parts: str, limit: int = 128) -> str:  # tier-limit-keep: 3 dispatch ref length
     """A stable per-call correlation, in the shape the dispatch row already accepts."""
 
     digest = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:24]
-    return (run_id + ":pc_file_exchange:" + digest)[:128]
+    return (run_id + ":pc_file_exchange:" + digest)[:limit]
 
 
 def _rows(text: str) -> list[dict[str, Any]]:
@@ -678,6 +681,17 @@ async def _dispatch_row(request: Request, uid: str, dispatch_id: str) -> dict[st
         log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="dispatch_row", exc=exc)
         return _error(503, "oracle_mesh_dispatch_unavailable")
     return dispatch if isinstance(dispatch, dict) else _error(404, "pc_dispatch_not_found")
+
+
+def _original_stored_bytes(dispatch: dict[str, Any], content: bytes) -> tuple[bytes | None, JSONResponse | None]:
+    """Read raw member-file bytes; accept the earlier base64 envelope only as legacy data."""
+    if (is_original_ref(dispatch.get("tool_request_ref"))
+            and content.startswith(PC_ORIGINAL_ENVELOPE_PREFIX.encode("ascii"))):
+        try:
+            return original_from_transport(content), None
+        except ValueError:
+            return None, _error(503, "pc_original_envelope_invalid")
+    return content, None
 
 
 def _expired(dispatch: dict[str, Any]) -> bool:
@@ -1021,7 +1035,7 @@ async def pc_file_exchange_fetch(request: Request) -> JSONResponse:
         request,
         wire={"run_id": run[0], "device_id": link.get("mesh_node_id"), "confirmed": True},
         trusted_owner=(session, uid, workspace_id),
-        tool_call_ref=_call_ref(run[0], "fetch", root, relative),
+        tool_call_ref=mark_original_ref(_call_ref(run[0], "fetch", root, relative, limit=123)),  # tier-limit-keep: 3 reserve original prefix
         target=target,
         root=root,
         relative=relative,
@@ -1109,7 +1123,9 @@ async def pc_file_exchange_save(request: Request) -> JSONResponse:
         stored, refusal = await _stored_output(request, uid, source)
         if refusal is not None:
             return refusal
-        payload = stored
+        payload, refusal = _original_stored_bytes(source, stored)
+        if refusal is not None or payload is None:
+            return refusal or _error(503, "pc_original_envelope_invalid")
     name = relative.rsplit("/", 1)[-1]
     run = await _stage_run(request, uid=uid, workspace_id=workspace_id,
                            note="내 PC에 파일을 저장했습니다: " + name)
@@ -1259,14 +1275,44 @@ async def pc_file_exchange_delete(request: Request) -> JSONResponse:
 _READ_REFUSALS = {
     b"PADIEM_PC_FILE_ERROR:access_denied": ("pc_file_access_denied", PC_READ_DENIED_ANSWER),
     b"PADIEM_PC_FILE_ERROR:changed_during_read": ("pc_file_changed_during_read", PC_READ_CHANGED_ANSWER),
+    b"PADIEM_PC_FILE_ERROR:too_large": ("pc_file_too_large", "파일이 커서 가져올 수 없습니다."),
+    b"PADIEM_PC_FILE_ERROR:not_found": ("pc_file_not_found", "파일을 찾을 수 없습니다."),
+    b"PADIEM_PC_FILE_ERROR:link_refused": ("pc_file_link_refused", "허락한 폴더 밖의 파일은 가져올 수 없습니다."),
+    b"PADIEM_PC_FILE_ERROR:read_failed": ("pc_file_read_failed", "PC에서 파일을 읽지 못했습니다."),
+    b"PADIEM_PC_FILE_ERROR:download_failed": ("pc_file_download_failed", "PC에서 파일을 내려받지 못했습니다."),
+    b"PADIEM_PC_FILE_ERROR:download_stalled": ("pc_file_download_stalled", "PC에서 파일 내려받기가 멈췄습니다."),
 }
+
+#: PC-side endings that are not our server's own failure.
+_PC_FAILURE_ENDINGS = frozenset({
+    "exited", "timed_out", "no_reply", "not_executed",
+    "helper_update_required", "desktop_unavailable",
+})
 
 
 async def _failed_result(request: Request, uid: str, dispatch: dict[str, Any]) -> JSONResponse:
+    """A failed PC operation: the PC's own reasons are 422, our store faults stay 5xx."""
     if dispatch.get("kind") == "read":
-        content, _refusal = await _stored_output(request, uid, dispatch)
-        if content in _READ_REFUSALS:
-            return _error(502, *_READ_REFUSALS[content])
+        content, refusal = await _stored_output(request, uid, dispatch)
+        if refusal is not None:
+            if refusal.status_code >= 500:
+                return refusal
+        elif isinstance(content, bytes):
+            content, decoded = _original_stored_bytes(dispatch, content)
+            if decoded is not None:
+                return decoded
+            if content in _READ_REFUSALS:
+                return _error(422, *_READ_REFUSALS[content])
+            if content.startswith(b"PADIEM_PC_FILE_ERROR:"):
+                code = content.decode("ascii", errors="replace").split(":", 1)[1]
+                if code == "too_large":
+                    return _error(422, "pc_file_too_large", "파일이 커서 가져올 수 없습니다.")
+                return _error(422, "pc_file_" + code)
+    termination = dispatch.get("termination")
+    if termination == "output_too_large":
+        return _error(422, "pc_dispatch_failed", "파일이 커서 가져올 수 없습니다.")
+    if termination in _PC_FAILURE_ENDINGS:
+        return _error(422, "pc_dispatch_failed")
     return _error(502, "pc_dispatch_failed")
 
 
@@ -1304,6 +1350,9 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
     content, refusal = await _stored_output(request, uid, dispatch)
     if refusal is not None:
         return refusal
+    content, refusal = _original_stored_bytes(dispatch, content)
+    if refusal is not None or content is None:
+        return refusal or _error(503, "pc_original_envelope_invalid")
     text = content.decode("utf-8", errors="replace")
     if dispatch.get("kind") == "command":
         account = _write_account(text)
@@ -1335,17 +1384,26 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
         return _response({"ok": True, "state": "ready", "dispatch_id": dispatch_id,
                           "items": items, "total": total, "has_more": has_more,
                           "next_cursor": next_cursor})
-    readable = _is_text(content)
+    name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1] or "파일"
+    suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    binary_suffix = suffix in {".docx", ".pdf", ".hwpx", ".hwp", ".xlsx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".zip"}
+    readable = False if binary_suffix else _is_text(content) or suffix in {".txt", ".md", ".csv", ".log"}
+    display_text = text if _is_text(content) else None
+    if readable and display_text is None:
+        try:
+            display_text = content.decode("cp949")
+        except (UnicodeDecodeError, LookupError):
+            readable = False
     return _response({
         "ok": True, "state": "ready", "dispatch_id": dispatch_id,
         "content_kind": "text" if readable else "file",
-        "content": text if readable else None,
+        "content": display_text if readable else None,
         # The address a menu hands back to /api/pc/file; the id is the dispatch, and
         # reading it re-proves the owner, the run and the digest.
         "file_id": dispatch_id,
-        "name": str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1] or "파일",
+        "name": name,
         "size_bytes": len(content),
-        "sha256": dispatch.get("result_sha256"),
+        "sha256": hashlib.sha256(content).hexdigest() if is_original_ref(dispatch.get("tool_request_ref")) else dispatch.get("result_sha256"),
     })
 
 
@@ -1367,6 +1425,9 @@ async def pc_file_exchange_file(request: Request) -> Response:
     content, refusal = await _stored_output(request, uid, dispatch)
     if refusal is not None:
         return refusal
+    content, refusal = _original_stored_bytes(dispatch, content)
+    if refusal is not None or content is None:
+        return refusal or _error(503, "pc_original_envelope_invalid")
     name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1] or "파일"
     return Response(
         content,
@@ -1374,7 +1435,7 @@ async def pc_file_exchange_file(request: Request) -> Response:
         headers={
             "Cache-Control": "no-store",
             "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
-            "X-Padiem-PC-Content-SHA256": str(dispatch.get("result_sha256")),
+            "X-Padiem-PC-Content-SHA256": hashlib.sha256(content).hexdigest(),
         },
     )
 
@@ -1507,6 +1568,11 @@ def _reference_text(name: str, content: bytes) -> str | None:
     if _is_text(content):
         return content.decode("utf-8")
     suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if suffix in {".txt", ".md", ".csv", ".log"}:
+        try:
+            return content.decode("cp949")
+        except (UnicodeDecodeError, LookupError):
+            pass
     try:
         if suffix == ".docx":
             from padiem_ai_core.document_normalization import extract_docx_text
@@ -1569,6 +1635,9 @@ async def pc_file_exchange_reference(request: Request) -> JSONResponse:
     content, refusal = await _stored_output(request, uid, dispatch)
     if refusal is not None:
         return refusal
+    content, refusal = _original_stored_bytes(dispatch, content)
+    if refusal is not None or content is None:
+        return refusal or _error(503, "pc_original_envelope_invalid")
     name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1] or "파일"
     if name.lower().endswith(".hwp") and content[:8] == _HWP_OLE_MAGIC:
         # #6126: the older binary Hangul format is never converted. The bytes

@@ -542,7 +542,8 @@ async def _phone_files_dispatch(
             op == "search" and search_mode == "content"):
         return _error(422, "pc_phone_unsupported", "휴대폰은 이 작업을 지원하지 않습니다.")
     tool_call_ref = payload.get("tool_call_ref")
-    if not isinstance(tool_call_ref, str) or _PC_FILES_SAFE_REF.fullmatch(tool_call_ref) is None:
+    if (not isinstance(tool_call_ref, str) or _PC_FILES_SAFE_REF.fullmatch(tool_call_ref) is None
+            or tool_call_ref.startswith("orig_")):
         return _error(422, "oracle_mesh_file_call_invalid")
     command_workspace = await _dispatch_workspace_id(request, uid, session)
     if not command_workspace:
@@ -675,6 +676,7 @@ async def _engine_pc_files_call_dispatch(
         if (
             not isinstance(tool_call_ref, str)
             or _PC_FILES_SAFE_REF.fullmatch(tool_call_ref) is None
+            or tool_call_ref.startswith("orig_")
         ):
             return _error(422, "oracle_mesh_file_call_invalid"), {}
         command_workspace = await _dispatch_workspace_id(request, uid, session)

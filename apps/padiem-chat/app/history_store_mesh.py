@@ -877,15 +877,17 @@ class MeshDispatchStore(StoreCore):
             )
         if not isinstance(user_id, str) or not user_id:
             raise HistoryError("user_id is required")
-        if not isinstance(raw, str) or not raw:
+        if not isinstance(raw, (str, bytes, bytearray)) or not raw:
             raise HistoryError("original text is required")
+        if media_type not in ("text/plain; charset=utf-8", "application/octet-stream"):
+            raise HistoryError("unsupported mesh original media type")
         if not isinstance(expected_sha256, str) or not expected_sha256:
             raise HistoryError("expected digest is required")
         row = await self._mesh_dispatch_pin(
             user_id=user_id, dispatch_id=dispatch_id, expected_sha256=expected_sha256,
             expected_bytes=expected_bytes, verified=verified,
         )
-        data = raw.encode("utf-8")
+        data = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
         if len(data) != expected_bytes or hashlib.sha256(data).hexdigest() != expected_sha256:
             raise HistoryError("mesh original bytes do not match the pinned result")
         limit = await self._command_original_max_bytes(user_id, row)
@@ -895,7 +897,7 @@ class MeshDispatchStore(StoreCore):
         if bucket is None or not callable(getattr(bucket, "put", None)):
             raise HistoryError("private full model-context storage is unavailable")
         key = self._context_key(conversation_id, message_id)
-        result = bucket.put(key, data, httpMetadata={"contentType": "text/plain; charset=utf-8"})
+        result = bucket.put(key, data, httpMetadata={"contentType": media_type})
         if inspect.isawaitable(result):
             await result
         return key

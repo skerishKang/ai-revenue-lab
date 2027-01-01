@@ -37,7 +37,7 @@ import re
 import time
 
 from padiem_ai_core.pc_desktop_result import helper_desktop_outcome
-from padiem_ai_core.pc_file_result import helper_outcome
+from padiem_ai_core.pc_file_result import helper_outcome, is_original_ref
 from padiem_ai_core.pc_result_text import helper_ending
 from padiem_ai_core.pc_session_result import helper_session_outcome
 
@@ -48,6 +48,8 @@ _JOB_KEYS = frozenset({
     "dispatch_id", "nonce", "node_ref", "status", "exit_code",
     "stdout_b64", "stdout_sha256", "stderr_b64", "stderr_sha256",
 })
+#: The queue now also names the dispatch's own tool_request_ref; older queues omit it.
+_JOB_OPTIONAL = frozenset({"tool_request_ref"})
 
 
 def _stream(job, name):
@@ -73,7 +75,8 @@ def completed_helper_job(executor):
     job = data.get("job") if status == 200 and data.get("ok") is True else None
     kind = job.get("kind") if type(job) is dict else None
     more = {"kind"} if kind in ("read", "document", "desktop") else {"kind", "session"} if kind == "session" else set()
-    if (type(job) is not dict or set(job) != _JOB_KEYS | more
+    if (type(job) is not dict or not (_JOB_KEYS | more) <= set(job) <= (_JOB_KEYS | more | _JOB_OPTIONAL)
+            or ("tool_request_ref" in job and not isinstance(job["tool_request_ref"], str))
             or not isinstance(job["dispatch_id"], str) or not _DISPATCH.fullmatch(job["dispatch_id"])
             or not isinstance(job["nonce"], str) or not _HEX.fullmatch(job["nonce"])
             or not isinstance(job["node_ref"], str) or not job["node_ref"]
@@ -85,6 +88,20 @@ def completed_helper_job(executor):
     stdout, stderr = _stream(job, "stdout"), _stream(job, "stderr")
     if stdout is None or stderr is None:
         return None
+    original = is_original_ref(job.get("tool_request_ref"))
+    if original and kind == "read" and job["status"] == "ok" and job["exit_code"] == 0 and not stderr and stdout:
+        a_file = True
+        dispatch = OracleMeshDispatch(
+            dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
+            file_path="file", command_id="", run_id="", kind="read",
+            tool_request_ref=job.get("tool_request_ref"),
+        )
+        executor._trace_read(dispatch, "read_ok_original", time.monotonic(), bytes=len(stdout))
+        outcome = OracleMeshExecutionOutcome(
+            termination="exited", exit_code=0, body=stdout, stream_stdout=None, stream_stderr=None,
+            content_is_image=None, note="",
+        )
+        return dispatch, outcome
     if kind == "desktop":
         told = helper_desktop_outcome(job, stdout)
     elif kind == "session":
@@ -97,6 +114,7 @@ def completed_helper_job(executor):
     dispatch = OracleMeshDispatch(
         dispatch_id=job["dispatch_id"], nonce=job["nonce"], node_ref=job["node_ref"],
         file_path="file" if a_file else "command", command_id="", run_id="", kind=told.kind,
+        tool_request_ref=job.get("tool_request_ref"),
         **({"user_mode": True} if kind in (None, "session") else {}),
     )
     if told.shape is not None and told.shape.phase is not None:
