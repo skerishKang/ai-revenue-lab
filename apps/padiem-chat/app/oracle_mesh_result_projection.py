@@ -31,6 +31,7 @@ from .oracle_mesh_http import (
 )
 from .oracle_mesh_log import _RESULT_LOG
 from .oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF
+from padiem_ai_core.pc_file_result import PC_ORIGINAL_FILE_MEDIA, is_original_ref
 from .pc_display_name import command_header_title
 from .pc_share_timeout import PC_SHARE_UNAVAILABLE_CODE, PC_SHARE_UNAVAILABLE_MESSAGE_KO
 from .pc_tool_missing_diagnosis import diagnose as _diagnose_missing_tool
@@ -275,6 +276,43 @@ def _verified_read_result_text(
     if dispatch.get("root_ref") == _PC_FILES_READ_ROOT_REF:
         return _verified_result_text(dispatch, wire, max_bytes=None)
     return _verified_result_text(dispatch, wire, max_bytes=_MAX_FILE_TEXT_BYTES)
+
+
+def _original_file_text(dispatch: dict[str, Any], raw: bytes) -> str | None:
+    """Plain words inside a member file, never an office/binary container shown as text."""
+    name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+    suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if suffix in {".docx", ".pdf", ".hwpx", ".hwp", ".xlsx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".zip"}:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _verified_original_file_blob(
+    dispatch: dict[str, Any], wire: dict[str, Any], raw: bytes | None,
+) -> bytes | None:
+    """Revalidate one raw member file that travelled in the result binary frame."""
+    media = wire.get("content_blob_media_type")
+    encoded = wire.get("content_blob_base64")
+    digest = wire.get("content_blob_sha256")
+    size = wire.get("content_blob_bytes")
+    if media != PC_ORIGINAL_FILE_MEDIA or encoded is not None or raw is None:
+        return None
+    if not isinstance(digest, str) or len(digest) != 64:
+        return None
+    if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+        return None
+    max_bytes = None if dispatch.get("root_ref") == _PC_FILES_READ_ROOT_REF else _MAX_FILE_TEXT_BYTES
+    if max_bytes is not None and size > max_bytes:
+        return None
+    if (wire.get("content_utf8") != "" or wire.get("content_bytes") != size
+            or wire.get("content_sha256") != digest):
+        return None
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+        return None
+    return raw
 
 
 def _pc_share_unavailable_output(output: str) -> bool:
@@ -954,6 +992,8 @@ async def _oracle_mesh_read_result_outcome(
     #: conversation message is built, so the Engine result mode can re-feed
     #: exact bytes and the model lane sees the same error mapping.
     read_stored_output: str | None = None
+    #: Raw member-file bytes verified from the result binary frame, stored whole.
+    read_blob: bytes | None = None
     #: #4139 desktop lane: the verified observation note, the verified
     #: screenshot bytes (None when the turn carries no image) and the op the
     #: dispatch row ordered. Messages are built after the pin below.
@@ -968,7 +1008,37 @@ async def _oracle_mesh_read_result_outcome(
     streams_dropped: str | None = None
     result_digest = wire["content_sha256"] if wire["content_bytes"] else _EMPTY_RESULT_SHA256
     result_size = wire["content_bytes"]
-    if dispatch.get("kind") != "desktop" and (
+    original_read = dispatch.get("kind") == "read" and is_original_ref(dispatch.get("tool_request_ref"))
+    if original_read and (
+        result_blob_raw is not None or any(key in wire for key in _RESULT_BLOB_KEYS)
+    ):
+        verified_blob = (
+            _verified_original_file_blob(dispatch, wire, result_blob_raw)
+            if wire["termination"] == "exited" and wire["exit_code"] == 0 else None
+        )
+        if verified_blob is None:
+            outcome = "failed"
+            summary = "untrusted-result"
+            status = "failed"
+            content = (
+                "실행 결과를 검증하지 못했습니다. "
+                "사유: 결과 무결성 불일치."
+            )
+        else:
+            read_blob = verified_blob
+            read_output = _original_file_text(dispatch, verified_blob)
+            if read_output is not None:
+                content = (
+                    "PC 파일 읽기 결과\n--- 출력 1/1 시작 ---\n"
+                    + (read_output if read_output else "(빈 파일)")
+                    + "\n--- 출력 끝 ---"
+                )
+            else:
+                content = "PC 파일 읽기 결과\n원본 바이트를 보관했습니다."
+            summary = "exited/0"
+            status = "completed"
+            outcome = "done"
+    elif dispatch.get("kind") != "desktop" and (
         result_blob_raw is not None
         or any(key in wire for key in _RESULT_BLOB_KEYS)
     ):
@@ -1188,6 +1258,7 @@ async def _oracle_mesh_read_result_outcome(
         "command_output": command_output,
         "read_output": read_output,
         "read_stored_output": read_stored_output,
+        "read_blob": read_blob,
         "desktop_note": desktop_note,
         "desktop_blob": desktop_blob,
         "desktop_op": desktop_op,
