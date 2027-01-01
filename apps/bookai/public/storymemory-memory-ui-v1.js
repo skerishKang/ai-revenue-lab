@@ -276,6 +276,48 @@ function renderRecallView(host){
 }
 
 
+function renderGlobalContextEntry(entry){
+  const shownText=memoryUiDisplayText(entry.text);
+  const preview=shownText.slice(0,80); // tier-limit-keep: 3 화면 미리보기 길이이며 사용 한도가 아님
+  const previewTail=shownText.length>80?'…':''; // tier-limit-keep: 3 화면 미리보기 길이이며 사용 한도가 아님
+  const clipped=previewTail!=='';
+  if(!entry.isAi){
+    const b=document.createElement('button');
+    b.type='button';
+    b.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(entry.kind))}</b> · ${escapeHtml(preview)}${previewTail}<small>${escapeHtml(memoryUiDisplayText(entry.source))}</small>`;
+    b.onclick=ev=>{ev.stopPropagation();entry.jump()};
+    return b;
+  }
+  const wrap=document.createElement('div');
+  wrap.className='global-ai-entry';
+  const toggle=document.createElement('button');
+  toggle.type='button';
+  toggle.className='global-ai-entry-toggle';
+  toggle.setAttribute('aria-expanded','false');
+  toggle.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(entry.kind))}</b> · ${escapeHtml(preview)}${previewTail}<small>${escapeHtml(memoryUiDisplayText(entry.source))}</small>`;
+  const label=document.createElement('span');
+  label.className='global-ai-toggle-label';
+  label.textContent='전체 보기';
+  toggle.append(label);
+  const detail=document.createElement('div');
+  detail.className='global-ai-entry-detail';
+  detail.hidden=true;
+  const answer=shownText;
+  const bodyHtml=clipped?(typeof storyMemoryRenderCompanionMarkdownV1==='function'
+    ?storyMemoryRenderCompanionMarkdownV1(answer)
+    :escapeHtml(answer).replace(/\n/g,'<br>')):'';
+  detail.innerHTML=`${entry.question?`<div class="global-ai-question"><b>물은 질문</b><span>${escapeHtml(memoryUiDisplayText(entry.question))}</span></div>`:''}${bodyHtml?`<div class="md-body global-ai-answer">${bodyHtml}</div>`:''}<button type="button" class="global-ai-jump">본문으로 가기</button>`;
+  toggle.onclick=ev=>{
+    ev.stopPropagation();
+    detail.hidden=!detail.hidden;
+    toggle.setAttribute('aria-expanded',String(!detail.hidden));
+    label.textContent=detail.hidden?'전체 보기':'접기';
+  };
+  detail.querySelector('.global-ai-jump').onclick=ev=>{ev.stopPropagation();entry.jump()};
+  wrap.append(toggle,detail);
+  return wrap;
+}
+
 function renderGlobalMemoryOverview(){
   const host=document.getElementById('globalMemoryOverview');
   if(!host)return;
@@ -363,12 +405,7 @@ function renderGlobalMemoryOverview(){
         preview.innerHTML='<div class="annotation-empty">이 읽기에는 아직 저장된 기억이 없습니다.</div>';
       }else{
         entries.forEach(e=>{
-          const b=document.createElement('button');
-          b.type='button';
-          const shownText=memoryUiDisplayText(e.text);
-          b.innerHTML=`<b>${escapeHtml(memoryUiDisplayText(e.kind))}</b> · ${escapeHtml(shownText.slice(0,80))}${shownText.length>80?'…':''}<small>${escapeHtml(memoryUiDisplayText(e.source))}</small>`;
-          b.onclick=ev=>{ev.stopPropagation();e.jump()};
-          preview.append(b);
+          preview.append(renderGlobalContextEntry(e));
         });
       }
 
