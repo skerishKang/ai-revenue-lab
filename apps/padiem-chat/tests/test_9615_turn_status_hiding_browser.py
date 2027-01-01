@@ -205,6 +205,48 @@ def test_unknown_state_chip_says_no_final_report(browser_page) -> None:
     assert "결과 보고 없음" in result["text"], result
 
 
+def test_done_answer_without_report_defaults_to_complete_but_empty_report_stays_unknown(browser_page) -> None:
+    page = browser_page
+    result = page.evaluate("""() => {
+      const lifecycle = window.PadiemChatLifecycle;
+      const make = () => {
+        const article = document.createElement('article');
+        article.className = 'assistant-message';
+        article.innerHTML = '<div class="assistant-body"><section data-orchestration-ui="kit" class="capability-kit"><div class="capability-kit-header"></div></section></div>';
+        document.body.appendChild(article);
+        return article;
+      };
+      const normal = make();
+      lifecycle.renderTurnStateChip(normal, {done: true, answer: '정상 응답'});
+      const missing = make();
+      lifecycle.renderTurnStateChip(missing, {done: true});
+      return {
+        normal: normal.querySelector('[data-turn-status-chip]')?.dataset.turnStatus,
+        missing: missing.querySelector('[data-turn-status-chip]')?.dataset.turnStatus,
+      };
+    }""")
+    assert result["normal"] == "complete", result
+    assert result["missing"] == "unknown", result
+    page.reload()
+    refreshed = page.evaluate("""() => {
+      const lifecycle = window.PadiemChatLifecycle;
+      const article = document.createElement('article');
+      article.className = 'assistant-message';
+      article.innerHTML = '<div class="assistant-body"><section data-orchestration-ui="kit" class="capability-kit"><div class="capability-kit-header"></div></section></div>';
+      document.body.appendChild(article);
+      lifecycle.renderTurnStateChip(article, {done: true, answer: '정상 응답'});
+      const normal = article.querySelector('[data-turn-status-chip]').dataset.turnStatus;
+      article.remove();
+      const empty = document.createElement('article');
+      empty.className = 'assistant-message';
+      empty.innerHTML = '<div class="assistant-body"><section data-orchestration-ui="kit" class="capability-kit"><div class="capability-kit-header"></div></section></div>';
+      document.body.appendChild(empty);
+      lifecycle.renderTurnStateChip(empty, {done: true});
+      return {normal, missing: empty.querySelector('[data-turn-status-chip]').dataset.turnStatus};
+    }""")
+    assert refreshed == result, refreshed
+
+
 def test_only_plain_finished_answers_release_the_work_card(browser_page) -> None:
     page = browser_page
     page.add_script_tag(url="/static/stage-timeline.js")
