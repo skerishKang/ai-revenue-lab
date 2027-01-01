@@ -1,0 +1,592 @@
+// #10601 재현 전용 시험. 앱 코드는 고치지 않고, 두 기기가 같은 계정으로 이어 보기 자리와
+// 메모를 어떻게 주고받는지 잰다. 로컬 정적 서버와 흉내 기록 API만 쓴다(키 없음).
+// 가짜 기록 서버는 bookai-10601-login-sync.browser.cjs 의 server() 를 그대로 쓰고,
+// 이어 보기로 읽고 스크롤하는 방법은 bookai-10572-flow-resume.browser.cjs 를 따른다.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.BOOKAI_PLAYWRIGHT || 'playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const base = process.env.B61_BASE_URL;
+const CAPTURE = process.env.B61_CAPTURE_DIR || '';
+const ACCOUNT = 'sub_bookai_10601_two_device';
+const AI_ANSWER = '첫째, 사랑은 오래 참고 급하지 않습니다. 둘째, 사랑은 자랑하지 않고 교만하지 않습니다. 셋째, 사랑은 모든 것을 참고 모든 것을 견딥니다.';
+const VIEW = {
+  A: { label: 'A', width: 1440, height: 900, mobile: false },
+  B: { label: 'B', width: 390, height: 844, mobile: true }
+};
+const BOOKS = {
+  '고린도전서 13장': {
+    key: '1CO13', name: '고린도전서 13장', kind: 'bible', volume: '고린도전서', chapter: 13,
+    chapterCount: 16, library: '성경', locatorFragment: ':13:'
+  },
+  '시편 119편': {
+    key: 'PSA119', name: '시편 119편', kind: 'bible', volume: '시편', chapter: 119,
+    chapterCount: 150, library: '성경', locatorFragment: ':119:'
+  },
+  '아이네이스 1권': {
+    key: 'aeneid1', name: '아이네이스 1권', kind: 'book', book: '아이네이스', unitOrdinal: 1,
+    library: '아이네이스', locatorFragment: ''
+  }
+};
+
+let browser;
+
+before(async () => {
+  assert.ok(base, 'B61_BASE_URL 이 필요합니다');
+  assert.ok(['localhost', '127.0.0.1'].includes(new URL(base).hostname), '기대값: 로컬 시험');
+  browser = await chromium.launch({ headless: true, executablePath: process.env.B61_CHROME_PATH });
+});
+after(async () => browser?.close());
+
+/* bookai-10601-login-sync.browser.cjs 의 server() 와 같은 흉내 기록 서버. */
+function server() {
+  const rows = new Map();
+  const state = { signedIn: true };
+  return {
+    rows, state,
+    async install(context) {
+      await context.route('**/auth/session', (route) => route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ authenticated: state.signedIn, account_id: state.signedIn ? ACCOUNT : null })
+      }));
+      await context.route('**/auth/refresh', (route) => route.fulfill({ status: state.signedIn ? 200 : 401, contentType: 'application/json', body: '{}' }));
+      await context.route('**/auth/logout', (route) => { state.signedIn = false; return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }); });
+      await context.route('**/api/bookai/records**', async (route) => {
+        const request = route.request(), url = new URL(request.url());
+        if (request.method() === 'POST') {
+          const body = request.postDataJSON();
+          let accepted = 0; const kept_newer = [];
+          for (const record of body.records) {
+            const old = rows.get(record.record_id);
+            if (!old || record.updated_at >= old.updated_at) { rows.set(record.record_id, structuredClone(record)); accepted++; }
+            else kept_newer.push(record.record_id);
+          }
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ accepted, kept_newer }) });
+        }
+        const since = Number(url.searchParams.get('since') || 0);
+        const limit = Math.max(1, Number(url.searchParams.get('limit') || 500));
+        const pending = [...rows.values()].filter((r) => r.updated_at > since).sort((a, b) => a.updated_at - b.updated_at);
+        const records = pending.slice(0, limit);
+        return route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ records, next_since: records.length ? records.at(-1).updated_at : since, more: pending.length > records.length })
+        });
+      });
+      await context.route('**/api/storymemory-ai', (route) => route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ ok: true, answer: AI_ANSWER })
+      }));
+    }
+  };
+}
+
+async function ready(p) {
+  await p.waitForFunction(() => window.BookAIReady, null, { timeout: 40000 });
+  await p.evaluate(() => window.BookAIReady);
+  await p.waitForFunction(() => !document.body.innerText.includes('열고 있습니다'), null, { timeout: 30000 }).catch(() => {});
+  await p.waitForFunction(() => window.BookAISession?.isAuthenticated?.() === true, null, { timeout: 20000 }).catch(() => {});
+  await p.waitForTimeout(400);
+}
+
+async function device(t, srv, view) {
+  const context = await browser.newContext({
+    viewport: { width: view.width, height: view.height },
+    locale: 'ko-KR', reducedMotion: 'reduce',
+    hasTouch: !!view.mobile, isMobile: !!view.mobile
+  });
+  t.after(() => context.close());
+  const origin = new URL(base).origin;
+  await context.route('**/*', (route) => {
+    const u = new URL(route.request().url());
+    if (u.origin !== origin) return route.abort();
+    return route.continue();
+  });
+  await srv.install(context);
+  const p = await context.newPage();
+  p.setDefaultTimeout(25000);
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(String((e && e.message) || e)));
+  await p.goto(base, { waitUntil: 'domcontentloaded' });
+  await ready(p);
+  return { view, context, p, errors };
+}
+
+async function boot(dev) {
+  await dev.p.reload({ waitUntil: 'domcontentloaded' });
+  await ready(dev.p);
+}
+
+async function syncNow(dev) {
+  await dev.p.evaluate(async () => {
+    await BookAILocalDB.flush();
+    if (window.BookAISync && typeof window.BookAISync.syncNow === 'function') await window.BookAISync.syncNow();
+    await BookAILocalDB.flush();
+  });
+  await dev.p.waitForTimeout(250);
+}
+
+function serverHas(rows, fragment) {
+  for (const row of rows.values()) if (JSON.stringify(row).includes(fragment)) return true;
+  return false;
+}
+
+/* ---------- 이어 보기 : bookai-10572-flow-resume.browser.cjs 방식 ---------- */
+
+async function enterFlow(dev, book) {
+  const p = dev.p;
+  if (book.kind === 'bible') {
+    await p.evaluate((b) => {
+      setReaderContext({ kind: 'bible', book: '성경', volume: b.volume, chapter: b.chapter, chapterCount: b.chapterCount });
+      showScreen('reader');
+    }, book);
+    await p.waitForSelector(`#readerPageBody [data-source-locator*="${book.locatorFragment}"]`, { timeout: 40000 });
+    await p.waitForFunction((frag) => {
+      const s = typeof __smDynamicReaderState !== 'undefined' ? __smDynamicReaderState : null;
+      return !!(s && s.mode === 'static' && Array.isArray(s.pagePassages) &&
+        s.pagePassages.some((g) => (g || []).some((x) => String(x.canonicalLocator || x.sourceRef?.id || x.id || '').includes(frag))));
+    }, book.locatorFragment, { timeout: 40000 });
+  } else {
+    await p.evaluate((b) => { setReaderContext({ kind: 'book', book: b.book, unitOrdinal: b.unitOrdinal }); showScreen('reader'); }, book);
+    await p.waitForFunction(() => {
+      const s = typeof __smDynamicReaderState !== 'undefined' ? __smDynamicReaderState : null;
+      return !!(s && (s.mode === 'static' || s.mode === 'remote') && Array.isArray(s.passages) && s.passages.length > 0);
+    }, null, { timeout: 40000 });
+    await p.waitForSelector('#readerPageBody .verse', { timeout: 40000 });
+  }
+  await p.waitForTimeout(400);
+  await p.evaluate(() => applyReaderViewMode('flow'));
+  await p.waitForFunction(() => readerViewMode === 'flow' && document.querySelectorAll('#readerPageBody .reader-flow-section').length > 0, null, { timeout: 25000 });
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await p.waitForTimeout(300);
+}
+
+async function scrollFlowTo(dev, ratio) {
+  await dev.p.evaluate((r) => {
+    const inner = document.querySelector('.paper-inner');
+    const max = Math.max(1, inner.scrollHeight - inner.clientHeight);
+    inner.scrollTop = max * r;
+    inner.dispatchEvent(new Event('scroll'));
+  }, ratio);
+  await dev.p.waitForTimeout(700);
+}
+
+/* 화면 맨 위에 보이던 절(또는 문단)을 읽는다. */
+async function topVerse(dev) {
+  return dev.p.evaluate(() => {
+    const inner = document.querySelector('.paper-inner');
+    if (!inner) return null;
+    const box = inner.getBoundingClientRect();
+    const topLine = box.top + 26;
+    const nodes = [...document.querySelectorAll('#readerPageBody [data-source-locator]')];
+    const hit = nodes.filter((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > topLine; })[0];
+    if (!hit) return null;
+    return {
+      locator: hit.dataset.sourceLocator || '',
+      verse: (hit.querySelector('.vn')?.textContent || '').trim(),
+      text: String(hit.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)
+    };
+  });
+}
+
+async function readerRatio(dev) {
+  return dev.p.evaluate(() => {
+    const inner = document.querySelector('.paper-inner');
+    if (!inner) return null;
+    const max = Math.max(1, inner.scrollHeight - inner.clientHeight);
+    return inner.scrollTop / max;
+  });
+}
+
+async function leaveReaderByLibraryButton(dev) {
+  const p = dev.p;
+  await p.waitForFunction(() => document.getElementById('reader')?.classList.contains('active'), null, { timeout: 20000 });
+  await p.waitForFunction(() => !!document.getElementById('readerLibrary'), null, { timeout: 15000 });
+  await p.$eval('#readerLibrary', (el) => el.click());
+  await p.waitForFunction(() => document.getElementById('library')?.classList.contains('active'), null, { timeout: 20000 });
+  await p.waitForTimeout(400);
+}
+
+async function resumeRecord(dev, book) {
+  return dev.p.evaluate((b) => {
+    const content = storyMemoryResolveContent(b.kind === 'bible' ? '성경' : b.book);
+    if (!content) return null;
+    const row = storyMemoryInferResumeRecord(content, b.kind === 'bible' ? b.volume : null);
+    if (!row) return null;
+    return {
+      mode: row.mode || '', scrollRatio: Number(row.scrollRatio),
+      canonicalLocator: row.canonicalLocator || row.locator || '',
+      page: Number(row.page) || 0, authoritative: row.authoritative === true
+    };
+  }, book);
+}
+
+async function selectBookInLibrary(dev, title) {
+  const p = dev.p;
+  await p.waitForFunction(() => document.getElementById('library')?.classList.contains('active'), null, { timeout: 20000 });
+  await p.evaluate((t) => {
+    const idx = BOOKS.findIndex((b) => b.title === t);
+    const markers = [...document.querySelectorAll('#markers .marker')];
+    if (idx >= 0 && markers[idx]) markers[idx].click();
+  }, title);
+  await p.waitForTimeout(400);
+}
+
+async function openByContinueButton(dev, book) {
+  const p = dev.p;
+  await selectBookInLibrary(dev, book.library);
+  const label = await p.$eval('#openBook', (el) => (el.textContent || '').trim());
+  await p.$eval('#openBook', (el) => el.click());
+  await p.waitForFunction(() => {
+    const reader = document.getElementById('reader');
+    const s = typeof __smDynamicReaderState !== 'undefined' ? __smDynamicReaderState : null;
+    return !!(reader && reader.classList.contains('active') && s && (s.mode === 'static' || s.mode === 'remote') &&
+      document.querySelectorAll('#readerPageBody .verse').length > 0);
+  }, null, { timeout: 40000 });
+  await p.waitForFunction(() => document.querySelectorAll('#readerPageBody .reader-flow-section').length > 0, null, { timeout: 15000 }).catch(() => {});
+  await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await p.waitForTimeout(900);
+  return label;
+}
+
+async function setLargestFont(dev) {
+  const p = dev.p;
+  if (await p.evaluate(() => document.body.classList.contains('smr-open'))) return;
+  await p.locator('#smalOverflowBtn').click();
+  await p.locator('.srsg-btn').click();
+  await p.waitForSelector('#smReaderSettingsPanel');
+  await p.locator('.srsg-seg[data-field="fontSize"] button[data-value="xl"]').click();
+  await p.waitForTimeout(600);
+  if (await p.evaluate(() => document.body.classList.contains('smr-open'))) {
+    await p.locator('.srsg-x').click();
+    await p.waitForTimeout(300);
+  }
+}
+
+async function shot(dev, name) {
+  if (!CAPTURE) return;
+  fs.mkdirSync(CAPTURE, { recursive: true });
+  await dev.p.screenshot({ path: path.join(CAPTURE, name), animations: 'disabled' });
+}
+
+/* ---------- (가) 이어 보기 자리 ---------- */
+
+const CAPTURE_BOOKS = new Set(['고린도전서 13장', '시편 119편']);
+
+function caseList() {
+  const list = [];
+  for (const name of ['고린도전서 13장', '시편 119편', '아이네이스 1권']) {
+    for (const ratio of [0.4, 0.8]) {
+      for (const dir of ['A→B', 'B→A']) list.push({ book: name, ratio, dir, kind: 'cross' });
+    }
+  }
+  list.push({ book: '시편 119편', ratio: 0.8, dir: 'A→A', kind: 'same-device-font' });
+  return list;
+}
+
+async function runCase(t, srv, item, index) {
+  const book = BOOKS[item.book];
+  const [from, to] = item.dir.split('→');
+  const row = {
+    no: index + 1, book: book.name, ratio: item.ratio, dir: item.dir,
+    saved: null, opened: null, savedRatio: null, savedLocator: null,
+    afterRatio: null, afterLocator: null, onServer: null, continueLabel: null,
+    same: null, note: '', capture: []
+  };
+  let src = null, dst = null;
+  try {
+    src = await device(t, srv, VIEW[from]);
+    await enterFlow(src, book);
+    if (item.kind === 'same-device-font') await setLargestFont(src);
+    await scrollFlowTo(src, item.ratio);
+    row.saved = await topVerse(src);
+    row.savedRatio = await readerRatio(src);
+    const record = await resumeRecord(src, book);
+    row.savedLocator = record ? record.canonicalLocator : '';
+    row.savedRatioSaved = record ? record.scrollRatio : null;
+    if (CAPTURE_BOOKS.has(book.name) && item.ratio === 0.8) {
+      const name = `10601-saved-${book.key}-${Math.round(item.ratio * 100)}-${item.dir.replace('→', 'to')}.png`;
+      await shot(src, name);
+      row.capture.push(name);
+    }
+    await leaveReaderByLibraryButton(src);
+    await syncNow(src);
+    row.onServer = row.savedLocator ? serverHas(srv.rows, row.savedLocator) : false;
+
+    if (item.kind === 'same-device-font') {
+      dst = src;
+      await boot(dst);
+    } else {
+      dst = await device(t, srv, VIEW[to]);
+    }
+    await syncNow(dst);
+    row.continueLabel = await openByContinueButton(dst, book);
+    row.afterMode = await dst.p.evaluate(() => readerViewMode);
+    row.opened = await topVerse(dst);
+    row.afterRatio = await readerRatio(dst);
+    const after = await resumeRecord(dst, book);
+    row.afterLocator = after ? after.canonicalLocator : '';
+    if (CAPTURE_BOOKS.has(book.name) && item.ratio === 0.8) {
+      const name = `10601-opened-${book.key}-${Math.round(item.ratio * 100)}-${item.dir.replace('→', 'to')}.png`;
+      await shot(dst, name);
+      row.capture.push(name);
+    }
+    row.same = !!(row.saved && row.opened && row.saved.locator && row.saved.locator === row.opened.locator);
+  } catch (error) {
+    row.note = `못 잼: ${String((error && error.message) || error).split('\n')[0]}`;
+    row.same = false;
+    try { if (dst) await shot(dst, `10601-error-${book.key}-${index + 1}.png`); } catch (_) {}
+  } finally {
+    for (const d of [src, dst]) {
+      if (d && d.errors && d.errors.length) row.note += ` | 화면 오류 ${d.errors[0].split('\n')[0]}`;
+    }
+  }
+  return row;
+}
+
+function verseText(verse) {
+  if (!verse) return '(없음)';
+  const num = verse.verse ? `${verse.verse}절 ` : '';
+  return `${num}${verse.locator}`;
+}
+
+test('#10601 (가) 두 기기 이어 보기 자리 · 12가지 + 글자 크기 1가지 = 13줄', { timeout: 2400000 }, async (t) => {
+  const rows = [];
+  for (const [i, item] of caseList().entries()) {
+    const srv = server();
+    rows.push(await runCase(t, srv, item, i));
+  }
+  console.log('#10601 이어 보기 표');
+  console.log('번호 | 책 | 자리 | 방향 | 저장한 절(화면 맨 위) | 연 절(화면 맨 위) | 저장 scrollRatio | 저장 canonicalLocator | 연 뒤 scrollRatio | 같음 | 비고');
+  for (const row of rows) {
+    console.log([
+      row.no, row.book, `${Math.round(row.ratio * 100)}%`, row.dir,
+      verseText(row.saved), verseText(row.opened),
+      row.savedRatioSaved === null ? '-' : Number(row.savedRatioSaved).toFixed(4),
+      row.savedLocator || '-',
+      row.afterRatio === null ? '-' : Number(row.afterRatio).toFixed(4),
+      row.same ? '같음' : '다름',
+      row.note || (row.onServer ? '서버에 기록 있음' : '서버 기록 없음')
+    ].join(' | '));
+  }
+  const differ = rows.filter((r) => !r.same);
+  console.log(`#10601 이어 보기 어긋남 ${differ.length} / ${rows.length}`);
+  for (const row of differ) {
+    console.log(`#10601 어긋남 ${row.no} | ${row.book} ${Math.round(row.ratio * 100)}% ${row.dir} | 저장 ${verseText(row.saved)} | 열림 ${verseText(row.opened)} | ${row.note}`);
+  }
+  assert.equal(differ.length, 0, `기대값: 저장한 절과 연 절이 같다 (어긋남 ${differ.length}/${rows.length})`);
+});
+
+/* ---------- (나) 메모 : 화면에 보이는 단추만 누른다 ---------- */
+
+async function openReaderByButton(dev) {
+  const p = dev.p;
+  await p.waitForFunction(() => document.getElementById('library')?.classList.contains('active') ||
+    document.getElementById('reader')?.classList.contains('active'), null, { timeout: 25000 });
+  if (!(await p.evaluate(() => document.getElementById('reader')?.classList.contains('active')))) {
+    await p.$eval('#openBook', (el) => el.click());
+  }
+  await p.waitForFunction(() => document.getElementById('reader')?.classList.contains('active'), null, { timeout: 30000 });
+  await p.waitForSelector('#readerPageBody .verse', { timeout: 30000 });
+  await p.waitForTimeout(700);
+}
+
+async function openMemoryPanel(dev) {
+  const p = dev.p;
+  if (await p.evaluate(() => document.body.classList.contains('memory-open'))) return;
+  if (dev.view.mobile) await p.locator('#mobileDock button[data-mobile="memory"]').click();
+  else await p.locator('#memoryRailTab').click();
+  await p.waitForSelector('body.memory-open', { timeout: 20000 });
+  await p.waitForTimeout(350);
+}
+
+async function openTrashPanel(dev) {
+  const p = dev.p;
+  await openMemoryPanel(dev);
+  if (!(await p.locator('#memoryTrashPanel').isVisible())) await p.locator('#memoryTrashOpen').click();
+  await p.waitForFunction(() => document.getElementById('memoryTrashPanel')?.hidden === false, null, { timeout: 15000 });
+  await p.waitForTimeout(250);
+}
+
+async function closeTrashPanel(dev) {
+  const p = dev.p;
+  if (await p.locator('#memoryTrashPanel').isVisible()) await p.locator('#memoryTrashClose').click();
+  await p.waitForTimeout(200);
+}
+
+async function createNote(dev, text) {
+  const p = dev.p;
+  await openMemoryPanel(dev);
+  await p.locator('#newFreeNote').click();
+  await p.waitForFunction(() => document.getElementById('memoryNoteComposer')?.classList.contains('open'), null, { timeout: 15000 });
+  await p.locator('#memoryNoteInput').fill(text);
+  await p.locator('#saveMemoryNote').click();
+  await p.waitForFunction((tx) => [...document.querySelectorAll('#userMemoryList .user-memory-entry')]
+    .some((e) => e.innerText.includes(tx)), text, { timeout: 20000 });
+  await p.evaluate(() => BookAILocalDB.flush());
+  await p.waitForTimeout(300);
+}
+
+async function memoryRow(dev, text) {
+  const row = dev.p.locator('#userMemoryList .user-memory-entry').filter({ hasText: text }).first();
+  await row.waitFor({ state: 'visible', timeout: 20000 });
+  await row.scrollIntoViewIfNeeded();
+  return row;
+}
+
+async function editNote(dev, oldText, newText) {
+  const p = dev.p;
+  const row = await memoryRow(dev, oldText);
+  await row.getByTitle('편집', { exact: true }).click();
+  await p.waitForFunction(() => document.getElementById('memoryNoteComposer')?.classList.contains('open'), null, { timeout: 15000 });
+  await p.locator('#memoryNoteInput').fill(newText);
+  await p.locator('#saveMemoryNote').click();
+  await p.waitForTimeout(1200);
+}
+
+async function deleteRow(dev, text) {
+  const p = dev.p;
+  const row = await memoryRow(dev, text);
+  await row.getByTitle('삭제', { exact: true }).click();
+  await p.waitForTimeout(600);
+}
+
+async function askOnce(dev, question) {
+  const p = dev.p;
+  if (!(await p.evaluate(() => document.body.classList.contains('ai-open')))) {
+    await p.locator('#aiRailTab').click();
+    await p.waitForSelector('body.ai-open', { timeout: 20000 });
+    await p.waitForTimeout(300);
+  }
+  await p.locator('#askInput').fill(question);
+  await p.locator('#sendBtn').click();
+  await p.waitForFunction((head) => [...document.querySelectorAll('#chatThread .msg.ai:not(.sm-pending) .md-body')]
+    .some((el) => String(el.innerText || '').includes(head)), AI_ANSWER.slice(0, 14), { timeout: 40000 });
+  await p.waitForTimeout(700);
+  if (await p.evaluate(() => document.body.classList.contains('ai-open'))) {
+    await p.locator('.ai-panel .sheet-close').click();
+    await p.waitForFunction(() => !document.body.classList.contains('ai-open'), null, { timeout: 15000 });
+    await p.waitForTimeout(300);
+  }
+}
+
+async function memoryBodies(dev) {
+  return dev.p.evaluate(async () => {
+    await BookAILocalDB.flush();
+    return JSON.parse(BookAIStorage.getItem('storymemory.userMemories.v1') || '[]')
+      .map((m) => ({ id: m.id, kind: m.kind, body: String(m.body || ''), title: String(m.title || '') }));
+  });
+}
+
+async function listShows(dev, text) {
+  return dev.p.evaluate((tx) => [...document.querySelectorAll('#userMemoryList .user-memory-entry')]
+    .map((e) => e.innerText.replace(/\s+/g, ' ')), text).then((all) => all.filter((t) => t.includes(tx)));
+}
+
+async function afterReload(dev) {
+  await boot(dev);
+  await syncNow(dev);
+  await openReaderByButton(dev);
+  await openMemoryPanel(dev);
+}
+
+test('#10601 (나) 두 기기 메모 고치기·지우기·되살리기 (저장한 AI 답 포함)', { timeout: 1500000 }, async (t) => {
+  const srv = server();
+  const A = await device(t, srv, VIEW.A);
+  const B = await device(t, srv, VIEW.B);
+  const lines = [];
+  const say = (name, ok, detail = '') => {
+    lines.push(`${name} | ${ok ? '맞음' : '어긋남'} | ${detail}`);
+    return ok;
+  };
+  const first = '두 기기 메모 261228 처음 글';
+  const fixed = '두 기기 메모 261228 고친 글';
+  const aiHead = '첫째, 사랑은 오래 참고';
+
+  await openReaderByButton(A);
+  await openReaderByButton(B);
+  await createNote(A, first);
+  await syncNow(A);
+  await syncNow(B);
+  await openReaderByButton(B);
+  await openMemoryPanel(B);
+  const seenOnB = (await listShows(B, first)).length;
+  say('A 메모가 B에 보임', seenOnB === 1, `목록 ${seenOnB}개`);
+
+  /* B 에서 고치고 A 를 새로고침한다. */
+  await editNote(B, first, fixed);
+  await syncNow(B);
+  await afterReload(A);
+  const fixedRows = await listShows(A, '두 기기 메모 261228');
+  const bodiesAfterEdit = await memoryBodies(A);
+  const edited = bodiesAfterEdit.filter((m) => m.body.includes('두 기기 메모 261228'));
+  say('B에서 고친 글이 A 새로고침 뒤 보임', fixedRows.some((r) => r.includes(fixed)), `보인 줄 ${fixedRows.length}개`);
+  say('A에 두 개로 늘지 않음', edited.length === 1, `같은 메모 ${edited.length}개`);
+
+  /* A 에서 지우고 B 를 새로고침하면 사라지고 휴지통에 있다. */
+  await deleteRow(A, fixed);
+  await syncNow(A);
+  await afterReload(B);
+  const goneOnB = await listShows(B, fixed);
+  say('A에서 지우면 B 목록에서 사라짐', goneOnB.length === 0, `남은 줄 ${goneOnB.length}개`);
+  await openTrashPanel(B);
+  const inTrashB = await B.p.locator('#memoryTrashList .memory-trash-item').filter({ hasText: fixed }).count();
+  say('A에서 지운 메모가 B 휴지통에 있음', inTrashB >= 1, `휴지통 줄 ${inTrashB}개`);
+
+  /* B 에서 되살리고 A 를 새로고침하면 돌아온다. */
+  if (inTrashB >= 1) {
+    await B.p.locator('#memoryTrashList .memory-trash-item').filter({ hasText: fixed }).first()
+      .locator('[data-trash-restore]').click();
+    await B.p.waitForTimeout(900);
+  }
+  await closeTrashPanel(B);
+  await syncNow(B);
+  await afterReload(A);
+  const backOnA = await listShows(A, fixed);
+  say('B에서 되살리면 A 새로고침 뒤 돌아옴', backOnA.length === 1, `보인 줄 ${backOnA.length}개`);
+
+  /* 저장한 AI 답 1개도 같은 방법으로 지우기와 되살리기를 한다. */
+  await askOnce(A, '고린도전서 13장에서 사랑은 어떤 것인가요?');
+  await syncNow(A);
+  await openMemoryPanel(A);
+  const aiRows = await A.p.locator('#userMemoryList .user-memory-entry.user-memory-ai').count();
+  say('저장한 AI 답이 A 기억 목록에 있음', aiRows >= 1, `AI 답 줄 ${aiRows}개`);
+  await syncNow(B);
+  await afterReload(B);
+  const aiOnB = await listShows(B, aiHead);
+  say('저장한 AI 답이 B에도 보임', aiOnB.length >= 1, `보인 줄 ${aiOnB.length}개`);
+
+  const aiRowA = A.p.locator('#userMemoryList .user-memory-entry.user-memory-ai').filter({ hasText: aiHead }).first();
+  if (await aiRowA.count()) {
+    await aiRowA.scrollIntoViewIfNeeded();
+    await aiRowA.getByTitle('삭제', { exact: true }).click();
+    await A.p.waitForTimeout(700);
+  }
+  await syncNow(A);
+  await afterReload(B);
+  const aiGoneB = await listShows(B, aiHead);
+  say('AI 답을 A에서 지우면 B 목록에서 사라짐', aiGoneB.length === 0, `남은 줄 ${aiGoneB.length}개`);
+  await openTrashPanel(B);
+  const aiTrashB = await B.p.locator('#memoryTrashList .memory-trash-item').filter({ hasText: 'AI' }).count() +
+    await B.p.locator('#memoryTrashList .memory-trash-item').filter({ hasText: aiHead }).count();
+  say('지운 AI 답이 B 휴지통에 있음', aiTrashB >= 1, `휴지통 줄 ${aiTrashB}개`);
+  const aiRestore = B.p.locator('#memoryTrashList .memory-trash-item').filter({ hasText: aiHead }).first()
+    .locator('[data-trash-restore]');
+  if (await aiRestore.count()) {
+    await aiRestore.click();
+    await B.p.waitForTimeout(900);
+  }
+  await closeTrashPanel(B);
+  await syncNow(B);
+  await afterReload(A);
+  const aiBackA = await listShows(A, aiHead);
+  say('AI 답을 B에서 되살리면 A 새로고침 뒤 돌아옴', aiBackA.length >= 1, `보인 줄 ${aiBackA.length}개`);
+
+  console.log('#10601 메모 표');
+  console.log('확인 | 결과 | 자세히');
+  for (const line of lines) console.log(line);
+  const wrong = lines.filter((l) => l.includes('| 어긋남 |'));
+  console.log(`#10601 메모 어긋남 ${wrong.length} / ${lines.length}`);
+  assert.equal(wrong.length, 0, `기대값: 두 기기 메모가 고치기·지우기·되살리기를 그대로 따라간다 (어긋남 ${wrong.length}/${lines.length})\n${wrong.join('\n')}`);
+});
