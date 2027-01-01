@@ -55,7 +55,7 @@
 }
 
 .rich-code-header,
-.rich-table-actions {
+.rich-table-actions { flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -79,8 +79,6 @@
   font: inherit;
   cursor: pointer;
 }
-
-.rich-table-actions { flex-wrap: wrap; }
 
 .rich-code-copy:hover,
 .rich-table-download:hover { background: var(--rich-response-hover-bg); }
