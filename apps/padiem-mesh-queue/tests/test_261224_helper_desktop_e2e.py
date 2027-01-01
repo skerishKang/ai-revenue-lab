@@ -107,6 +107,30 @@ def test_scroll_flows_from_server_through_the_helper_once(results, make_loop, tm
     _run(go())
 
 
+@pytest.mark.parametrize("op,button,count", [("click", "left", 2), ("double_click", "left", 4), ("right_click", "right", 2)])
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_added_clicks_flow_with_exact_buttons_and_count(op, button, count, results, make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch, results=results)
+    async def go():
+        async with pc.helper():
+            look = await pc.look()
+            before = len(_presses(pc))
+            job = await pc.stage(f"desktop:{op}\n960,540")
+            await pc.landed(job, ("done", "acted"))
+            events = [event for event in pc.win.sent if event[0] == "button"]
+            assert len(events) == count
+            assert [event[1:] for event in events] == [
+                (button, False), (button, True)
+            ] * (2 if op == "double_click" else 1)
+            assert pc.jobs_seen[-1]["desktop_op"] == {
+                "v": 1, "op": op, "x": 960, "y": 540,
+                "screen": pc.win.layouts[-1].monitor_token(
+                    next(item for item in pc.win.layouts[-1].monitors if item.primary)),
+            }
+            assert look
+    _run(go())
+
+
 @pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
 def test_old_helper_refuses_scroll_but_keeps_old_click_path(results, make_loop, tmp_path, monkeypatch):
     pc = DesktopPc(make_loop, tmp_path, monkeypatch, results=results)
@@ -117,6 +141,14 @@ def test_old_helper_refuses_scroll_but_keeps_old_click_path(results, make_loop, 
             scroll = await pc.stage("desktop:scroll\n960,540,up,1")
             await pc.landed(scroll, ("failed", "helper_update_required"))
             assert len(pc.win.pressed()) == before
+            for op in ("double_click", "right_click"):
+                rejected = await pc.stage(f"desktop:{op}\n960,540")
+                await pc.landed(rejected, ("failed", "helper_update_required"))
+                assert len(pc.win.pressed()) == before
+                row = pc.loop.queue_db.execute(
+                    "SELECT termination FROM oracle_mesh_dispatch WHERE dispatch_id=?", (rejected,)
+                ).fetchone()
+                assert row[0] == "helper_update_required"
             row = pc.loop.queue_db.execute(
                 "SELECT termination FROM oracle_mesh_dispatch WHERE dispatch_id=?", (scroll,)
             ).fetchone()

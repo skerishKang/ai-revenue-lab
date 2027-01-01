@@ -237,7 +237,7 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
             step = desktop_fields(outcome["job"], actions=True) if desktop_opt_in else None
             if step is None:
                 return _error(404, "not_found")
-            if step["desktop_op"]["op"] == "scroll" and not desktop_actions_opt_in:
+            if step["desktop_op"]["op"] in {"scroll", "double_click", "right_click"} and not desktop_actions_opt_in:
                 return _error(409, "pc_helper_update_required")
             job.update(step)
         return _response({"ok": True, "job": job, "server_time": moment, **(status or {})})

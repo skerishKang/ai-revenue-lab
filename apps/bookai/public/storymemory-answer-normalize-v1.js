@@ -11,29 +11,6 @@ function stripLeadingAddressRole(raw){
   var text=String(raw==null?'':raw);
   return text.replace(/^\s*(?:(?:사랑하는|친애하는)\s+)?(?:독자\s*님들?|독자\s*여러분|독자들)(?:\s*께)?\s*(?:[,，:：!！]\s*|\r?\n+)/,'');
 }
-function isThoughtSummaryLine(line){
-  var normalized=String(line==null?'':line).trim().replace(/^#{1,6}\s*/,'').replace(/\*\*|__/g,'').trim();
-  return /^생각\s*요약(?:\s*[:：].*)?$/.test(normalized);
-}
-function stripLeadingThoughtSummary(raw){
-  var text=String(raw==null?'':raw);
-  var sep=/\r?\n[ \t]*\r?\n/.exec(text);
-  if(!sep){
-    var only=text.replace(/\s+$/,'');
-    return only&&!only.includes('\n')&&isThoughtSummaryLine(only)?'':text;
-  }
-  var first=text.slice(0,sep.index);
-  var firstLines=first.split(/\r?\n/).filter(function(line){return line.trim();});
-  if(firstLines.length!==1||!isThoughtSummaryLine(firstLines[0]))return text;
-  return text.slice(sep.index+sep[0].length);
-}
-function stripThoughtSummaryParagraphs(items){
-  if(!Array.isArray(items)||!items.length)return items;
-  var first=items[0];
-  var text=typeof first==='string'?first:(first&&typeof first.text==='string'?first.text:'');
-  var firstLines=text.split(/\r?\n/).filter(function(line){return line.trim();});
-  return firstLines.length===1&&isThoughtSummaryLine(firstLines[0])?items.slice(1):items;
-}
 function normalizeCompanionAnswer(raw){
   var text=String(raw==null?'':raw).trim();
   if(!text) return null;
@@ -53,7 +30,6 @@ function normalizeCompanionAnswer(raw){
     if(cites.length&&t.indexOf(cites[0])<0) t=t+' ('+cites.join(', ')+')';
     out.push(t);
   }
-  out=stripThoughtSummaryParagraphs(out);
   if(!out.length) return null;
   return stripLeadingAddressRole(out.join('\n\n'));
 }
@@ -65,6 +41,5 @@ function companionBadgeKey(state,hasChips){
 }
 window.storyMemoryNormalizeCompanionAnswerV1=normalizeCompanionAnswer;
 window.storyMemoryStripLeadingAddressV1=stripLeadingAddressRole;
-window.storyMemoryStripLeadingThoughtSummaryV1=stripLeadingThoughtSummary;
 window.storyMemoryCompanionBadgeV1=companionBadgeKey;
 })();

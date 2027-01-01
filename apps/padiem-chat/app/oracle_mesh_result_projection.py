@@ -155,6 +155,8 @@ _DESKTOP_OP_LABELS = {
     "type": "문자 입력",
     "keys": "키 입력",
     "click": "마우스 클릭",
+    "double_click": "마우스 두 번 클릭",
+    "right_click": "마우스 오른쪽 클릭",
     "scroll": "스크롤",
 }
 
@@ -165,6 +167,8 @@ def _desktop_op_description(op: str, arg: str | None) -> str:
         return f"키 입력 ({arg})"
     if op == "click" and arg:
         return f"마우스 클릭 ({arg})"
+    if op in {"double_click", "right_click"} and arg:
+        return f"{label} ({arg})"
     if op == "scroll" and arg:
         return f"{label} ({arg})"
     return label
@@ -217,7 +221,7 @@ def _desktop_failed_content(
 ) -> str:
     """A desktop turn that observed no success stays an explicit notice."""
     lines = _desktop_head(dispatch, wire, op, arg)
-    if op == "scroll" and wire["termination"] == "not_executed":
+    if op in {"scroll", "double_click", "right_click"} and wire["termination"] == "not_executed":
         lines.append("이 PC의 프로그램을 새로 받아야 합니다")
         return "\n".join(lines)
     if note:
