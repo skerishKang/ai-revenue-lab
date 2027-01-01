@@ -110,14 +110,17 @@
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
+  scrollbar-width: auto;
+  scrollbar-color: var(--rich-response-control-edge) var(--surface-veil-ghost);
 }
 
 .rich-table-block table {
-  width: 100%;
-  min-width: 420px;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   background: var(--panel);
   font-size: 0.9rem;
+  table-layout: auto;
 }
 
 .rich-table-block th,
@@ -126,7 +129,11 @@
   border-bottom: 1px solid var(--rich-response-inner-edge);
   text-align: left;
   vertical-align: top;
-  white-space: pre-wrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: keep-all;
+  line-height: 1.5;
+  max-width: 18em;
 }
 
 .rich-table-block th {
@@ -139,7 +146,7 @@
 @media (max-width: 640px) {
   .rich-response { gap: 10px; }
   .rich-code-block pre { padding: 12px; font-size: 0.82rem; }
-  .rich-table-block table { min-width: 360px; font-size: 0.84rem; }
+  .rich-table-block table { font-size: 0.84rem; }
   .rich-table-block th,
   .rich-table-block td { padding: 8px 9px; }
 }
