@@ -53,6 +53,29 @@ function removeThoughtBlocks(value) {
 function stripLeadingAddressRole(value) {
   return String(value ?? "").replace(/^\s*(?:(?:사랑하는|친애하는)\s+)?(?:독자\s*님들?|독자\s*여러분|독자들)(?:\s*께)?\s*(?:[,，:：!！]\s*|\r?\n+)/, "");
 }
+function isThoughtSummaryLine(line) {
+  const normalized = String(line ?? "").trim().replace(/^#{1,6}\s*/, "").replace(/\*\*|__/g, "").trim();
+  return /^생각\s*요약(?:\s*[:：].*)?$/.test(normalized);
+}
+function stripLeadingThoughtSummary(value) {
+  const text = String(value ?? "");
+  const sep = /\r?\n[ \t]*\r?\n/.exec(text);
+  if (!sep) {
+    const only = text.replace(/\s+$/, "");
+    return only && !only.includes("\n") && isThoughtSummaryLine(only) ? "" : text;
+  }
+  const first = text.slice(0, sep.index);
+  const firstLines = first.split(/\r?\n/).filter((line) => line.trim());
+  if (firstLines.length !== 1 || !isThoughtSummaryLine(firstLines[0])) return text;
+  return text.slice(sep.index + sep[0].length);
+}
+function stripThoughtSummaryParagraphs(items) {
+  if (!Array.isArray(items) || !items.length) return items;
+  const first = items[0];
+  const text = typeof first === "string" ? first : (first && typeof first.text === "string" ? first.text : "");
+  const firstLines = text.split(/\r?\n/).filter((line) => line.trim());
+  return firstLines.length === 1 && isThoughtSummaryLine(firstLines[0]) ? items.slice(1) : items;
+}
 function answerTruncationReason(payload, visible, cutHere, budgetTokens) {
   if (cutHere || payload?.answer_truncated === true) return "thought_unclosed";
   const usage = payload?.metadata?.usage;
@@ -818,7 +841,7 @@ export default {
           return { ok: false, status: 502, body: { ok: false, error: "engine_permission_projection_invalid" } };
         }
         const removed = removeThoughtBlocksReported(payload.answer);
-        const answer = stripLeadingAddressRole(removed.text);
+        const answer = stripLeadingAddressRole(stripLeadingThoughtSummary(removed.text));
         if (!answer.trim()) {
           logAskFailure("ingress_invalid_response");
           return { ok: false, status: 502, body: { ok: false, error: "ingress_invalid_response" } };
@@ -843,7 +866,7 @@ export default {
         // 누르기 전까지 클라이언트 DOM 에 들어가지 않는다.
         if (bounded.readingMode === "first_read" && bounded.questionClass === "plot" && bounded.workKey === "bible-web") {
           const openedSet = parseOpenedUnitSet(bounded.openedUnits);
-          const paragraphs = parseModelParagraphs(answer);
+          const paragraphs = stripThoughtSummaryParagraphs(parseModelParagraphs(answer));
           const visible = [];
           const spoilerFolds = [];
           for (const paragraph of paragraphs) {
