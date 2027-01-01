@@ -2008,6 +2008,8 @@ body.global-memory-scope .system-memory{
 
 /* #10631 저장한 AI 답은 그 자리에서 펼친다. 색은 읽기 테마 변수만 쓴다. */
 .msg.ai .save-ai-memory{margin-bottom:4px}
+.user-memory-ai .user-memory-main{padding-right:11px}
+.user-memory-ai .user-memory-main>b{min-height:44px;padding-right:104px}
 .user-memory-ai .user-memory-body{max-height:4.4em;overflow:hidden}
 .user-memory-ai.is-open .user-memory-body{max-height:none;overflow:visible}
 .user-memory-ai-detail{display:none;padding:0 11px 10px}

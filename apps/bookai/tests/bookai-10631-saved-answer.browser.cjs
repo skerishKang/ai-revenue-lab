@@ -165,6 +165,17 @@ async function chatLayout(p){
     };
   });
 }
+async function overlapWithMemoryActions(entry){
+  return entry.evaluate(el=>{
+    const body=el.querySelector('.user-memory-body');
+    const first=body?.querySelector('p,li')||body?.firstElementChild||body;
+    const r=e=>{const b=e.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height};};
+    const firstRect=first?r(first):null;
+    const buttons=[...el.querySelectorAll('.user-memory-actions button')].map(r);
+    const hit=(a,b)=>!!a&&!!b&&!(a.right<=b.left||a.left>=b.right||a.bottom<=b.top||a.top>=b.bottom);
+    return {first:firstRect,buttons,overlaps:buttons.some(b=>hit(firstRect,b))};
+  });
+}
 async function verifySavedInCurrent(ctx,expected,chatFont){
   const {p}=ctx;
   await closeAi(ctx);
@@ -173,11 +184,15 @@ async function verifySavedInCurrent(ctx,expected,chatFont){
   assert.ok(!notice.includes('이 장에는 아직 없습니다'),`${ctx.v.name} 현재 읽기에 빈 안내가 없음`);
   const entry=p.locator('#userMemoryList .user-memory-entry.user-memory-ai').filter({hasText:'첫째, 이 장은'}).first();
   await entry.waitFor({state:'visible',timeout:10000});
+  const collapsedOverlap=await overlapWithMemoryActions(entry);
+  assert.equal(collapsedOverlap.overlaps,false,`${ctx.v.name} 접힌 답 첫 줄이 ✎·× 단추와 겹치지 않음 ${JSON.stringify(collapsedOverlap)}`);
   const toggle=entry.locator('.user-memory-toggle');
   assert.equal((await toggle.innerText()).trim(),'전체 보기',`${ctx.v.name} 접힌 답은 전체 보기`);
   await toggle.click();
   await p.waitForFunction(el=>el.classList.contains('is-open'),await entry.elementHandle(),{timeout:5000});
   assert.equal((await toggle.innerText()).trim(),'접기',`${ctx.v.name} 펼친 답은 접기`);
+  const expandedOverlap=await overlapWithMemoryActions(entry);
+  assert.equal(expandedOverlap.overlaps,false,`${ctx.v.name} 펼친 답 첫 줄이 ✎·× 단추와 겹치지 않음 ${JSON.stringify(expandedOverlap)}`);
   const saved=await entry.evaluate(el=>{
     const body=el.querySelector('.user-memory-body');
     const p=body?.querySelector('p')||body;
@@ -203,6 +218,13 @@ async function verifySavedInCurrent(ctx,expected,chatFont){
   assert.equal(saved.questionFont,chatFont,`${ctx.v.name} 펼친 질문 글씨가 대화창 답과 같음`);
   assert.ok(saved.jumpH>=44,`${ctx.v.name} 본문으로 가기 단추 높이 44px 이상 (${saved.jumpH})`);
   assert.ok(saved.toggleH>=44,`${ctx.v.name} 펼치는 단추 높이 44px 이상 (${saved.toggleH})`);
+  const currentHit=await p.evaluate(()=>{
+    const b=document.querySelector('#userMemoryList .user-memory-jump');
+    if(!b)return null;const r=b.getBoundingClientRect();
+    const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+    return {ok:!!hit&&(hit===b||b.contains(hit)),tag:hit?.className||null,rect:{top:r.top,bottom:r.bottom,left:r.left,right:r.right}};
+  });
+  assert.equal(currentHit?.ok,true,`${ctx.v.name} 현재 읽기 본문으로 가기 가운데 elementFromPoint 가 그 단추 ${JSON.stringify(currentHit)}`);
   await shot(ctx,'current-open');
   const jump=entry.locator('.user-memory-jump');
   if(await jump.count())await jump.click();
@@ -251,7 +273,28 @@ async function verifyGlobal(ctx,expected,chatFont){
   assert.ok(data.jumpH>=44,`${ctx.v.name} 전체 기억 본문으로 가기 높이 44px 이상 (${data.jumpH})`);
   assert.ok(data.toggleH>=44,`${ctx.v.name} 전체 기억 펼치는 단추 높이 44px 이상 (${data.toggleH})`);
   await shot(ctx,'global-open');
-  await p.locator('#globalMemoryOverview .global-ai-jump').first().click();
+  const jumpDiag=await p.evaluate(()=>{
+    const button=document.querySelector('#globalMemoryOverview .global-ai-jump');
+    const rect=el=>{const b=el.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height};};
+    const scrollables=[];
+    let el=button?.parentElement;
+    while(el){
+      const cs=getComputedStyle(el);
+      if(el.scrollHeight>el.clientHeight+1||/(auto|scroll)/.test((cs.overflowY||'')+' '+(cs.overflow||''))){
+        scrollables.push({tag:el.tagName,id:el.id,className:String(el.className||''),scrollTop:el.scrollTop,clientHeight:el.clientHeight,scrollHeight:el.scrollHeight,overflow:cs.overflow,overflowY:cs.overflowY,rect:rect(el)});
+      }
+      el=el.parentElement;
+    }
+    const r=button?.getBoundingClientRect();
+    const hit=r?document.elementFromPoint(r.left+r.width/2,r.top+r.height/2):null;
+    return {viewport:{width:innerWidth,height:innerHeight},button:button?rect(button):null,visibleHit:hit?String(hit.className||hit.tagName||''):null,scrollables};
+  });
+  console.log(`GLOBAL_JUMP_DIAG ${JSON.stringify(jumpDiag)}`);
+  try{
+    await p.locator('#globalMemoryOverview .global-ai-jump').first().click();
+  }catch(error){
+    throw new Error(`${error.message}\nGLOBAL_JUMP_DIAG ${JSON.stringify(jumpDiag)}`);
+  }
   await p.waitForSelector('#reader.active',{timeout:10000});
 }
 
