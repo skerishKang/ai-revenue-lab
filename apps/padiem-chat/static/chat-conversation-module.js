@@ -52,7 +52,8 @@
       submitPrompt(input.value);
     });
     cancelStreamButton.addEventListener("click", cancelActiveStream);
-    attachmentButton.addEventListener("click", () => { if (!deps.inFlight) attachmentFileInput.click(); });
+    attachmentButton.addEventListener("click", () => { if (deps.inFlight) return;
+      if (window.PadiemComposerPcPick?.open?.(attachmentButton, { onLocal: () => attachmentFileInput.click(), onPcFile: (file) => { void addAttachmentFiles([file]); } }) !== true) attachmentFileInput.click(); });
     documentStarterButton.addEventListener("click", () => { if (!deps.inFlight) attachmentFileInput.click(); });
     wireDocumentFormats();
     attachmentFileInput.addEventListener("change", () => {
