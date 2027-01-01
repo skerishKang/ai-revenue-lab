@@ -489,8 +489,9 @@ async function memoryBodies(dev) {
 }
 
 async function listShows(dev, text) {
-  return dev.p.evaluate((tx) => [...document.querySelectorAll('#userMemoryList .user-memory-entry')]
-    .map((e) => e.innerText.replace(/\s+/g, ' ')), text).then((all) => all.filter((t) => t.includes(tx)));
+  const all = await dev.p.evaluate(() => [...document.querySelectorAll('#userMemoryList .user-memory-entry')]
+    .map((e) => e.innerText.replace(/\s+/g, ' ')));
+  return all.filter((t) => t.includes(text));
 }
 
 async function afterReload(dev) {
