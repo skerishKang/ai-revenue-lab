@@ -2039,3 +2039,10 @@ body.smr-fs-xl #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-bod
   body.smr-fs-lg #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:17.5px}
   body.smr-fs-xl #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:20px}
 }
+
+/* #10659: bring the remaining muted counters and icon buttons to 4.5:1 in
+   the light themes. Dark cards keep their own palette override. */
+.global-memory-stat span{color:var(--sm-memory-muted)}
+.global-context-counts i{color:var(--sm-memory-muted)}
+.user-memory-actions button,
+.annotation-entry-actions button{color:var(--sm-memory-muted)}
