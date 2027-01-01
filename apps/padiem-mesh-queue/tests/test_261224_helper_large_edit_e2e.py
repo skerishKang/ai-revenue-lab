@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -202,7 +203,8 @@ class Where:
 
     @staticmethod
     def where(relative):
-        return dict(root="D:/문서", target="D:/문서/" + relative, backup_dir="D:\\.padiem-backup\\2026-12-24")
+        return dict(root="D:/문서", target="D:/문서/" + relative,
+                    backup_dir="D:\\.padiem-backup\\" + date.today().isoformat())
 
 
 @pytest.mark.parametrize("relative", ["글.txt", "it's/a [b].txt", "plain.txt"])
@@ -220,7 +222,8 @@ def test_an_unled_command_is_read_back_only_when_it_is_the_builders_own(monkeypa
 
 def test_a_share_and_a_short_command_without_a_header_are_never_read_back(monkeypatch):
     monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
-    share = dict(root="//server/share", target="//server/share/a.txt", backup_dir="D:\\x\\2026-12-24")
+    share = dict(root="//server/share", target="//server/share/a.txt",
+                 backup_dir="D:\\x\\" + date.today().isoformat())
     long = _pc_write_command(op="write", relative="a.txt", content_b64=_b64(b"x" * 1_490_000), **share)
     assert len(long) > _LED_ROOM and staged_write(long) is None
     small = _pc_write_command(op="write", relative="a.txt", content_b64=_b64(b"x"), **Where.where("a.txt"))

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+from datetime import date
 import json
 import secrets
 import threading
@@ -41,7 +42,7 @@ class Pc:
         self.root.mkdir()
         (self.root / "글.txt").write_bytes(OLD)
         self.folder = str(self.root).replace("\\", "/")
-        self.day = _pc_backup_dir(self.folder, "2026-12-24")
+        self.day = _pc_backup_dir(self.folder, date.today().isoformat())
         self.loop = make_loop(cancel_poll=True, writes=True, files=files, sessions=sessions is not None, results=results)
         #: The helper's one session store, for the tests of sessions; None is a helper without them.
         self.sessions = sessions
