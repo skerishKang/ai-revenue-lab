@@ -14,6 +14,7 @@ from .mcp_pc_attachment import pick_attachment_root
 
 NEED_PATH = "need_path"
 NEED_NAMES = "need_names"
+NEED_FOLDER = "need_folder"
 
 ATTACHMENT_SAVE_ANSWER_NEED_PATH = (
     "PC에 저장하지 못했어요. 등록된 폴더 안의 저장할 경로를 함께 알려 주세요."
@@ -97,6 +98,18 @@ def _next_word_has_particle(user_text: str, end: int) -> bool:
     return _ENDS_WITH_EXT.search(word) is None and _TRAILING_PARTICLE.search(word) is not None
 
 
+def _next_word_is_folder_particle(user_text: str, end: int) -> bool:
+    """The path ends before the plain word for a folder and its particle."""
+    match = _SPACED_WORD.match(user_text, end)
+    if match is None:
+        return False
+    word = match.group(1)
+    if _ENDS_WITH_EXT.search(word) is not None:
+        return False
+    found = _TRAILING_PARTICLE.search(word)
+    return found is not None and found.group("stem") == "폴더"
+
+
 def _placed(roots: Any, candidate: str) -> tuple[str, str] | None:
     picked = pick_attachment_root(roots, candidate)
     if picked is None:
@@ -109,8 +122,8 @@ def _placed(roots: Any, candidate: str) -> tuple[str, str] | None:
 
 def _single_attachment_path(
     roots: Any, user_text: str, default_name: str,
-) -> tuple[str | None, bool]:
-    """``(path, ask_anyway)`` for one attachment.
+) -> tuple[str | None, bool, str | None]:
+    """``(path, ask_anyway, reason)`` for one attachment.
 
     ``ask_anyway`` is set when a particle was cut away from a folder deeper
     than an approved root: that folder may really end in the cut syllable, so
@@ -129,52 +142,67 @@ def _single_attachment_path(
         # Quoted paths are verbatim: a file keeps its name, a folder holds one.
         if _ENDS_WITH_EXT.search(value):
             if _placed(roots, value) is not None:
-                return value, False
-            continue
+                return value, False, None
+            return None, False, NEED_PATH
         if other_names:
-            return None, False
+            return None, False, NEED_PATH
         chosen = _join_folder(value, name_written or default_name)
-        return (chosen, False) if _placed(roots, chosen) is not None else (None, False)
+        return (chosen, False, None) if _placed(roots, chosen) is not None else (None, False, NEED_PATH)
     for _start, end, value in windows:
+        if value.rstrip("\\/") != value:
+            # A trailing separator names a folder, never a file.
+            if other_names:
+                return None, False, NEED_PATH
+            chosen = _join_folder(value, name_written or default_name)
+            if _placed(roots, chosen) is None:
+                return None, False, NEED_PATH
+            return chosen, not _is_root_path(value, roots), None
         stem = _particle_stem(value, user_text, end)
         if stem is None and _TRAILING_PARTICLE.search(value) is not None:
-            return None, False  # A particle at the very end has no clear boundary.
+            return None, False, NEED_PATH  # A particle at the very end has no clear boundary.
         if stem is not None:
             if _ENDS_WITH_EXT.search(stem):
-                return (stem, False) if _placed(roots, stem) is not None else (None, False)
+                return (stem, False, None) if _placed(roots, stem) is not None else (None, False, NEED_PATH)
             if other_names:
-                return None, False
+                return None, False, NEED_PATH
             chosen = _join_folder(stem, name_written or default_name)
             if _placed(roots, chosen) is None:
-                return None, False
-            return chosen, not _is_root_path(stem, roots)
+                return None, False, NEED_PATH
+            return chosen, not _is_root_path(stem, roots), None
+        if _next_word_is_folder_particle(user_text, end):
+            if other_names:
+                return None, False, NEED_PATH
+            chosen = _join_folder(value, name_written or default_name)
+            if _placed(roots, chosen) is None:
+                return None, False, NEED_PATH
+            return chosen, not _is_root_path(value, roots), None
         if _next_word_has_particle(user_text, end):
             # A space split the folder name from its particle; do not guess.
-            return None, False
+            return None, False, NEED_PATH
         if _HANGUL_TAIL.search(value):
             # An unquoted Korean folder name with no recognized particle is
             # ambiguous only when a new name was written beside it.
             if name_written:
-                return None, False
+                return None, False, NEED_PATH
         if _placed(roots, value) is not None:
-            return value, False
+            return value, False, None
+        return None, False, NEED_PATH
     labels = [label for label in _root_labels(roots) if label in user_text]
     if name_written and labels:
         if not other_names and len(labels) == 1:
             chosen = _join_folder(labels[0], name_written)
             if _placed(roots, chosen) is not None:
-                return chosen, False
-        return None, False
+                return chosen, False, None
+        return None, False, NEED_PATH
     for label in labels:
         chosen = label + "/" + default_name
         if _placed(roots, chosen) is not None:
-            return chosen, False
-    chosen = default_name if _placed(roots, default_name) is not None else None
-    return chosen, False
+            return chosen, False, None
+    return None, False, NEED_FOLDER
 
 
 def _pick_attachment_path(roots: Any, user_text: str, default_name: str) -> str | None:
-    chosen, _ask_anyway = _single_attachment_path(roots, user_text, default_name)
+    chosen, _ask_anyway, _reason = _single_attachment_path(roots, user_text, default_name)
     return chosen
 
 
@@ -184,7 +212,7 @@ def single_attachment_needs_confirmation(
     """True when this one save must be shown and confirmed even without a grant."""
     if len(names) != 1:
         return False
-    _chosen, ask_anyway = _single_attachment_path(roots, user_text, names[0])
+    _chosen, ask_anyway, _reason = _single_attachment_path(roots, user_text, names[0])
     return ask_anyway
 
 
@@ -252,8 +280,8 @@ def plan_attachment_paths(
     file are never saved.
     """
     if len(names) == 1:
-        chosen = _pick_attachment_path(roots, user_text, names[0])
-        return ([chosen], None) if chosen else ([], NEED_PATH)
+        chosen, _ask_anyway, reason = _single_attachment_path(roots, user_text, names[0])
+        return ([chosen], None) if chosen else ([], reason or NEED_PATH)
     own = {_same_text(name) for name in names}
     files: list[str] = []
     folders: list[str] = []
@@ -273,6 +301,10 @@ def plan_attachment_paths(
         wanted = files
     else:
         return [], NEED_NAMES
+    if (folder is None
+            and not any(label in user_text for label in _root_labels(roots))
+            and all(_base_name(value) == value for value in wanted)):
+        return [], NEED_FOLDER
     paths: list[str] = []
     placed: set[tuple[str, str]] = set()
     for value in wanted:
@@ -290,14 +322,21 @@ def plan_attachment_paths(
     return paths, None
 
 
-def plan_question(reason: str) -> str:
-    return (ATTACHMENT_SAVE_ANSWER_NEED_NAMES if reason == NEED_NAMES
-            else ATTACHMENT_SAVE_ANSWER_NEED_PATH)
+def plan_question(reason: str, roots: Any = None) -> str:
+    if reason == NEED_NAMES:
+        return ATTACHMENT_SAVE_ANSWER_NEED_NAMES
+    if reason == NEED_FOLDER:
+        labels = _root_labels(roots)
+        if labels:
+            return ("PC의 어느 폴더에 저장할까요? 등록된 폴더: " + ", ".join(labels)
+                    + ". 폴더 이름을 적어 다시 보내 주세요.")
+    return ATTACHMENT_SAVE_ANSWER_NEED_PATH
 
 
 __all__ = [
     "ATTACHMENT_SAVE_ANSWER_NEED_NAMES",
     "ATTACHMENT_SAVE_ANSWER_NEED_PATH",
+    "NEED_FOLDER",
     "NEED_NAMES",
     "NEED_PATH",
     "plan_attachment_paths",
