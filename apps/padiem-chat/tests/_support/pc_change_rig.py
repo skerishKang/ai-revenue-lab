@@ -123,7 +123,16 @@ def _stand_in(command, disk):
     backup = "C:\\backup\\" + source.name if source.is_file() and op != "move" else None
     ok, reason = True, None
     if op == "write":
-        source.write_bytes(given("payload"))
+        payload = given("payload")
+        refuse_existing = ("throw 'padiem target exists'" in command
+                           and "throw 'padiem target exists'" in command.split("$verification")[0]
+                           and source.is_file())
+        if refuse_existing:
+            ok, reason = False, "target_exists"
+        elif "$appendLength = $payload.Length" in command and source.is_file():
+            source.write_bytes(source.read_bytes() + payload)
+        else:
+            source.write_bytes(payload)
     elif op == "edit":
         source.write_bytes(source.read_bytes().replace(given("oldText"), given("newText")))
     elif op == "move":

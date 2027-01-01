@@ -63,11 +63,17 @@ def _run_fast(command, disk):
     backup = None
     if op in ("write", "edit"):
         source.parent.mkdir(parents=True, exist_ok=True)
+    ok, reason = True, None
     if op == "write":
         added = given("payload")
         old = source.read_bytes() if source.is_file() else b""
-        source.write_bytes(old + added if "append" in command and old else added)
-        backup = str(source) + ".bak" if old else None
+        if ("throw 'padiem target exists'" in command
+                and "throw 'padiem target exists'" in command.split("$verification")[0]
+                and source.is_file()):
+            ok, reason = False, "target_exists"
+        else:
+            source.write_bytes(old + added if "$appendLength = $payload.Length" in command and old else added)
+            backup = str(source) + ".bak" if old else None
     elif op == "edit":
         old_bytes = source.read_bytes()
         backup = str(source) + ".bak"
@@ -90,7 +96,7 @@ def _run_fast(command, disk):
     raw = source.read_bytes() if source.is_file() and op != "delete" else None
     digest = hashlib.sha256(raw).hexdigest() if raw is not None and op in ("write", "edit") else None
     account = {
-        "ok": True, "op": op, "reason": None, "target": target, "backup": backup,
+        "ok": ok, "op": op, "reason": reason, "target": target, "backup": backup,
         "bytes": len(raw or b""),
         "verification": {
             "version": 1, "status": "observed",

@@ -16,6 +16,12 @@ FILE_MUTATION_OPERATIONS = frozenset({"write", "edit", "move", "delete", "mkdir"
 
 UTF8_BOM = b"\xef\xbb\xbf"
 
+#: Member-facing question before replacing an existing same-name file.
+SAME_NAME_QUESTION = (
+    "같은 이름의 파일이 이미 있어요. 새 내용으로 바꿀까요? 예전 내용은 백업해 둡니다. "
+    "그대로 두려면 다른 이름을 알려 주세요."
+)
+
 #: #9124 files: a change the PC helper makes runs with the signed-in member's own Windows rights.
 PC_ACCESS_DENIED_ANSWER = (
     "이 PC에 로그인한 사용자의 권한으로는 그 위치에 쓸 수 없습니다. "
@@ -38,15 +44,17 @@ REFUSAL_ANSWERS = {"parent_missing": "부모 폴더가 없습니다.", "access_d
 def pc_written_bytes(path: Any, raw: bytes, *, append: bool = False) -> bytes:
     """The bytes a PC write puts on disk for the caller's request bytes.
 
-    A whole-file write of a ``.ps1`` that carries non-ASCII text and no BOM gets
-    the three UTF-8 BOM bytes in front. Windows PowerShell 5.1 reads a BOM-less
-    script with the system ANSI code page, so Korean text arrives mangled and a
-    broken quote can stop the whole script. Every other write (another file
-    type, ASCII only, a BOM already present, an append) keeps the request bytes
+    A whole-file write of a ``.ps1`` or ``.csv`` that carries non-ASCII text and
+    no BOM gets the three UTF-8 BOM bytes in front. Windows PowerShell 5.1 reads
+    a BOM-less script with the system ANSI code page, so Korean text arrives
+    mangled and a broken quote can stop the whole script. Excel reads a BOM-less
+    CSV with the same ANSI code page, so Korean cells look broken; the BOM makes
+    the UTF-8 bytes visible there too. Every other write (another file type,
+    ASCII only, a BOM already present, an append) keeps the request bytes
     exactly. The dispatch pins these bytes and the verifier compares against
     them, so what is written and what is checked cannot disagree.
     """
-    if append or not isinstance(path, str) or not path.lower().endswith(".ps1"):
+    if append or not isinstance(path, str) or not path.lower().endswith((".ps1", ".csv")):
         return raw
     if raw.startswith(UTF8_BOM) or not any(byte > 0x7F for byte in raw):
         return raw
@@ -138,6 +146,9 @@ def verify_pc_action(*, operation: str, path: str, extra: Mapping[str, str],
         return finish("unavailable", "evidence_invalid")
     # #9124-13: a member's write with a missing parent has its own closed
     # reason, so the caller can say "부모 폴더가 없습니다." exactly.
+    if operation == "write" and account.get("ok") is False \
+            and account.get("reason") == "target_exists":
+        return finish("failed", "target_exists")
     if operation == "write" and account.get("ok") is False \
             and account.get("reason") == "parent_missing":
         return finish("failed", "parent_missing")

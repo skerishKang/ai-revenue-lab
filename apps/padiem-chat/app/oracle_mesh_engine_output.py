@@ -1,6 +1,7 @@
 """Engine result lookup and image projection."""
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import re
@@ -169,11 +170,18 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
 
 
 def _pc_text_decode(content: bytes, suffix: str) -> str:
-    """Decode a plain text read; a Korean Windows TXT may be cp949 instead of UTF-8."""
+    """Decode a plain text read; a Korean Windows TXT/CSV may be cp949.
+
+    A UTF-8 BOM is a file signature, not the first visible character. Decoding
+    with ``utf-8-sig`` removes it so a CSV header cell never begins with an
+    invisible U+FEFF for the model or the table view.
+    """
+    if content.startswith(codecs.BOM_UTF8):
+        return content.decode("utf-8-sig")
     try:
         return content.decode("utf-8")
     except UnicodeDecodeError:
-        if suffix == ".txt":
+        if suffix in (".txt", ".csv"):
             return content.decode("cp949")
         raise
 

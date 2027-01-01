@@ -157,6 +157,13 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
             # An append of the same bytes to the same path is not the call an
             # overwrite of those bytes is; the two must never share a ref.
             identity = identity + "\nappend"
+        run_scope = PC_QUERY_RUN_SCOPE.get()
+        if (op == "write" and extra.get("append") is not True
+                and isinstance(run_scope, dict)
+                and run_scope.get("write_overwrite_check") is True):
+            extra["no_overwrite"] = True
+            identity = identity + "\nno_overwrite"
+            run_scope["write_overwrite_check"] = False
         if op == "list" and extra:
             identity += "\n" + json.dumps(extra, sort_keys=True, separators=(",", ":"))
         tool_call_ref = _pc_file_call_ref(owner[1], tool_id, identity)

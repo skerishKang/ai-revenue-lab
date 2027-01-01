@@ -304,9 +304,14 @@ class PcActionHarness:
             re.escape(_VERBS[op]) + r"\s*\?", assistant["content"].splitlines()[0]))
         if _YES.fullmatch(speech) and len(choices) == 1 and question_intent:
             selected = choices[0]
-        from app.pc_action_delegation import action_question, confirmed_delegation_action, folder_question
+        from app.pc_action_delegation import (
+            action_question, confirmed_collision_action, confirmed_delegation_action,
+            folder_question, renamed_after_collision,
+        )
 
-        delegation_confirmation = confirmed_delegation_action(tool_id, arguments, self.records)
+        delegation_confirmation = (confirmed_delegation_action(tool_id, arguments, self.records)
+                                   or confirmed_collision_action(tool_id, arguments, self.records)
+                                   or renamed_after_collision(tool_id, arguments, self.records))
         # Only this turn's order, a numbered/"네" choice, or a shown-action
         # confirmation can authorize running the tool. A preceding question
         # only decides what to ask back.

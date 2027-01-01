@@ -9,6 +9,7 @@ from collections.abc import Mapping
 import json
 import re
 
+from padiem_ai_core.pc_action_verification import SAME_NAME_QUESTION
 from padiem_ai_core.pc_delegation import normalize_pc_delegation_path, parse_pc_delegation
 from padiem_ai_core.pc_write_formats import (
     suggested_write_label, suggested_write_path, unsupported_write_format_label, write_card_details, write_card_details_for,
@@ -24,6 +25,103 @@ _PREFIXES = (
     "위임 설정을 확인하지 못했습니다.",
 )
 _YES = re.compile(r"^\s*(?:(?:네|예)\s*,\s*진행|네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
+_NO = re.compile(r"^\s*(?:아니요|아니오|아니|싫어요|그만|취소|하지\s*마|no|nope)[.!。]?\s*$", re.I)
+_SERVER_QUESTION = re.compile(r"(?:이렇게\s*바꿀까요|저장할까요|옮길까요|지울까요|만들까요|바꿀까요)\s*?\??\s*$")
+
+
+def collision_question(path: str) -> str:
+    """Ask before replacing an existing file; the sentence is the member-facing rule."""
+    return SAME_NAME_QUESTION + (f"\n\n`{path}`" if isinstance(path, str) and path.strip() else "")
+
+
+def _collision_shown(records) -> str | None:
+    last_user = next((i for i in range(len(records) - 1, -1, -1)
+                      if records[i].get("role") == "user"), None)
+    if last_user is None or last_user == 0 or records[last_user - 1].get("role") != "assistant":
+        return None
+    shown = records[last_user - 1].get("content", "")
+    if not isinstance(shown, str) or not shown.strip().startswith(SAME_NAME_QUESTION):
+        return None
+    return shown
+
+
+def _collision_paths(shown: str) -> list[str]:
+    from app.pc_action_harness import _paths
+
+    return [_normal_path(p) for p in _paths(shown)]
+
+
+def _normal_path(path: str) -> str:
+    return path.strip().replace("\\", "/").rstrip("/").casefold()
+
+
+def _collision_matches(given: str | None, shown_path: str) -> bool:
+    if not isinstance(given, str) or not given.strip():
+        return False
+    given, shown_path = _normal_path(given), _normal_path(shown_path)
+    if given == shown_path:
+        return True
+    if "/" not in given or "/" not in shown_path:
+        return given.rsplit("/", 1)[-1] == shown_path.rsplit("/", 1)[-1]
+    return shown_path.endswith("/" + given) or given.endswith("/" + shown_path)
+
+
+def confirmed_collision_action(tool_id, arguments, records) -> bool:
+    """A bare yes to the same-name question confirms only that write target."""
+    if _OPS.get(tool_id) != "write" or not isinstance(arguments, Mapping):
+        return False
+    last_user = next((i for i in range(len(records) - 1, -1, -1)
+                      if records[i].get("role") == "user"), None)
+    if last_user is None or not _YES.fullmatch(str(records[last_user].get("content", ""))):
+        return False
+    shown = _collision_shown(records)
+    if shown is None:
+        return False
+    path = arguments.get("path")
+    return any(_collision_matches(path, old) for old in _collision_paths(shown))
+
+
+def renamed_after_collision(tool_id, arguments, records) -> bool:
+    """After the same-name warning, naming a different file authorizes that save."""
+    if _OPS.get(tool_id) != "write" or not isinstance(arguments, Mapping):
+        return False
+    last_user = next((i for i in range(len(records) - 1, -1, -1)
+                      if records[i].get("role") == "user"), None)
+    if last_user is None:
+        return False
+    speech = str(records[last_user].get("content", ""))
+    if _NO.fullmatch(speech.strip()):
+        return False
+    shown = _collision_shown(records)
+    if shown is None:
+        return False
+    old = _collision_paths(shown)
+    path = arguments.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return False
+    if any(_collision_matches(path, one) for one in old):
+        return False
+    from app.pc_action_harness import _paths
+
+    said = _paths(speech)
+    name = path.strip().replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    return (any(_collision_matches(path, one) for one in said)
+            or _normal_path(speech).find(name) >= 0)
+
+
+def negative_reply_after_question(records) -> bool:
+    """A plain no to the server's shown change question keeps everything as it was."""
+    if not records:
+        return False
+    last_user = next((i for i in range(len(records) - 1, -1, -1)
+                      if records[i].get("role") == "user"), None)
+    if last_user is None or not _NO.fullmatch(str(records[last_user].get("content", "")).strip()):
+        return False
+    if last_user == 0 or records[last_user - 1].get("role") != "assistant":
+        return False
+    shown = records[last_user - 1].get("content", "")
+    return isinstance(shown, str) and (shown.strip().startswith(SAME_NAME_QUESTION)
+                                       or bool(_SERVER_QUESTION.search(shown.strip())))
 
 
 def unsupported_write_question(path: str) -> str:
@@ -244,6 +342,8 @@ class PcActionDelegation:
         if operation == "write" and unsupported_write_format_label(arguments.get("path")):
             return unsupported_write_question(arguments["path"])
         if confirmed_delegation_action(tool_id, arguments, records):
+            return None
+        if confirmed_collision_action(tool_id, arguments, records) or renamed_after_collision(tool_id, arguments, records):
             return None
         policy = self.policy
         if policy is not None and policy.get("available", True) is False:

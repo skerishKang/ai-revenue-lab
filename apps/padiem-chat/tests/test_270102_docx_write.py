@@ -171,18 +171,34 @@ def test_write_file_saves_docx_card_shows_name_folder_format_and_reopens(monkeyp
 
 
 def test_existing_same_name_docx_is_replaced_with_backup(monkeypatch, tmp_path):
-    pc = Changing(monkeypatch, tmp_path, "write", _write_steps(ANSWER))
+    steps = [step("write", path=PATH, content=ANSWER)] * 4 + [DONE] * 4
+    pc = Changing(monkeypatch, tmp_path, "write", steps)
     previous = b"previous non-word file"
-    (pc.disk / "납품 일정 안내문.docx").write_bytes(previous)
-    first, before, second = _run_ask(
-        pc, f"거래처에 보낼 납품 일정 안내문을 써서 {FOLDER}에 워드로 저장해 줘", "네",
-    )
-    assert first[1]["turn_status"] == "needs_confirmation" and before["saved"] == []
-    assert second is not None and second[1]["turn_status"] == "complete", second
-    raw = (pc.disk / "납품 일정 안내문.docx").read_bytes()
+    target = pc.disk / "납품 일정 안내문.docx"
+    target.write_bytes(previous)
+    snapshots = {}
+
+    async def scene():
+        async with pc.running():
+            request = f"거래처에 보낼 납품 일정 안내문을 써서 {FOLDER}에 워드로 저장해 줘"
+            first = await pc.ask(request)
+            snapshots["first"] = (len(pc.saved), target.read_bytes())
+            second = await pc.ask("네", first[1]["conversation_id"])
+            snapshots["second"] = (len(pc.saved), target.read_bytes())
+            third = await pc.ask("네", first[1]["conversation_id"])
+            snapshots["third"] = len(pc.saved)
+            return first, second, third
+
+    first, second, third = asyncio.run(asyncio.wait_for(scene(), 120))
+    assert first[1]["turn_status"] == "needs_confirmation" and snapshots["first"] == (0, previous)
+    assert second[1]["turn_status"] == "needs_confirmation", second
+    assert "같은 이름의 파일이 이미 있어요." in second[0] and PATH in second[0]
+    assert snapshots["second"] == (1, previous)
+    assert third[1]["turn_status"] == "complete", third
+    raw = target.read_bytes()
     assert raw != previous and raw[:2] == b"PK"
     assert "납품 일정 안내문" in extract_docx_text(raw)
-    assert "padiem-backup" in pc.saved[0]
+    assert "padiem-backup" in pc.saved[-1] and snapshots["third"] == 2
 
 
 @pytest.mark.parametrize("name", ("안내문.pdf", "안내문.hwp", "안내문.hwpx", "안내문.pptx"))

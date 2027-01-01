@@ -635,12 +635,38 @@ def confirmation_card(messages: Any, user_text: Any) -> str | None:
     return text.strip() if isinstance(text, str) and text.strip() else None
 
 
+def collision_followup(messages: Any) -> str | None:
+    """The immediately prior same-name question, answered by yes, no or another name."""
+    from padiem_ai_core.pc_action_verification import SAME_NAME_QUESTION
+
+    if not isinstance(messages, (list, tuple)):
+        return None
+    for item in reversed(messages):
+        if not isinstance(item, Mapping):
+            continue
+        if item.get("role") != "assistant":
+            continue
+        content = item.get("content")
+        if isinstance(content, str) and content.strip().startswith(SAME_NAME_QUESTION):
+            return content
+        return None
+    return None
+
+
+def is_collision_question(question: Any) -> bool:
+    from padiem_ai_core.pc_action_verification import SAME_NAME_QUESTION
+
+    return isinstance(question, str) and question.strip().startswith(SAME_NAME_QUESTION)
+
+
 def confirmation_followup(messages: Any, user_text: Any) -> str | None:
-    """The prior PC confirmation question a bare affirmative reply answers."""
+    """The prior PC confirmation question a reply answers (yes or same-name reply)."""
     card_text = confirmation_card(messages, user_text)
     if card_text is not None:
         return card_text
     question = answered_text(messages, user_text)
+    if not isinstance(question, str):
+        question = collision_followup(messages)
     if not isinstance(question, str) or "```a2ui" in question:
         return None
     return question if _PC_CONFIRM_QUESTION.search(question) else None
@@ -2322,6 +2348,11 @@ async def settle_pc_lane_result(
             request, store, uid=uid, run_id=lane_run_id, answer=answer.strip(),
             run_status="cancelled" if verdict == "stopped" else "failed",
         )
+        if verdict == "stopped":
+            return _lane_outcome(
+                answer.strip(), staged_conversation_id,
+                turn_status="complete", pc_outcome=verdict,
+            )
         return _lane_outcome(
             answer.strip(), staged_conversation_id, failed=True,
             error_code=PC_WORK_FAILED_CODE, turn_status="failed", pc_outcome=verdict,
