@@ -51,3 +51,22 @@ body.smr-theme-glass .curl-page{background-color:#faf7f2}
     backdrop-filter:none;
   }
 }
+
+/* #10659: phone sheets in the glass theme keep the light glass surface, so
+   their sticky titles, menu icons and panel borders use the rail ink. */
+@media (max-width:720px){
+  body.smr-theme-glass #reader .memory-rail .side-head strong,
+  body.smr-theme-glass #reader .ai-panel .side-head strong,
+  body.smr-theme-glass #reader .ai-panel #aiOverflowBtn,
+  body.smr-theme-glass #reader .ai-panel .sheet-close,
+  body.smr-theme-glass #reader .memory-rail .sheet-close{
+    color:var(--sm-rail-ink);
+  }
+  body.smr-theme-glass #reader .ai-panel .msg.ai{
+    border-color:color-mix(in srgb,var(--sm-rail-ink) 22%,transparent);
+  }
+  body.smr-theme-glass #reader .ai-panel .ask{
+    border-top-color:color-mix(in srgb,var(--sm-rail-ink) 22%,transparent);
+  }
+  body.smr-theme-glass{--sm-ai-ask-line:color-mix(in srgb,var(--sm-rail-ink) 22%,transparent)}
+}

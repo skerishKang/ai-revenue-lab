@@ -223,6 +223,143 @@ async function runCase(t,v,font,theme='default'){
   console.log(`#10659 ${label}: OK`);
 }
 
+const CONTRAST_SELECTORS={
+  ai:[
+    '#reader .ai-panel .side-head strong',
+    '#reader .ai-panel #aiOverflowBtn',
+    '#chatThread .msg.user',
+    '#chatThread .msg.ai .md-body'
+  ],
+  currentCollapsed:[
+    '#reader .memory-rail .side-head strong',
+    '#reader .memory-rail .user-memory-entry.user-memory-ai .user-memory-main b',
+    '#reader .memory-rail .user-memory-entry.user-memory-ai:not(.is-open) .user-memory-body p',
+    '#reader .memory-rail .user-memory-entry.user-memory-ai .user-memory-toggle',
+    '#reader .memory-rail .user-memory-actions button',
+    '#reader .memory-rail .user-memory-entry:not(.user-memory-ai) .user-memory-main p',
+    '#reader .memory-rail .user-memory-entry:not(.user-memory-ai) .user-memory-main b',
+    '#reader .memory-rail .user-memory-entry:not(.user-memory-ai) .user-memory-main small'
+  ],
+  currentOpen:[
+    '#reader .memory-rail .user-memory-entry.user-memory-ai.is-open .user-memory-body p',
+    '#reader .memory-rail .user-memory-ai.is-open .user-memory-question span',
+    '#reader .memory-rail .user-memory-ai.is-open .user-memory-question b',
+    '#reader .memory-rail .user-memory-ai.is-open .user-memory-jump',
+    '#reader .memory-rail .user-memory-ai.is-open .user-memory-toggle',
+    '#reader .memory-rail .user-memory-ai.is-open .user-memory-main b',
+    '#reader .memory-rail .user-memory-ai.is-open .user-memory-actions button'
+  ],
+  globalCollapsed:[
+    '#reader .memory-rail .side-head strong',
+    '#globalMemoryOverview .global-memory-stat b',
+    '#globalMemoryOverview .global-memory-stat span',
+    '#globalMemoryOverview .global-context-main strong',
+    '#globalMemoryOverview .global-context-main small',
+    '#globalMemoryOverview .global-context-counts i',
+    '#globalMemoryOverview .global-ai-entry-toggle',
+    '#globalMemoryOverview .global-ai-toggle-label'
+  ],
+  globalOpen:[
+    '#globalMemoryOverview .global-ai-entry-toggle',
+    '#globalMemoryOverview .global-ai-toggle-label',
+    '#globalMemoryOverview .global-ai-answer p',
+    '#globalMemoryOverview .global-ai-question span',
+    '#globalMemoryOverview .global-ai-question b',
+    '#globalMemoryOverview .global-ai-jump',
+    '#globalMemoryOverview .global-ai-entry-toggle b',
+    '#globalMemoryOverview .global-ai-entry-toggle small'
+  ]
+};
+
+async function contrastElements(p,selectors){
+  return p.evaluate(selectors=>{
+    const parse=value=>{
+      const m=String(value||'').match(/rgba?\(([^)]+)\)/);
+      if(!m)return {r:0,g:0,b:0,a:1};
+      const v=m[1].split(',').map(x=>parseFloat(x.trim()));
+      return {r:v[0],g:v[1],b:v[2],a:v.length>3?v[3]:1};
+    };
+    const blend=(top,bottom)=>({
+      r:top.r*top.a+bottom.r*(1-top.a),
+      g:top.g*top.a+bottom.g*(1-top.a),
+      b:top.b*top.a+bottom.b*(1-top.a),
+      a:1
+    });
+    const bgFor=el=>{
+      const chain=[];
+      for(let n=el;n;n=n.parentElement)chain.push(n);
+      chain.reverse();
+      let bg={r:255,g:255,b:255,a:1};
+      for(const node of chain){
+        const c=parse(getComputedStyle(node).backgroundColor);
+        if(c.a>0)bg=blend(c,bg);
+      }
+      return bg;
+    };
+    const lum=c=>{
+      const f=v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4);};
+      return .2126*f(c.r)+.7152*f(c.g)+.0722*f(c.b);
+    };
+    const ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
+    const visible=el=>{
+      const r=el.getBoundingClientRect(),cs=getComputedStyle(el);
+      return r.width>0&&r.height>0&&cs.visibility!=='hidden'&&cs.display!=='none'&&Number(cs.opacity)>0;
+    };
+    const out=[];
+    for(const selector of selectors){
+      for(const el of document.querySelectorAll(selector)){
+        if(!visible(el))continue;
+        const cs=getComputedStyle(el);
+        const bg=bgFor(el);
+        const fg=blend(parse(cs.color),bg);
+        out.push({selector,text:String(el.textContent||'').replace(/\s+/g,' ').trim().slice(0,64),
+          fg:cs.color,bg:`rgb(${Math.round(bg.r)}, ${Math.round(bg.g)}, ${Math.round(bg.b)})`,
+          ratio:Math.round(ratio(fg,bg)*100)/100});
+      }
+    }
+    return out;
+  },selectors);
+}
+
+async function contrastCase(t,v,theme){
+  const ctx=await openApp(t,v);
+  ctx.font='base';
+  ctx.theme=theme;
+  const {p,tap}=ctx;
+  await openGenesis1(ctx);
+  await setTheme(ctx,theme);
+  await openAi(ctx);
+  await ask(ctx);
+  const results=[];
+  results.push(...await contrastElements(p,CONTRAST_SELECTORS.ai));
+  const saveBtn=p.locator('#chatThread .msg.ai:not(.sm-pending) .save-ai-memory').last();
+  await tap(saveBtn);
+  await p.waitForFunction(()=>[...document.querySelectorAll('#chatThread .save-ai-memory')].some(b=>/기억 저장됨/.test(b.textContent||'')),null,{timeout:5000});
+  await p.waitForTimeout(200);
+  await closeAi(ctx);
+  await p.evaluate(()=>{
+    createUserMemory({kind:'note',context:__smCurrentReaderLabel,body:'메모 줄 대비 확인'});
+    renderUserMemoryList();
+  });
+  await openMemory(ctx);
+  results.push(...await contrastElements(p,CONTRAST_SELECTORS.currentCollapsed));
+  await tap(p.locator('#userMemoryList .user-memory-entry.user-memory-ai .user-memory-toggle').first());
+  await p.waitForFunction(()=>document.querySelector('#userMemoryList .user-memory-entry.user-memory-ai')?.classList.contains('is-open'),null,{timeout:5000});
+  results.push(...await contrastElements(p,CONTRAST_SELECTORS.currentOpen));
+  if(v.name==='390')await shot(ctx,'contrast-current');
+  await tap(p.locator('[data-memory-scope="global"]'));
+  await p.waitForFunction(()=>document.querySelectorAll('#globalMemoryOverview .global-context-card').length>0,null,{timeout:10000});
+  results.push(...await contrastElements(p,CONTRAST_SELECTORS.globalCollapsed));
+  await tap(p.locator('#globalMemoryOverview .global-ai-entry-toggle').filter({hasText:'첫 줄'}).first());
+  await p.waitForFunction(()=>[...document.querySelectorAll('#globalMemoryOverview .global-ai-entry-detail')].some(el=>!el.hidden),null,{timeout:5000});
+  results.push(...await contrastElements(p,CONTRAST_SELECTORS.globalOpen));
+  if(v.name==='390')await shot(ctx,'contrast-global');
+  const lowest=results.reduce((a,b)=>b.ratio<a.ratio?b:a,{ratio:99,selector:'none',text:''});
+  console.log(`CONTRAST ${theme} ${v.name} lowest=${lowest.ratio} selector=${lowest.selector} text=${lowest.text}`);
+  const bad=results.filter(x=>x.ratio<4.5);
+  assert.equal(bad.length,0,`${theme} ${v.name} 대비 4.5:1 아래 ${JSON.stringify(bad)}`);
+}
+
 for(const v of VIEWPORTS){
   for(const font of FONTS){
     test(`#10659 줄바꿈과 기억 창 제목 ${v.name} ${font.label}`,{timeout:180000},async t=>{
@@ -234,4 +371,11 @@ for(const theme of THEMES){
   test(`#10659 기억 창 제목 테마 ${theme} 390 기본`,{timeout:180000},async t=>{
     await runCase(t,VIEWPORTS[1],FONTS[0],theme);
   });
+}
+for(const theme of THEMES){
+  for(const v of [VIEWPORTS[1],VIEWPORTS[2]]){
+    test(`#10659 대비 ${theme} ${v.name}`,{timeout:180000},async t=>{
+      await contrastCase(t,v,theme);
+    });
+  }
 }
