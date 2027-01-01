@@ -108,7 +108,6 @@
 
 .rich-table-scroll {
   max-width: 100%;
-  position: relative;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
   scrollbar-width: auto;
@@ -131,9 +130,10 @@
   text-align: left;
   vertical-align: top;
   white-space: normal;
-  overflow-wrap: normal;
+  overflow-wrap: break-word;
   word-break: keep-all;
   line-height: 1.5;
+  max-width: 18em;
 }
 
 .rich-table-block th {

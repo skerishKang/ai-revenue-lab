@@ -3,7 +3,8 @@
    mapping onto the shared rich-response tokens); nothing else is site-specific. */
 .a2ui-surface,
 .a2ui-table-wrap,
-.a2ui-table {
+.a2ui-host,
+.a2ui-table-block {
   --a2ui-edge: var(--rich-response-block-edge);
   --a2ui-divider-opacity: 0.2;
   --a2ui-control-edge: var(--rich-response-control-edge);
@@ -13,7 +14,10 @@
   --a2ui-primary-text: var(--accent-contrast);
   --a2ui-radius: var(--radius-sm);
   min-width: 0;
+  max-width: 100%;
   width: 100%;
+  scrollbar-width: auto;
+  scrollbar-color: var(--a2ui-control-edge) var(--a2ui-surface-bg);
 }
 
 .a2ui-card,
@@ -35,13 +39,13 @@
 .a2ui-column { flex-direction: column; }
 .a2ui-row { flex-flow: row wrap; align-items: baseline; }
 
-.a2ui-row[data-align="start"] { align-items: flex-start; }
-.a2ui-row[data-align="center"] { align-items: center; }
-.a2ui-row[data-align="end"] { align-items: flex-end; }
-.a2ui-row[data-align="stretch"] { align-items: stretch; }
+.a2ui-row[data-align="start"],
 .a2ui-column[data-align="start"] { align-items: flex-start; }
+.a2ui-row[data-align="center"],
 .a2ui-column[data-align="center"] { align-items: center; }
+.a2ui-row[data-align="end"],
 .a2ui-column[data-align="end"] { align-items: flex-end; }
+.a2ui-row[data-align="stretch"],
 .a2ui-column[data-align="stretch"] { align-items: stretch; }
 
 .a2ui-row[data-justify="start"],
@@ -70,6 +74,22 @@
   vertical-align: top;
   overflow-x: auto;
   border-collapse: collapse;
+}
+
+/* Table columns take the width their content needs (capped per cell so long
+   text wraps by word, numbers stay whole) and the wrap scrolls the rest. */
+.a2ui-table {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
+}
+
+.a2ui-table-cell {
+  max-width: 18em;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: keep-all;
+  line-height: 1.5;
 }
 
 .a2ui-text--caption {

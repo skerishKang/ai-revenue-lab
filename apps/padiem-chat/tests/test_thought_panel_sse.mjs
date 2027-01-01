@@ -90,6 +90,18 @@ class Element {
     return null;
   }
 
+  closest(selector) {
+    const matches = (node) => selector.startsWith(".")
+      ? String(node.className || "").split(/\s+/).includes(selector.slice(1))
+      : node.tagName.toLowerCase() === selector.toLowerCase();
+    let node = this;
+    while (node) {
+      if (matches(node)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
   get textContent() {
     return this.children.length
       ? this.children.map((node) => node.textContent).join("")

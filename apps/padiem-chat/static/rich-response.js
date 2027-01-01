@@ -12,7 +12,7 @@
     while (container.firstChild) container.removeChild(container.firstChild);
     const nodes = Array.from(rich.childNodes || rich.children || []);
     for (const node of nodes) container.appendChild(node);
-    const article = container.closest ? container.closest(".assistant-message") : null;
+    const article = container.closest(".assistant-message");
     if (article && lifecycleApi().isCompleted(article)) {
       article.dataset.richResponse = "true";
       window.PadiemAnswerTableXlsx?.attach(article);
