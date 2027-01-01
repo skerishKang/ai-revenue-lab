@@ -4024,6 +4024,8 @@ html[data-style="dark"] .council-book-period input {
   background: var(--council-surface);
   color: var(--council-text);
 }
+/* #10641: 다크에서는 문장 상자 테두리가 묻혀 상자끼리 이어져 보인다. 경계만 밝힌다(라이트는 그대로). */
+html[data-style="dark"] .council-book-change { border-color: var(--tone-5); }
 .council-book-change-kind { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--council-muted); }
 .council-book-change-line { margin: 4px 0; font-size: 14px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
 .council-book-change-tag {

@@ -124,7 +124,9 @@ def test_quick_period_ranges_still_select_the_records() -> None:
     obs = run("parity")
     assert obs["periodStatus"].startswith("2건을 선택했습니다")
     assert obs["selectedAfterQuick"] == 2
-    assert obs["year"] == 2026
+    # #10641: 기록을 시험을 돌리는 해로 만들었으므로, "올해" 는 그 해 1월 1일부터 12월 31일까지를 채운다.
+    assert obs["start"] == "%d-01-01" % obs["year"], obs
+    assert obs["end"] == "%d-12-31" % obs["year"], obs
 
 
 def test_a_stored_draft_reopens_with_the_naming_note() -> None:
