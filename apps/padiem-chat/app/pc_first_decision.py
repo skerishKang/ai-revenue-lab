@@ -124,7 +124,10 @@ def decide(request: Any, selected_tool: str, arguments: Any, *, text: str, links
     from .orchestration_routes import _turn_metrics
 
     decision, reason = first_decision(selected_tool, arguments, text=text, roots=open_places(links, device_id))
-    if decision is not None and selected_tool != "files" and names_are_enough(arguments):
+    from .chat_pc_drive import pc_write_intent
+    has_write_request = pc_write_intent(text)
+    if (decision is not None and selected_tool != "files" and names_are_enough(arguments)
+            and not has_write_request):
         label = next((link.get("label") for link in links if link.get("mesh_node_id") == device_id), None)
         if isinstance(label, str) and label.strip() and label.isprintable():
             decision = {**decision, "plain": {"pc": label, "language": request_language(request)}}
