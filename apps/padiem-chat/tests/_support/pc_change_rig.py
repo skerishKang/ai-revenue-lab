@@ -44,6 +44,12 @@ def step(change, **arguments):
     return {"plan": tool_of(change), "action": "tool", "tool_id": tool, "arguments": {**given, **arguments}}
 
 
+def asked_then_yes(change):
+    """부탁한 차례와 "네" 차례에 모델이 고르는 단계. 폴더 만들기와 옮기기는 담긴 뒤 모델이 마쳐야 묻는다."""
+    closing = [DONE] if change in ("mkdir", "move") else []
+    return [step(change), *closing, step(change), *[DONE] * 4]
+
+
 def tool_of(change):
     return "files_edit" if change == "edit" else "files_write"
 
