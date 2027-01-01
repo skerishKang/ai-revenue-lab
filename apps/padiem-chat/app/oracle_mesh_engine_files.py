@@ -29,6 +29,7 @@ from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF, _pc_files_pick_root, _PC_F
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
 from .pc_file_write_direct import led_write_command, refused_change_path
 from padiem_ai_core.pc_action_verification import pc_written_bytes
+from padiem_ai_core.pc_file_result import mark_original_ref
 from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
 from .pc_document_parser_ready import paired_document_parser_ready
 from .oracle_mesh_engine_output import (
@@ -197,6 +198,22 @@ async def _engine_pc_files_call(
         # the tools already speak; several arrive as a label list, and a call
         # must then name which one it means.
         labels = [root["label"] for root in roots]
+        # The resolved target already proved this exact device belongs to the
+        # caller. Check only its liveness receipt; do not resolve identity or
+        # the account's device list a second time while building context.
+        from .pc_work_context import _mesh_presence_online
+        try:
+            online = await _mesh_presence_online(
+                request, device_id=device_id, now=datetime.now(timezone.utc),
+            )
+        except Exception:
+            online = None
+        if online is True:
+            device_status = "configured"
+        elif online is False:
+            device_status = "offline"
+        else:
+            device_status = "unknown"
         return _response({
             "ok": True,
             "roots": [{"label": label} for label in labels],
@@ -207,12 +224,12 @@ async def _engine_pc_files_call(
             "device": {
                 "device_id": device_id,
                 "device_kind": target.get("device_kind", "pc"),
-                "status": "configured",
+                "status": device_status,
                 "folder": {
                     "name": labels[0] if len(labels) == 1 else (target.get("label") or "PC"),
                     "relative_path": ".",
                 },
-                "online_verified": False,
+                "online_verified": online is True,
             },
             "tools": _pc_files_context_tools(
                 scope_claim, phone=target.get("device_kind") == "phone"),
@@ -830,6 +847,11 @@ async def _engine_pc_files_call_dispatch(
         if op == "read":
             # #5015: the read reuses the existing kind="read" MeshCentral
             # download lane. No shell command is built for it.
+            read_call_ref = tool_call_ref
+            if is_office_name(relative):
+                if len(read_call_ref) > 123:  # tier-limit-keep: 3 reserve original prefix
+                    return _error(422, "oracle_mesh_file_call_invalid"), {}
+                read_call_ref = mark_original_ref(read_call_ref)
             response = await dispatch_oracle_mesh_file_read_intent(
                 request,
                 wire={
@@ -838,7 +860,7 @@ async def _engine_pc_files_call_dispatch(
                     "confirmed": True,
                 },
                 trusted_owner=(session, uid, command_workspace),
-                tool_call_ref=tool_call_ref,
+                tool_call_ref=read_call_ref,
                 target=target,
                 root=root,
                 relative=relative,

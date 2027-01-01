@@ -18,10 +18,14 @@ def validate_file_receipt(
     if not retain_file_receipt:
         return None
     from padiem_ai_core.pc_file_receipts import keyed_file_job_id, keyed_file_reference
+    from padiem_ai_core.pc_file_result import PC_ORIGINAL_REF_PREFIX, is_original_ref
 
     try:
         keyed_job_id = keyed_file_job_id(run_id)
-        if keyed_file_reference(run_id, tool_request_ref, request_fingerprint) != tool_request_ref:
+        plain_ref = tool_request_ref
+        if is_original_ref(tool_request_ref) and tool_request_ref.startswith(PC_ORIGINAL_REF_PREFIX):
+            plain_ref = tool_request_ref[len(PC_ORIGINAL_REF_PREFIX):]
+        if keyed_file_reference(run_id, plain_ref, request_fingerprint) != plain_ref:
             raise ValueError("mismatched receipt")
     except ValueError as exc:
         raise HistoryError("invalid retained file receipt") from exc
