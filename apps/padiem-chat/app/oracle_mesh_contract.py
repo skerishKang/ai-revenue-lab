@@ -190,7 +190,7 @@ _RESULT_OPTIONAL_KEYS = (
 #: sentinels as a command dispatch, so neither lane can retarget the read
 #: lane's file authority.
 _DESKTOP_COMMAND_PREFIX = "desktop:"
-_DESKTOP_OPS = ("capture", "type", "keys", "click")
+_DESKTOP_OPS = ("capture", "type", "keys", "click", "scroll", "double_click", "right_click", "drag")
 #: What a member reads as the name of this lane.
 _DESKTOP_SHELL_LABEL = "연결된 PC"
 #: The only screenshot media type the executor produces. The browser renders

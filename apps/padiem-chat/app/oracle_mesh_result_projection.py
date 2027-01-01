@@ -155,6 +155,10 @@ _DESKTOP_OP_LABELS = {
     "type": "문자 입력",
     "keys": "키 입력",
     "click": "마우스 클릭",
+    "double_click": "두 번 클릭",
+    "right_click": "오른쪽 클릭",
+    "scroll": "스크롤",
+    "drag": "끌기",
 }
 
 
@@ -164,6 +168,8 @@ def _desktop_op_description(op: str, arg: str | None) -> str:
         return f"키 입력 ({arg})"
     if op == "click" and arg:
         return f"마우스 클릭 ({arg})"
+    if op in ("right_click", "double_click", "scroll", "drag") and arg:
+        return f"{label} ({arg})"
     return label
 
 

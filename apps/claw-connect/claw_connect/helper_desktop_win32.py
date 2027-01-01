@@ -24,6 +24,7 @@ _WTS_ACTIVE, _WTS_LOCKED = 0, 0
 _READ_OBJECTS, _OBJECT_NAME = 0x1, 2
 _KEY_EXTENDED, _KEY_UP, _KEY_UNICODE = 0x1, 0x2, 0x4
 _MOVE_TO = 0x1 | 0x8000 | 0x4000  # move, absolute, over the whole desktop
+_WHEEL = 0x0800
 _BUTTONS = {("left", False): 0x2, ("left", True): 0x4, ("right", False): 0x8, ("right", True): 0x10}
 _RGB32 = 0x22009
 _LONG_VALUE = 4
@@ -349,6 +350,8 @@ class DesktopWindows:
             return _Input(type=0, mi=_Mouse(dx=what[0], dy=what[1], dwFlags=_MOVE_TO))
         if kind == "button":
             return _Input(type=0, mi=_Mouse(dwFlags=_BUTTONS[what, up]))
+        if kind == "wheel":
+            return _Input(type=0, mi=_Mouse(mouseData=what, dwFlags=_WHEEL))
         flags = _KEY_UP if up else 0
         if kind == "char":
             return _Input(type=1, ki=_Key(wScan=what, dwFlags=flags | _KEY_UNICODE))

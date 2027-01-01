@@ -15,10 +15,15 @@ from typing import Any
 
 HELPER_DESKTOP_ENV = "MESH_QUEUE_PC_HELPER_DESKTOP"
 DESKTOP_OPT_IN_HEADER = "X-Padiem-Device-Desktop"
+DESKTOP_ACTIONS_OPT_IN_HEADER = "X-Padiem-Device-Desktop-Actions"
 
 _FIELDS = {
     "capture": {"v": int, "op": str},
     "click": {"v": int, "op": str, "x": int, "y": int, "screen": str},
+    "double_click": {"v": int, "op": str, "x": int, "y": int, "screen": str},
+    "right_click": {"v": int, "op": str, "x": int, "y": int, "screen": str},
+    "scroll": {"v": int, "op": str, "x": int, "y": int, "screen": str, "delta": int},
+    "drag": {"v": int, "op": str, "x": int, "y": int, "end_x": int, "end_y": int, "screen": str},
     "type": {"v": int, "op": str, "chars": int, "sha256": str},
     "keys": {"v": int, "op": str, "combo": str},
 }
@@ -34,13 +39,19 @@ def desktop_asked(request: Any) -> bool:
             and getattr(request.app.state, "pc_helper_desktop_enabled", False) is True)
 
 
-def desktop_fields(job: dict[str, Any]) -> dict[str, Any] | None:
+def desktop_actions_asked(request: Any) -> bool:
+    return desktop_asked(request) and request.headers.get(DESKTOP_ACTIONS_OPT_IN_HEADER) == "1"
+
+
+def desktop_fields(job: dict[str, Any], *, actions: bool = False) -> dict[str, Any] | None:
     """What one screen step's answer carries, only in the shape the helper reads; else None."""
     op, text = job.get("desktop_op"), job.get("desktop_text")
     fields = _FIELDS.get(op.get("op")) if type(op) is dict and isinstance(op.get("op"), str) else None
     if (fields is None or set(op) != set(fields) or job.get("read_only") is not False
             or job.get("command_text") is not None
             or not all(type(op[name]) is kind for name, kind in fields.items())):
+        return None
+    if op["op"] in {"scroll", "double_click", "right_click", "drag"} and not actions:
         return None
     if op["op"] != "type":
         return None if "desktop_text" in job else {"desktop_op": dict(op)}

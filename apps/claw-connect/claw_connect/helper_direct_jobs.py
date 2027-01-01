@@ -70,7 +70,8 @@ from .helper_door_client import (
 from .helper_command_input import (
     COMMANDS_LEVEL, COMMANDS_LEVEL_HEADER, gather_input, input_request, is_read_only_request, serve_with_input,
 )
-from .helper_desktop_jobs import DESKTOP_OPT_IN_HEADER, default_desktop_execute, job_shapes, step_runner
+from .helper_desktop_jobs import (DESKTOP_ACTIONS_OPT_IN_HEADER, DESKTOP_OPT_IN_HEADER,
+                                  default_desktop_execute, job_shapes, step_runner)
 from .helper_file_wire import FILES_LEVEL, READ_LENGTH_MAX
 from .helper_one_trip import NOT_TOGETHER, ONE_TRIP_FIELD, ONE_TRIP_HEADER, Since, bundle, stop_said, take_word
 from .helper_session_ops import SESSIONS_LEVEL, serve_session, serve_session_input, session_request
@@ -202,6 +203,7 @@ class JobsDoor:
             headers[FILES_LEVEL_HEADER] = str(FILES_LEVEL)
         if self._desktop:
             headers[DESKTOP_OPT_IN_HEADER] = "1"
+            headers[DESKTOP_ACTIONS_OPT_IN_HEADER] = "1"
         if self._commands:
             headers[COMMANDS_LEVEL_HEADER] = str(SESSIONS_LEVEL if self._sessions else COMMANDS_LEVEL)
         sent = Since()

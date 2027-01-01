@@ -238,6 +238,7 @@ class PcHelperJobStore:
         #: The links whose last ask said their helper runs screen steps, what the looks they answered
         #: saw, and the one-shot store of typed texts.
         self._desktop: set[str] = set()
+        self._desktop_actions: set[str] = set()
         self.screens = SeenScreens()
         self.desktop_texts = None
         #: The stop state goes along with a job. Set only while the one-trip switch is on (and the stop read with it).
@@ -251,7 +252,8 @@ class PcHelperJobStore:
         self.waiting = WaitingHelpers()
         self.cancel_fields = None
 
-    def present(self, link_id, *, browser=False, files=0, desktop=False, commands=LEVEL_PLAIN) -> bool:
+    def present(self, link_id, *, browser=False, files=0, desktop=False, desktop_actions=False,
+                commands=LEVEL_PLAIN) -> bool:
         """Whether this link's helper asked its jobs door within one claim lease (and, for a browser
         step, a screen step, a file read of level ``files`` or a command of level ``commands``, said
         at that ask that it runs them)."""
@@ -260,10 +262,12 @@ class PcHelperJobStore:
         return (asked is not None and asked > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS
                 and (not browser or link_id in self._browser)
                 and (not desktop or link_id in self._desktop)
+                and (not desktop_actions or link_id in self._desktop_actions)
                 and self._files.get(link_id, 0) >= files
                 and self._commands.get(link_id, LEVEL_PLAIN) >= commands)
 
-    def _note_asked(self, link_id, epoch, *, browser=False, files=0, desktop=False, commands=LEVEL_PLAIN) -> None:
+    def _note_asked(self, link_id, epoch, *, browser=False, files=0, desktop=False,
+                    desktop_actions=False, commands=LEVEL_PLAIN) -> None:
         self._asked = {link: at for link, at in self._asked.items()
                        if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
         self._asked[link_id] = epoch
@@ -273,6 +277,9 @@ class PcHelperJobStore:
         self._desktop = {link for link in self._desktop if link in self._asked and link != link_id}
         if desktop:
             self._desktop.add(link_id)
+        self._desktop_actions = {link for link in self._desktop_actions if link in self._asked and link != link_id}
+        if desktop_actions:
+            self._desktop_actions.add(link_id)
         self._files = {link: level for link, level in self._files.items()
                        if link in self._asked and link != link_id}
         if files:
@@ -371,10 +378,12 @@ class PcHelperJobStore:
 
     async def take_pc_helper_job(self, *, node, body_sha256, device_proof, cancel_opt_in=False,
                                  browser_opt_in=False, files_opt_in=False, files_level=1,
-                                 desktop_opt_in=False, commands_level=LEVEL_PLAIN, wait=0, one_trip=False):
+                                 desktop_opt_in=False, desktop_actions_opt_in=False,
+                                 commands_level=LEVEL_PLAIN, wait=0, one_trip=False):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
         if type(wait) is not int or wait < 0 or (type(cancel_opt_in) is not bool or type(browser_opt_in) is not bool
-                or type(desktop_opt_in) is not bool or type(one_trip) is not bool
+                or type(desktop_opt_in) is not bool or type(desktop_actions_opt_in) is not bool
+                or type(one_trip) is not bool
                 or type(files_opt_in) is not bool or type(files_level) is not int or files_level < 1
                 or type(commands_level) is not int or commands_level < LEVEL_PLAIN):
             return {"outcome": "unknown"}
@@ -387,6 +396,7 @@ class PcHelperJobStore:
         # #9124 desktop: the same for screen steps.
         desktop = (self.desktop_jobs and desktop_opt_in and cancel_opt_in
                    and self.cancel_fields is not None)
+        desktop_actions = desktop and desktop_actions_opt_in
         commands = commands_level if cancel_opt_in and self.cancel_fields is not None else LEVEL_PLAIN
         if not self.sessions:
             commands = min(commands, LEVEL_MORE)
@@ -404,7 +414,8 @@ class PcHelperJobStore:
 
         async def take(link_id, epoch):
             nonlocal held
-            self._note_asked(link_id, epoch, browser=browser, files=files, desktop=desktop, commands=commands)
+            self._note_asked(link_id, epoch, browser=browser, files=files, desktop=desktop,
+                             desktop_actions=desktop_actions, commands=commands)
             if wait:
                 # Before the first look, so an assignment right after it is not missed.
                 held = (link_id, self.waiting.enter(link_id))

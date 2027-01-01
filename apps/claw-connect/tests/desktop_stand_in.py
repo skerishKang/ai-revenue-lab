@@ -117,7 +117,7 @@ class StandIn:
         for kind, what, up, *_ in self.sent:
             if kind != "move" and not up:
                 down.append((kind, what))
-            elif kind != "move" and (kind, what) in down:
+            elif kind != "move" and kind != "wheel" and (kind, what) in down:
                 down.remove((kind, what))
         return down
 
@@ -127,6 +127,10 @@ class StandIn:
 
 def click(x, y, layout=ONE, dispatch=DISPATCH):
     return DesktopRequest(dispatch, {"v": 1, "op": "click", "x": x, "y": y, "screen": layout.token})
+
+
+def desktop_action(op, x, y, layout=ONE, dispatch=DISPATCH, **values):
+    return DesktopRequest(dispatch, {"v": 1, "op": op, "x": x, "y": y, "screen": layout.token, **values})
 
 
 def keys(combo, dispatch=DISPATCH):

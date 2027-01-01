@@ -37,6 +37,7 @@ DESKTOP_NO_PROGRESS_ANSWER = (
 #: The three input tools one step may choose. ``capture`` observes only.
 DESKTOP_INPUT_TOOL_IDS = frozenset({
     "claw.desktop.click", "claw.desktop.type", "claw.desktop.keys",
+    "claw.desktop.scroll", "claw.desktop.double_click", "claw.desktop.right_click", "claw.desktop.drag",
 })
 
 
@@ -410,13 +411,25 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
     for name, schema in (
         ("click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
                    "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),
+        ("double_click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
+                          "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),
+        ("right_click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
+                         "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),
+        ("scroll", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
+                     "y": {"type": "integer", "minimum": 0, "maximum": 65535},
+                     "delta": {"type": "integer", "minimum": -1200, "maximum": 1200}}),
+        ("drag", {key: {"type": "integer", "minimum": 0, "maximum": 65535}
+                  for key in ("x", "y", "end_x", "end_y")}),
         # Free text and any reviewed key combo: the executor checks the value
         # and the key-name grammar before the PC is asked. A typed value rides
         # the one-shot channel, never this row.
         ("type", {"text": {"type": "string", "minLength": 1, "maxLength": 20000}}),
         ("keys", {"combo": {"type": "string", "minLength": 1, "maxLength": 64}}),
     ):
-        required = ["x", "y"] if name == "click" else ["text" if name == "type" else "combo"]
+        required = (["x", "y"] if name in ("click", "double_click", "right_click") else
+                    ["x", "y", "delta"] if name == "scroll" else
+                    ["x", "y", "end_x", "end_y"] if name == "drag" else
+                    ["text" if name == "type" else "combo"])
         properties = dict(schema)
         properties["call_ref"] = {"type": "string", "minLength": 1, "maxLength": 120}
         input_specs[name] = ToolSpec(
@@ -439,6 +452,12 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
             typed_text = None
             if _name == "click":
                 op = f"desktop:click\n{arguments['x']},{arguments['y']}"
+            elif _name in ("double_click", "right_click"):
+                op = f"desktop:{_name}\n{arguments['x']},{arguments['y']}"
+            elif _name == "scroll":
+                op = f"desktop:scroll\n{arguments['x']},{arguments['y']},{arguments['delta']}"
+            elif _name == "drag":
+                op = f"desktop:drag\n{arguments['x']},{arguments['y']},{arguments['end_x']},{arguments['end_y']}"
             elif _name == "type":
                 op = "desktop:type"
                 typed_text = arguments["text"]
@@ -595,7 +614,9 @@ def build_live_desktop_driver(*, b14_client, chat_service, request_factory,
             "text": (
                 "Return exactly one JSON object. Choose from "
                 "claw.desktop.click (x,y), claw.desktop.type (text), "
-                "claw.desktop.keys (combo), claw.desktop.capture "
+                "claw.desktop.keys (combo), claw.desktop.scroll (x,y,delta), "
+                "claw.desktop.double_click (x,y), claw.desktop.right_click (x,y), "
+                "claw.desktop.drag (x,y,end_x,end_y), claw.desktop.capture "
                 "(use_pinned_device=true), or complete (answer). "
                 'Tool format: {"action":"tool","tool_id":"...","arguments":{}}. '
                 'Completion format: {"action":"complete","answer":"..."}. '
@@ -641,7 +662,8 @@ def build_live_desktop_driver(*, b14_client, chat_service, request_factory,
         select_step=select_step, read_capture=read_capture,
         allowed_tool_ids=frozenset({
             "claw.desktop.capture", "claw.desktop.click",
-            "claw.desktop.type", "claw.desktop.keys",
+            "claw.desktop.type", "claw.desktop.keys", "claw.desktop.scroll",
+            "claw.desktop.double_click", "claw.desktop.right_click", "claw.desktop.drag",
         }),
         is_stopped=run_stopped,
     )

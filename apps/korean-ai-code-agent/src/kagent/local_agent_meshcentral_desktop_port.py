@@ -61,7 +61,9 @@ _OP_CAPTURE = "capture"
 _OP_TYPE = "type"
 _OP_KEYS = "keys"
 _OP_CLICK = "click"
-_DESKTOP_OPS = (_OP_CAPTURE, _OP_TYPE, _OP_KEYS, _OP_CLICK)
+_OP_SCROLL, _OP_DOUBLE_CLICK, _OP_RIGHT_CLICK, _OP_DRAG = "scroll", "double_click", "right_click", "drag"
+_DESKTOP_OPS = (_OP_CAPTURE, _OP_TYPE, _OP_KEYS, _OP_CLICK,
+                _OP_SCROLL, _OP_DOUBLE_CLICK, _OP_RIGHT_CLICK, _OP_DRAG)
 #: #6460 step 2: the owner's highest authority is the default, so the combo
 #: list is no longer closed. What stays closed is the *vocabulary*: a key name
 #: from this table, at most three modifiers, and never the SAS chord. Anything
@@ -217,14 +219,20 @@ def parse_desktop_op(command_text: Any) -> tuple[str, str | None]:
         spec = arg.strip().lower()
         parse_key_combo(spec)
         return op, spec
-    # click: two unsigned wire-range integers, nothing else.
-    match = re.fullmatch(r"(\d{1,5}),(\d{1,5})", arg)
+    count = 4 if op == _OP_DRAG else 3 if op == _OP_SCROLL else 2
+    pattern = r"(-?\d{1,4})" if op == _OP_SCROLL else r"(\d{1,5})"
+    match = re.fullmatch(",".join([pattern] * count), arg)
     if match is None:
         raise MeshCentralDesktopRefused("click needs 'x,y' coordinates")
-    x, y = int(match.group(1)), int(match.group(2))
-    if x > _MAX_WIRE_COORD or y > _MAX_WIRE_COORD:
+    values = [int(match.group(i)) for i in range(1, count + 1)]
+    if any(value < 0 or value > _MAX_WIRE_COORD for value in values[:2] if op != _OP_SCROLL) or any(
+            value < 0 or value > _MAX_WIRE_COORD for value in values[:2] if op == _OP_SCROLL):
         raise MeshCentralDesktopRefused("click coordinates exceed the wire field")
-    return op, f"{x},{y}"
+    if op == _OP_SCROLL and (values[2] == 0 or abs(values[2]) > 1200):
+        raise MeshCentralDesktopRefused("scroll delta out of range")
+    if any(value < 0 or value > _MAX_WIRE_COORD for value in values[2:]) and op == _OP_DRAG:
+        raise MeshCentralDesktopRefused("drag coordinates exceed the wire field")
+    return op, ",".join(str(value) for value in values)
 
 
 # ---- MSC frames ------------------------------------------------------
@@ -1206,6 +1214,14 @@ class _DesktopSession:
                 raise MeshCentralDesktopRefused(
                     "click delivery uncertain; do not replay"
                 ) from exc
+
+    def right_click(self, x: int, y: int) -> None:
+        for frame in (msc_mouse_move(x, y), msc_mouse_down(x, y, button=2), msc_mouse_up(x, y, button=2)):
+            self._relay.send_binary(frame)
+
+    def scroll(self, x: int, y: int, delta: int) -> None:
+        self._relay.send_binary(msc_mouse_move(x, y))
+        self._relay.send_binary(msc_frame(_INPUT_MOUSE, bytes((0, 0x80)) + _u16(x) + _u16(y) + _u16(delta & 0xffff)))
 
 
 __all__ = [
