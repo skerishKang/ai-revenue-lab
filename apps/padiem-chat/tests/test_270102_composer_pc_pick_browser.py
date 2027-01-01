@@ -21,7 +21,16 @@ import re
 import threading
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+try:  # pragma: no cover - a runner without the browser harness skips the file
+    from playwright.sync_api import sync_playwright
+except ImportError:  # pragma: no cover - environment dependent
+    sync_playwright = None
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    sync_playwright is None, reason="playwright is not installed in this environment"
+)
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT.parent / "static"
@@ -344,6 +353,9 @@ def _chip_texts(page) -> list[str]:
 
 
 def main() -> int:
+    if sync_playwright is None:
+        print("SKIP playwright is not installed")
+        return 0
     SHOTS.mkdir(parents=True, exist_ok=True)
     fixtures_dir = ROOT / "_composer-pc-fixtures"
     fixtures = _make_fixtures(fixtures_dir)
