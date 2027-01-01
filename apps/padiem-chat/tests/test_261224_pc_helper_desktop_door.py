@@ -42,7 +42,8 @@ def test_a_step_is_answered_whole_and_only_to_a_helper_that_runs_them():
 def test_new_action_requires_new_helper_but_old_actions_remain_available():
     old_job = {**STEP, "desktop_op": CLICK}
     assert _answer(old_job, desktop_opt_in=True)[0] == 200
-    advanced = {"v": 1, "op": "scroll", "x": 1, "y": 2, "delta": 120, "screen": "c" * 64}
+    advanced = {"v": 1, "op": "scroll", "x": 1, "y": 2, "direction": "up", "steps": 1,
+                "screen": "c" * 64}
     new_job = {**STEP, "desktop_op": advanced}
     status, body = _answer(new_job, desktop_opt_in=True)
     assert status == 409 and body["error"]["code"] == "pc_helper_update_required"

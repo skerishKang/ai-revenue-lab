@@ -88,6 +88,84 @@ def test_a_look_a_click_a_text_and_a_combo_are_done_once_and_land(pc, capfd, cap
     _run(go())
 
 
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_scroll_flows_from_server_through_the_helper_once(results, make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch, results=results)
+    async def go():
+        async with pc.helper():
+            look = await pc.look()
+            job = await pc.stage("desktop:scroll\n960,540,down,2")
+            await pc.landed(job, ("done", "acted"))
+            assert any(event == ("wheel", -240, False) for event in pc.win.sent)
+            assert pc.jobs_seen[-1]["desktop_op"] == {
+                "v": 1, "op": "scroll", "x": 960, "y": 540, "direction": "down", "steps": 2,
+                "screen": pc.win.layouts[-1].monitor_token(
+                    next(item for item in pc.win.layouts[-1].monitors if item.primary)),
+            }
+            assert pc.loop.messages()[-1].find("스크롤") >= 0
+            assert look
+    _run(go())
+
+
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_old_helper_refuses_scroll_but_keeps_old_click_path(results, make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch, results=results)
+    async def go():
+        async with pc.helper(desktop_actions=False):
+            await pc.look()
+            messages_before = len(pc.loop.messages())
+            before = len(pc.win.pressed())
+            scroll = await pc.stage("desktop:scroll\n960,540,up,1")
+            await pc.landed(scroll, ("failed", "not_executed"))
+            assert len(pc.win.pressed()) == before
+            await pc.until(lambda: len(pc.loop.messages()) > messages_before, "the member-facing refusal")
+            member_message = pc.loop.messages()[-1]
+            assert "이 PC의 프로그램을 새로 받아야 합니다" in member_message
+            assert "helper_update_required" not in member_message
+            assert "not_executed" not in member_message
+            click = await pc.stage("desktop:click\n960,540")
+            await pc.landed(click, ("done", "acted"))
+            assert len(pc.win.pressed()) == before + 2
+    _run(go())
+
+
+@pytest.mark.parametrize("change", ["layout", "outside"])
+def test_scroll_does_not_roll_when_layout_or_point_is_invalid(change, make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch)
+    async def go():
+        async with pc.helper():
+            await pc.look()
+            if change == "layout":
+                from desktop_stand_in import Layout, monitor
+                pc.win.layouts.append(Layout((monitor(0, 0, 1600, 900, primary=True),)))
+            coord = "65535,65535" if change == "outside" else "960,540"
+            before = len([event for event in pc.win.sent if event[0] == "wheel"])
+            job = await pc.stage(f"desktop:scroll\n{coord},up,1")
+            await pc.landed(job, ("failed", "not_executed"))
+            assert len([event for event in pc.win.sent if event[0] == "wheel"]) == before
+    _run(go())
+
+
+def test_taken_scroll_with_lost_answer_is_not_rolled_again(make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch)
+    async def go():
+        async with pc.helper():
+            await pc.look()
+            def lose_answer(job, body, answer):
+                if b"final" in body:
+                    raise OSError("response lost")
+            pc.after_report = lose_answer
+            job = await pc.stage("desktop:scroll\n960,540,down,1")
+            await pc.until(lambda: any(event[0] == "wheel" for event in pc.win.sent), "the wheel stand-in")
+            await pc.until(lambda: pc.final_there(job), "the final result")
+            count = len([event for event in pc.win.sent if event[0] == "wheel"])
+        pc.after_report = lambda job, body, answer: None
+        pc.lapse(job)
+        await _never_again(pc, job, 1, ("failed", "no_reply"))
+        assert len([event for event in pc.win.sent if event[0] == "wheel"]) == count == 1
+    _run(go())
+
+
 @pytest.mark.parametrize("queue_on,chat_on", [(False, False), (True, False), (False, True)])
 def test_with_either_half_of_the_switch_off_every_step_stays_on_the_old_path(
         make_loop, tmp_path, monkeypatch, capfd, queue_on, chat_on):  # noqa: F811

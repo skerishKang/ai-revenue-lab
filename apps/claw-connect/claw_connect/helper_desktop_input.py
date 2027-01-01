@@ -20,7 +20,7 @@ import time
 from typing import Any, Callable
 
 from .helper_desktop_wire import (
-    ACTED, EXTENDED_CODES, OP_CLICK, OP_KEYS, OP_TYPE, OP_SCROLL, OP_DOUBLE_CLICK, OP_RIGHT_CLICK, OP_DRAG,
+    ACTED, EXTENDED_CODES, OP_CLICK, OP_KEYS, OP_TYPE, OP_SCROLL,
     REFUSED, UNKNOWN, DesktopOutcome, DesktopRequest,
     combo_codes,
 )
@@ -140,49 +140,34 @@ class _Input:
         self._free()
         if self.win.layout().token != layout.token:
             raise _Stop("layout_changed")
-        button = "right" if op["op"] == OP_RIGHT_CLICK else ("right" if self.win.buttons_swapped() else "left")
-        times = 2 if op["op"] == OP_DOUBLE_CLICK else 1
-        for _ in range(times):
-            self._free()
-            target = self.win.window_at(*point)
-            if self.win.layout().token != layout.token or not target or self.win.higher_rights(target):
-                raise _Stop("layout_changed")
-            self.hands.send([move, ("button", button, False), ("button", button, True)])
-        self.count = times
+        button = "right" if self.win.buttons_swapped() else "left"
+        self.hands.send([move, ("button", button, False), ("button", button, True)])
 
     def scroll(self, layout: Any) -> None:
         op = self.request.op
         point = layout.picture_to_screen(op["x"], op["y"], op["screen"])
         if point is None:
-            raise _Stop("layout_changed")
+            raise _Stop("layout_changed" if op["screen"] == layout.token else "outside_screens")
+        self._reachable(self.win.window_at(*point))
+        move = ("move", layout.to_pointer(*point), False)
+        self.hands.send([move])
+        for _ in range(_LOOKS):
+            x, y = self.win.pointer()
+            if abs(x - point[0]) <= 1 and abs(y - point[1]) <= 1:
+                break
+            self.sleep(_LOOK_PAUSE)
+        else:
+            raise _Stop("pointer_elsewhere")
         self._reachable(self.win.window_at(*point))
         self._free()
-        if self.win.layout().token != layout.token:
+        if self.win.layout().token != layout.token or self.win.foreground() != self.win.front:
             raise _Stop("layout_changed")
-        self.hands.send([("move", layout.to_pointer(*point), False), ("wheel", op["delta"], False)])
-        self.count = 1
-
-    def drag(self, layout: Any) -> None:
-        op = self.request.op
-        start = layout.picture_to_screen(op["x"], op["y"], op["screen"])
-        end = layout.picture_to_screen(op["end_x"], op["end_y"], op["screen"])
-        monitor = next((item for item in layout.monitors if start and item.holds(*start)), None)
-        if start is None or end is None or monitor is None or not monitor.holds(*end):
-            raise _Stop("outside_screens")
-        self._reachable(self.win.window_at(*start))
-        self.hands.send([("move", layout.to_pointer(*start), False), ("button", "left", False)])
-        try:
-            self._free()
-            if self.win.layout().token != layout.token:
-                raise _Stop("layout_changed")
-            self.hands.send([("move", layout.to_pointer(*end), False)])
-            self._free()
-            if self.win.layout().token != layout.token:
-                raise _Stop("layout_changed")
-            self.hands.send([("button", "left", True)])
-        finally:
-            if ("button", "left", False) in self.hands.down:
-                self.hands.let_go()
+        target = self.win.window_at(*point)
+        self._reachable(target)
+        if not target:
+            raise _Stop("no_target_window")
+        delta = 120 * op["steps"] * (1 if op["direction"] == "up" else -1)
+        self.hands.send([("wheel", delta, False)])
         self.count = 1
 
     def keys(self) -> None:
@@ -220,12 +205,10 @@ class _Input:
                     if reason is None:
                         layout = self.win.layout()
                         self._free()
-                        if self.request.name in (OP_CLICK, OP_DOUBLE_CLICK, OP_RIGHT_CLICK):
+                        if self.request.name == OP_CLICK:
                             self.click(layout)
                         elif self.request.name == OP_SCROLL:
                             self.scroll(layout)
-                        elif self.request.name == OP_DRAG:
-                            self.drag(layout)
                         else:
                             {OP_KEYS: self.keys, OP_TYPE: self.text}[self.request.name]()
                 finally:
@@ -239,8 +222,7 @@ class _Input:
             reason = "input_failed" if not self.hands.down else "release_failed"
         size = {} if layout is None else {"width": layout.width, "height": layout.height}
         if reason is None:
-            what = {OP_CLICK: "click", OP_DOUBLE_CLICK: "double click", OP_RIGHT_CLICK: "right click",
-                    OP_SCROLL: "scroll", OP_DRAG: "drag", OP_KEYS: "%d keys" % self.count,
+            what = {OP_CLICK: "click", OP_SCROLL: "scroll", OP_KEYS: "%d keys" % self.count,
                     OP_TYPE: "%d UTF-16 units" % self.count}[self.request.name]
             return DesktopOutcome(ACTED, None, "sent %s on %dx%d; screen effect not verified" % (
                 what, layout.width, layout.height), **size)

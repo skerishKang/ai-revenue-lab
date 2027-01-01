@@ -1032,6 +1032,7 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=report_post,
                     cancel_host=settings.report_host, browser=browser_execute is not None,
                     files=file_execute is not None, desktop=desktop_execute is not None,
+                    desktop_actions=desktop_execute is not None,
                     commands=sys.platform == "win32", sessions=sessions is not None)
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,

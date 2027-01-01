@@ -23,8 +23,8 @@ import re
 from typing import Any
 
 OP_CAPTURE, OP_CLICK, OP_TYPE, OP_KEYS = "capture", "click", "type", "keys"
-OP_SCROLL, OP_DOUBLE_CLICK, OP_RIGHT_CLICK, OP_DRAG = "scroll", "double_click", "right_click", "drag"
-DESKTOP_OPS = (OP_CAPTURE, OP_TYPE, OP_KEYS, OP_CLICK, OP_SCROLL, OP_DOUBLE_CLICK, OP_RIGHT_CLICK, OP_DRAG)
+OP_SCROLL = "scroll"
+DESKTOP_OPS = (OP_CAPTURE, OP_TYPE, OP_KEYS, OP_CLICK, OP_SCROLL)
 #: Copies of the server's limits (oracle_mesh_desktop_ops, desktop_text_store).
 TYPED_CHARS_MAX = 20000  # tier-limit-keep: 3 받는 쪽 한계 - 서버가 한 번에 맡는 글 길이와 같은 값
 COMBO_CHARS_MAX = 64  # tier-limit-keep: 3 받는 쪽 한계 - 서버의 키 조합 검사와 같은 값
@@ -33,10 +33,7 @@ COMBO_PARTS_MAX = 4  # tier-limit-keep: 3 받는 쪽 한계 - 서버의 키 조�
 _FIELDS = {
     OP_CAPTURE: frozenset({"v", "op"}),
     OP_CLICK: frozenset({"v", "op", "x", "y", "screen"}),
-    OP_DOUBLE_CLICK: frozenset({"v", "op", "x", "y", "screen"}),
-    OP_RIGHT_CLICK: frozenset({"v", "op", "x", "y", "screen"}),
-    OP_SCROLL: frozenset({"v", "op", "x", "y", "screen", "delta"}),
-    OP_DRAG: frozenset({"v", "op", "x", "y", "end_x", "end_y", "screen"}),
+    OP_SCROLL: frozenset({"v", "op", "x", "y", "screen", "direction", "steps"}),
     OP_TYPE: frozenset({"v", "op", "chars", "sha256"}),
     OP_KEYS: frozenset({"v", "op", "combo"}),
 }
@@ -92,13 +89,12 @@ def checked_desktop_op(value: Any) -> dict[str, Any] | None:
     op = value.get("op")
     if not isinstance(op, str) or op not in _FIELDS or set(value) != _FIELDS[op]:
         return None
-    if op in (OP_CLICK, OP_DOUBLE_CLICK, OP_RIGHT_CLICK):
+    if op == OP_CLICK:
         good = _coordinate(value["x"]) and _coordinate(value["y"]) and _digest(value["screen"])
     elif op == OP_SCROLL:
         good = (_coordinate(value["x"]) and _coordinate(value["y"]) and _digest(value["screen"])
-                and type(value["delta"]) is int and -1200 <= value["delta"] <= 1200 and value["delta"] != 0)
-    elif op == OP_DRAG:
-        good = all(_coordinate(value[name]) for name in ("x", "y", "end_x", "end_y")) and _digest(value["screen"])
+                and value["direction"] in {"up", "down"} and _coordinate(value["steps"])
+                and value["steps"] > 0)
     elif op == OP_TYPE:
         good = (type(value["chars"]) is int and 1 <= value["chars"] <= TYPED_CHARS_MAX
                 and _digest(value["sha256"]))

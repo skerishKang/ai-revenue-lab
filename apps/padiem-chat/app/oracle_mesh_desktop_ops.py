@@ -86,18 +86,11 @@ def _parse_desktop_op_text(value: Any) -> tuple[str, str | None] | None:
         if not _desktop_key_combo_is_valid(arg):
             return None
         return op, arg.strip().lower()
-    if op in ("scroll", "double_click", "right_click", "drag"):
-        if op == "scroll":
-            match = re.fullmatch(r"(\d{1,5}),(\d{1,5}),(-?\d{1,4})", arg)
-            if match is None or int(match.group(1)) > 65535 or int(match.group(2)) > 65535:
-                return None
-            delta = int(match.group(3))
-            return (op, f"{int(match.group(1))},{int(match.group(2))},{delta}") if delta and abs(delta) <= 1200 else None
-        count = 4 if op == "drag" else 2
-        match = re.fullmatch(r"" + ",".join([r"(\d{1,5})"] * count), arg)
-        if match is None or any(int(match.group(i)) > 65535 for i in range(1, count + 1)):
+    if op == "scroll":
+        match = re.fullmatch(r"(\d{1,5}),(\d{1,5}),(up|down),(\d{1,5})", arg)
+        if match is None or int(match.group(1)) > 65535 or int(match.group(2)) > 65535 or int(match.group(4)) > 65535:
             return None
-        return op, ",".join(str(int(match.group(i))) for i in range(1, count + 1))
+        return op, f"{int(match.group(1))},{int(match.group(2))},{match.group(3)},{int(match.group(4))}"
     match = re.fullmatch(r"(\d{1,5}),(\d{1,5})", arg)
     if match is None:
         return None
