@@ -190,6 +190,18 @@ async function topVerse(dev) {
   });
 }
 
+/* 저장한 절이 지금 화면 안에 보이는지. */
+async function verseVisible(dev, locator) {
+  return dev.p.evaluate((loc) => {
+    const inner = document.querySelector('.paper-inner');
+    const el = document.querySelector(`#readerPageBody [data-source-locator="${loc.replace(/"/g, '\\"')}"]`);
+    if (!inner || !el) return false;
+    const box = inner.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return r.bottom > box.top && r.top < box.bottom;
+  }, locator);
+}
+
 async function readerRatio(dev) {
   return dev.p.evaluate(() => {
     const inner = document.querySelector('.paper-inner');
@@ -333,11 +345,15 @@ async function runFontCase(t, srv, item, index) {
     await leaveReaderByLibraryButton(dev);
     await syncNow(dev);
     row.onServer = row.savedLocator ? serverHas(srv.rows, row.savedLocator) : false;
-    /* 다시 열어 화면의 설정에서 글자 크기를 바꾸고 나간 뒤 '계속 읽기'로 연다. */
+    /* 다시 열어 화면의 설정에서 글자 크기를 바꾸고 나간 뒤 '계속 읽기'로 연다.
+       서재를 다시 그리는 새 열기와 같은 상태로 보기 위해, 열기 전에 앱을 다시 연다. */
+    await boot(dev);
     await openByContinueButton(dev, book);
     await setFontSize(dev, item.kind === 'font-up' ? 'xl' : 'base');
     row.heightOpen = await flowHeight(dev);
     await leaveReaderByLibraryButton(dev);
+    await syncNow(dev);
+    await boot(dev);
     await openByContinueButton(dev, book);
     row.opened = await topVerse(dev);
     row.afterRatio = await readerRatio(dev);
@@ -396,6 +412,12 @@ async function runCase(t, srv, item, index) {
       row.capture.push(name);
     }
     row.same = !!(row.saved && row.opened && row.saved.locator && row.saved.locator === row.opened.locator);
+    if (!row.same && row.saved && row.saved.locator) {
+      row.savedVisible = await verseVisible(dst, row.saved.locator);
+      row.atEnd = (await readerRatio(dst)) >= 0.999;
+      if (!row.savedVisible) row.note = '저장한 절이 화면에 없음';
+      else if (row.atEnd) row.note = '본문 끝이라 절을 맨 위로 올릴 수 없어 화면 안에만 보임';
+    }
   } catch (error) {
     row.note = `못 잼: ${String((error && error.message) || error).split('\n')[0]}`;
     row.same = false;
