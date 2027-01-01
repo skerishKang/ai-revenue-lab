@@ -6,7 +6,7 @@ from _support.attachment_pc_compare import CHAT, FILE, MODEL, QUESTION, STREAM, 
 from _support.pc_attachment_save import CONVERSATION, OWNER
 
 ASK = "`바탕화면/a.txt`에 첨부를 저장할까요? 저장하려면 '네'라고 답해 주세요."
-SAVED = "PC에 저장하고 다시 읽어 확인했어요: C:/Users/owner/Desktop/a.txt (5바이트)."
+SAVED = "PC에 저장하고 다시 읽어 확인했어요: C:/Users/owner/Desktop/a.txt (5바이트, SHA-256 일치)."
 
 
 def exchange(question, answer):
