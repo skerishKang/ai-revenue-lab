@@ -70,7 +70,7 @@ _KOREAN_IMPERATIVE_VERBS = (
 #: A terse command that is only the action noun ("내 PC 화면 캡처").
 _KOREAN_TERSE_COMMANDS = ("캡처", "캡쳐", "스크린샷")
 _ENGLISH_IMPERATIVE = re.compile(
-    r"^(?:please\s+)?(?:type|click|press|hit|capture|screenshot|take|open|show)\b",
+    r"^(?:please\s+)?(?:type|click|double[-_ ]click|right[-_ ]click|press|hit|capture|screenshot|take|open|show)\b",
 )
 _TRAILING = re.compile(r"[\s.!~。…·]+$")
 

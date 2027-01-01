@@ -66,6 +66,39 @@ def is_pc_record(message_id: object, content: object) -> bool:
     head = content.lstrip().split("\n", 1)[0].rstrip()
     return head.startswith(_RECORD_HEADS) or head.endswith(COMMAND_HEADER_SUFFIX)
 
+def member_pc_result(content: object) -> str | None:
+    """Plain-language member view of a stored Mesh command result.
+
+    Keep the durable message untouched: it is the verified record consumed by
+    follow-up turns and connector lanes. This is only a projection at the
+    member conversation boundary.
+    """
+    if not isinstance(content, str):
+        return None
+    lines = content.splitlines()
+    if not lines or not (lines[0].endswith(COMMAND_HEADER_SUFFIX)
+                         or lines[0] == COMMAND_HEADER_PLAIN):
+        return None
+    status = next((line.partition(":")[2].strip()
+                   for line in lines if line.startswith("종료 상태:")), "")
+    code = next((line.partition(":")[2].strip()
+                 for line in lines if line.startswith("종료 코드:")), "")
+    start = next((i for i, line in enumerate(lines)
+                  if line.startswith("--- 출력 시작 ---")), None)
+    end = next((i for i, line in enumerate(lines)
+                if line.startswith("--- 출력 끝 ---")), None)
+    output = "\n".join(lines[start + 1:end]).strip() if start is not None and end is not None and end > start else ""
+    # Exit status strings and shell framing are implementation details. A
+    # failed operation still names the outcome and carries its observed cause.
+    if status == "exited" and code == "0":
+        return "PC에서 요청한 작업을 마쳤어요." + ("\n결과:\n" + output if output else "")
+    if status == "exited":
+        reason = (" PC에서 실패 이유를 출력하지 않았습니다." if not output
+                  else " PC가 돌려준 내용: " + output)
+        return f"PC에서 작업을 마치지 못했어요. 종료 코드 {code or '확인되지 않음'}." + reason
+    reason = output or status or "응답을 받지 못했습니다."
+    return "PC 작업을 완료하지 못했어요. 까닭: " + reason
+
 
 async def mark_answer_coming(store: Any, *, user_id: str, run_id: str) -> None:
     """화면은 떠났지만 답을 기다리는 쪽이 지금 살아 있다. 이미 끝난 일에는 적지 않는다."""
@@ -154,6 +187,9 @@ def _member_messages(messages: list, rows: list, runs: list, language: str) -> l
     for at, message in enumerate(messages):
         if at in told:
             shown.append({"role": "assistant", "content": told[at]})
+        elif (at not in raw and message.get("role") == "assistant"
+              and (plain := member_pc_result(message.get("content"))) is not None):
+            shown.append({**message, "content": plain})
         elif at not in raw:
             shown.append(message)
     return shown

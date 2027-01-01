@@ -20,7 +20,7 @@ import time
 from typing import Any, Callable
 
 from .helper_desktop_wire import (
-    ACTED, EXTENDED_CODES, OP_CLICK, OP_KEYS, OP_TYPE, OP_SCROLL,
+    ACTED, EXTENDED_CODES, OP_CLICK, OP_DOUBLE_CLICK, OP_RIGHT_CLICK, OP_KEYS, OP_TYPE, OP_SCROLL,
     REFUSED, UNKNOWN, DesktopOutcome, DesktopRequest,
     combo_codes,
 )
@@ -140,8 +140,12 @@ class _Input:
         self._free()
         if self.win.layout().token != layout.token:
             raise _Stop("layout_changed")
-        button = "right" if self.win.buttons_swapped() else "left"
-        self.hands.send([move, ("button", button, False), ("button", button, True)])
+        right = op["op"] == OP_RIGHT_CLICK
+        swapped = self.win.buttons_swapped()
+        button = ("left" if swapped else "right") if right else ("right" if swapped else "left")
+        clicks = 2 if op["op"] == OP_DOUBLE_CLICK else 1
+        self.hands.send([move, *[("button", button, up) for _ in range(clicks)
+                                for up in (False, True)]])
 
     def scroll(self, layout: Any) -> None:
         op = self.request.op
@@ -205,7 +209,7 @@ class _Input:
                     if reason is None:
                         layout = self.win.layout()
                         self._free()
-                        if self.request.name == OP_CLICK:
+                        if self.request.name in (OP_CLICK, OP_DOUBLE_CLICK, OP_RIGHT_CLICK):
                             self.click(layout)
                         elif self.request.name == OP_SCROLL:
                             self.scroll(layout)
@@ -222,7 +226,8 @@ class _Input:
             reason = "input_failed" if not self.hands.down else "release_failed"
         size = {} if layout is None else {"width": layout.width, "height": layout.height}
         if reason is None:
-            what = {OP_CLICK: "click", OP_SCROLL: "scroll", OP_KEYS: "%d keys" % self.count,
+            what = {OP_CLICK: "click", OP_DOUBLE_CLICK: "double click", OP_RIGHT_CLICK: "right click",
+                    OP_SCROLL: "scroll", OP_KEYS: "%d keys" % self.count,
                     OP_TYPE: "%d UTF-16 units" % self.count}[self.request.name]
             return DesktopOutcome(ACTED, None, "sent %s on %dx%d; screen effect not verified" % (
                 what, layout.width, layout.height), **size)

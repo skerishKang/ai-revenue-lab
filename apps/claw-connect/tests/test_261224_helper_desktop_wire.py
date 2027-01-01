@@ -18,6 +18,8 @@ SERVER = APPS / "padiem-chat/app/oracle_mesh_desktop_ops.py"
 EXECUTOR = APPS / "korean-ai-code-agent/src/kagent/local_agent_meshcentral_desktop_port.py"
 SCREEN, DISPATCH = "a" * 64, "dsp_" + "0" * 32
 CLICK = {"v": 1, "op": "click", "x": 0, "y": 65535, "screen": SCREEN}
+DOUBLE = {**CLICK, "op": "double_click"}
+RIGHT = {**CLICK, "op": "right_click"}
 KEYS = {"v": 1, "op": "keys", "combo": "ctrl+s"}
 
 
@@ -43,15 +45,15 @@ def _pick(path, *names):
     return space
 
 
-def test_the_four_operations_pass_as_they_are():
-    for op in ({"v": 1, "op": "capture"}, CLICK, KEYS, _type("가")):
+def test_the_operations_pass_as_they_are():
+    for op in ({"v": 1, "op": "capture"}, CLICK, DOUBLE, RIGHT, KEYS, _type("가")):
         assert checked_desktop_op(op) == op
 
 
 @pytest.mark.parametrize("op", [
     None, [], "desktop:capture", {}, {"op": "capture"}, {"v": True, "op": "capture"}, {"v": 2, "op": "capture"},
     {"v": 1, "op": "capture", "monitor": 1}, {"v": 1, "op": ["capture"]},
-    *({"v": 1, "op": op} for op in ("drag", "scroll", "double_click", "right_click", "CAPTURE", "")),
+    *({"v": 1, "op": op} for op in ("drag", "swipe", "CAPTURE", "")),
     *({**CLICK, **change} for change in (
         {"x": -1}, {"y": 65536}, {"x": 1.0}, {"x": "1"}, {"x": True}, {"screen": None}, {"screen": "a" * 63},
         {"button": "right"})),
