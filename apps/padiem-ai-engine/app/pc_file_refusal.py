@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from padiem_ai_core._pc_core_invoke import pc_refusal_log
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS, PcToolLimits
 from padiem_ai_core.pc_walk_arguments import valid_list_page
 from padiem_ai_core.tool_runtime import ToolHandlerError
@@ -81,6 +82,7 @@ def _pc_observing_handler(handler, *, tool_id, unexpected_stage="pc_files_intern
                 print("pc_files_chat_call mode=verification stage=check_unavailable", flush=True)
                 return unverified
             print("pc_files_chat_call mode=refusal stage=%s" % exc.code, flush=True)
+            pc_refusal_log(tool_id, exc.code)
             return _pc_refusal(exc.code)
         except Exception as exc:
             unverified = unverified_mutation(unexpected_stage)
