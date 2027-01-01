@@ -5,6 +5,7 @@ import http.server
 import io
 import threading
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -15,6 +16,11 @@ except ImportError:
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 SHOT_DIR = Path("E:/chat-qa/full-check-270101/shots")
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from _support.voice_answer_page_261223 import serve, voice_page  # noqa: E402
+from _support.boot_request_stub_261223 import CONVERSATION_ID  # noqa: E402
 CID = "chat_" + "a" * 32
 TABLES = (
     "| Item | Amount | Phone | Code | Date | Unit | Formula |\n|---|---:|---|---|---|---|---|"
@@ -82,7 +88,7 @@ def test_stored_answer_table_xlsx_download_and_mobile_layout():
             def setup():
                 page.goto(server.base + "/")
                 page.evaluate("document.documentElement.lang = 'ko'; document.body.innerHTML = '<main id=\"messageList\"></main>'; window.PadiemChatConversationState = {getConversationId: () => window.__cid || ''}; window.PadiemChatLifecycle = {states: {COMPLETED: 'completed'}, isCompleted: (article) => article.dataset.lifecycle === 'completed'}")
-                for name in ("styles.css", "padiem-tokens.css", "rich-response.css", "padiem-rich.css", "padiem-themes.css"):
+                for name in ("styles.css", "padiem-tokens.css", "rich-response.css", "padiem-rich.css", "padiem-themes.css", "padiem-editorial.css"):
                     page.add_style_tag(url=f"{server.base}/{name}")
                 page.add_script_tag(url=f"{server.base}/rich-response.js")
 
@@ -144,3 +150,29 @@ def test_stored_answer_table_xlsx_download_and_mobile_layout():
             browser.close()
     finally:
         server.shutdown()
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
+def test_real_chat_page_mobile_table_buttons_are_reachable():
+    with serve() as site:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            with voice_page(browser, site, width=390, height=844) as chat:
+                chat.type_and_send("표로 정리해줘")
+                chat.wait_turn(1)
+                chat.answer(TABLES, conversation_id=CONVERSATION_ID)
+                page = chat.page
+                page.wait_for_function("document.querySelectorAll('.rich-table-xlsx-download').length === 2")
+                button = page.locator(".rich-table-xlsx-download").first
+                button.scroll_into_view_if_needed()
+                metrics = button.evaluate("""b => { const r=b.getBoundingClientRect(); const x=r.left+r.width/2,y=r.top+r.height/2;
+                  const hit=document.elementFromPoint(x,y); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,
+                  viewport:innerWidth, hitTag:hit?.tagName, hitClass:hit?.className,
+                  hitIsButton:hit===b || b.contains(hit)}; }""")
+                assert metrics["left"] >= 0 and metrics["right"] <= metrics["viewport"], metrics
+                assert metrics["hitIsButton"], metrics
+                button.click()
+                SHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(SHOT_DIR / "answer-table-xlsx-mobile-390.png"), full_page=True)
+                print("REAL_MOBILE_METRICS", metrics)
+            browser.close()
