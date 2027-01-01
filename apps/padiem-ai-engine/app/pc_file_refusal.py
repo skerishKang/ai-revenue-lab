@@ -46,7 +46,7 @@ def _pc_observing_handler(handler, *, tool_id, unexpected_stage="pc_files_intern
 
     handler = observe_pc_handler(handler, tool_id=tool_id)
 
-    def unverified_mutation():
+    def unverified_mutation(stage=None):
         attempt = _PC_ACTION_ATTEMPT.get()
         if not isinstance(attempt, dict):
             return None
@@ -56,7 +56,10 @@ def _pc_observing_handler(handler, *, tool_id, unexpected_stage="pc_files_intern
         emit = _PC_CALL_PROGRESS.get()
         if emit is not None:
             emit("result")
-        return mutation_observation(verification=verification)
+        observation = mutation_observation(verification=verification)
+        if isinstance(stage, str) and stage:
+            observation["stage"] = stage
+        return observation
 
     async def observed(arguments):
         token = _PC_CALL_PROGRESS.set(None)
@@ -73,14 +76,14 @@ def _pc_observing_handler(handler, *, tool_id, unexpected_stage="pc_files_intern
                     metrics.mark_stored_output(ref["handle"])
             return result
         except ToolHandlerError as exc:
-            unverified = unverified_mutation()
+            unverified = unverified_mutation(exc.code)
             if unverified is not None:
                 print("pc_files_chat_call mode=verification stage=check_unavailable", flush=True)
                 return unverified
             print("pc_files_chat_call mode=refusal stage=%s" % exc.code, flush=True)
             return _pc_refusal(exc.code)
         except Exception as exc:
-            unverified = unverified_mutation()
+            unverified = unverified_mutation(unexpected_stage)
             if unverified is not None:
                 print("pc_files_chat_call mode=verification stage=check_unavailable", flush=True)
                 return unverified
