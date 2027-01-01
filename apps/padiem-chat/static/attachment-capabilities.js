@@ -59,6 +59,30 @@
     return Array.from(new Set(acceptedTokens)).join(",");
   }
 
+  const MEDIA_TYPE_BY_EXTENSION = new Map();
+  [...images, ...allDocuments].forEach((format) => {
+    const mediaType = format.mediaTypes[0];
+    format.extensions.forEach((extension) => MEDIA_TYPE_BY_EXTENSION.set(extension, mediaType));
+  });
+
+  function mediaTypeForName(name) {
+    const lower = String(name || "").toLowerCase();
+    const dot = lower.lastIndexOf(".");
+    return dot < 0 ? null : (MEDIA_TYPE_BY_EXTENSION.get(lower.slice(dot)) || null);
+  }
+
+  // The formats a conversation attachment can take, as dotted suffixes for the
+  // shared PC picker (pc-file-exchange.js reads file extensions only).
+  function pickerExtensions() {
+    const list = [];
+    [...images, ...allDocuments].forEach((format) => {
+      format.extensions.forEach((extension) => {
+        if (list.indexOf(extension) < 0) list.push(extension);
+      });
+    });
+    return list;
+  }
+
   const labelsFor = (formats, separator) => formats.map((format) => format.label).join(separator);
 
   function copy(lang) {
@@ -98,6 +122,8 @@
     get accept() {
       return buildAccept();
     },
+    mediaTypeForName,
+    pickerExtensions,
     get binarySupported() {
       return binaryEnabled;
     },
