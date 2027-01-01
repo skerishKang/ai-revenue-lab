@@ -14,19 +14,7 @@ from _support.pc_file_exchange import NODE, OWNER, QUARTERLY, _Request, _answer,
 from app.chat_pc_drive import _check_mesh_grant
 from app.oracle_mesh_engine_auth import _engine_pc_files_target
 from app.oracle_mesh_read_return_routes import EXECUTION_MODE_MESH, _response
-
-
-class _Identity:
-    async def resolve_connector_owner_scope(self, *, session_id):
-        return {"account_ref": "test-account", "workspace_ref": "test-workspace"}
-
-
-class _Source:
-    configured = True
-    execution_mode = EXECUTION_MODE_MESH
-
-    def command_target(self, *, account_ref, device_id=None):
-        return None
+from _support.pc_engine_test_context import Identity as _Identity, Source as _Source
 
 
 def _setup(monkeypatch, *, second=False, revoked=False, uid=OWNER, broken=False):

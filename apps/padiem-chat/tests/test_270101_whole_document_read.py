@@ -8,6 +8,8 @@ import pytest
 import app.oracle_mesh_engine_output as engine_output
 import app.chat_pc_drive as chat_pc_drive
 import app.oracle_mesh_pc_paths as pc_paths
+import app.oracle_mesh_engine_auth as engine_auth
+import app.oracle_mesh_engine_files as engine_files
 from openpyxl import Workbook
 
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
@@ -210,3 +212,30 @@ def test_document_conversion_limit_is_explicit(monkeypatch):
     assert error is None
     assert "전체 내용이 아닙니다" in result["output"]
     assert len(result["output"].encode("utf-8")) <= 256
+
+
+@pytest.mark.parametrize("suffix", ["docx", "xlsx"])
+@pytest.mark.parametrize("case", ["outside", "parent", "foreign", "unlinked"])
+def test_whole_document_read_refuses_unsafe_target_before_pc_dispatch(monkeypatch, suffix, case):
+    from _support.pc_file_exchange import _links, QUARTERLY, OWNER as OWNER_ID
+    from _support.pc_device_pairing import run
+    from _support.pc_engine_test_context import Source as _Source, Identity as _Identity
+    from app.oracle_mesh_engine_auth import _engine_pc_files_target
+    from app.oracle_mesh_pc_paths import _pc_files_pick_root
+    store, (own, other) = _links(second=(case == "foreign"))
+    if case == "unlinked":
+        from _support import pc_device_pairing as pairing
+        run(store.revoke_link(user_id=OWNER_ID, link_id=own["link_id"], now=pairing._now()))
+    links = run(store.links_for_owner(user_id=OWNER_ID))
+    selected = "node-foreign-member" if case == "foreign" else own["mesh_node_id"]
+    request = type("Req", (), {"app": type("App", (), {"state": type("State", (), {
+        "pc_device_pairing_store": store, "oracle_mesh_return_source": _Source(),
+        "control_plane_identity_authority": _Identity(),
+    })()})()})()
+    session = type("Session", (), {"session_id": "sess", "tenant_id": "tenant"})()
+    resolved, error = run(_engine_pc_files_target(
+        request, session=session, selected_device_id=selected, user_id=OWNER_ID,
+    ))
+    path = "C:/outside/sample." + suffix if case == "outside" else QUARTERLY + "/../outside/sample." + suffix if case == "parent" else QUARTERLY + "/sample." + suffix
+    authorized = error is None and resolved is not None and _pc_files_pick_root(resolved["roots"], path) is not None
+    assert authorized is False, (suffix, case)
