@@ -626,6 +626,8 @@ def pc_write_file_tool_spec() -> ToolSpec:
         title="Write a UTF-8 file on the verified PC",
         description=("Create or replace one file inside the approved scope on the "
                      "verified owner PC, keeping the previous contents in a backup. "
+                     ".xlsx는 내용을 마크다운 표로 적는다. "
+                     "Other files are written as UTF-8 text; .docx and .pdf cannot be made with this tool. "
                      "mode=append keeps the file and adds the bytes at the end; "
                      "a non-UTF-8 file refuses the append"),
         scope=PC_WRITE_FILE_SCOPE,

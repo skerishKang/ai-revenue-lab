@@ -314,8 +314,12 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                     emit_progress("result")
                     return phone_observation
                 account = _pc_write_result(final["output"])
+                expected_content = None
+                if op == "write" and isinstance(final.get("operation"), dict):
+                    expected_content = final["operation"]
                 verification = verify_pc_action(
                     operation=op, path=path, extra=extra, account=account,
+                    expected_content=expected_content,
                     state=row["state"], termination=final.get("termination"),
                     exit_code=final.get("exit_code"),
                 )
