@@ -147,6 +147,7 @@ def test_phone_move_stages_confirmed_after_existing_gates(monkeypatch):
     state = _phone_state(monkeypatch)
     status, body = _dispatch(state, _base_payload(
         op="move", path="notes.txt", destination="moved.txt", tool_call_ref=MOVE_CALL,
+        confirmed=True,
     ))
     assert status == 200, body
     row, gateway = _staged_gateway(state, body)
@@ -155,6 +156,17 @@ def test_phone_move_stages_confirmed_after_existing_gates(monkeypatch):
         "destination": ROOT + "/moved.txt", "confirmed": True,
     }
     assert row["read_only"] is False
+
+
+def test_phone_move_without_confirmation_is_refused_and_not_staged(monkeypatch):
+    state = _phone_state(monkeypatch)
+    before = dict(state.history_store.rows)
+    status, body = _dispatch(state, _base_payload(
+        op="move", path="notes.txt", destination="moved.txt", tool_call_ref=MOVE_CALL,
+    ))
+    assert status == 403, body
+    assert body["error"]["code"] == "pc_phone_move_unconfirmed"
+    assert state.history_store.rows == before
 
 
 def test_phone_move_with_explicit_unconfirmed_marker_is_refused(monkeypatch):
@@ -167,6 +179,7 @@ def test_phone_move_with_explicit_unconfirmed_marker_is_refused(monkeypatch):
     assert status == 403, body
     assert body["error"]["code"] == "pc_phone_move_unconfirmed"
     assert state.history_store.rows == before
+
 
 
 @pytest.mark.parametrize("overrides", [
