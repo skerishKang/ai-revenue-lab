@@ -236,14 +236,28 @@ async function selectBookInLibrary(dev, title) {
 async function openByContinueButton(dev, book) {
   const p = dev.p;
   await selectBookInLibrary(dev, book.library);
+  /* 서재 단추가 '계속 읽기'로 바뀐 뒤에 누른다. */
+  await p.waitForFunction(() => /계속 읽기/.test(document.getElementById('openBook')?.textContent || ''), null, { timeout: 15000 }).catch(() => {});
   const label = await p.$eval('#openBook', (el) => (el.textContent || '').trim());
   await p.$eval('#openBook', (el) => el.click());
-  await p.waitForFunction(() => {
-    const reader = document.getElementById('reader');
-    const s = typeof __smDynamicReaderState !== 'undefined' ? __smDynamicReaderState : null;
-    return !!(reader && reader.classList.contains('active') && s && (s.mode === 'static' || s.mode === 'remote') &&
-      document.querySelectorAll('#readerPageBody .verse').length > 0);
-  }, null, { timeout: 40000 });
+  try {
+    await p.waitForFunction(() => {
+      const reader = document.getElementById('reader');
+      const s = typeof __smDynamicReaderState !== 'undefined' ? __smDynamicReaderState : null;
+      return !!(reader && reader.classList.contains('active') && s && (s.mode === 'static' || s.mode === 'remote') &&
+        document.querySelectorAll('#readerPageBody .verse').length > 0);
+    }, null, { timeout: 40000 });
+  } catch (error) {
+    const info = await p.evaluate(() => ({
+      screen: document.querySelector('.screen.active')?.id || '',
+      label: (document.getElementById('openBook')?.textContent || '').trim(),
+      resumeReady: document.getElementById('openBook')?.dataset?.resumeReady || '',
+      mode: typeof readerViewMode === 'string' ? readerViewMode : '',
+      verses: document.querySelectorAll('#readerPageBody .verse').length,
+      sections: document.querySelectorAll('#readerPageBody .reader-flow-section').length
+    }));
+    throw new Error(`계속 읽기를 눌렀는데 읽기 화면이 열리지 않음 ${JSON.stringify(info)} (${String(error && error.message).split('\n')[0]})`);
+  }
   await p.waitForFunction(() => document.querySelectorAll('#readerPageBody .reader-flow-section').length > 0, null, { timeout: 15000 }).catch(() => {});
   await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
   await p.waitForTimeout(900);
@@ -415,7 +429,7 @@ test('#10601 (가) 두 기기 이어 보기 자리 · 12가지 + 글자 크기 2
       row.savedRatioSaved === null ? '-' : Number(row.savedRatioSaved).toFixed(4),
       row.savedLocator || '-',
       row.afterRatio === null ? '-' : Number(row.afterRatio).toFixed(4),
-      row.heightSave === null ? '-' : `${row.heightSave}→${row.heightOpen}`,
+      row.heightSave == null ? '-' : `${row.heightSave}→${row.heightOpen ?? '-'}`,
       row.same ? '같음' : '다름',
       row.note || (row.onServer ? '서버에 기록 있음' : '서버 기록 없음')
     ].join(' | '));
