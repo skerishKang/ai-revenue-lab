@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from io import BytesIO
 from typing import Any
 from starlette.responses import JSONResponse
 from .history import HistoryForbidden, validate_conversation_id
@@ -101,10 +102,14 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
             raise ValueError("invalid stored original")
         name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
         suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        capped = False
         if convert_document:
             try:
                 output = await _pc_whole_file_text(name, content, suffix)
             except Exception as exc:
+                if getattr(exc, "code", None) == "pdf_empty_text":
+                    return None, _error(422, "pc_read_document_unreadable",
+                                        "이 PDF에는 읽을 수 있는 글자가 없습니다. 종이를 스캔한 파일로 보입니다.")
                 if not _pc_document_unreadable_error(exc):
                     raise
                 return None, _error(422, "pc_read_document_unreadable",
@@ -122,11 +127,12 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
                 output = encoded[:budget].decode("utf-8", errors="ignore") + marker
                 content = output.encode("utf-8")
                 digest = hashlib.sha256(content).hexdigest()
+                capped = True
             else:
                 content = encoded
                 digest = hashlib.sha256(content).hexdigest()
         else:
-            output = content.decode("utf-8")
+            output = _pc_text_decode(content, suffix)
         if convert_document and (not isinstance(output, str) or not output.strip()):
             return None, _error(422, "pc_read_document_unreadable",
                                 "이 파일은 암호가 걸려 있거나 깨져 있어 읽지 못했습니다.")
@@ -147,10 +153,121 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
         )
         if error is not None:
             return None, error
+    if (image is None and isinstance(body.get("output_ref"), dict)
+            and body["output_ref"].get("truncated") is True):
+        note = (_document_preview_note(suffix, output, body["output_ref"], capped)
+                if convert_document else _text_preview_note(output, body["output_ref"]))
+        if note:
+            body["output"] = body.get("output", "") + note
     if image is not None and "output_ref" not in body:
         projected = output.encode("utf-8")
         digest, content = hashlib.sha256(projected).hexdigest(), projected
     return {**body, "image": image, "content_sha256": digest, "content_bytes": len(content)}, None
+
+
+def _pc_text_decode(content: bytes, suffix: str) -> str:
+    """Decode a plain text read; a Korean Windows TXT may be cp949 instead of UTF-8."""
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        if suffix == ".txt":
+            return content.decode("cp949")
+        raise
+
+
+def _text_preview_note(output: str, ref: dict) -> str:
+    """Tell the model the whole size, what it saw, and how to read the stored middle."""
+    head, tail = str(ref.get("head") or ""), str(ref.get("tail") or "")
+    total_chars, head_chars, tail_chars = len(output), len(head), len(tail)
+    total_bytes = len(output.encode("utf-8"))
+    head_bytes = len(head.encode("utf-8"))
+    tail_bytes = len(tail.encode("utf-8"))
+    handle = ref.get("handle")
+    if not isinstance(handle, str) or not handle or total_chars <= 4096:
+        return ""
+    tail_start = max(head_bytes, total_bytes - tail_bytes)
+    return (f"\n[읽기 안내] 전체 {total_chars:,}자(UTF-8 {total_bytes:,}바이트) 중 "
+            f"앞 {head_chars:,}자와 뒤 {tail_chars:,}자만 보여 주었습니다. "
+            f"가운데를 이어서 읽으려면 claw.pc.read_output을 handle=\"{handle}\", "
+            f"offset={head_bytes}, length=65536으로 호출하세요. "
+            f"offset과 length는 저장된 UTF-8 글의 바이트 위치이며 "
+            f"(현재 본 범위: 0~{head_bytes}, {tail_start}~{total_bytes}), "
+            f"결과의 next_offset으로 계속 읽습니다.")
+
+
+def _document_preview_note(suffix: str, output: str, ref: dict, capped: bool) -> str:
+    """Tell the model the whole size, viewed parts and the next document range."""
+    if suffix == ".xlsx":
+        return ("\n[읽기 안내] 이 엑셀 파일은 시트별로 처음 500개 데이터 행까지만 미리 보여 주었습니다. "
+                "전체 시트 이름과 행 수는 본문 첫머리의 [시트 목록], 다음에 읽을 범위는 [시트 잘림 안내]를 보세요. "
+                "다음 부분은 claw.pc.read_file_chunk에 path, sheet, range를 주어 읽습니다.")
+    head, tail = str(ref.get("head") or ""), str(ref.get("tail") or "")
+    total_units = len(output.encode("utf-16-le")) // 2
+    head_units = len(head.encode("utf-16-le")) // 2
+    tail_units = len(tail.encode("utf-16-le")) // 2
+    tail_start = max(head_units, total_units - tail_units)
+    whole = ("문서 변환 결과가 20,000,000바이트 상한에 걸려 일부만 저장되었습니다"
+             if capped else f"전체 {total_units:,}자입니다")
+    return (f"\n[읽기 안내] {whole}. 지금은 앞 {head_units:,}자(0~{head_units:,})와 "
+            f"뒤 {tail_units:,}자({tail_start:,}~{total_units:,})만 보여 주었습니다. "
+            f"가운데를 이어서 읽으려면 claw.pc.read_file_chunk를 같은 path, "
+            f"offset={head_units}, length=65536으로 호출하세요. "
+            f"offset은 추출된 문서 글자의 위치이며 결과의 next_offset으로 계속 읽습니다.")
+
+
+def _col_letter(index: int) -> str:
+    letters = ""
+    while index > 0:
+        index, left = divmod(index - 1, 26)
+        letters = chr(65 + left) + letters
+    return letters or "A"
+
+
+def _pc_xlsx_sheets_meta(content: bytes) -> list[dict[str, Any]]:
+    """Sheet names, used ranges and row counts, read without loading cell values."""
+    from openpyxl import load_workbook
+    from padiem_ai_core.document_normalization import (
+        _OOXML_MEMBER_BUDGET, _sanitized_ooxml_file, validate_ooxml_archive,
+    )
+
+    source = BytesIO(content)
+    if source.read(8) == bytes.fromhex("d0cf11e0a1b11ae1"):
+        return []
+    source.seek(0)
+    budget = _OOXML_MEMBER_BUDGET.set(None)
+    try:
+        validate_ooxml_archive(source)
+        with _sanitized_ooxml_file(source) as safe:
+            book = load_workbook(safe, read_only=True, keep_links=False)
+            try:
+                rows: list[dict[str, Any]] = []
+                for sheet_name in book.sheetnames:
+                    sheet = book[sheet_name]
+                    try:
+                        dimension = str(sheet.calculate_dimension() or "")
+                    except Exception:
+                        dimension = ""
+                    match = re.fullmatch(
+                        r"([A-Z]{1,3})([1-9][0-9]{0,6})(?::([A-Z]{1,3})([1-9][0-9]{0,6}))?",
+                        dimension,
+                    )
+                    if match:
+                        first_col, first_row = match.group(1), int(match.group(2))
+                        last_col = match.group(3) or first_col
+                        last_row = int(match.group(4) or match.group(2))
+                    else:
+                        first_col, first_row = "A", 1
+                        last_col = _col_letter(max(1, int(getattr(sheet, "max_column", 1) or 1)))
+                        last_row = max(1, int(getattr(sheet, "max_row", 1) or 1))
+                    rows.append({
+                        "name": sheet_name, "first_col": first_col, "last_col": last_col,
+                        "first_row": first_row, "last_row": last_row,
+                    })
+                return rows
+            finally:
+                book.close()
+    finally:
+        _OOXML_MEMBER_BUDGET.reset(budget)
 
 
 def _pc_document_unreadable_error(exc: Exception) -> bool:
@@ -206,7 +323,20 @@ def _pc_xlsx_text(name: str, content: bytes) -> str | None:
     # Canonical extractor sanitizes the archive and pairs data_only values with
     # formulas. Any failure here is converted to the same safe refusal upstream.
     formulas = _extract_xlsx_text(content)
-    parts = []
+    metas = _pc_xlsx_sheets_meta(content)
+    summary = ["[시트 목록]"]
+    for meta in metas:
+        max_row = meta["last_row"]
+        data_rows = max(0, max_row - 1)
+        line = (f"- {meta['name']}: 범위 {meta['first_col']}{meta['first_row']}:"
+                f"{meta['last_col']}{max_row}, 전체 {data_rows}행(머리글 포함 {max_row}행)")
+        if max_row > 501:  # tier-limit-keep: 3 기존 시트 미리보기 500데이터행과 머리글 한 줄
+            next_range = f"{meta['first_col']}502:{meta['last_col']}{max_row}"
+            line += f", 처음 500행 표시, 다음 읽기 sheet=\"{meta['name']}\", range=\"{next_range}\""
+        summary.append(line)
+    show_summary = bool(metas[1:]) or any(
+        meta["last_row"] > 501 for meta in metas)  # tier-limit-keep: 3 기존 시트 미리보기 500데이터행과 머리글 한 줄
+    parts = ["\n".join(summary)] if show_summary else []
     index = 0
     while True:
         try:
@@ -222,7 +352,25 @@ def _pc_xlsx_text(name: str, content: bytes) -> str | None:
         rows = [table.headers, *table.rows]
         parts.append(f"[Sheet: {table.sheet_title}]\n" + "\n".join("\t".join(row) for row in rows))
         if table.truncated:
-            parts.append("[This sheet is truncated by the read limit; the content is incomplete.]")
+            meta = metas[index] if index < len(metas) else None
+            shown = len(table.rows)
+            next_excel_row = 2 + shown
+            if meta is not None:
+                max_row = meta["last_row"]
+                data_rows = max(0, max_row - 1)
+                next_range = f"{meta['first_col']}{next_excel_row}:{meta['last_col']}{max_row}"
+                parts.append(
+                    f"[시트 잘림 안내] '{table.sheet_title}' 시트는 처음 {shown}개 데이터 행"
+                    f"(Excel 2~{1 + shown}행)만 보여 주었습니다. 전체 {data_rows}개 데이터 행"
+                    f"(Excel 1~{max_row}행) 중입니다. 다음 데이터 행 {shown + 1}번째는 "
+                    f"Excel {next_excel_row}행입니다. 다음 부분은 claw.pc.read_file_chunk로 "
+                    f"path, sheet=\"{table.sheet_title}\", range=\"{next_range}\"를 지정해 읽으세요."
+                )
+            else:
+                parts.append(
+                    f"[시트 잘림 안내] '{table.sheet_title}' 시트는 처음 {shown}개 데이터 행만 보여 주었습니다. "
+                    f"다음 부분은 claw.pc.read_file_chunk로 path, sheet, range를 지정해 읽으세요."
+                )
         index += 1
     missing_cache = [line for line in formulas.splitlines() if "(no cached value)" in line]
     if missing_cache:
