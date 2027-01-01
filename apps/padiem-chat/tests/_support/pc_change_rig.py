@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 import re
+import shutil
 from pathlib import Path
 
 from _support import external_ai_rig as external
@@ -95,6 +96,19 @@ def _call(name):
     return event(tool_call=SimpleNamespace(name=name, arguments={}))
 
 
+def _on_disk(value, disk: Path) -> Path:
+    """Map the rig's Windows drive path to the same relative place in the test folder."""
+    text = value.decode() if isinstance(value, bytes) else value
+    normalized = text.replace("\\", "/")
+    root = "C:/disk"
+    if normalized.casefold() == root.casefold():
+        return disk
+    prefix = root.casefold() + "/"
+    if normalized.casefold().startswith(prefix):
+        return disk / normalized[len(root) + 1:]
+    return disk / Path(normalized).name
+
+
 def _stand_in(command, disk):
     op = re.search(r"\$op = '(\w+)'", command)[1]
 
@@ -103,25 +117,55 @@ def _stand_in(command, disk):
         return base64.b64decode(found[1]) if found else None
 
     target = given("target").decode()
-    source = disk / Path(target.replace("\\", "/")).name
+    source = _on_disk(target, disk)
+    destination = None
+    checked = source
     backup = "C:\\backup\\" + source.name if source.is_file() and op != "move" else None
+    ok, reason = True, None
     if op == "write":
         source.write_bytes(given("payload"))
     elif op == "edit":
         source.write_bytes(source.read_bytes().replace(given("oldText"), given("newText")))
     elif op == "move":
-        target = given("destination").decode()
-        source = source.rename(disk / Path(target.replace("\\", "/")).name)
+        destination = given("destination").decode()
+        checked = _on_disk(destination, disk)
+        if not source.is_file() or not checked.parent.is_dir():
+            ok, reason = False, "path_invalid"
+        else:
+            try:
+                if checked.is_dir():
+                    shutil.rmtree(checked)
+                elif checked.exists():
+                    checked.unlink()
+                source.replace(checked)
+            except OSError:
+                ok, reason = False, "path_invalid"
     elif op == "mkdir":
-        source.mkdir()
+        try:
+            if source.is_file():
+                ok, reason = False, "target_exists"
+            else:
+                source.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            ok, reason = False, "path_invalid"
     else:
-        source.unlink()
-    raw = source.read_bytes() if source.is_file() else None
+        try:
+            if source.is_dir():
+                shutil.rmtree(source)
+            else:
+                source.unlink()
+        except OSError:
+            ok, reason = False, "path_invalid"
+    raw = checked.read_bytes() if op != "delete" and checked.is_file() else None
     digest = hashlib.sha256(raw).hexdigest() if raw is not None and op in ("write", "edit") else None
-    account = {"ok": True, "op": op, "reason": None, "target": target, "backup": backup, "bytes": len(raw or b""),
+    account = {"ok": ok, "op": op, "reason": reason,
+               "target": destination if op == "move" and ok and destination else target,
+               "backup": backup, "bytes": len(raw or b""),
                "verification": {
-                   "version": 1, "status": "observed", "source_exists": op not in ("move", "delete"),
-                   "target_exists": op != "delete", "target_is_file": raw is not None,
+                   "version": 1, "status": "observed",
+                   "source_exists": source.exists() if op == "move" else op not in ("move", "delete"),
+                   "target_exists": checked.exists() if op != "delete" else False,
+                   "target_is_file": checked.is_file() if op != "delete" else raw is not None,
                    "target_bytes": None if raw is None else len(raw), "target_sha256": digest,
                    "backup_exists": True if backup else None, "backup_is_file": True if backup else None,
                    **({"edit_verified": True} if op == "edit" else {}),
