@@ -14,7 +14,7 @@ async def receive_result_attempt(history, wire, bundle):
     # Lane verification validates kind-specific data before the nonce is consumed.
     if bundle["summary"] == "untrusted-result":
         return _error(400, "oracle_mesh_result_untrusted"), None, b""
-    raw = bundle["desktop_blob"]
+    raw = bundle.get("read_blob") if bundle.get("read_blob") is not None else bundle["desktop_blob"]
     if raw is None:
         try:
             raw = wire["content_utf8"].encode("utf-8")

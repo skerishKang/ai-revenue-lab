@@ -292,6 +292,10 @@ _PC_FILES_DOWNSTREAM_STAGE = {
     "oracle_mesh_file_root_unavailable": "pc_files_root_unavailable",
     "oracle_mesh_file_path_invalid": "pc_files_path_invalid",
     "oracle_mesh_file_search_invalid": "pc_files_search_invalid",
+    "oracle_mesh_file_format_unsupported": "pc_file_format_unsupported",
+    "oracle_mesh_file_xlsx_table_missing": "pc_xlsx_table_missing",
+    "oracle_mesh_file_xlsx_table_invalid": "pc_xlsx_table_invalid",
+    "oracle_mesh_file_xlsx_append_invalid": "pc_xlsx_append_invalid",
     "oracle_mesh_file_call_invalid": "pc_files_call_invalid",
     "oracle_mesh_workspace_unavailable": "pc_files_workspace_unavailable",
     "oracle_mesh_run_stopped": "pc_run_stopped",
@@ -483,6 +487,10 @@ _PC_REFUSAL_HINTS = {
     ),
     # #9124-13: one sentence for a member's write with no parent folder.
     "pc_write_parent_missing": "부모 폴더가 없습니다.",
+    "pc_file_format_unsupported": "문서(.docx)와 PDF(.pdf)는 이 도구로 만들 수 없습니다. 엑셀(.xlsx)은 마크다운 표로, 글 파일은 글로 저장해 주세요.",
+    "pc_xlsx_table_missing": "엑셀로 저장할 마크다운 표가 없어 저장하지 않았습니다.",
+    "pc_xlsx_table_invalid": "마크다운 표 모양이 올바르지 않아 저장하지 않았습니다.",
+    "pc_xlsx_append_invalid": "엑셀(.xlsx) 파일은 덧붙이기로 저장할 수 없습니다.",
     "pc_write_access_denied": PC_ACCESS_DENIED_ANSWER,
     "pc_write_recycle_unavailable": PC_RECYCLE_UNAVAILABLE_ANSWER,
     # #8037: the share command's own 20 s bound closed it. The network share

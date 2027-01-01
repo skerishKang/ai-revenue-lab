@@ -70,6 +70,10 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
     range_result = (is_command and isinstance(call_ref, str)
                     and call_ref.startswith(payload["run_id"] + ":read_file_chunk:"))
     force_handle = mode == "job_output"
+    file_name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+    file_suffix = "." + file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
+    convert_document = (dispatch.get("kind") == "read" and file_suffix in
+                        {".docx", ".hwpx", ".pdf", ".xlsx"})
     cid = validate_conversation_id((run or {}).get("conversation_id"))
     if not cid:
         return None, _error(404, "oracle_mesh_run_unavailable")
@@ -78,7 +82,7 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
                                        revision_ref=dispatch["revision_ref"])
         reference = getattr(history, "reference_pc_original", None)
         size = dispatch.get("result_bytes")
-        if (callable(reference) and is_command and not range_result and type(size) is int
+        if (callable(reference) and is_command and not convert_document and not range_result and type(size) is int
                 and (size > 4096 or force_handle)):
             target = await _output_device(history, uid=uid, dispatch=dispatch, device_id=device_id,
                                           run_id=payload["run_id"])
@@ -95,7 +99,37 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
         if (not isinstance(content, bytes) or hashlib.sha256(content).hexdigest() != digest
                 or digest != dispatch.get("result_sha256")):
             raise ValueError("invalid stored original")
-        output = content.decode("utf-8")
+        name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if convert_document:
+            try:
+                output = await _pc_whole_file_text(name, content, suffix)
+            except Exception as exc:
+                if not _pc_document_unreadable_error(exc):
+                    raise
+                return None, _error(422, "pc_read_document_unreadable",
+                                    "이 파일은 암호가 걸려 있거나 깨져 있어 읽지 못했습니다.")
+            if output is None:
+                return None, _error(422, "pc_read_document_unreadable",
+                                    "이 파일은 암호가 걸려 있거나 깨져 있어 읽지 못했습니다.")
+            # Office/PDF extraction can expand beyond the source byte cap. Keep
+            # the existing read budget and say plainly when the returned text is partial.
+            from .oracle_mesh_pc_paths import PC_FILES_READ_MAX_BYTES
+            encoded = output.encode("utf-8")
+            if len(encoded) > PC_FILES_READ_MAX_BYTES:
+                marker = "\n[내용이 읽기 제한으로 잘렸습니다. 전체 내용이 아닙니다.]"
+                budget = max(0, PC_FILES_READ_MAX_BYTES - len(marker.encode("utf-8")))
+                output = encoded[:budget].decode("utf-8", errors="ignore") + marker
+                content = output.encode("utf-8")
+                digest = hashlib.sha256(content).hexdigest()
+            else:
+                content = encoded
+                digest = hashlib.sha256(content).hexdigest()
+        else:
+            output = content.decode("utf-8")
+        if convert_document and (not isinstance(output, str) or not output.strip()):
+            return None, _error(422, "pc_read_document_unreadable",
+                                "이 파일은 암호가 걸려 있거나 깨져 있어 읽지 못했습니다.")
     except Exception:
         return None, _error(503, "oracle_mesh_original_unavailable")
     image = None
@@ -117,6 +151,83 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
         projected = output.encode("utf-8")
         digest, content = hashlib.sha256(projected).hexdigest(), projected
     return {**body, "image": image, "content_sha256": digest, "content_bytes": len(content)}, None
+
+
+def _pc_document_unreadable_error(exc: Exception) -> bool:
+    from padiem_ai_core.document_normalization import DocumentNormalizationError
+    return isinstance(exc, DocumentNormalizationError) and exc.code in {
+        "ooxml_malformed", "ooxml_encrypted", "ooxml_invalid_xml",
+        "docx_missing_part", "docx_empty", "hwpx_missing_part", "hwpx_empty",
+        "pdf_invalid", "pdf_encrypted", "pdf_empty_text", "pdf_page_text_invalid",
+        "xlsx_invalid", "xlsx_empty", "xlsx_no_sheets", "xlsx_no_headers",
+        "invalid_binary_payload",
+    }
+
+
+async def _pc_whole_file_text(name: str, content: bytes, suffix: str) -> str | None:
+    """Extract supported whole-file reads through Chat's existing isolated readers."""
+    from .document_read_threads import read_document_off_loop
+    if suffix == ".xlsx":
+        return await read_document_off_loop(_pc_xlsx_text, name, content)
+    if (suffix in {".docx", ".hwpx"} and not content.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))):
+        return None
+    if suffix == ".pdf" and not content.startswith(b"%PDF-"):
+        return None
+    return await read_document_off_loop(_pc_document_suffix_text, name, content, suffix)
+
+
+def _pc_document_suffix_text(name: str, content: bytes, suffix: str) -> str | None:
+    """Select the binary parser by verified suffix, never by text sniffing."""
+    from padiem_ai_core.document_normalization import (
+        _extract_docx_blocks, extract_hwpx_text, _extract_pdf_text,
+    )
+    if suffix == ".docx":
+        text, segments = _extract_docx_blocks(content)
+        marked = []
+        for segment in segments:
+            locator = getattr(segment, "locator", None)
+            kind = getattr(locator, "kind", None) if locator is not None else None
+            if locator is not None and getattr(kind, "value", None) == "row":
+                marked.append(f"[DOCX table row {locator.value}; source evidence]\n{segment.text}")
+            else:
+                marked.append(segment.text)
+        return "\n".join(marked) or text
+    if suffix == ".hwpx":
+        return extract_hwpx_text(content)
+    if suffix == ".pdf":
+        return _extract_pdf_text(content)
+    return None
+
+
+def _pc_xlsx_text(name: str, content: bytes) -> str | None:
+    """Render each bounded worksheet; formula cells without caches stay explicit."""
+    from padiem_ai_core.document_normalization import read_xlsx_table, _extract_xlsx_text
+
+    # Canonical extractor sanitizes the archive and pairs data_only values with
+    # formulas. Any failure here is converted to the same safe refusal upstream.
+    formulas = _extract_xlsx_text(content)
+    parts = []
+    index = 0
+    while True:
+        try:
+            table = read_xlsx_table(
+                name=name, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                payload=content, sheet_index=index,
+            )
+        except Exception as exc:
+            from padiem_ai_core.document_normalization import DocumentNormalizationError
+            if isinstance(exc, DocumentNormalizationError) and exc.code == "xlsx_sheet_missing":
+                break
+            raise
+        rows = [table.headers, *table.rows]
+        parts.append(f"[Sheet: {table.sheet_title}]\n" + "\n".join("\t".join(row) for row in rows))
+        if table.truncated:
+            parts.append("[This sheet is truncated by the read limit; the content is incomplete.]")
+        index += 1
+    missing_cache = [line for line in formulas.splitlines() if "(no cached value)" in line]
+    if missing_cache:
+        parts.append("[Formula cells without cached values]\n" + "\n".join(missing_cache))
+    return "\n\n".join(parts) or None
 
 
 def _engine_pc_job_response(response: JSONResponse, mode: str) -> JSONResponse:

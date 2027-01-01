@@ -120,7 +120,7 @@ class _Store:
         if row is None or row.get("user_id") != user_id:
             return None
         data = self.originals.get(dispatch_id)
-        return None if data is None else (data, row["result_sha256"])
+        return None if data is None else (data, hashlib.sha256(data).hexdigest())
 
 
 def _links(*, second: bool = False, revoke: bool = False, roots: tuple[str, ...] = (QUARTERLY,)):
