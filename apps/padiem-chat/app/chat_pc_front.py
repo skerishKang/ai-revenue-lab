@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -17,7 +18,7 @@ async def answer_pc_session_or_attachment(
     "네"가 답한 PC 질문은 ``request.state.pc_confirmation_text``에, 카드인지 가릴 바로 앞 답은
     ``request.state.pc_answered_texts``에 남긴다.
     """
-    from .chat_pc_drive import answered_text, confirmation_followup
+    from .chat_pc_drive import answered_text, confirmation_card, confirmation_followup
     from .chat_pc_session import handle_owner_turn
 
     session_response = await handle_owner_turn(
@@ -26,12 +27,17 @@ async def answer_pc_session_or_attachment(
         client_run_id=raw.get("pc_run_id"))
     if session_response is not None:
         return session_response
+    request.state.pc_confirmation_is_card = (
+        (confirmation_card(messages, user_text) or confirmation_card(stored_messages, user_text)) is not None
+    )
     request.state.pc_confirmation_text = (
         confirmation_followup(messages, user_text)
         or confirmation_followup(stored_messages, user_text)
     )
     request.state.pc_answered_texts = (
         answered_text(messages, user_text), answered_text(stored_messages, user_text))
+    if request.state.pc_confirmation_text is not None:
+        request.state.pc_answered_texts = (request.state.pc_confirmation_text,)
     return None
 
 
@@ -101,6 +107,7 @@ async def chat_pc_front(
     from .request_contract import declared_util_scope
 
     request.state.pc_confirmation_text = None
+    request.state.pc_confirmation_is_card = False
     if uid is None or store is None or project_turn or declared_util_scope(raw) is not None:
         return legacy_turn_error(request, raw)
     response = await answer_pc_session_or_attachment(
@@ -135,6 +142,7 @@ def used_card_answered(request: Any) -> bool:
         for text in getattr(request.state, "pc_answered_texts", ()) if text is not None)
     if used:
         request.state.pc_confirmation_text = None
+        request.state.pc_confirmation_is_card = False
     request.state.used_pc_card = used
     return used
 
@@ -160,6 +168,9 @@ def _as_chat_stream(response: JSONResponse, timing: Any) -> Any:
     return _api_chat_stream_response(frames())
 
 
+_READ_CONFIRM = re.compile(r"(?:읽을까요|읽어|볼까요|목록|열까요|확인할까요)")
+
+
 def pressed_pc_tools(request: Any, tools: tuple, user_text: str, *, other_tools: tuple) -> tuple[tuple, str]:
     """(건넬 PC 도구, 도구 고르기). 분명한 PC 일이나 PC 질문의 "네"이면 도구를 꼭 부르게 한다."""
     from .chat_pc_drive import PC_EDIT_TOOL_DEFINITION, PC_WRITE_TOOL_DEFINITION, pc_task_intent, pc_write_intent
@@ -171,6 +182,12 @@ def pressed_pc_tools(request: Any, tools: tuple, user_text: str, *, other_tools:
     asked = getattr(request.state, "pc_confirmation_text", None) if is_affirmative_reply(user_text) else None
     # 서버가 물은 질문의 "네"에는 그 작업의 도구를 건넨다. 실행해도 되는지는 엔진이 질문과 견주어 정한다.
     wanted = change_tool(asked) or ("files_write" if pc_write_intent(asked) else None)
+    if getattr(request.state, "pc_confirmation_is_card", False) and asked is not None:
+        if wanted in {"files_write", "files_edit"}:
+            chosen = PC_EDIT_TOOL_DEFINITION if wanted == "files_edit" else PC_WRITE_TOOL_DEFINITION
+            return (chosen,), "required" if not other_tools else "auto"
+        if _READ_CONFIRM.search(asked):
+            return tuple(tool for tool in tools if tool.name not in {"files_write", "files_edit"}), "auto"
     tools += tuple(tool for tool in (PC_WRITE_TOOL_DEFINITION, PC_EDIT_TOOL_DEFINITION)
                    if tool.name == wanted and tool not in tools)
     pressed = not other_tools and (asked is not None or pc_task_intent(user_text))

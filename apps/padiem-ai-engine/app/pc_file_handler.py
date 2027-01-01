@@ -165,11 +165,17 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                                     "destination": extra.get("destination")})
         dispatch_id = resume_dispatch
         if dispatch_id is None:
-            dispatched = await _signed_files_call(
-                service=service, request_factory=request_factory, secret=secret,
-                owner=owner, mode="dispatch",
-                payload={"op": op, "path": path, "tool_call_ref": tool_call_ref, **extra},
-            )
+            try:
+                dispatched = await _signed_files_call(
+                    service=service, request_factory=request_factory, secret=secret,
+                    owner=owner, mode="dispatch",
+                    payload={"op": op, "path": path, "tool_call_ref": tool_call_ref, **extra},
+                )
+            except ToolHandlerError as exc:
+                if exc.code != "pc_run_stopped":
+                    raise
+                return {"ok": False, "event": "pc_run_stopped", "stage": "pc_run_stopped",
+                        "stopped_by_owner": True, "tool_dispatched": False}
             dispatch = dispatched.get("dispatch")
             if (
                 not isinstance(dispatch, dict)
@@ -310,6 +316,12 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 # in flight, not independently verified OS process creation.
                 emit_progress("executing")
             if row.get("state") in ("done", "failed") and op in ("write", "edit", "move", "delete", "mkdir"):
+                if row.get("termination") == "cancelled":
+                    emit_progress("result")
+                    return {
+                        "ok": False, "event": "pc_run_stopped", "stage": "pc_run_stopped",
+                        "stopped_by_owner": True, "execution_confirmed": False,
+                    }
                 from app.pc_action_verification import mutation_observation, verify_pc_action
 
                 final = await _final_result()

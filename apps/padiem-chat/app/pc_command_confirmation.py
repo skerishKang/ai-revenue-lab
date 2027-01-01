@@ -100,7 +100,7 @@ async def consume_card_row(store, *, user_id, run_id, action, now, cutoff, attac
     )
 
 _AFFIRMATIVE = re.compile(
-    r"^\s*(?:네|예|응|그래|맞아|진행해|실행해|확인|yes|ok|okay|go ahead)[.!。]?\s*$",
+    r"^\s*(?:(?:네|예)\s*,\s*진행|네|예|응|그래|맞아|진행해|실행해|확인|yes|ok|okay|go ahead)[.!。]?\s*$",
     re.I,
 )
 

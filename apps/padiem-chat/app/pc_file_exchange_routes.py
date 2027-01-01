@@ -1310,7 +1310,7 @@ async def _failed_result(request: Request, uid: str, dispatch: dict[str, Any]) -
                 return _error(422, "pc_file_" + code)
     termination = dispatch.get("termination")
     if termination == "output_too_large":
-        return _error(422, "pc_dispatch_failed", "파일이 커서 가져올 수 없습니다.")
+        return _error(422, "pc_file_too_large", "파일이 커서 가져올 수 없습니다.")
     if termination in _PC_FAILURE_ENDINGS:
         return _error(422, "pc_dispatch_failed")
     return _error(502, "pc_dispatch_failed")

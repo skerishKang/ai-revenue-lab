@@ -49,6 +49,7 @@ from .conversation_routes import (
     api_conversation_update,
     api_conversations,
 )
+from .answer_table_xlsx_routes import ANSWER_TABLE_XLSX_PATH, answer_table_xlsx
 
 from .desktop_conversation_routes import (
     DESKTOP_CONVERSATION_DETAIL_PATH,
@@ -71,6 +72,7 @@ def register_chat_routes(routes: list) -> None:
         Route("/api/conversations", api_conversations, methods=["GET"]),
         Route("/api/conversations/search", api_conversation_search, methods=["GET"]),
         Route("/api/conversations/{conversation_id}", api_conversation_detail, methods=["GET", "DELETE"]),
+        Route(ANSWER_TABLE_XLSX_PATH, answer_table_xlsx, methods=["GET"]),
         # #7175: owner-scoped rename/pin. Same path, mutating method only.
         Route("/api/conversations/{conversation_id}", api_conversation_update, methods=["PATCH"]),
         # #9911: owner-scoped conversation trash restore/permanent delete.
