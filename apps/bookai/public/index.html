@@ -1987,6 +1987,9 @@ function contextPreviewEntries(context){
     ...__smUserMemories.filter(m=>m.context===context).map(m=>({
       kind:m.kind==='ai'?'AI 기억':'내 메모',
       text:storyMemoryDisplayText(m.body),
+      answer:storyMemoryDisplayText(m.body),
+      question:m.kind==='ai'?storyMemoryDisplayText(m.question||''):'',
+      isAi:m.kind==='ai',
       source:storyMemoryDisplayText(m.source||m.context),
       jump:()=>jumpToUserMemory(m)
     })),
@@ -3744,7 +3747,8 @@ function renderUserMemoryList(){
   host.innerHTML='';
   items.forEach(m=>{
     const row=document.createElement('div');
-    row.className='user-memory-entry';
+    const isAi=m.kind==='ai';
+    row.className='user-memory-entry'+(isAi?' user-memory-ai':'');
     row.style.setProperty('--memory-accent',memoryKindAccent(m.kind));
     const semanticType=inferUserMemorySemanticType(m);
     const entityTags=entityTagsForText([m.title,m.body,m.quote,m.question].join(' '));
@@ -3766,7 +3770,12 @@ function renderUserMemoryList(){
       host.append(row);
       return;
     }
-    main.onclick=()=>jumpToUserMemory(m);
+    if(isAi){
+      main.setAttribute('aria-expanded','false');
+      main.onclick=()=>row.querySelector('.user-memory-toggle')?.click();
+    }else{
+      main.onclick=()=>jumpToUserMemory(m);
+    }
 
     const actions=document.createElement('div');
     actions.className='user-memory-actions';
@@ -3780,12 +3789,33 @@ function renderUserMemoryList(){
     del.onclick=e=>{e.stopPropagation();deleteUserMemory(m.id)};
 
     actions.append(edit,del);
-    row.append(main,actions);
+    if(isAi){
+      const toggle=document.createElement('button');
+      toggle.type='button';
+      toggle.className='user-memory-toggle';
+      toggle.textContent='전체 보기';
+      toggle.setAttribute('aria-expanded','false');
+      toggle.onclick=e=>{
+        e.stopPropagation();
+        const open=row.classList.toggle('is-open');
+        main.setAttribute('aria-expanded',String(open));
+        toggle.setAttribute('aria-expanded',String(open));
+        toggle.textContent=open?'접기':'전체 보기';
+      };
+      const detail=document.createElement('div');
+      detail.className='user-memory-ai-detail';
+      detail.innerHTML=`${m.question?`<div class="user-memory-question"><b>물은 질문</b><span>${escapeHtml(storyMemoryDisplayText(m.question))}</span></div>`:''}<button type="button" class="user-memory-jump">본문으로 가기</button>`;
+      detail.querySelector('.user-memory-jump').onclick=e=>{e.stopPropagation();jumpToUserMemory(m)};
+      row.append(main,actions,toggle,detail);
+    }else{
+      row.append(main,actions);
+    }
     host.append(row);
   });
   applyMemoryFilter(__smMemoryFilter);
   if(__smFocusedMemoryKey)renderMemoryFocus(__smFocusedMemoryKey);
   if(__smMemoryScope==='global')renderGlobalMemoryOverview();
+  if(typeof renderAnnotationMemoryList==='function')renderAnnotationMemoryList();
 }
 function closeMemoryNoteComposer(){
   const box=document.getElementById('memoryNoteComposer');
@@ -4089,7 +4119,8 @@ function renderAnnotationMemoryList(){
  const clearNotice=()=>{if(notice){notice.hidden=true;notice.replaceChildren();}};
  const items=__smAnnotations.filter(a=>a.context===__smCurrentReaderLabel).slice(-8).reverse();
  if(!items.length){
-   const currentMarks=storyMemoryAllMarks().filter(a=>a.context===__smCurrentReaderLabel).length;
+   const currentMarks=storyMemoryAllMarks().filter(a=>a.context===__smCurrentReaderLabel).length+
+     __smUserMemories.filter(m=>m.context===__smCurrentReaderLabel).length;
    const globalCount=globalMemoryStats().memories;
    if(currentMarks===0&&globalCount>0){
      if(notice){
@@ -4620,6 +4651,12 @@ function __smDismissCompanionEmptyState(){
    empty.setAttribute('aria-hidden','true');
  }
 }
+function __smScrollChatToMessage(node){
+ const t=document.getElementById('chatThread');
+ if(!t||!node)return;
+ const top=t.scrollTop+(node.getBoundingClientRect().top-t.getBoundingClientRect().top)-6;
+ t.scrollTop=Math.max(0,top);
+}
 function appendUserMessage(text,packet=null){
  __smDismissCompanionEmptyState();
  const t=document.getElementById('chatThread');
@@ -4627,13 +4664,14 @@ function appendUserMessage(text,packet=null){
  if(packet?.quote){
    d.innerHTML=`<span>${escapeHtml(text)}</span><small class="msg-source-packet"><q>${escapeHtml(packet.quote.slice(0,120))}${packet.quote.length>120?'…':''}</q>${escapeHtml(storyMemoryDisplayText(packet.source||__smCurrentReaderLabel))}</small>`;
  }else d.textContent=text;
- t.append(d);t.scrollTop=t.scrollHeight;
+ t.append(d);__smScrollChatToMessage(d);
 }
 function __smRouteLabel(route){
   return ({KNOWN_FACT:'✓ 확인된 기억',SUPPORTED_TEXT:'✓ 본문 근거',INTERPRETATION:'△ 해석',UNKNOWN:'? 미확인'})[route]||'✓ 기억';
 }
 const __smRouteBadgeKo={KNOWN_FACT:'기억 확인',SUPPORTED_TEXT:'본문 근거',INTERPRETATION:'해석 표시',UNKNOWN:'미확인'};
 function appendAIMessage(title,body,source='현재 본문 · DB 우선',meta={}){
+ if(typeof body==='string'&&window.storyMemoryStripLeadingAddressV1)body=window.storyMemoryStripLeadingAddressV1(body);
  __smDismissCompanionEmptyState();
  const t=document.getElementById('chatThread');
  const d=document.createElement('div');d.className='msg ai';
@@ -4660,7 +4698,9 @@ function appendAIMessage(title,body,source='현재 본문 · DB 우선',meta={})
    d.insertBefore(box,save);
  }
  __smDecorateAIAnswerEntities(d,title,body);
- t.append(d);t.scrollTop=t.scrollHeight;
+ t.append(d);
+ const users=t.querySelectorAll('.msg.user');
+ if(users.length)__smScrollChatToMessage(users[users.length-1]);
  return d;
 }
 function askPreset(key){
@@ -8719,7 +8759,7 @@ window.storyMemoryStaticWorkKeys=STORYMEMORY_STATIC_WORK_KEYS;
 <script type="application/x-bookai" data-bookai-script src="storymemory-annotation-store-v1.js"></script>
 <script type="application/x-bookai" data-bookai-script id="smal-js" src="storymemory-annotation-ui-v1.js"></script>
 <script type="application/x-bookai" data-bookai-script id="sm-context-harness-v1" src="storymemory-context-harness-v1.js"></script>
-<script type="application/x-bookai" data-bookai-script src="storymemory-locator-progress-v1.js"></script>
+<script src="storymemory-locator-progress-v1.js"></script>
 <script type="application/x-bookai" data-bookai-script id="sm-knowledge-ceiling-v1" src="storymemory-knowledge-ceiling-policy-v1.js"></script>
 <script type="application/x-bookai" data-bookai-script id="sm-bounded-companion-packet-v1" src="storymemory-bounded-companion-packet-v1.js"></script>
 <script type="application/x-bookai" data-bookai-script id="sm-companion-adapter-v1" src="storymemory-companion-adapter-v1.js"></script>

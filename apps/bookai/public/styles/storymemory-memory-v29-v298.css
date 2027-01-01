@@ -864,7 +864,7 @@
   margin:3px 0 12px;
 }
 .memory-rail .global-memory-overview.show{display:block}
-#reader .memory-rail :is(.rail-rule-label,.user-memory-main b,.user-memory-main small,.annotation-entry small,.annotation-entry b,.annotation-entry span,.memory-scope-toggle button,.global-context-preview small,.global-context-preview b,.annotation-memory-entry small,.annotation-memory-entry b,.memory-search-wrap button){
+#reader .memory-rail :is(.rail-rule-label,.user-memory-main b,.user-memory-main small,.user-memory-toggle,.user-memory-question b,.global-ai-question b,.global-ai-toggle-label,.annotation-entry small,.annotation-entry b,.annotation-entry span,.memory-scope-toggle button,.global-context-preview small,.global-context-preview b,.annotation-memory-entry small,.annotation-memory-entry b,.memory-search-wrap button){
   font-size:12px;line-height:1.45;letter-spacing:normal;
 }
 #reader .memory-rail :is(button,input,.pill){min-height:44px;min-width:44px}
@@ -874,7 +874,7 @@
 #reader .memory-rail .annotation-entry-actions{flex-wrap:wrap}
 #reader .memory-rail .memory-search-wrap{display:flex;align-items:center}
 #reader .memory-rail .memory-filter-nav{row-gap:6px}
-#reader .memory-rail :is(.user-memory-main p,.global-memory-stat span,.global-context-main strong,.global-context-main small,.global-context-counts i,.global-context-preview button,.global-view-toggle button,.memory-provenance-row span,.memory-section-head button,.annotation-entry-actions button,.user-memory-actions button){
+#reader .memory-rail :is(.user-memory-main p,.user-memory-toggle,.global-memory-stat span,.global-context-main strong,.global-context-main small,.global-context-counts i,.global-context-preview button,.global-view-toggle button,.memory-provenance-row span,.memory-section-head button,.annotation-entry-actions button,.user-memory-actions button){
   font-size:12px;line-height:1.45;letter-spacing:normal;
 }
 #reader .memory-rail .global-context-counts{flex-wrap:wrap;gap:4px}
@@ -2004,4 +2004,38 @@ body.global-memory-scope .system-memory{
   }
   #today .today-top{grid-template-columns:auto auto minmax(0,1fr);gap:8px}
   #today .today-primary{height:44px}
+}
+
+/* #10631 저장한 AI 답은 그 자리에서 펼친다. 색은 읽기 테마 변수만 쓴다. */
+.msg.ai .save-ai-memory{margin-bottom:4px}
+.user-memory-ai .user-memory-main{padding-right:11px}
+.user-memory-ai .user-memory-main>b{min-height:44px;padding-right:104px}
+.user-memory-ai .user-memory-body{max-height:4.4em;overflow:hidden}
+.user-memory-ai.is-open .user-memory-body{max-height:none;overflow:visible}
+.user-memory-ai-detail{display:none;padding:0 11px 10px}
+.user-memory-ai.is-open .user-memory-ai-detail{display:block}
+.user-memory-toggle{display:inline-flex;align-items:center;justify-content:center;margin:0 11px 9px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--sm-ai-answer-bg);color:var(--sm-ai-answer-ink);font:600 12px/1.45 var(--sm-pill);letter-spacing:0}
+.user-memory-question,.global-ai-question{margin:0 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sm-ai-answer-bg);color:var(--sm-ai-answer-ink)}
+.user-memory-question b,.global-ai-question b{display:block;margin:0 0 4px;color:var(--sm-memory-muted);font:600 12px/1.45 var(--sm-pill);letter-spacing:.04em}
+.user-memory-jump,.global-context-preview .global-ai-jump{display:inline-flex;align-items:center;justify-content:center;width:auto;border:1px solid var(--line);border-radius:999px;background:var(--sm-ai-answer-bg);color:var(--sm-ai-answer-ink);padding:0 12px;font:600 12px/1.45 var(--sm-pill);letter-spacing:0}
+.global-ai-entry{border-top:1px solid var(--line);padding-top:7px}
+.global-ai-entry+.global-ai-entry,.global-ai-entry+button,button+.global-ai-entry{margin-top:6px}
+.global-context-preview .global-ai-entry-toggle{width:100%;border:0;background:transparent;padding:0;text-align:left;color:var(--sm-rail-ink);font:400 12px/1.45 var(--sm-body-ko);letter-spacing:0}
+.global-ai-toggle-label{display:inline-flex;align-items:center;margin-left:6px;color:var(--sm-memory-muted);font:600 12px/1.45 var(--sm-pill)}
+.global-ai-entry-detail{padding-top:7px}
+.global-ai-entry-detail[hidden]{display:none}
+.global-ai-answer{margin:0 0 7px;color:var(--sm-ai-answer-ink)}
+.global-context-preview .global-ai-jump{display:inline-flex;width:auto}
+
+#reader .memory-rail .user-memory-ai:not(.is-open) .user-memory-body{font-size:12px;line-height:1.45;letter-spacing:normal}
+#reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-family:var(--sm-body-ko);font-size:17px;line-height:1.68;color:var(--sm-ai-answer-ink);letter-spacing:-.01em}
+body.smr-fs-sm #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:15.5px}
+body.smr-fs-lg #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:18.5px}
+body.smr-fs-xl #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:20.5px}
+@media(max-width:768px){
+  #reader .memory-rail :is(.user-memory-jump,.global-ai-jump,.user-memory-toggle,.global-ai-entry-toggle){min-height:44px}
+  #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:16px}
+  body.smr-fs-sm #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:14.5px}
+  body.smr-fs-lg #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:17.5px}
+  body.smr-fs-xl #reader .memory-rail :is(.user-memory-ai.is-open .user-memory-body,.user-memory-ai.is-open .user-memory-body p,.user-memory-question,.user-memory-question span,.global-ai-question,.global-ai-question span,.global-ai-answer,.global-ai-answer p){font-size:20px}
 }

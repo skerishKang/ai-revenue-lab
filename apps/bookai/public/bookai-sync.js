@@ -59,7 +59,7 @@
     // Replay the last millisecond: several records may share a timestamp,
     // including a record uploaded after the previous pull finished.
     since = Math.max(0, since - 1);
-    let limit = 500, incomplete = null;
+    let limit = 500, incomplete = null, merged = false;
     for (;;) {
       const data = await request(endpoint + '?since=' + since + '&limit=' + limit,
         {method:'GET'}, id, generation);
@@ -69,9 +69,12 @@
       // below can finish that bucket without requiring a negative cursor.
       if (data.more && !data.records.length) throw Error('sync_cursor_not_advancing');
       assertSession(id, generation);
-      await db.merge(id, data.records);
+      if (await db.merge(id, data.records)) merged = true;
       assertSession(id, generation);
-      if (!data.more) { await db.setCursor(id, data.next_since); return; }
+      if (!data.more) {
+        await db.setCursor(id, data.next_since);
+        return merged;
+      }
       // Never advance beyond a partially received timestamp. Re-read its
       // boundary with a larger limit until all equal-time records fit.
       const boundary = Math.max(0, data.next_since - 1);
@@ -103,13 +106,21 @@
     if (rows.length) result.push(rows);
     return {batches:result,oversized};
   }
-  async function run(id, generation, fromStart) {
+  async function run(id, generation, fromStart, retry = true) {
     lastResult = {state:'syncing'};
     await db.flush();
     assertSession(id, generation);
     await db.bindAccount(id);
     await pull(id, generation, fromStart);
-    const pending = await db.pending(id), upload = batches(pending);
+    let pending = await db.pending(id);
+    // A slow device can have added a chapter behind the incremental cursor.
+    // Read that row before replacing it, not just after the POST.
+    if (!fromStart && pending.some(row => root.BookAIRecords?.isProgress(row))) {
+      await pull(id, generation, true);
+      pending = await db.pending(id);
+    }
+    const upload = batches(pending);
+    let merged = false;
     for (const batch of upload.batches) {
       const data = await request(endpoint, {
         method:'POST', headers:{'content-type':'application/json'},
@@ -127,14 +138,18 @@
       if (kept.size) {
         // A winning remote revision can predate this device's cursor.
         // Download it before acknowledging the rejected local revision.
-        await pull(id, generation, true);
+        if (await pull(id, generation, true)) merged = true;
         assertSession(id, generation);
         await db.acknowledge(id, batch.filter(row => kept.has(row.record_id)), data.kept_newer);
       }
     }
     // Offline uploads can have timestamps older than an already advanced cursor.
     // Reconcile all records after an upload; ordinary edit checks remain incremental.
-    await pull(id, generation, upload.batches.length > 0);
+    if (await pull(id, generation, upload.batches.length > 0)) merged = true;
+    // Reconciliation after the outbox snapshot can produce a new revision.
+    // Retry only once; leave continuing contention in the durable outbox.
+    if (merged && retry) return run(id, generation, true, false);
+    if (merged) return lastResult = {state:'queued',reason:'progress_changed'};
     lastResult = upload.oversized.length
       ? {state:'queued',reason:'record_exceeds_sync_limit',remaining:upload.oversized.length}
       : {state:'synced',at:Date.now(),uploaded:pending.length};

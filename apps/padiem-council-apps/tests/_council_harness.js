@@ -2110,8 +2110,9 @@ const SCENARIOS = {
     storedFiles.length = 0;
     requests.length = 0;
     const NL = String.fromCharCode(10);
-    stored("1월 회의.txt", "회의 일시: 2026-01-05T10:00" + NL + "첫 기록", "text/plain", null, null, "meeting");
-    stored("3월 회의.txt", "회의 일시: 2026-03-12T10:00" + NL + "둘째 기록", "text/plain", null, null, "meeting");
+    const year = new Date().getFullYear();
+    stored("1월 회의.txt", "회의 일시: " + year + "-01-05T10:00" + NL + "첫 기록", "text/plain", null, null, "meeting");
+    stored("3월 회의.txt", "회의 일시: " + year + "-03-12T10:00" + NL + "둘째 기록", "text/plain", null, null, "meeting");
     stored("지난 축사.txt", "지난 축사 본문", "text/plain", null, null, "speech");
     // 2026-11-05: the 한글 copy "내 PC에 저장" uploads carries the same kind (for
     // the Chat library) — it is not a second manuscript and stays off the list.
@@ -2140,12 +2141,11 @@ const SCENARIOS = {
     const bookPrompt = chatPayloads[calls] ? chatPayloads[calls].messages[0].content : "";
 
     // quick ranges fill the two dates and run the selection
-    const year = new Date().getFullYear();
     const thisYear = archive.querySelectorAll(".council-book-quick").find((b) => text(b) === "올해");
     await thisYear.dispatch("click");
     await sleep(80);
     const periodStatus = text(find(s, "councilBookPeriodStatus"));
-    const selectedAfterQuick = archive.querySelectorAll(".council-book-check").filter((cb) => cb.checked).length;
+    const selectedAfterQuick = archive.querySelectorAll(".council-book-check").filter((cb) => cb.checked).length, start = find(s, "councilBookStart").value, end = find(s, "councilBookEnd").value;
 
     // a stored speech opens with the naming note
     const speechOpen = find(s, "councilSpeechSaved").querySelectorAll(".council-saved-open")[0];
@@ -2163,7 +2163,7 @@ const SCENARIOS = {
     await sleep(30);
     const snsBody = find(s, "councilSnsOutput").value;
     const snsNotice = text(find(s, "councilSnsNotice"));
-    return { before, afterMove, bookPrompt, year, periodStatus, selectedAfterQuick,
+    return { before, afterMove, bookPrompt, year, start, end, periodStatus, selectedAfterQuick,
              speechNotice, speechBody, speechLabels, snsLabels, snsBody, snsNotice,
              alerts, pageErrors };
   },

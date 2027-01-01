@@ -14,9 +14,15 @@
   function identity(item, index) {
     return String(item.id || item.clientRecordId || ('legacy-' + index));
   }
+  // Reading the before/after pair for one work uses the same deterministic ID.
+  // Cache only the last work key and its ID, never its contents or owner.
+  let lastWork;
   async function id(key, slot) {
+    if (key === PROGRESS && lastWork && lastWork.slot === slot) return lastWork.id;
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key + '\n' + slot));
-    return 'bookai-' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    const result = 'bookai-' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    if (key === PROGRESS) lastWork = {slot, id:result};
+    return result;
   }
   function book(item, slot, locator) {
     if (item.book_id || item.bookId || item.current_work_key || item.contentId)
@@ -46,6 +52,36 @@
         updated_at: Math.max(0, Math.trunc(Number(item.updatedAt || item.clientUpdatedAt || item.createdAt) || 0)),
         deleted: false};
     }));
+  }
+  function isProgress(row) {
+    return row?.kind === 'progress' && row.payload._bookai.key === PROGRESS;
+  }
+  function isProgressAlias(row, slot) {
+    const locator = row.locator;
+    return locator === row.payload.value.furthest_read_locator && locator.includes(':') &&
+      root.storyMemoryLocatorWorkFamilyV1?.(locator) === slot.toLowerCase() &&
+      row.book_id === book({}, slot, locator);
+  }
+  // Callers resolve the account slot first. Only live rows for one work can be joined.
+  function reconcile(local, incoming, incomingBase) {
+    if (!local) return incoming;
+    if (local.deleted || incoming.deleted || !isProgress(local) || !isProgress(incoming)) {
+      return incoming.updated_at > local.updated_at ? incoming : local;
+    }
+    const slot = local.payload._bookai.slot;
+    if (slot !== incoming.payload._bookai.slot) return local;
+    if (local.book_id !== incoming.book_id && (local.record_id !== incoming.record_id ||
+        !isProgressAlias(local, slot) || !isProgressAlias(incoming, slot))) return local;
+    const base = incomingBase ? incoming : local;
+    const extra = incomingBase ? local : incoming;
+    const value = root.storyMemoryReadingProgress.mergeProgress(base.payload.value, extra.payload.value,
+      extra.updated_at > base.updated_at);
+    if (value === base.payload.value) return base;
+    const stamp = Math.max(local.updated_at, incoming.updated_at) + 1;
+    const locator = value.furthest_read_locator || base.locator;
+    const book_id = locator === extra.locator ? extra.book_id : base.book_id;
+    return {...base, book_id, locator, updated_at:stamp,
+      payload:{...base.payload, value:{...value, updatedAt:stamp}}};
   }
   function isPurgedRecord(record) {
     return !!(record && record.payload && record.payload.purged === true);
@@ -122,5 +158,5 @@
       apply({record_id:'local',book_id:'local',locator:'local',kind:'note',updated_at:0,deleted:true,
         payload:{_bookai:{key,mode,slot},value}},entries);
   }
-  root.BookAIRecords = Object.freeze({records, apply, valid, shape, patch, recordId: id, isPurgedRecord});
+  root.BookAIRecords = Object.freeze({records, apply, valid, shape, patch, recordId: id, isPurgedRecord, isProgress, reconcile});
 })(window);

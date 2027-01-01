@@ -324,6 +324,7 @@ body.council-body {
 }
 .council-more > summary,
 .council-book-period-more > summary,
+.council-book-changes-more > summary,
 .council-pc-ref-toggle {
   display: flex;
   box-sizing: border-box;
@@ -345,9 +346,11 @@ body.council-body {
 }
 .council-more > summary::after,
 .council-book-period-more > summary::after,
+.council-book-changes-more > summary::after,
 .council-pc-ref-toggle::after { content: "▼"; flex: 0 0 auto; }
 .council-more[open] > summary::after,
 .council-book-period-more[open] > summary::after,
+.council-book-changes-more[open] > summary::after,
 .council-pc-ref-wrap.is-open .council-pc-ref-toggle::after { content: "▲"; }
 .council-more[open] .council-more-body { margin-top: 8px; }
 .council-book-period-more[open] .council-book-period { margin-top: 8px; }
@@ -2681,7 +2684,9 @@ html.council-in-workspace .council-card.active {
    SNS 의 '새로 시작할까요?' 와 같은 모양이다. */
 .council-archive-open-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 6px 0; border: 1px solid color-mix(in srgb, var(--text) 55%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--text) 6%, var(--council-surface) 94%); }
 .council-archive-open-confirm[hidden] { display: none; }
-.council-archive-open-text { flex: 1 1 100%; margin: 0; color: var(--text); font-size: 14px; line-height: 1.45; }
+/* #10641: 목록 안의 바른 요소(li)로 들어가므로 목록 기호를 지운다. */
+li.council-archive-open-confirm { list-style: none; }
+.council-archive-open-text { flex: 1 1 100%; margin: 0; color: var(--text); font-size: 14px; line-height: 1.45; word-break: keep-all; }
 .council-archive-open-confirm button { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 44px; padding: 9px 16px; border: 1px solid color-mix(in srgb, var(--text) 75%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, var(--council-surface) 92%); color: var(--text); font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; }
 .council-archive-open-confirm button:hover { background: color-mix(in srgb, var(--text) 14%, var(--council-surface) 86%); }
 .council-nav {
@@ -3999,6 +4004,42 @@ html[data-style="dark"] .council-book-period input {
 }
 .council-book-notes h3 { margin: 0 0 6px; font-size: 15px; }
 .council-book-notes-list p { margin: 4px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+/* #10641: '고친 곳 보기' — 안내 아래 접기. '기간으로 고르기'와 같은 모양을 쓴다.
+   이 목록은 본문·복사·저장·내려받기에 들어가지 않는다. */
+.council-book-changes-more { margin: 8px 0 4px; min-width: 0; }
+.council-book-changes-more[hidden] { display: none; }
+.council-book-changes-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.council-book-change {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--council-border);
+  border-radius: 12px;
+  background: var(--council-surface);
+  color: var(--council-text);
+}
+/* #10641: 다크에서는 문장 상자 테두리가 묻혀 상자끼리 이어져 보인다. 경계만 밝힌다(라이트는 그대로). */
+html[data-style="dark"] .council-book-change { border-color: var(--tone-5); }
+.council-book-change-kind { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--council-muted); }
+.council-book-change-line { margin: 4px 0; font-size: 14px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.council-book-change-tag {
+  display: inline-block;
+  margin-inline-end: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--council-border);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--council-muted);
+}
+.council-book-change-before .council-book-change-text { text-decoration: line-through; text-decoration-thickness: 1px; }
+.council-book-change-after .council-book-change-text { font-weight: 650; }
 /* #10580 가: on a phone the three SNS media tabs keep one line even with a ✓
    on all three. Only the inner padding and gaps shrink; the label stays 16px
    and every tab stays 44px tall. */

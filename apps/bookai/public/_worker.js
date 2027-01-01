@@ -50,6 +50,9 @@ function removeThoughtBlocksReported(value) {
 function removeThoughtBlocks(value) {
   return removeThoughtBlocksReported(value).text;
 }
+function stripLeadingAddressRole(value) {
+  return String(value ?? "").replace(/^\s*(?:(?:사랑하는|친애하는)\s+)?(?:독자\s*님들?|독자\s*여러분|독자들)(?:\s*께)?\s*(?:[,，:：!！]\s*|\r?\n+)/, "");
+}
 function answerTruncationReason(payload, visible, cutHere, budgetTokens) {
   if (cutHere || payload?.answer_truncated === true) return "thought_unclosed";
   const usage = payload?.metadata?.usage;
@@ -815,7 +818,7 @@ export default {
           return { ok: false, status: 502, body: { ok: false, error: "engine_permission_projection_invalid" } };
         }
         const removed = removeThoughtBlocksReported(payload.answer);
-        const answer = removed.text;
+        const answer = stripLeadingAddressRole(removed.text);
         if (!answer.trim()) {
           logAskFailure("ingress_invalid_response");
           return { ok: false, status: 502, body: { ok: false, error: "ingress_invalid_response" } };
@@ -848,7 +851,7 @@ export default {
             if (outside.length) spoilerFolds.push({ books: outside.map((item) => item.label), text: paragraph.text });
             else visible.push(paragraph.text);
           }
-          const visibleAnswer = visible.join("\n\n") ||
+          const visibleAnswer = stripLeadingAddressRole(visible.join("\n\n")) ||
             "읽은 범위 안에서는 이 질문에 답할 내용이 아직 없어요. 더 보기를 누르면 읽지 않은 범위의 내용을 확인할 수 있어요.";
           return { ok: true, status: 200, body: {
             ok: true,
