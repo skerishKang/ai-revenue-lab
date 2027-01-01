@@ -206,15 +206,23 @@ def _text_preview_with_note(output: str, ref: dict, note: str) -> str:
     head = str(ref.get("head") or "")
     tail = str(ref.get("tail") or "")
     separator = "\n...\n" if ref.get("truncated") else ""
-    available = max(0, 4095 - len(note) - len(separator))
+    available = 4095 - len(note) - len(separator)
+    if available < 0:
+        available = 0
     fitted_ref = ref
     fitted = preview
     fitted_note = note
     for _ in range(4):
-        keep_head = min(len(head), available // 2)
-        keep_tail = min(len(tail), max(0, available - keep_head))
+        keep_head = available // 2
+        if keep_head > len(head):
+            keep_head = len(head)
+        keep_tail = available - keep_head
+        if keep_tail > len(tail):
+            keep_tail = len(tail)
         if keep_head + keep_tail < available:
-            keep_head = min(len(head), available - keep_tail)
+            keep_head = available - keep_tail
+            if keep_head > len(head):
+                keep_head = len(head)
         fitted_ref = {
             **ref,
             "head": head[:keep_head],
@@ -225,7 +233,9 @@ def _text_preview_with_note(output: str, ref: dict, note: str) -> str:
         total = len(fitted) + len(fitted_note)
         if total <= 4095:
             return fitted + fitted_note
-        available = max(0, available - (total - 4095))
+        available = available - (total - 4095)
+        if available < 0:
+            available = 0
     return fitted + fitted_note
 
 
