@@ -179,7 +179,10 @@ def pressed_pc_tools(request: Any, tools: tuple, user_text: str, *, other_tools:
 
     if not tools or getattr(request.state, "used_pc_card", False):
         return (), "auto"
-    asked = getattr(request.state, "pc_confirmation_text", None) if is_affirmative_reply(user_text) else None
+    from .chat_pc_drive import is_collision_question
+
+    question = getattr(request.state, "pc_confirmation_text", None)
+    asked = question if (is_affirmative_reply(user_text) or is_collision_question(question)) else None
     # 서버가 물은 질문의 "네"에는 그 작업의 도구를 건넨다. 실행해도 되는지는 엔진이 질문과 견주어 정한다.
     wanted = change_tool(asked) or ("files_write" if pc_write_intent(asked) else None)
     if getattr(request.state, "pc_confirmation_is_card", False) and asked is not None:

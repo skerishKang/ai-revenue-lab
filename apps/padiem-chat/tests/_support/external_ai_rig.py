@@ -162,6 +162,11 @@ def _stand_in(command, disk):
     target, added = (base64.b64decode(one[1]) for one in found)
     target = target.decode()
     path = disk / Path(target).name
+    if ("throw 'padiem target exists'" in command.split("$verification")[0] and path.is_file()):
+        account = {"ok": False, "op": "write", "reason": "target_exists", "target": target,
+                   "backup": None, "bytes": 0,
+                   "verification": {"version": 1, "status": "observed"}}
+        return "PADIEM_PC_ACCOUNT=" + base64.b64encode(json.dumps(account).encode()).decode(), 0
     path.write_bytes((path.read_bytes() if path.exists() else b"") + added)
     raw = path.read_bytes()
     account = {"ok": True, "op": "write", "reason": "", "target": target, "backup": None, "bytes": len(raw), "verification": {

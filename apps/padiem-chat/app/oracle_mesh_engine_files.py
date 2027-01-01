@@ -443,6 +443,8 @@ def _file_write_content(payload, job_operation):
         return None, False, _error(422, "oracle_mesh_file_content_invalid")
     if "append" in payload and type(payload["append"]) is not bool:
         return None, False, _error(422, "oracle_mesh_file_mode_invalid")
+    if "no_overwrite" in payload and type(payload["no_overwrite"]) is not bool:
+        return None, False, _error(422, "oracle_mesh_file_mode_invalid")
     append = payload.get("append") is True
     path = payload.get("path")
     lowered = path.lower() if isinstance(path, str) else ""
@@ -490,8 +492,9 @@ def _file_write_content(payload, job_operation):
             return None, False, _error(422, code, str(exc) or None)
     else:
         # A new .ps1 with Korean text needs its BOM to run under Windows PowerShell
-        # 5.1. The bytes are fixed here, once: the command writes them, the pinned
-        # size and digest describe them, and the verifier compares against them.
+        # 5.1; a new UTF-8 CSV needs one so Excel shows Korean cells. The bytes
+        # are fixed here, once: the command writes them, the pinned size and
+        # digest describe them, and the verifier compares against them.
         raw = pc_written_bytes(path, content.encode("utf-8"), append=append)
     if job_operation is not None:
         job_operation.update(expected_bytes=len(raw), expected_sha256=hashlib.sha256(raw).hexdigest())
@@ -835,6 +838,7 @@ async def _engine_pc_files_call_dispatch(
                 append=append,
                 replace_all=bool(payload.get("replace_all")),
                 allow_create_parents=op == "write" and await _admin_can_create_write_parents(request, uid),
+                no_overwrite=(op == "write" and not append and payload.get("no_overwrite") is True),
             )
             response = await dispatch_oracle_mesh_command_intent(
                 request, command=command,
@@ -1030,7 +1034,7 @@ async def _engine_pc_files_call_verify(
         # because `mode` in this body already names the transport leg.
         # #8953 4B: a search page names its cursor and size only when it pages.
         optional_fields = {
-            "write": {"append"}, "search": {"cursor", "page_size", "cancel"},
+            "write": {"append", "no_overwrite"}, "search": {"cursor", "page_size", "cancel"},
             "list": {"depth", "offset", "cursor", "recursive"},
             # #9758: a move or copy may carry its confirmation word; the phone
             # lane requires true, the PC lane ignores it.

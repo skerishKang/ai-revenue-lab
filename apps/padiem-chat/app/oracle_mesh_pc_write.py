@@ -210,7 +210,7 @@ def _pc_write_rollback(*, allow_create_parents: bool) -> str:
 
 def _pc_write_operation_body(
     *, op: str, append: bool, replace_all: bool, backup_step: str,
-    target_missing: str, allow_create_parents: bool,
+    target_missing: str, allow_create_parents: bool, no_overwrite: bool = False,
 ) -> str:
     """분기 단계: 덮어쓰기·추가·편집·폴더·이동·삭제 중 하나를 고른다."""
     rollback = _pc_write_rollback(allow_create_parents=allow_create_parents)
@@ -238,6 +238,23 @@ def _pc_write_operation_body(
             + missing_parent
             + ("; $appendLength = $payload.Length" if allow_create_parents else "")
             + " } else { $appendLength = $payload.Length };"
+            " $temp = $target + '.padiem-write';"
+            " [IO.File]::WriteAllBytes($temp, $payload);"
+            " Move-Item -LiteralPath $temp -Destination $target -Force;"
+            " $bytes = $payload.Length;"
+            " $ok = $true; $reason = $null }"
+            " catch { if ($reason -eq 'failed') { $reason = 'path_invalid' }"
+            + rollback +
+            " }"
+        )
+    elif op == "write" and no_overwrite:
+        body = (
+            "try {"
+            " if (Test-Path -LiteralPath $target -PathType Leaf)"
+            " { $reason = 'target_exists'; throw 'padiem target exists' };"
+            " if (-not (Test-Path -LiteralPath "
+            "([IO.Path]::GetDirectoryName($target)))) {"
+            + missing_parent + " };"
             " $temp = $target + '.padiem-write';"
             " [IO.File]::WriteAllBytes($temp, $payload);"
             " Move-Item -LiteralPath $temp -Destination $target -Force;"
@@ -415,7 +432,7 @@ def _pc_write_command(
     destination: str | None = None, content_b64: str | None = None,
     old_text_b64: str | None = None, new_text_b64: str | None = None,
     append: bool = False, replace_all: bool = False,
-    allow_create_parents: bool = False,
+    allow_create_parents: bool = False, no_overwrite: bool = False,
 ) -> str:
     """Build one write, move or delete step for the paired PC.
 
@@ -474,6 +491,7 @@ def _pc_write_command(
         backup_step=backup_step,
         target_missing=target_missing,
         allow_create_parents=allow_create_parents,
+        no_overwrite=no_overwrite and op == "write" and not append,
     )
     _pc_write_record_statements(
         statements, body=body, link_refusal=link_refusal, append=append, edit=op == "edit",

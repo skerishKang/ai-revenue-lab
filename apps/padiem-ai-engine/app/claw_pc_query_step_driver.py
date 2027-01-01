@@ -583,6 +583,27 @@ class ActionGuardedPCQueryStepDriver(PcPlanContinuationMixin, StructuredPCQueryS
         from kagent.pc_browser_tools import BROWSER_TOOL_IDS
 
         gateway = getattr(self, "_pc_gateway", None)
+        if isinstance(getattr(self, "scope_state", None), dict):
+            self.scope_state["write_overwrite_check"] = False
+        records = getattr(getattr(self, "_action_harness", None), "records", ())
+        from app.pc_action_delegation import (
+            collision_question, negative_reply_after_question,
+        )
+        if negative_reply_after_question(records):
+            return self._finish("알겠습니다. 파일을 그대로 두었어요.", "stopped")
+        if observations and isinstance(observations[-1], Mapping):
+            latest = observations[-1]
+            latest_output = latest.get("output")
+            latest_verification = (latest_output.get("action_verification")
+                                   if isinstance(latest_output, Mapping) else None)
+            if (latest.get("tool_id") == PC_WRITE_FILE_TOOL_ID
+                    and isinstance(latest_verification, Mapping)
+                    and latest_verification.get("status") == "failed"
+                    and latest_verification.get("reason") == "target_exists"):
+                target = (getattr(self, "_last_write_path", None)
+                          or latest_verification.get("path")
+                          or (latest_output.get("target") if isinstance(latest_output, Mapping) else None))
+                return self._finish(collision_question(target), "needs_confirmation")
         pending = browser_pending_question(observations)
         if pending:
             if gateway is not None:
@@ -679,6 +700,14 @@ class ActionGuardedPCQueryStepDriver(PcPlanContinuationMixin, StructuredPCQueryS
         if invocation.tool_id in REMOTE_TOOL_IDS:
             from app.pc_remote_tools import record_remote_admission
             record_remote_admission(self, invocation.tool_id, invocation.arguments)
+        if invocation.tool_id == PC_WRITE_FILE_TOOL_ID:
+            from app.pc_action_delegation import confirmed_collision_action
+            self._last_write_path = invocation.arguments.get("path")
+            overwrite_confirmed = confirmed_collision_action(
+                invocation.tool_id, invocation.arguments, harness.records)
+            appending = invocation.arguments.get("mode") == "append"
+            if isinstance(getattr(self, "scope_state", None), dict):
+                self.scope_state["write_overwrite_check"] = not overwrite_confirmed and not appending
         return selected
 
 
