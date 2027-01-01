@@ -313,6 +313,7 @@ def test_only_plain_finished_answers_release_the_work_card(browser_page) -> None
       const calendarJson = finish({done: undefined, answer: '본문',
         native_calendar: {ok: true, operation: 'read', items: []}});
       const connector = finish({tool: {id: 'connector'}});
+      const ordinaryTool = finish({done: true, answer: '검색 결과를 정리했습니다.', tool: {id: 'web_search'}});
       const work = {session, confirmation, calendarStream, calendarJson, connector};
       const missing = Object.keys(work).filter(key => !work[key].card ||
         work[key].chip !== (key === 'session' ? '완료' : '결과 보고 없음'));
@@ -328,10 +329,14 @@ def test_only_plain_finished_answers_release_the_work_card(browser_page) -> None
                    finish({turn_status: 'in_progress'}), finish({turn_status: 'needs_confirmation'})]
                   .map(turn => turn.card),
         toolUnknown: tool.chip === '결과 보고 없음',
+        ordinaryToolComplete: ordinaryTool.chip === '완료',
+        ordinaryToolCard: ordinaryTool.card,
       };
     }""")
     # 기대값: 진행 중에는 보이고 보통 답만 완료 뒤 상자 전체가 사라진다.
     assert result["live"] is True
     assert result["retained"] == [True] * 13
     assert result["toolUnknown"] is True
+    assert result["ordinaryToolComplete"] is True
+    assert result["ordinaryToolCard"] is True
     assert result["normal"] == [False, False, False]
