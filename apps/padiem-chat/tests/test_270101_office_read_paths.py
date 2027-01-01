@@ -34,6 +34,7 @@ from app.pc_helper_result_store import _result as helper_result
 from kagent.local_agent_oracle_mesh_executor import (
     OracleMeshDispatch, OracleMeshExecutor,
 )
+from padiem_ai_core.output_store import OutputStore
 from padiem_ai_core.pc_file_result import PC_ORIGINAL_FILE_MEDIA
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 
@@ -274,3 +275,140 @@ def test_ai_document_read_helper_queue_chat_to_engine(monkeypatch, tmp_path, suf
     result = _engine_output(store, final_row)
     assert EXPECTED[suffix] in result["output"]
     assert "PADIEM_PC_FILE_ERROR" not in result["output"]
+
+
+def _long_text(prefix: str, middle: str, suffix: str, total: int = 20_000) -> str:
+    filler = total - len(prefix) - len(middle) - len(suffix)
+    left = filler // 2
+    return prefix + "가" * left + middle + "나" * (filler - left) + suffix
+
+
+def _lane_docx(text: str) -> bytes:
+    output = BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>" + text + "</w:t></w:r></w:p></w:body></w:document>",
+        )
+    return output.getvalue()
+
+
+def _lane_xlsx() -> bytes:
+    from openpyxl import Workbook
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Data"
+    sheet.append(["번호", "값"])
+    for i in range(1, 1201):
+        sheet.append([i, f"값-{i}"])
+    output = BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
+def _attach_long_output(store, tmp_path):
+    outputs = OutputStore(tmp_path / "lane-outputs")
+
+    async def store_pc_output(*, user_id, subject_id, run_id, device_id,
+                              dispatch_id="", content, source=""):
+        owner = f"{user_id}|{subject_id}|{run_id}|{device_id}"
+        return outputs.store(content, owner=owner, source=source or "test")
+
+    store.store_pc_output = store_pc_output
+
+
+def _engine_output_long(store, dispatch_row: dict) -> dict:
+    result, error = asyncio.run(_engine_pc_result_body(
+        store, uid=STORE_OWNER, payload={"subject_id": "sub-test", "run_id": STORE_RUN},
+        dispatch=dispatch_row, run={"conversation_id": CONVERSATION},
+        device_id="dev", mode="result", limits=MEMBER_LIMITS,
+    ))
+    assert error is None, error.body
+    return result
+
+
+def _lane_helper(tmp_path, monkeypatch, raw: bytes, suffix: str) -> dict:
+    ref = _chat_read_ref(monkeypatch, suffix)
+    nonce = "m" * 32
+    store, _bucket, row = _setup_store(tmp_path, ref, suffix, nonce)
+    _attach_long_output(store, tmp_path)
+    job = {
+        "dispatch_id": row["dispatch_id"], "nonce": nonce, "node_ref": row["node_ref"],
+        "kind": "read", "status": "ok", "exit_code": 0,
+        "stdout_b64": base64.b64encode(raw).decode("ascii"),
+        "stdout_sha256": hashlib.sha256(raw).hexdigest(),
+        "stderr_b64": "", "stderr_sha256": hashlib.sha256(b"").hexdigest(),
+        "tool_request_ref": ref,
+    }
+    built = helper_result(job, {"dispatch_id": row["dispatch_id"], "node_ref": row["node_ref"]}, raw, b"")
+    assert built is not None
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        history_store=store, oracle_mesh_return_source=None, pc_device_pairing_store=None,
+    )))
+    answer = asyncio.run(result_routes.store_helper_result(request, store, built[0], built[1]))
+    assert answer.status_code == 200, answer.body
+    final_row = asyncio.run(store.get_oracle_mesh_dispatch_for_owner(
+        user_id=STORE_OWNER, dispatch_id=row["dispatch_id"]))
+    return _engine_output_long(store, final_row)
+
+
+def _lane_executor(tmp_path, monkeypatch, raw: bytes, suffix: str) -> dict:
+    ref = _chat_read_ref(monkeypatch, suffix)
+    nonce = "n" * 32
+    store, _bucket, row = _setup_store(tmp_path, ref, suffix, nonce)
+    _attach_long_output(store, tmp_path)
+    dispatch_row = asyncio.run(store.get_oracle_mesh_dispatch_for_owner(
+        user_id=STORE_OWNER, dispatch_id=row["dispatch_id"]))
+    executor, sent = _executor_with_raw(raw)
+    dispatch = OracleMeshDispatch(
+        dispatch_id=row["dispatch_id"], nonce=nonce, node_ref=row["node_ref"],
+        file_path=READ_ROOT + "/sample." + suffix, command_id=row["command_id"],
+        run_id=STORE_RUN, kind="read", tool_request_ref=dispatch_row["tool_request_ref"],
+    )
+    outcome = executor.execute(dispatch)
+    assert outcome.exit_code == 0, (suffix, outcome.body)
+    executor.submit(dispatch, outcome)
+    header, blob = _frame(sent[-1][1])
+    assert blob == raw
+    assert header["content_blob_media_type"] == PC_ORIGINAL_FILE_MEDIA
+    wire = {**header, "dispatch_id": row["dispatch_id"], "nonce": nonce, "node_ref": row["node_ref"]}
+    resp, bundle = asyncio.run(projection._oracle_mesh_read_result_outcome(dispatch_row, blob, wire))
+    assert resp is None, resp.body
+    resp, claimed, stored_raw = asyncio.run(receive_result_attempt(store, wire, bundle))
+    assert resp is None, resp.body
+    message_id = result_message_id(
+        conversation_id=CONVERSATION, command_id=row["command_id"], revision_ref=row["revision_ref"],
+    )
+    asyncio.run(store_result_attempt(
+        store, claimed, CONVERSATION, message_id, stored_raw, PC_ORIGINAL_FILE_MEDIA,
+    ))
+    asyncio.run(store.finish_oracle_mesh_dispatch(
+        dispatch_id=row["dispatch_id"], outcome="done",
+        receipt_ref=claimed["receipt_ref"], original_message_id=message_id,
+    ))
+    final_row = asyncio.run(store.get_oracle_mesh_dispatch_for_owner(
+        user_id=STORE_OWNER, dispatch_id=row["dispatch_id"]))
+    return _engine_output_long(store, final_row)
+
+
+@pytest.mark.parametrize("lane", ["helper", "executor"])
+def test_long_docx_preview_note_arrives_through_both_real_lanes(tmp_path, monkeypatch, lane):
+    raw = _lane_docx(_long_text("BEGIN-LANE|", "|MIDDLE-LANE|", "|END-LANE|"))
+    result = (_lane_helper if lane == "helper" else _lane_executor)(
+        tmp_path, monkeypatch, raw, "docx")
+    output = result["output"]
+    assert "BEGIN-LANE" in output and "END-LANE" in output
+    assert "전체 20,000자" in output and "offset=1638" in output
+    assert "claw.pc.read_file_chunk" in output
+
+
+@pytest.mark.parametrize("lane", ["helper", "executor"])
+def test_long_xlsx_sheet_rows_note_arrives_through_both_real_lanes(tmp_path, monkeypatch, lane):
+    raw = _lane_xlsx()
+    result = (_lane_helper if lane == "helper" else _lane_executor)(
+        tmp_path, monkeypatch, raw, "xlsx")
+    output = result["output"]
+    assert "[시트 목록]" in output and "Data" in output
+    assert "1200행" in output and 'range="A502:B1201"' in output
+    assert "claw.pc.read_file_chunk" in output
