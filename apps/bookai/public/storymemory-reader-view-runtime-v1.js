@@ -81,12 +81,60 @@
     return {locator:node.locator,offset:clampRatio((line-node.top)/node.height),node};
   }
 
+  /* 같은 locator 의 조각들이 하나의 문단이다. 화면이 좁으면 한 문단이 여러 조각으로 나뉜다.
+     조각 안의 위치가 아니라 문단 전체(조각 높이의 합, 조각 사이 빈칸은 넣지 않음) 안의 위치를 잰다. */
+  function flowLocatorPieces(cache,locator){
+    const pieces=[];
+    for(let i=0;i<cache.nodes.length;i++)if(cache.nodes[i].locator===locator)pieces.push(cache.nodes[i]);
+    return pieces;
+  }
+  function flowPiecesHeight(pieces){
+    let total=0;
+    for(let i=0;i<pieces.length;i++)total+=pieces[i].height;
+    return total;
+  }
+  /* 조각 하나와 그 안의 위치로 문단 전체 위치를 낸다. */
+  function flowPieceToParagraphOffset(pieces,node,within){
+    const total=flowPiecesHeight(pieces);
+    if(!(total>0))return 0;
+    let before=0;
+    for(let i=0;i<pieces.length;i++){
+      if(pieces[i]===node)break;
+      before+=pieces[i].height;
+    }
+    return clampRatio((before+clampRatio(within)*node.height)/total);
+  }
+  /* 문단 전체 위치에서 조각 하나와 그 안의 위치를 찾는다. 조각 수가 달라도 맞는다. */
+  function flowParagraphOffsetToSpot(pieces,offset){
+    const total=flowPiecesHeight(pieces);
+    if(!(total>0)||!pieces.length)return null;
+    let left=clampRatio(offset)*total;
+    for(let i=0;i<pieces.length;i++){
+      const node=pieces[i];
+      const last=i===pieces.length-1;
+      if(left<=node.height||last){
+        const within=node.height>0?clampRatio(left/node.height):0;
+        return {node,within};
+      }
+      left-=node.height;
+    }
+    return null;
+  }
+  /* 캐시만 보고 문단 전체 기준 위치를 낸다. 스크롤 중에 다시 재지 않는다. */
+  function flowAnchorForLine(cache,line){
+    const hit=flowAnchorAtLine(cache,line);
+    if(!hit)return null;
+    const pieces=flowLocatorPieces(cache,hit.locator);
+    const within=clampRatio((line-hit.node.top)/hit.node.height);
+    return {locator:hit.locator,offset:flowPieceToParagraphOffset(pieces,hit.node,within),node:hit.node,pieces:pieces.length};
+  }
+
   function flowAnchorSnapshot(){
     if(!document.getElementById('reader')?.classList.contains('active'))return null;
     const pair=flowScrollPair();
     if(!pair)return null;
     const {inner}=pair;
-    const hit=flowAnchorAtLine(flowAnchorNodes(pair),inner.scrollTop+FLOW_TOP_LINE_PX);
+    const hit=flowAnchorForLine(flowAnchorNodes(pair),inner.scrollTop+FLOW_TOP_LINE_PX);
     if(!hit)return null;
     flowLastAnchor={locator:hit.locator,offset:hit.offset};
     const layout={height:inner.scrollHeight,width:inner.clientWidth,viewport:inner.clientHeight,lineHeight:flowAnchorNodes(pair).lineHeight||0};
@@ -118,12 +166,14 @@
       &&Math.abs(now.lineHeight-Number(anchor.lineHeight||0))<=1;
     /* 배치가 저장할 때와 같으면 지금처럼 scrollRatio 로 연다. */
     if(same)return null;
-    const node=now.nodes.find(n=>n.locator===anchor.locator);
+    /* 같은 locator 조각을 모두 모아 문단 전체 위치로 맞는 조각을 찾는다. 조각 수가 달라도 맞는다. */
+    const pieces=flowLocatorPieces(now,anchor.locator);
+    if(!pieces.length)return null;
+    const spot=flowParagraphOffsetToSpot(pieces,Number(anchor.offset));
     /* 절을 못 찾거나 새 칸이 없는 옛 기록이면 scrollRatio 로 연다. */
-    if(!node)return null;
+    if(!spot)return null;
     const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
-    const offset=clampRatio(anchor.offset);
-    return Math.max(0,Math.min(max,node.top+node.height*offset-FLOW_TOP_LINE_PX));
+    return Math.max(0,Math.min(max,spot.node.top+spot.node.height*spot.within-FLOW_TOP_LINE_PX));
   }
 
   function flowRatioNow(inner){
@@ -153,7 +203,7 @@
     /* 창 크기·방향은 배치가 이미 바뀐 뒤에 통보된다. 그때는 바뀌기 전에 잡아 둔 맨 위 절을 쓴다. */
     if(cache&&cache.signature!==sig&&flowLastAnchor)return {locator:flowLastAnchor.locator,offset:flowLastAnchor.offset};
     const use=cache||flowAnchorNodes(pair);
-    const hit=flowAnchorAtLine(use,inner.scrollTop+FLOW_TOP_LINE_PX);
+    const hit=flowAnchorForLine(use,inner.scrollTop+FLOW_TOP_LINE_PX);
     return hit?{locator:hit.locator,offset:hit.offset}:null;
   }
 
@@ -166,12 +216,13 @@
     const inner=pair.inner;
     flowAnchorCache=null;
     const cache=flowAnchorNodes(pair);
-    const node=cache.nodes.find(n=>n.locator===anchor.locator);
-    if(!node)return false;
-    const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
+    const pieces=flowLocatorPieces(cache,anchor.locator);
+    if(!pieces.length)return false;
     const raw=Number(anchor.offset);
-    const offset=Number.isFinite(raw)?(raw<0?0:(raw>1?1:raw)):0;
-    const wanted=node.top+node.height*offset-FLOW_TOP_LINE_PX;
+    const spot=flowParagraphOffsetToSpot(pieces,Number.isFinite(raw)?(raw<0?0:(raw>1?1:raw)):0);
+    if(!spot)return false;
+    const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
+    const wanted=spot.node.top+spot.node.height*spot.within-FLOW_TOP_LINE_PX;
     flowSetScrollTop(inner,wanted<0?0:(wanted>max?max:wanted));
     return true;
   }
@@ -221,6 +272,7 @@
      payload.flowLayoutHeight=anchor.height;
      payload.flowLayoutWidth=anchor.width;
      payload.flowLayoutViewport=anchor.viewport;
+     payload.flowLineHeight=anchor.lineHeight;
    }
  }
  try{BookAIStorage.setItem(readerProgressStorageKey(),JSON.stringify(payload))}catch(_){}
