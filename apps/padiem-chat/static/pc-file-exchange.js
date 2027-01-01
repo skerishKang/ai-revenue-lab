@@ -64,7 +64,6 @@
     pc_files_output_too_large: "pc-exchange-file-too-large",
     pc_image_too_large: "pc-exchange-file-too-large",
     pc_file_not_found: "pc-exchange-file-not-found",
-    pc_dispatch_failed: "pc-exchange-pc-unavailable",
     pc_dispatch_expired: "pc-exchange-pc-unavailable",
     pc_file_download_stalled: "pc-exchange-pc-unavailable",
     pc_file_binary_not_supported: "pc-exchange-file-unsupported",
@@ -77,7 +76,13 @@
     access_denied: "pc-exchange-file-locked",
   });
 
-  function failureCopy(code, fallback) {
+  function failureCopy(code, fallback, status) {
+    // The server's generic PC failure code is also used for its own 502 faults.
+    // Only the 422 PC-side answer means the PC did not answer; 502 keeps the old line.
+    if (code === "pc_dispatch_failed") {
+      return status === 422 ? "pc-exchange-pc-unavailable"
+        : (fallback || "pc-exchange-no-answer");
+    }
     return (code && FAILURE_COPY[code]) || fallback || "pc-exchange-no-answer";
   }
 
@@ -246,7 +251,7 @@
         done();
         return;
       }
-      refused(failureCopy(errorCodeOf(body), "pc-exchange-no-answer"));
+      refused(failureCopy(errorCodeOf(body), "pc-exchange-no-answer", answer.status));
       return;
     }
   }
@@ -644,7 +649,7 @@
     }
     hideChoices();
     if (answer.status !== 200 || !answer.body || answer.body.ok !== true) {
-      refused(failureCopy(code, "pc-exchange-no-answer"));
+      refused(failureCopy(code, "pc-exchange-no-answer", answer.status));
       return;
     }
     state.dispatchId = answer.body.dispatch_id;

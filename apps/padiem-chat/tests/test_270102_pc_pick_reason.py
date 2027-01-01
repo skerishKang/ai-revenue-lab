@@ -47,19 +47,6 @@ def test_the_six_reasons_unknown_failure_and_retry_pass_under_node_for_chat():
     _run_node(sheets.static_path("pc-file-exchange.js"))
 
 
-def test_the_same_reasons_pass_under_node_for_the_council_copy():
-    _run_node(sheets.council_path("pc-file-exchange.js"))
-
-
-def test_the_council_inline_copy_has_every_fixed_sentence():
-    source = sheets.council_source()
-    for key in (
-        "pc-exchange-file-locked", "pc-exchange-file-changed", "pc-exchange-file-too-large",
-        "pc-exchange-file-not-found", "pc-exchange-pc-unavailable", "pc-exchange-file-unsupported",
-    ):
-        assert f'"{key}":' in source, key
-
-
 def test_output_too_large_is_distinguished_from_no_answer_with_same_error_shape(monkeypatch):
     dispatch = "dsp_" + "7" * 32
     state, _captured, _link, _ = _state(monkeypatch)

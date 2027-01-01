@@ -167,26 +167,36 @@ async function main() {
       text);
   }
 
-  // An unknown failure keeps the old sentence and still never shows the server's word.
-  const unknown = makeDom({
-    "/api/pc/browse": [staged()],
-    "/api/pc/fetch": [staged()],
-    "/api/pc/result": [listed, { status: 503, body: {
-      ok: false, error: { code: "pc_unknown_failure", message: "C:/secret/error.txt HTTP 503" },
-    } }],
-  });
-  unknown.window.PadiemPcFileExchange.open({ onSelect: () => {} });
-  await settle();
-  buttonOf(unknown, "pc-exchange-entry").click();
-  await settle();
-  buttonOf(unknown, "pc-exchange-pick").click();
-  await settle();
-  const unknownShown = statusOf(unknown);
-  const unknownText = unknownShown ? unknownShown.allText() : "";
-  check("an unknown failure keeps the old no-answer sentence without the server word",
-    unknownShown && unknownText === copyOf("pc-exchange-no-answer")
-    && !unknownText.includes("pc_unknown_failure") && !/C:|HTTP|secret/i.test(unknownText),
-    unknownText);
+  // An unknown failure and server-side 502/503 faults keep the old sentence and
+  // never claim the PC is off; only the 422 PC-side failure says PC did not answer.
+  for (const [code, statusCode] of [
+    ["pc_unknown_failure", 503],
+    ["pc_dispatch_failed", 502],
+    ["chat_pc_store_unavailable", 503],
+    ["oracle_mesh_unconfigured", 503],
+    ["file_lane_unavailable", 503],
+  ]) {
+    const unknown = makeDom({
+      "/api/pc/browse": [staged()],
+      "/api/pc/fetch": [staged()],
+      "/api/pc/result": [listed, { status: statusCode, body: {
+        ok: false, error: { code, message: "C:/secret/error.txt HTTP " + statusCode },
+      } }],
+    });
+    unknown.window.PadiemPcFileExchange.open({ onSelect: () => {} });
+    await settle();
+    buttonOf(unknown, "pc-exchange-entry").click();
+    await settle();
+    buttonOf(unknown, "pc-exchange-pick").click();
+    await settle();
+    const unknownShown = statusOf(unknown);
+    const unknownText = unknownShown ? unknownShown.allText() : "";
+    check(`${code} (${statusCode}) keeps the old no-answer sentence, not PC-off`,
+      unknownShown && unknownText === copyOf("pc-exchange-no-answer")
+      && unknownText !== copyOf("pc-exchange-pc-unavailable")
+      && !unknownText.includes(code) && !/C:|HTTP|secret/i.test(unknownText),
+      unknownText);
+  }
 
   // Success is unchanged: the picked file reaches the menu and the dialog closes.
   const success = makeDom({
@@ -248,17 +258,39 @@ async function main() {
       shown ? shown.allText() : "no status");
   }
 
-  // Both languages carry every fixed sentence; Korean is one easy sentence.
-  const keys = [
-    "pc-exchange-file-locked", "pc-exchange-file-changed", "pc-exchange-file-too-large",
-    "pc-exchange-file-not-found", "pc-exchange-pc-unavailable", "pc-exchange-file-unsupported",
-  ];
-  for (const key of keys) {
+  // Both languages carry the exact short wording the owner asked for.
+  const expected = {
+    "pc-exchange-file-locked": [
+      "파일을 읽지 못했어요. 다른 프로그램에서 열려 있으면 닫고 다시 시도해 주세요.",
+      "Could not read the file. If another program has it open, close it and try again.",
+    ],
+    "pc-exchange-file-changed": [
+      "읽는 동안 파일이 바뀌었어요. 저장을 마친 뒤 다시 시도해 주세요.",
+      "The file changed while it was being read. Try again after saving it.",
+    ],
+    "pc-exchange-file-too-large": [
+      "20MB가 넘는 파일은 가져올 수 없어요. 파일을 나누거나 크기를 줄여 주세요.",
+      "Files over 20 MB cannot be brought in. Split the file or make it smaller.",
+    ],
+    "pc-exchange-file-not-found": [
+      "파일을 찾지 못했어요. 옮기거나 지웠는지 확인하고 다시 골라 주세요.",
+      "Could not find the file. Check whether it was moved or deleted, then pick it again.",
+    ],
+    "pc-exchange-pc-unavailable": [
+      "PC에서 답이 없어요. PC가 켜져 있고 인터넷에 연결돼 있는지 확인해 주세요.",
+      "Your PC is not answering. Check that it is on and connected to the internet.",
+    ],
+    "pc-exchange-file-unsupported": [
+      "이 형식의 파일은 가져올 수 없어요. 다른 형식으로 저장해서 다시 골라 주세요.",
+      "This file format cannot be brought in. Save it in another format and pick it again.",
+    ],
+  };
+  for (const key of Object.keys(expected)) {
     const ko = copyFrom(koBlock, key);
     const en = copyFrom(enBlock, key);
-    const oneSentence = typeof ko === "string" && (ko.match(/\./g) || []).length === 1 && ko.endsWith(".");
-    check(`${key} exists in Korean and English and Korean is one sentence`,
-      Boolean(ko) && Boolean(en) && oneSentence && !/경로|HTTP|디스패치|라우트/.test(ko),
+    check(`${key} carries the exact Korean and English wording`,
+      ko === expected[key][0] && en === expected[key][1]
+      && !/경로|HTTP|디스패치|라우트/.test(ko),
       `${ko} | ${en}`);
   }
   check("the size sentence names 20MB", copyOf("pc-exchange-file-too-large").includes("20MB"), copyOf("pc-exchange-file-too-large"));

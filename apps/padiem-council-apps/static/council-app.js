@@ -1610,12 +1610,6 @@
     "pc-exchange-open-file": "이 파일 열기",
     "pc-exchange-no-pc": "아직 연결된 PC가 없어요. PC를 연결한 뒤 다시 시도해 주세요.",
     "pc-exchange-no-answer": "PC에서 답이 왔는지 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
-    "pc-exchange-file-locked": "파일이 다른 프로그램에서 열려 있거나 열 권한이 없으면 파일을 닫거나 권한을 확인한 뒤 다시 시도해 주세요.",
-    "pc-exchange-file-changed": "읽는 중에 파일이 바뀌었으니 파일을 저장한 뒤 다시 시도해 주세요.",
-    "pc-exchange-file-too-large": "파일이 20MB를 넘어 가져올 수 없으니 파일을 나누거나 크기를 줄인 뒤 다시 시도해 주세요.",
-    "pc-exchange-file-not-found": "파일이 없어졌으니 폴더를 새로 열어 파일을 다시 골라 주세요.",
-    "pc-exchange-pc-unavailable": "PC가 꺼져 있거나 답이 없으니 PC의 전원과 연결을 확인한 뒤 다시 시도해 주세요.",
-    "pc-exchange-file-unsupported": "지원하지 않는 파일 형식이니 다른 형식으로 저장한 뒤 다시 시도해 주세요.",
   });
 
   function ensurePcLocale() {
