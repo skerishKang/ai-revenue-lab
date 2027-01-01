@@ -734,6 +734,7 @@ async def test_a_model_tool_call_executes_through_the_engine_and_answers(capsys)
     # 기대값: 실행 여부만 전달해 일반 답변과 구분하고 조회 자료는 싣지 않는다.
     done = json.loads(text.split("event: done\ndata: ", 1)[1].splitlines()[0])
     assert done["tool"] == {"id": "connector"}
+    assert done["turn_status"] == "complete"
     assert timing.outcomes[-1] == "tool_lane"
 
 
