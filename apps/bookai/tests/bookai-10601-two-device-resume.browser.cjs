@@ -583,14 +583,18 @@ test('#10601 (나) 두 기기 메모 고치기·지우기·되살리기 (저장�
   const aiGoneB = await listShows(B, aiHead);
   say('AI 답을 A에서 지우면 B 목록에서 사라짐', aiGoneB.length === 0, `남은 줄 ${aiGoneB.length}개`);
   await openTrashPanel(B);
-  const aiTrashB = await B.p.locator('#memoryTrashList .memory-trash-item').filter({ hasText: 'AI' }).count() +
-    await B.p.locator('#memoryTrashList .memory-trash-item').filter({ hasText: aiHead }).count();
-  say('지운 AI 답이 B 휴지통에 있음', aiTrashB >= 1, `휴지통 줄 ${aiTrashB}개`);
-  const aiRestore = B.p.locator('#memoryTrashList .memory-trash-item').filter({ hasText: aiHead }).first()
-    .locator('[data-trash-restore]');
-  if (await aiRestore.count()) {
-    await aiRestore.click();
-    await B.p.waitForTimeout(900);
+  const trashItems = B.p.locator('#memoryTrashList .memory-trash-item');
+  const trashCount = await trashItems.count();
+  const trashTexts = [];
+  for (let i = 0; i < trashCount; i++) {
+    trashTexts.push(String(await trashItems.nth(i).innerText()).replace(/\s+/g, ' ').slice(0, 80));
+  }
+  console.log(`#10601 B 휴지통 ${trashCount}줄: ${JSON.stringify(trashTexts)}`);
+  const aiTrashIndex = trashTexts.findIndex((t) => t.includes(aiHead) || t.includes('AI'));
+  say('지운 AI 답이 B 휴지통에 있음', aiTrashIndex >= 0, `휴지통 ${trashCount}줄`);
+  if (aiTrashIndex >= 0) {
+    await trashItems.nth(aiTrashIndex).locator('[data-trash-restore]').click();
+    await B.p.waitForTimeout(1000);
   }
   await closeTrashPanel(B);
   await syncNow(B);
