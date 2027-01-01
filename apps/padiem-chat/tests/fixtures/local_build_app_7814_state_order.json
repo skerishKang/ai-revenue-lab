@@ -1532,6 +1532,13 @@
     ]
    ],
    [
+    "/api/conversations/{conversation_id}/messages/{message_number}/tables/{table_number}/xlsx",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
     "/api/conversations/{conversation_id}",
     [
      "PATCH"
@@ -4512,6 +4519,13 @@
     "/api/conversations/{conversation_id}",
     [
      "DELETE",
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/api/conversations/{conversation_id}/messages/{message_number}/tables/{table_number}/xlsx",
+    [
      "GET",
      "HEAD"
     ]

@@ -12,6 +12,11 @@
     while (container.firstChild) container.removeChild(container.firstChild);
     const nodes = Array.from(rich.childNodes || rich.children || []);
     for (const node of nodes) container.appendChild(node);
+    const article = container.closest ? container.closest(".assistant-message") : null;
+    if (article && lifecycleApi().isCompleted(article)) {
+      article.dataset.richResponse = "true";
+      window.PadiemAnswerTableXlsx?.attach(article);
+    }
     return true;
   }
 
@@ -559,6 +564,7 @@
       source.content.appendChild(document.createTextNode(rawParagraph.textContent));
       rawParagraph.replaceWith(source, rich);
       article.dataset.richResponse = "true";
+      window.PadiemAnswerTableXlsx?.attach(article);
     } catch (_) {
       // Keep the original plain-text paragraph visible if rich rendering fails.
     }
