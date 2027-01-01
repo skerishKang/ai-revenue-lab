@@ -12,10 +12,10 @@
     while (container.firstChild) container.removeChild(container.firstChild);
     const nodes = Array.from(rich.childNodes || rich.children || []);
     for (const node of nodes) container.appendChild(node);
-    const article = container.closest(".assistant-message");
+    const article = container.closest ? container.closest(".assistant-message") : null;
     if (article && lifecycleApi().isCompleted(article)) {
       article.dataset.richResponse = "true";
-      attachExcelDownloads(article);
+      window.PadiemAnswerTableXlsx?.attach(article);
     }
     return true;
   }
@@ -564,47 +564,10 @@
       source.content.appendChild(document.createTextNode(rawParagraph.textContent));
       rawParagraph.replaceWith(source, rich);
       article.dataset.richResponse = "true";
-      attachExcelDownloads(article);
+      window.PadiemAnswerTableXlsx?.attach(article);
     } catch (_) {
       // Keep the original plain-text paragraph visible if rich rendering fails.
     }
-  }
-
-  function attachExcelDownloads(article) {
-    const conversationId = window.PadiemChatConversationState?.getConversationId?.();
-    const messages = messageList
-      ? Array.from(messageList.querySelectorAll(".user-message, .assistant-message")) : [];
-    const messageNumber = messages.indexOf(article) + 1;
-    if (!conversationId || messageNumber < 1) return;
-    article.querySelectorAll(".rich-table-block").forEach((block, tableIndex) => {
-      const actions = block.querySelector(".rich-table-actions");
-      if (!actions || actions.querySelector(".rich-table-xlsx-download")) return;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "rich-table-xlsx-download";
-      button.textContent = window.PadiemLocale?.text?.("answer-table-xlsx-download")
-        || (document.documentElement.lang === "en" ? "Download Excel" : "엑셀로 받기");
-      button.addEventListener("click", async () => {
-        try {
-          const url = `/api/conversations/${encodeURIComponent(conversationId)}/messages/${messageNumber}/tables/${tableIndex + 1}/xlsx`;
-          const response = await fetch(url, { credentials: "include" });
-          if (!response.ok) throw new Error("download failed");
-          const blob = await response.blob();
-          const anchor = document.createElement("a");
-          anchor.href = URL.createObjectURL(blob);
-          const disposition = response.headers.get("Content-Disposition") || "";
-          const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
-          anchor.download = encoded ? decodeURIComponent(encoded[1]) : "표.xlsx";
-          anchor.click();
-          URL.revokeObjectURL(anchor.href);
-        } catch (_) {
-          button.textContent = document.documentElement.lang === "en"
-            ? "Could not create the Excel file. Please try again."
-            : "엑셀 파일을 만들지 못했습니다. 다시 눌러 주세요.";
-        }
-      });
-      actions.appendChild(button);
-    });
   }
 
   function enhanceAllAnswers() {

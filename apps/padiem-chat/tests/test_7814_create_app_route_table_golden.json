@@ -1560,6 +1560,15 @@
  },
  {
   "type": "Route",
+  "path": "/api/conversations/{conversation_id}/messages/{message_number}/tables/{table_number}/xlsx",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "answer_table_xlsx"
+ },
+ {
+  "type": "Route",
   "path": "/api/conversations/{conversation_id}",
   "methods": [
    "PATCH"
