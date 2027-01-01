@@ -10,6 +10,11 @@ import app.chat_pc_drive as chat_pc_drive
 import app.oracle_mesh_pc_paths as pc_paths
 import app.oracle_mesh_engine_auth as engine_auth
 import app.oracle_mesh_engine_files as engine_files
+import app.oracle_mesh_dispatch as mesh_dispatch
+from _support.pc_read_dispatch import (
+    OWNER as READ_OWNER, SUBJECT, RUN as READ_RUN, ROOT as READ_ROOT,
+    _state as read_state, _base_payload, _SignedRequest, _History,
+)
 from openpyxl import Workbook
 
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
@@ -214,28 +219,87 @@ def test_document_conversion_limit_is_explicit(monkeypatch):
     assert len(result["output"].encode("utf-8")) <= 256
 
 
+def _document_bytes(suffix):
+    output = BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        if suffix == "docx":
+            archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Allowed document words</w:t></w:r></w:p></w:body></w:document>')
+        else:
+            from openpyxl import Workbook
+            workbook = Workbook()
+            workbook.active.append(["Allowed spreadsheet words"])
+            workbook.save(output)
+            return output.getvalue()
+    return output.getvalue()
+
+
+def _engine_read(monkeypatch, *, path, device=None, disconnect=False):
+    history = _History()
+    state = read_state(monkeypatch, history=history)
+    state.oracle_mesh_legacy_map_lane = False
+    async def owner_links(*, user_id):
+        if user_id != READ_OWNER or disconnect:
+            return []
+        return [{"link_id": "link-owner", "mesh_node_id": "node-1", "state": "active",
+                 "roots": [{"root_ref": "pcroot_test", "label": "MeshCentralTrial",
+                            "path": READ_ROOT, "state": "active"}]}]
+    state.pc_device_pairing_store.links_for_owner = owner_links
+    if disconnect:
+        state.pc_device_pairing_store._links = []
+    calls = []
+    data = _document_bytes(path.rsplit(".", 1)[-1])
+
+    async def fake_pc_send(request, *, wire, trusted_owner, tool_call_ref,
+                           target, root, relative, **kwargs):
+        calls.append((wire["device_id"], root, relative))
+        dispatch = {
+            "dispatch_id": "dsp-doc", "user_id": READ_OWNER, "kind": "read", "command_id": "cmd-doc",
+            "revision_ref": "rev-doc", "tool_request_ref": tool_call_ref,
+            "file_path": root + "/" + relative, "result_bytes": len(data),
+            "result_sha256": hashlib.sha256(data).hexdigest(),
+        }
+        history.originals[dispatch["dispatch_id"]] = data
+        history.rows[dispatch["dispatch_id"]] = dispatch
+        return engine_files._response({"ok": True, "dispatch": {
+            "dispatch_id": dispatch["dispatch_id"], "run_id": READ_RUN,
+            "state": "pending", "expires_at": "2099-01-01T00:00:00Z", "kind": "read",
+        }})
+
+    monkeypatch.setattr(engine_files, "dispatch_oracle_mesh_file_read_intent", fake_pc_send)
+    monkeypatch.setattr(mesh_dispatch, "_resolve_memory_workspace", lambda *a: "connector-ws-1")
+    payload = _base_payload(subject_id=SUBJECT, run_id=READ_RUN, op="read", path=path,
+                            tool_call_ref=READ_RUN + ":read_file:" + "a" * 24,
+                            device_id=device)
+    request = _SignedRequest(state, payload)
+    response = asyncio.run(engine_files._engine_pc_files_call(request, product="chat"))
+    body = __import__("json").loads(response.body)
+    return response.status_code, body, calls, history, data
+
+
+@pytest.mark.parametrize("suffix,expected", [("docx", "Allowed document words"), ("xlsx", "Allowed spreadsheet words")])
+def test_authorized_whole_document_read_reaches_pc_and_returns_text(monkeypatch, suffix, expected):
+    status, body, calls, history, _ = _engine_read(monkeypatch, path=READ_ROOT + "/sample." + suffix)
+    assert status == 200, body
+    assert len(calls) >= 1
+    dispatch = history.rows["dsp-doc"]
+    result, error = asyncio.run(_engine_pc_result_body(
+        history, uid=READ_OWNER, payload={"subject_id": SUBJECT, "run_id": READ_RUN},
+        dispatch=dispatch, run={"conversation_id": CID}, device_id=calls[0][0],
+        mode="result", limits=MEMBER_LIMITS,
+    ))
+    assert error is None, __import__("json").loads(error.body)
+    assert expected in result["output"]
+
+
 @pytest.mark.parametrize("suffix", ["docx", "xlsx"])
 @pytest.mark.parametrize("case", ["outside", "parent", "foreign", "unlinked"])
 def test_whole_document_read_refuses_unsafe_target_before_pc_dispatch(monkeypatch, suffix, case):
-    from _support.pc_file_exchange import _links, QUARTERLY, OWNER as OWNER_ID
-    from _support.pc_device_pairing import run
-    from _support.pc_engine_test_context import Source as _Source, Identity as _Identity
-    from app.oracle_mesh_engine_auth import _engine_pc_files_target
-    from app.oracle_mesh_pc_paths import _pc_files_pick_root
-    store, (own, other) = _links(second=(case == "foreign"))
-    if case == "unlinked":
-        from _support import pc_device_pairing as pairing
-        run(store.revoke_link(user_id=OWNER_ID, link_id=own["link_id"], now=pairing._now()))
-    links = run(store.links_for_owner(user_id=OWNER_ID))
-    selected = "node-foreign-member" if case == "foreign" else own["mesh_node_id"]
-    request = type("Req", (), {"app": type("App", (), {"state": type("State", (), {
-        "pc_device_pairing_store": store, "oracle_mesh_return_source": _Source(),
-        "control_plane_identity_authority": _Identity(),
-    })()})()})()
-    session = type("Session", (), {"session_id": "sess", "tenant_id": "tenant"})()
-    resolved, error = run(_engine_pc_files_target(
-        request, session=session, selected_device_id=selected, user_id=OWNER_ID,
-    ))
-    path = "C:/outside/sample." + suffix if case == "outside" else QUARTERLY + "/../outside/sample." + suffix if case == "parent" else QUARTERLY + "/sample." + suffix
-    authorized = error is None and resolved is not None and _pc_files_pick_root(resolved["roots"], path) is not None
-    assert authorized is False, (suffix, case)
+    path = ("C:/outside/sample." + suffix if case == "outside" else
+            READ_ROOT + "/../outside/sample." + suffix if case == "parent" else
+            READ_ROOT + "/sample." + suffix)
+    status, body, calls, _, _ = _engine_read(
+        monkeypatch, path=path,
+        device="node-not-this-owner" if case == "foreign" else "node-1" if case == "unlinked" else None,
+        disconnect=case == "unlinked",
+    )
+    assert status >= 400 and not calls, (suffix, case, body)
