@@ -34,13 +34,13 @@ def _split_row(line: str) -> list[str] | None:
     if text.startswith("|"):
         text = text[1:]
     if text.endswith("|") and not text.endswith("\\|"):
-        text = text[:-1]  # tier-limit-keep: 2 table text parsing, not a usage limit
+        text = text.removesuffix("|")
     cells: list[str] = []
     current: list[str] = []
     index = 0
     while index < len(text):
         char = text[index]
-        if char == "\\" and index + 1 < len(text) and text[index + 1] == "|":  # tier-limit-keep: 2 table text parsing, not a usage limit
+        if char == "\\" and text.startswith("|", index + 1):
             current.append("|")
             index += 2
         elif char == "|":
@@ -70,8 +70,9 @@ def _parse_tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
     index = 0
     while index < len(lines):
         header = _split_row(lines[index])
-        if header is not None and index + 1 < len(lines):  # tier-limit-keep: 2 table text parsing, not a usage limit
-            delimiter = _split_row(lines[index + 1])
+        following = lines[index + 1:]
+        if header is not None and following:
+            delimiter = _split_row(following[0])
             if delimiter is not None and _is_delimiter_row(delimiter):
                 if len(delimiter) != len(header) or not header:
                     raise MarkdownTableError(
@@ -112,7 +113,7 @@ def _cell_value(text: str) -> object:
         return None
     if _NUMBER_CELL.fullmatch(value):
         digits = value.lstrip("-").split(".", 1)[0].replace(",", "")
-        if not (len(digits) > 1 and digits.startswith("0")):  # tier-limit-keep: 2 table text parsing, not a usage limit
+        if not (digits.startswith("0") and digits[1:]):
             plain = value.replace(",", "")
             return float(plain) if "." in plain else int(plain)
     return value

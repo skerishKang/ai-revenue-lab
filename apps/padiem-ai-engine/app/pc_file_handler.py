@@ -43,14 +43,14 @@ from .pc_file_transport import (
 )
 
 def _phone_action_observation(op: str, path: str, extra: dict, output: str, dispatch_id: str):
-    """Read the phone connector's structured move result, or None for a PC result."""
-    if op != "move":
+    """Read the phone connector's structured move/copy result, or None for a PC result."""
+    if op not in ("move", "copy"):
         return None
     try:
         parsed = json.loads(output)
     except (TypeError, ValueError):
         return None
-    expected = "claw.pc.move_file"
+    expected = "claw.pc." + ("move_file" if op == "move" else "copy_file")
     if not isinstance(parsed, dict) or parsed.get("op") != expected:
         return None
 
@@ -60,10 +60,14 @@ def _phone_action_observation(op: str, path: str, extra: dict, output: str, disp
                 == second.replace("\\", "/").rstrip("/").casefold())
 
     destination = extra.get("destination")
-    verified = (
-        _same(parsed.get("from"), path) and _same(parsed.get("to"), destination)
-        and isinstance(parsed.get("record_id"), str) and bool(parsed["record_id"])
-    )
+    verified = _same(parsed.get("from"), path) and _same(parsed.get("to"), destination)
+    if op == "move":
+        verified = verified and isinstance(parsed.get("record_id"), str) and bool(parsed["record_id"])
+    else:
+        digest = parsed.get("sha256")
+        verified = (verified and type(parsed.get("size")) is int and parsed["size"] >= 0
+                    and isinstance(digest, str) and len(digest) == 64
+                    and all(ch in "0123456789abcdef" for ch in digest.lower()))
     from app.pc_action_verification import mutation_observation
 
     verification = {
@@ -72,7 +76,8 @@ def _phone_action_observation(op: str, path: str, extra: dict, output: str, disp
         "operation": op, "path": path, "destination": destination,
         "label": "검증됨" if verified else "검증 실패",
     }
-    account = {"op": op, "ok": verified, "target": destination, "bytes": None}
+    account = {"op": op, "ok": verified, "target": destination,
+               "bytes": parsed.get("size") if op == "copy" else None}
     return mutation_observation(verification=verification, account=account,
                                 final={"output": output}, dispatch_id=dispatch_id)
 

@@ -444,7 +444,19 @@ def test_a_pc_that_really_did_not_answer_is_still_a_failure(monkeypatch):
     status, body = _answer(pairing.run(exchange.pc_file_exchange_result(
         _Request(state, query={"dispatch_id": dispatch}, method="GET")
     )))
-    assert status == 502 and body["error"]["code"] == "pc_dispatch_failed"
+    assert status == 422 and body["error"]["code"] == "pc_dispatch_failed"
+
+
+def test_a_pc_read_that_exited_with_error_is_a_422_with_its_marker(monkeypatch):
+    dispatch = "dsp_" + "9" * 32
+    state, _captured, _link, _ = _state(monkeypatch)
+    _finished(state, dispatch_id=dispatch, kind="read",
+              text=b"PADIEM_PC_FILE_ERROR:binary_not_supported",
+              state_name="failed", termination="exited")
+    status, body = _answer(pairing.run(exchange.pc_file_exchange_result(
+        _Request(state, query={"dispatch_id": dispatch}, method="GET")
+    )))
+    assert status == 422 and body["error"]["code"] == "pc_file_binary_not_supported"
 
 
 def test_the_first_look_answers_what_matched_and_which_folders_are_left(monkeypatch):

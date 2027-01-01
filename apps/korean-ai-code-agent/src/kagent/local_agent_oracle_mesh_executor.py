@@ -12,7 +12,8 @@ from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 from padiem_ai_core.pc_desktop_result import PICTURE_MEDIA, blob_payload
 from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
 from padiem_ai_core.pc_file_result import (
-    PC_FILE_BINARY_NOT_SUPPORTED_MARKER, PC_FILE_ERROR_PREFIX, PC_IMAGE_ENVELOPE_PREFIX, read_shape,
+    PC_FILE_BINARY_NOT_SUPPORTED_MARKER, PC_FILE_ERROR_PREFIX, PC_IMAGE_ENVELOPE_PREFIX,
+    PC_ORIGINAL_FILE_MEDIA, is_original_ref, read_shape,
 )
 from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
@@ -399,6 +400,7 @@ class OracleMeshDispatch:
     file_path: str
     command_id: str
     run_id: str
+    tool_request_ref: str | None = None
     #: #5015: server correlation id from the dispatch, when an older server
     #: supplies it. Used only for bounded phase logs, never for execution.
     request_id: str | None = None
@@ -1264,6 +1266,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             command_id=_require_text(dispatch.get("command_id"), "command_id"),
             run_id=_require_text(dispatch.get("run_id"), "run_id"),
             request_id=request_id,
+            tool_request_ref=tool_ref if isinstance(tool_ref, str) else None,
             kind=kind,
             command_text=command_text,
             desktop_text=desktop_text,
@@ -1497,7 +1500,14 @@ class OracleMeshExecutor(PendingPersistenceMixin):
 
         ``preview`` asks the PC for a small picture where no codec is here. A file the PC helper read
         itself has none: the PC is not asked again over the console for bytes that already arrived.
+        A member fetch marked as original keeps the raw bytes untouched; submit sends them in the
+        result binary frame instead of shaping them as text or an envelope.
         """
+        if is_original_ref(dispatch.tool_request_ref):
+            self._trace_read(dispatch, "read_ok_original", started, bytes=len(raw))
+            return OracleMeshExecutionOutcome(
+                termination="exited", exit_code=0, body=raw, content_is_image=None,
+            )
         shape = read_shape(raw, preview=None if preview is None else lambda: preview(dispatch))
         if shape.phase is not None:
             self._trace_read(dispatch, shape.phase, started, **shape.facts)
@@ -2198,8 +2208,9 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             return self._quarantine_pending(reason="desktop_note_invalid")
         body = bytes(outcome.body) if isinstance(outcome.body, (bytes, bytearray)) else b""
         # #9124: a document the PC helper fetched rides in the same frame, under its own name.
-        payload = blob_payload(dispatch, outcome, note=note, media=(
-            DOCUMENT_SOURCE_MEDIA if dispatch.kind == "document" else PICTURE_MEDIA))
+        media = (PC_ORIGINAL_FILE_MEDIA if dispatch.kind == "read" and is_original_ref(dispatch.tool_request_ref)
+                 else DOCUMENT_SOURCE_MEDIA if dispatch.kind == "document" else PICTURE_MEDIA)
+        payload = blob_payload(dispatch, outcome, note="" if media == PC_ORIGINAL_FILE_MEDIA else note, media=media)
         if body:
             # #4379: the screenshot is the body, not a base64 field. Removing
             # the 4/3 inflation also removes the metadata-only envelope refusal
@@ -2303,7 +2314,10 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         held outcome so the caller can drive the retry without touching
         either port.
         """
-        if dispatch.kind in ("desktop", "document"):
+        if dispatch.kind in ("desktop", "document") or (
+            dispatch.kind == "read" and is_original_ref(dispatch.tool_request_ref)
+            and outcome.termination == "exited" and outcome.exit_code == 0 and bool(outcome.body)
+        ):
             return self._submit_desktop(dispatch, outcome)
         payload = result_payload(dispatch, outcome)
         if payload is None:

@@ -222,8 +222,8 @@ def _pc_files_powershell_literal(value: str) -> str:
 
 
 #: The closed operation set this lane serves: readers, one search, four writers.
-_PC_FILES_OPS = ("list", "read", "read_chunk", "search", "write", "edit", "move", "delete",
-                 "mkdir")
+_PC_FILES_OPS = ("list", "read", "read_chunk", "search", "write", "edit", "move", "copy",
+                 "delete", "mkdir")
 
 #: #7602 — the file operations that only read. A run-out lease hands these out
 #: again because a second run cannot change the PC; every other op writes.
@@ -253,6 +253,9 @@ def _pc_files_claim_op(op: Any, search_mode: Any) -> str | None:
     checked against ``search_name`` or ``search_content`` rather than the one
     wire-level word both tools share.
     """
+    if op == "copy":
+        # A copy is a phone-only write-class step; its ceiling is the move one.
+        return "move" if "move" in _PC_FILES_OPS else None
     if op != "search":
         return op if op in _PC_FILES_OPS else None
     mode = pc_search_mode(search_mode)

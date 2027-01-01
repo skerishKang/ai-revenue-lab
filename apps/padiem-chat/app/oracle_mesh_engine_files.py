@@ -29,6 +29,7 @@ from .oracle_mesh_pc_paths import _PC_FILES_SAFE_REF, _pc_files_pick_root, _PC_F
 from .oracle_mesh_pc_write import _pc_backup_dir, _pc_write_command
 from .pc_file_write_direct import led_write_command, refused_change_path
 from padiem_ai_core.pc_action_verification import pc_written_bytes
+from padiem_ai_core.pc_file_result import mark_original_ref
 from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
 from .pc_document_parser_ready import paired_document_parser_ready
 from .oracle_mesh_engine_output import (
@@ -73,20 +74,29 @@ _PC_FILES_READ_CONTEXT_TOOLS = (
 )
 
 
-def _pc_files_context_tools(scope_claim: dict | None) -> list[str]:
+_PC_FILES_PHONE_COPY_TOOL = "claw.pc.copy_file"
+
+
+def _pc_files_context_tools(scope_claim: dict | None, *, phone: bool = False) -> list[str]:
     """Tools the model may choose inside this run's signed scope claim.
 
     Without a claim yet (the first model-first step) the full lane vocabulary
     is listed because the claim is admitted with the decision that follows.
     With a claim, the ops list is the ceiling the dispatch will enforce, so
-    the context names exactly those tools.
+    the context names exactly those tools. The copy tool is handed only when
+    the linked device is a phone; a PC never receives it.
     """
     if not isinstance(scope_claim, dict):
-        return list(_PC_FILES_READ_CONTEXT_TOOLS)
-    ops = scope_claim.get("ops")
-    if not isinstance(ops, list):
-        return []
-    return [tool for op, tool in _PC_FILES_TOOLS_BY_OP if op in ops]
+        tools = list(_PC_FILES_READ_CONTEXT_TOOLS)
+    else:
+        ops = scope_claim.get("ops")
+        if not isinstance(ops, list):
+            tools = []
+        else:
+            tools = [tool for op, tool in _PC_FILES_TOOLS_BY_OP if op in ops]
+    if phone and _PC_FILES_PHONE_COPY_TOOL not in tools:
+        tools.append(_PC_FILES_PHONE_COPY_TOOL)
+    return tools
 
 
 def _log_pc_files_identity(metrics: dict, started: float) -> None:
@@ -205,7 +215,8 @@ async def _engine_pc_files_call(
                 },
                 "online_verified": False,
             },
-            "tools": _pc_files_context_tools(scope_claim),
+            "tools": _pc_files_context_tools(
+                scope_claim, phone=target.get("device_kind") == "phone"),
             "run_id": payload["run_id"],
         })
 
@@ -545,7 +556,7 @@ async def _stage_phone_file_job(
     every shell job, so a phone never executes a command line.
     """
     operation: dict[str, Any] = {"op": short_op, "path": payload.get("path"), "phone_file": True}
-    if short_op == "move":
+    if short_op in ("move", "copy"):
         operation["destination"] = payload.get("destination")
     if short_op == "search":
         operation["search_query"] = pc_search_query(payload.get("query"))
@@ -574,11 +585,12 @@ async def _phone_files_dispatch(
     explicit unconfirmed marker refuses), and search keeps to its first
     resolved root.
     """
-    if op not in ("list", "read", "search", "move") or (
+    if op not in ("list", "read", "search", "move", "copy") or (
             op == "search" and search_mode == "content"):
         return _error(422, "pc_phone_unsupported", "휴대폰은 이 작업을 지원하지 않습니다.")
     tool_call_ref = payload.get("tool_call_ref")
-    if not isinstance(tool_call_ref, str) or _PC_FILES_SAFE_REF.fullmatch(tool_call_ref) is None:
+    if (not isinstance(tool_call_ref, str) or _PC_FILES_SAFE_REF.fullmatch(tool_call_ref) is None
+            or tool_call_ref.startswith("orig_")):
         return _error(422, "oracle_mesh_file_call_invalid")
     command_workspace = await _dispatch_workspace_id(request, uid, session)
     if not command_workspace:
@@ -618,9 +630,9 @@ async def _phone_files_dispatch(
             command_workspace=command_workspace, tool_call_ref=tool_call_ref,
             target=target, read_only=True, retry=retry,
         )
-    if op == "move":
+    if op in ("move", "copy"):
         if payload.get("confirmed") is not True:
-            return _error(403, "pc_phone_move_unconfirmed", "파일 작업 확인을 먼저 받아 주세요.")
+            return _error(403, f"pc_phone_{op}_unconfirmed", "파일 작업 확인을 먼저 받아 주세요.")
         picked_destination = _pc_files_pick_root(roots, payload.get("destination"))
         if picked_destination is None:
             return _error(422, "oracle_mesh_file_path_invalid")
@@ -630,7 +642,7 @@ async def _phone_files_dispatch(
         destination_path = destination_root.rstrip("/") + "/" + destination_relative
         return await _stage_phone_file_job(
             request,
-            gateway_op={"op": "claw.pc.move_file", "path": resolved,
+            gateway_op={"op": f"claw.pc.{op}_file", "path": resolved,
                         "destination": destination_path, "confirmed": True},
             short_op=op, payload=payload, requested_mode=requested_mode,
             selected=selected, session=session, uid=uid,
@@ -689,6 +701,9 @@ async def _engine_pc_files_call_dispatch(
                 requested_mode=requested_mode,
             )
             return phone_response, {}
+        if op == "copy":
+            # Copy is a phone-only step; the PC lane never runs it.
+            return _error(422, "oracle_mesh_file_op_invalid"), {}
         search_roots = None
         if op == "search":
             # No folder named means every approved root, in order: the owner's
@@ -711,6 +726,7 @@ async def _engine_pc_files_call_dispatch(
         if (
             not isinstance(tool_call_ref, str)
             or _PC_FILES_SAFE_REF.fullmatch(tool_call_ref) is None
+            or tool_call_ref.startswith("orig_")
         ):
             return _error(422, "oracle_mesh_file_call_invalid"), {}
         command_workspace = await _dispatch_workspace_id(request, uid, session)
@@ -797,6 +813,11 @@ async def _engine_pc_files_call_dispatch(
         if op == "read":
             # #5015: the read reuses the existing kind="read" MeshCentral
             # download lane. No shell command is built for it.
+            read_call_ref = tool_call_ref
+            if is_office_name(relative):
+                if len(read_call_ref) > 123:  # tier-limit-keep: 3 reserve original prefix
+                    return _error(422, "oracle_mesh_file_call_invalid"), {}
+                read_call_ref = mark_original_ref(read_call_ref)
             response = await dispatch_oracle_mesh_file_read_intent(
                 request,
                 wire={
@@ -805,7 +826,7 @@ async def _engine_pc_files_call_dispatch(
                     "confirmed": True,
                 },
                 trusted_owner=(session, uid, command_workspace),
-                tool_call_ref=tool_call_ref,
+                tool_call_ref=read_call_ref,
                 target=target,
                 root=root,
                 relative=relative,
@@ -955,6 +976,7 @@ async def _engine_pc_files_call_verify(
         # else may add a field, and the operation itself is validated below.
         # A search names its query and which side of the file it looks at.
         extra_fields = {"write": {"content"}, "move": {"destination"},
+                        "copy": {"destination"},
                         "edit": {"old_text", "new_text", "replace_all"},
                         "search": {"query", "search_mode"},
                         "read_chunk": ({"xlsx_list"} if "xlsx_list" in payload else {"page", "page_count"} if (
@@ -970,9 +992,9 @@ async def _engine_pc_files_call_verify(
         optional_fields = {
             "write": {"append"}, "search": {"cursor", "page_size", "cancel"},
             "list": {"depth", "offset", "cursor", "recursive"},
-            # #9758: a move may carry its confirmation word; the phone lane
-            # requires true, the PC lane ignores it.
-            "move": {"confirmed"},
+            # #9758: a move or copy may carry its confirmation word; the phone
+            # lane requires true, the PC lane ignores it.
+            "move": {"confirmed"}, "copy": {"confirmed"},
         }
         named = payload.get("op")
         if isinstance(named, str) and named in extra_fields:
@@ -1040,8 +1062,9 @@ async def _engine_pc_files_call_verify(
         operation_fields = ({"op", "path"}
                             | ({"content"} if op == "write" else
                                {"old_text", "new_text", "replace_all"} if op == "edit" else
-                               {"destination"} if op == "move" else set()))
-        operation_optional = {"mode"} if op == "write" else set()
+                               {"destination"} if op in ("move", "copy") else set()))
+        operation_optional = ({"mode"} if op == "write" else
+                              {"confirmed"} if op in ("move", "copy") else set())
         if not (operation_fields <= set(operation)
                 <= operation_fields | operation_optional):
             return _error(400, "claw_engine_files_invalid_body"), {}

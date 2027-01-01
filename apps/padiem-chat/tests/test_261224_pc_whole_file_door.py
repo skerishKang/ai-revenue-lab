@@ -31,17 +31,17 @@ def test_the_level_that_is_passed_follows_the_two_switches(reads, writes, said, 
         assert answer["job"]["kind"] == "read" and answer["job"]["command_text"] is None
 
 
-@pytest.mark.parametrize("said,code,message", [
-    ("PADIEM_PC_FILE_ERROR:access_denied", None, PC_READ_DENIED_ANSWER),
-    ("PADIEM_PC_FILE_ERROR:changed_during_read", None, PC_READ_CHANGED_ANSWER),
-    ("Access to D:/문서/글.md is denied", "pc_dispatch_failed", None)])
-def test_the_panel_says_why_a_fetch_failed_and_keeps_its_general_answer_for_the_rest(monkeypatch, said, code, message):
+@pytest.mark.parametrize("said,code,message,expected", [
+    ("PADIEM_PC_FILE_ERROR:access_denied", None, PC_READ_DENIED_ANSWER, 422),
+    ("PADIEM_PC_FILE_ERROR:changed_during_read", None, PC_READ_CHANGED_ANSWER, 422),
+    ("Access to D:/문서/글.md is denied", "pc_dispatch_failed", None, 502)])
+def test_the_panel_says_why_a_fetch_failed_and_keeps_its_general_answer_for_the_rest(monkeypatch, said, code, message, expected):
     state, _captured, _link, _ = _state(monkeypatch)
     dispatch = "dsp_" + "e" * 32
     _finished(state, dispatch_id=dispatch, kind="read", text=said, state_name="failed")
     status, body = _answer(pairing.run(exchange.pc_file_exchange_result(
         _Request(state, query={"dispatch_id": dispatch}, method="GET"))))
-    assert status == 502 and body.get("ok") is not True
+    assert status == expected and body.get("ok") is not True
     if message:
         assert body["error"]["message"] == message and body["error"]["code"] != "pc_dispatch_failed"
     else:

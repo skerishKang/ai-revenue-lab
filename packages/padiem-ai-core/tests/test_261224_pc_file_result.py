@@ -44,3 +44,14 @@ def test_the_pc_is_asked_for_a_small_picture_only_where_no_codec_is_here(monkeyp
     monkeypatch.setattr(pc_file_result, "image_for_transport", lambda raw, mime: (b"codec", "image/jpeg"))
     assert read_shape(big, preview=lambda: asked.append(2)).body.endswith(base64.b64encode(b"codec"))
     assert asked == [1]
+
+
+@pytest.mark.parametrize("raw", [b"\x81\x8eCP949", b"PK\x03\x04docx", b"%PDF-1.7", b"\xff\xd8\xffjpg"])
+def test_original_envelope_round_trips_and_rejects_corruption(raw):
+    envelope = pc_file_result.original_for_transport(raw)
+    assert pc_file_result.original_from_transport(envelope) == raw
+    assert pc_file_result.read_shape(raw, original=True).body == envelope
+    with pytest.raises(ValueError):
+        pc_file_result.original_from_transport(envelope + b"x")
+    assert pc_file_result.is_original_ref(pc_file_result.mark_original_ref("run-x:pc_file_exchange:" + "a" * 24))
+    assert not pc_file_result.is_original_ref("orig_model:read_file:" + "a" * 24)
