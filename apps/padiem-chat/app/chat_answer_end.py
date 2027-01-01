@@ -20,6 +20,8 @@ async def finished_answer_frames(
     """(신호 이름, 값)을 차례로 낸다. ``event``는 모델의 마지막 신호다: 길이에서 잘렸으면 일부 답으로 남긴다."""
     text = "".join(parts)
     done: dict[str, Any] = {"done": True, **turn_status_fields(text)}
+    if "turn_status" not in done and answer_cut_short(event) is False and text.strip():
+        done["turn_status"] = "complete"
     done.update(notice)
     if prepared is not None:
         done["answer_status"] = "answered_with_evidence"

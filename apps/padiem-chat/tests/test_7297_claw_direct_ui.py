@@ -110,6 +110,7 @@ async def test_a_streamed_answer_is_recorded_under_the_action_of_its_evidence(mo
     store.record_claw_run.assert_awaited_once()
     recorded = store.record_claw_run.await_args.kwargs
     assert (recorded["action"], recorded["result_summary"], recorded["status"]) == (action, "답입니다.", "completed")
+    assert frames[0][1]["turn_status"] == "complete"
 
 
 def test_json_route_projection_tags_action_from_answer_status() -> None:
