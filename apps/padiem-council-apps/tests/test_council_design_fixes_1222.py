@@ -114,7 +114,8 @@ def test_book_single_asterisk_cleaned_in_result_save_hwpx_docx_txt_and_old_reope
     # 새로 생성: 초안 정리본이 대조 요청으로 가고, 대조본도 정리되어 결과·저장에 남는다.
     generated = obs["generated"]
     assert generated["output"] == cleaned_checked, generated["output"]
-    assert generated["fact"] == "원문과 대조해 2곳을 고쳤습니다", generated
+    # #10641: 화면 숫자는 AI 가 말한 수가 아니라 실제로 달라진 문장 수다(4곳).
+    assert generated["fact"] == "원문과 대조해 4곳을 고쳤습니다", generated
     assert cleaned_draft in generated["prompt2"], generated["prompt2"]
     assert "*강조*" not in generated["prompt2"] and "**" not in generated["prompt2"]
     assert "3*4*5" in generated["prompt2"] and "* 홀로 별표" in generated["prompt2"]

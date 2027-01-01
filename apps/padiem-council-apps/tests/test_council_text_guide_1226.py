@@ -263,7 +263,9 @@ def test_meeting_save_preserves_edited_book_and_chapter_order(browser, width):
     with _open(browser, width) as (page, state):
         original = _book_then_save_meeting(page)
         assert "직접 추가" in original["body"] and original["height"] >= original["scroll"] - 2
-        assert "강당 사용 시간 확인" in original["notes"] and "2곳" in original["fact"]
+        # #10641: 초안과 대조본의 본문이 같으므로 화면 숫자는 0곳이다.
+        assert "강당 사용 시간 확인" in original["notes"]
+        assert original["fact"] == "원문과 대조했습니다"
         assert _book_state(page) == original
         assert page.evaluate("window.initialBook === document.querySelector('#councilBookOutput')")
         assert page.locator("#councilBookStart").input_value() == "2026-12-01"
