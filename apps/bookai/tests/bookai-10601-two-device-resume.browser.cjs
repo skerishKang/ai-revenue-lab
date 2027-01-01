@@ -383,9 +383,18 @@ test('#10601 (가) 두 기기 이어 보기 자리 · 12가지 + 글자 크기 1
 async function openReaderByButton(dev) {
   const p = dev.p;
   await p.waitForFunction(() => document.getElementById('library')?.classList.contains('active') ||
-    document.getElementById('reader')?.classList.contains('active'), null, { timeout: 25000 });
+    document.getElementById('reader')?.classList.contains('active') ||
+    document.getElementById('index')?.classList.contains('active'), null, { timeout: 25000 });
   if (!(await p.evaluate(() => document.getElementById('reader')?.classList.contains('active')))) {
-    await p.$eval('#openBook', (el) => el.click());
+    if (await p.evaluate(() => document.getElementById('library')?.classList.contains('active'))) {
+      await p.$eval('#openBook', (el) => el.click());
+    }
+    await p.waitForFunction(() => document.getElementById('index')?.classList.contains('active') ||
+      document.getElementById('reader')?.classList.contains('active'), null, { timeout: 20000 });
+    if (await p.evaluate(() => document.getElementById('index')?.classList.contains('active'))) {
+      await p.waitForTimeout(400);
+      await p.$eval('#openChapter', (el) => el.click());
+    }
   }
   await p.waitForFunction(() => document.getElementById('reader')?.classList.contains('active'), null, { timeout: 30000 });
   await p.waitForSelector('#readerPageBody .verse', { timeout: 30000 });
