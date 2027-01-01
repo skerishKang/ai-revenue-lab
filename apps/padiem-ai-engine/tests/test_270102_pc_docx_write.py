@@ -1,8 +1,13 @@
 """#270102 PC write card details and unsupported-format Word suggestion."""
 from __future__ import annotations
 
-from app.pc_action_delegation import action_question, confirmed_delegation_action
+import pytest
+
+from app.pc_action_delegation import (
+    action_question, confirmed_delegation_action, unsupported_write_question,
+)
 from app.pc_action_harness import PcActionHarness
+from padiem_ai_core.pc_write_formats import unsupported_write_format_label
 
 WORK = "C:/demo/docx-write"
 
@@ -56,3 +61,40 @@ def test_unsupported_format_explains_before_asking_and_word_yes_confirms_suggest
     assert PcActionHarness(records).question("claw.pc.write_file", suggested) is None
     wrong = {"path": f"{WORK}/다른문서.docx", "content": "# 안내문"}
     assert not confirmed_delegation_action("claw.pc.write_file", wrong, records)
+
+
+@pytest.mark.parametrize("suffix", (
+    ".doc", ".ppt", ".odt", ".rtf", ".zip", ".png", ".jpg", ".mp3",
+    ".pdf", ".hwp", ".hwpx", ".pptx",
+))
+def test_binary_write_formats_explain_and_recommend_word(suffix):
+    path = f"{WORK}/안내문{suffix}"
+    assert unsupported_write_format_label(path)
+    question = unsupported_write_question(path)
+    assert f"`{path}` 파일은" in question and "형식이라 만들 수 없어요" in question
+    assert f"대신 `{WORK}/안내문.docx` 파일을 워드 문서(.docx)로 저장할까요?" in question
+    assert "파일 이름: 안내문" in question and "형식: 워드 문서(.docx)" in question
+    assert action_question("write", {"path": path, "content": "# 안내문"}) == question
+
+
+def test_xls_explains_and_recommends_xlsx_with_one_yes_confirmation():
+    original = {"path": f"{WORK}/견적.xls", "content": "| 업체 | 합계 |\n| --- | --- |\n| 가나 | 100 |"}
+    suggested = {**original, "path": f"{WORK}/견적.xlsx"}
+    request = f"`{original['path']}`에 견적을 저장해줘"
+    question = PcActionHarness([user(request)]).question("claw.pc.write_file", original)
+    assert question is not None and "예전 엑셀 문서(.xls) 형식이라 만들 수 없어요" in question
+    assert f"대신 `{suggested['path']}` 파일을 엑셀 문서(.xlsx)로 저장할까요?" in question
+    assert "파일 이름: 견적" in question and "형식: 엑셀 문서(.xlsx)" in question
+    records = [user(request), assistant(question), user("네")]
+    assert not confirmed_delegation_action("claw.pc.write_file", original, records)
+    assert confirmed_delegation_action("claw.pc.write_file", suggested, records)
+    assert PcActionHarness(records).question("claw.pc.write_file", suggested) is None
+
+
+@pytest.mark.parametrize("suffix", (".txt", ".md", ".csv", ".html", ".json"))
+def test_plain_text_write_formats_are_not_blocked(suffix):
+    path = f"{WORK}/자료{suffix}"
+    assert unsupported_write_format_label(path) is None
+    question = action_question("write", {"path": path, "content": "글"})
+    assert question.startswith(f"`{path}` 파일을 저장할까요?")
+    assert "워드 문서(.docx)" not in question

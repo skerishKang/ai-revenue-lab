@@ -15,6 +15,23 @@ _UNSUPPORTED_FORMATS = {
     ".doc": "예전 워드 문서",
     ".ppt": "예전 파워포인트 문서",
     ".xls": "예전 엑셀 문서",
+    ".odt": "오픈 문서",
+    ".rtf": "서식 있는 문서",
+    ".zip": "압축 파일",
+    ".png": "그림 파일",
+    ".jpg": "그림 파일",
+    ".jpeg": "그림 파일",
+    ".gif": "그림 파일",
+    ".bmp": "그림 파일",
+    ".webp": "그림 파일",
+    ".mp3": "소리 파일",
+    ".wav": "소리 파일",
+    ".mp4": "동영상 파일",
+    ".mov": "동영상 파일",
+    ".7z": "압축 파일",
+    ".rar": "압축 파일",
+    ".gz": "압축 파일",
+    ".tar": "압축 파일",
 }
 _DOCX_LABEL = "워드 문서(.docx)"
 _XLSX_LABEL = "엑셀 문서(.xlsx)"
@@ -53,12 +70,26 @@ def write_format_label(path: Any) -> str:
     return "글 파일"
 
 
+def _replace_suffix(path: str, suffix: str) -> str:
+    old = write_suffix(path)
+    if not old:
+        return path + suffix
+    return path[: -len(old)] + suffix
+
+
 def suggested_docx_path(path: str) -> str:
     """Same folder and base name with a .docx suffix."""
-    suffix = write_suffix(path)
-    if not suffix:
-        return path + ".docx"
-    return path[: -len(suffix)] + ".docx"
+    return _replace_suffix(path, ".docx")
+
+
+def suggested_write_path(path: str) -> str:
+    """Same folder and base name with the format we recommend instead."""
+    return _replace_suffix(path, ".xlsx" if write_suffix(path) == ".xls" else ".docx")
+
+
+def suggested_write_label(path: str) -> str:
+    """Easy-word name of the format suggested for this unsupported request."""
+    return _XLSX_LABEL if write_suffix(path) == ".xls" else _DOCX_LABEL
 
 
 def write_card_details(path: str) -> str:
@@ -85,6 +116,8 @@ def write_card_details_for(path: Any) -> str:
 
 __all__ = [
     "suggested_docx_path",
+    "suggested_write_label",
+    "suggested_write_path",
     "unsupported_write_format_label",
     "write_card_details",
     "write_card_details_for",

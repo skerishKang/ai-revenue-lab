@@ -18,6 +18,7 @@ import pytest
 
 from _support.pc_change_rig import Changing, DESK, DONE, FOLDER, step
 from _support.pc_owner_crosscheck import verified_4139_owner  # noqa: F401
+from app import oracle_mesh_engine_files as engine_files
 from kagent.document_export import markdown_to_docx_bytes
 from padiem_ai_core.document_normalization import extract_docx_text
 
@@ -207,4 +208,56 @@ def test_unsupported_format_offers_word_before_saving(monkeypatch, tmp_path, nam
     raw = (pc.disk / "안내문.docx").read_bytes()
     assert raw[:2] == b"PK"
     assert "납품 일정 안내문" in extract_docx_text(raw)
+    assert len(pc.saved) == 1
+
+
+@pytest.mark.parametrize("name, suggested, label", (
+    ("안내문.doc", "안내문.docx", "워드 문서(.docx)"),
+    ("안내문.xls", "안내문.xlsx", "엑셀 문서(.xlsx)"),
+    ("안내문.ppt", "안내문.docx", "워드 문서(.docx)"),
+    ("안내문.odt", "안내문.docx", "워드 문서(.docx)"),
+    ("안내문.rtf", "안내문.docx", "워드 문서(.docx)"),
+    ("안내문.zip", "안내문.docx", "워드 문서(.docx)"),
+    ("안내문.png", "안내문.docx", "워드 문서(.docx)"),
+    ("안내문.jpg", "안내문.docx", "워드 문서(.docx)"),
+    ("안내문.mp3", "안내문.docx", "워드 문서(.docx)"),
+))
+def test_other_binary_write_formats_refuse_and_recommend_same_way(name, suggested, label):
+    encoded, append, error = engine_files._file_write_content(
+        {"op": "write", "path": FOLDER + "/" + name, "content": "안내문"}, None,
+    )
+    assert encoded is None and append is False and error is not None and error.status_code == 422
+    body = error.body.decode("utf-8")
+    assert "파일은 만들 수 없어요" in body
+    assert FOLDER + "/" + suggested in body and label in body
+
+
+@pytest.mark.parametrize("name", ("메모.txt", "메모.md", "표.csv", "안내.html", "자료.json"))
+def test_plain_text_write_formats_still_write_as_before(name):
+    content = "이름,값\n가,1\n" if name.endswith(".csv") else "새 글"
+    encoded, append, error = engine_files._file_write_content(
+        {"op": "write", "path": FOLDER + "/" + name, "content": content}, None,
+    )
+    assert error is None and append is False and encoded
+    assert base64.b64decode(encoded).endswith(content.encode("utf-8"))
+
+
+def test_xls_format_offers_xlsx_before_saving(monkeypatch, tmp_path):
+    table = "| 업체 | 합계 |\n| --- | --- |\n| 가나상사 | 100 |"
+    original = FOLDER + "/견적.xls"
+    suggested = FOLDER + "/견적.xlsx"
+    steps = [
+        step("write", path=original, content=table),
+        step("write", path=suggested, content=table),
+        *[DONE] * 4,
+    ]
+    pc = Changing(monkeypatch, tmp_path, "write", steps)
+    first, before, second = _run_ask(pc, f"`{original}`에 견적 표를 저장해줘", "네")
+    assert first[1]["turn_status"] == "needs_confirmation" and before["saved"] == []
+    assert "예전 엑셀 문서(.xls) 형식이라 만들 수 없어요" in first[0]
+    assert f"대신 `{suggested}` 파일을 엑셀 문서(.xlsx)로 저장할까요?" in first[0]
+    assert "파일 이름: 견적" in first[0] and "형식: 엑셀 문서(.xlsx)" in first[0]
+    assert second is not None and second[1]["turn_status"] == "complete", second
+    assert not (pc.disk / "견적.xls").exists()
+    assert (pc.disk / "견적.xlsx").read_bytes()[:2] == b"PK"
     assert len(pc.saved) == 1

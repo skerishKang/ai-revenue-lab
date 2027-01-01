@@ -487,7 +487,7 @@ _PC_REFUSAL_HINTS = {
     ),
     # #9124-13: one sentence for a member's write with no parent folder.
     "pc_write_parent_missing": "부모 폴더가 없습니다.",
-    "pc_file_format_unsupported": "PDF, 한글(.hwp, .hwpx), 파워포인트(.pptx) 파일은 만들 수 없어요. 워드 문서(.docx)로 저장해 주세요.",
+    "pc_file_format_unsupported": "만들 수 없는 형식의 파일이에요. .xls는 엑셀 문서(.xlsx)로, 그 밖에는 워드 문서(.docx)로 저장해 주세요.",
     "pc_xlsx_table_missing": "엑셀로 저장할 마크다운 표가 없어 저장하지 않았습니다.",
     "pc_xlsx_table_invalid": "마크다운 표 모양이 올바르지 않아 저장하지 않았습니다.",
     "pc_xlsx_append_invalid": "엑셀(.xlsx) 파일은 덧붙이기로 저장할 수 없습니다.",

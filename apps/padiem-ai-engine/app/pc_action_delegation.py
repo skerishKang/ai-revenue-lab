@@ -10,7 +10,7 @@ import re
 
 from padiem_ai_core.pc_delegation import normalize_pc_delegation_path, parse_pc_delegation
 from padiem_ai_core.pc_write_formats import (
-    suggested_docx_path, unsupported_write_format_label, write_card_details, write_card_details_for,
+    suggested_write_label, suggested_write_path, unsupported_write_format_label, write_card_details, write_card_details_for,
 )
 
 
@@ -28,10 +28,10 @@ _YES = re.compile(r"^\s*(?:네|예|응|그래|맞아|진행해|해줘|확인|yes
 def unsupported_write_question(path: str) -> str:
     """Before the normal save question, offer the Word file in easy words."""
     label = unsupported_write_format_label(path) or "이 형식"
-    suggested = suggested_docx_path(path)
+    suggested = suggested_write_path(path)
     return (
         f"`{path}` 파일은 {label} 형식이라 만들 수 없어요. "
-        f"대신 `{suggested}` 파일을 워드 문서(.docx)로 저장할까요?\n\n"
+        f"대신 `{suggested}` 파일을 {suggested_write_label(path)}로 저장할까요?\n\n"
         + write_card_details(suggested)
     )
 
@@ -104,7 +104,7 @@ def confirmed_delegation_action(tool_id, arguments, records) -> bool:
         for original in re.findall(r"`([^`\n]+)`", first_line):
             if not unsupported_write_format_label(original):
                 continue
-            if (_normal_question(suggested_docx_path(original)) == _normal_question(path)
+            if (_normal_question(suggested_write_path(original)) == _normal_question(path)
                     and _same_question(shown, unsupported_write_question(original))):
                 return True
     return False

@@ -443,13 +443,16 @@ def _file_write_content(payload, job_operation):
     append = payload.get("append") is True
     path = payload.get("path")
     lowered = path.lower() if isinstance(path, str) else ""
-    from padiem_ai_core.pc_write_formats import unsupported_write_format_label
+    from padiem_ai_core.pc_write_formats import (
+        suggested_write_label, suggested_write_path, unsupported_write_format_label,
+    )
 
     unsupported = unsupported_write_format_label(path) if isinstance(path, str) else None
     if unsupported:
         return None, False, _error(
             422, "oracle_mesh_file_format_unsupported",
-            f"{unsupported} 파일은 만들 수 없어요. 워드 문서(.docx)로 저장해 주세요.",
+            f"{unsupported} 파일은 만들 수 없어요. 대신 `{suggested_write_path(path)}` 파일을 "
+            f"{suggested_write_label(path)}로 저장해 주세요.",
         )
     if lowered.endswith(".docx"):
         if append:
