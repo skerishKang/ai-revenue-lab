@@ -1263,11 +1263,17 @@ _READ_REFUSALS = {
 
 
 async def _failed_result(request: Request, uid: str, dispatch: dict[str, Any]) -> JSONResponse:
+    # The PC reports a completed operation that failed as ``exited``. A missing
+    # reply is a transport/server failure, not a member-file refusal.
+    status = 422 if dispatch.get("termination") == "exited" else 502
     if dispatch.get("kind") == "read":
         content, _refusal = await _stored_output(request, uid, dispatch)
         if content in _READ_REFUSALS:
-            return _error(502, *_READ_REFUSALS[content])
-    return _error(502, "pc_dispatch_failed")
+            return _error(status, *_READ_REFUSALS[content])
+        if content.startswith(b"PADIEM_PC_FILE_ERROR:"):
+            code = content.decode("ascii", errors="replace").split(":", 1)[1]
+            return _error(status, "pc_file_" + code)
+    return _error(status, "pc_dispatch_failed")
 
 
 async def pc_file_exchange_result(request: Request) -> JSONResponse:
@@ -1335,11 +1341,19 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
         return _response({"ok": True, "state": "ready", "dispatch_id": dispatch_id,
                           "items": items, "total": total, "has_more": has_more,
                           "next_cursor": next_cursor})
-    readable = _is_text(content)
+    readable = _is_text(content) or (
+        str(dispatch.get("file_path") or "").lower().endswith((".txt", ".md", ".csv", ".log"))
+    )
+    display_text = text
+    if readable and not _is_text(content):
+        try:
+            display_text = content.decode("cp949")
+        except (UnicodeDecodeError, LookupError):
+            display_text = None
     return _response({
         "ok": True, "state": "ready", "dispatch_id": dispatch_id,
         "content_kind": "text" if readable else "file",
-        "content": text if readable else None,
+        "content": display_text if readable else None,
         # The address a menu hands back to /api/pc/file; the id is the dispatch, and
         # reading it re-proves the owner, the run and the digest.
         "file_id": dispatch_id,
@@ -1507,6 +1521,11 @@ def _reference_text(name: str, content: bytes) -> str | None:
     if _is_text(content):
         return content.decode("utf-8")
     suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if suffix in {".txt", ".md", ".csv", ".log"}:
+        try:
+            return content.decode("cp949")
+        except (UnicodeDecodeError, LookupError):
+            pass
     try:
         if suffix == ".docx":
             from padiem_ai_core.document_normalization import extract_docx_text

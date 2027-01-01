@@ -361,6 +361,19 @@ def test_a_path_below_no_granted_folder_still_reads_nothing(monkeypatch):
     assert status == 422 and captured == []
 
 
+def test_browse_and_find_are_dispatched_as_commands(monkeypatch):
+    state, captured, link_id, _ = _state(monkeypatch)
+    pairing.run(exchange.pc_file_exchange_browse(
+        _Request(state, body={"link_id": link_id, "path": "."})
+    ))
+    assert state.history_store.dispatches[next(iter(state.history_store.dispatches))]["kind"] == "command"
+    state2, _captured2, link2, _ = _state(monkeypatch)
+    pairing.run(exchange.pc_file_exchange_find(
+        _Request(state2, body={"link_id": link2, "name": "report"})
+    ))
+    assert state2.history_store.dispatches[next(iter(state2.history_store.dispatches))]["kind"] == "command"
+
+
 def test_a_picker_operation_is_a_real_run_with_a_durable_record(monkeypatch):
     state, captured, link_id, _ = _state(monkeypatch)
     status, body = _answer(pairing.run(exchange.pc_file_exchange_browse(
@@ -447,6 +460,18 @@ def test_a_pc_that_really_did_not_answer_is_still_a_failure(monkeypatch):
     assert status == 502 and body["error"]["code"] == "pc_dispatch_failed"
 
 
+def test_a_pc_read_that_exited_with_error_is_a_422_with_its_marker(monkeypatch):
+    dispatch = "dsp_" + "9" * 32
+    state, _captured, _link, _ = _state(monkeypatch)
+    _finished(state, dispatch_id=dispatch, kind="read",
+              text=b"PADIEM_PC_FILE_ERROR:binary_not_supported",
+              state_name="failed", termination="exited")
+    status, body = _answer(pairing.run(exchange.pc_file_exchange_result(
+        _Request(state, query={"dispatch_id": dispatch}, method="GET")
+    )))
+    assert status == 422 and body["error"]["code"] == "pc_file_binary_not_supported"
+
+
 def test_the_first_look_answers_what_matched_and_which_folders_are_left(monkeypatch):
     dispatch = "dsp_" + "1" * 32
     state, _captured, _link, _ = _state(monkeypatch)
@@ -490,6 +515,18 @@ def test_a_reference_read_hands_back_the_words_of_the_owners_file(monkeypatch):
     assert body["text"] == "작년 신년사 본문입니다"
     assert body["name"] == "작년 신년사.txt"
     assert body["chars"] == len("작년 신년사 본문입니다")
+
+
+def test_a_reference_read_decodes_cp949_korean(monkeypatch):
+    dispatch = "dsp_" + "8" * 32
+    state, _captured, _link, _ = _state(monkeypatch)
+    expected = "다은 의원의 회의 인사말입니다"
+    _finished(state, dispatch_id=dispatch, kind="read", text=expected.encode("cp949"))
+    state.history_store.dispatches[dispatch]["file_path"] = "C:/Users/qa/cp949.txt"
+    status, body = _answer(pairing.run(exchange.pc_file_exchange_reference(
+        _Request(state, body={"file_id": dispatch})
+    )))
+    assert status == 200 and body["text"] == expected
 
 
 def test_a_reference_read_refuses_a_file_it_cannot_read(monkeypatch):
