@@ -475,4 +475,5 @@ async def oracle_chat_engine_pc_drive_call(request: Request) -> JSONResponse:
         request, command=payload["command"],
         wire={"run_id": payload["run_id"], "device_id": payload["device_id"], "confirmed": True},
         trusted_owner=(session, uid, command_workspace),
+        allow_owner_pairing=True,
     )
