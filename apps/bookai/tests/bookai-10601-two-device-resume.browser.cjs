@@ -756,12 +756,12 @@ test('#10601 (가5) 새 칸이 없는 옛 기록은 비율로 연다', { timeout
   stripAnchorFields(srv.rows);
   const dst = await device(t, srv, VIEW.B);
   await syncNow(dst);
+  const beforeOpen = await resumeRecord(dst, book);
+  const noAnchor = beforeOpen ? !beforeOpen.flowAnchorLocator : true;
   await openByContinueButton(dst, book);
   const opened = await topVerse(dst);
   const ratio = await readerRatio(dst);
   const storedRatio = before ? before.scrollRatio : NaN;
-  const record = await resumeRecord(dst, book);
-  const noAnchor = record ? !record.flowAnchorLocator : true;
   const ratioKept = Number.isFinite(storedRatio) && Math.abs(ratio - storedRatio) <= 0.02;
   console.log(`#10601 옛 기록 | 저장 비율 ${Number(storedRatio).toFixed(4)} | 연 뒤 비율 ${Number(ratio).toFixed(4)} | 새 칸 없음 ${noAnchor} | 저장한 절 ${verseText(saved)} | 연 절 ${verseText(opened)}`);
   assert.equal(noAnchor, true, '기대값: 새 칸이 없는 기록');

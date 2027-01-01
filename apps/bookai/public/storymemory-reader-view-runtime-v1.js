@@ -35,6 +35,9 @@
   const FLOW_TOP_LINE_PX=26;
   const ANCHOR_TOLERANCE_PX=4;
   let flowAnchorCache=null;
+  /* 열기만 했을 때 지키는 저장 절과, 마지막으로 잡아 둔 맨 위 절. */
+  let flowAnchorHold=null;
+  let flowLastAnchor=null;
 
   function flowScrollPair(){
     const inner=document.querySelector('.paper-inner');
@@ -81,12 +84,21 @@
     const {inner}=pair;
     const hit=flowAnchorAtLine(flowAnchorNodes(pair),inner.scrollTop+FLOW_TOP_LINE_PX);
     if(!hit)return null;
+    flowLastAnchor={locator:hit.locator,offset:hit.offset};
+    const layout={height:inner.scrollHeight,width:inner.clientWidth,viewport:inner.clientHeight};
+    /* #10601 연다는 이유만으로 저장한 절이 이 기기의 맨 위 절로 바뀌지 않는다.
+       사람이 스크롤해 비율이 달라지기 전에는 처음 저장한 절과 그 절 안의 위치를 그대로 둔다.
+       본문 배치 세 칸은 지금 기기의 값을 쓴다. */
+    const hold=flowAnchorHold;
+    if(hold&&hold.locator&&Math.abs(flowRatioNow(inner)-hold.ratio)<=0.0005){
+      return {locator:hold.locator,offset:hold.offset,height:layout.height,width:layout.width,viewport:layout.viewport};
+    }
     return {
       locator:hit.locator,
       offset:Number(hit.offset.toFixed(4)),
-      height:inner.scrollHeight,
-      width:inner.clientWidth,
-      viewport:inner.clientHeight
+      height:layout.height,
+      width:layout.width,
+      viewport:layout.viewport
     };
   }
 
@@ -129,9 +141,13 @@
     if(!document.getElementById('reader')?.classList.contains('active'))return null;
     const pair=flowScrollPair();
     if(!pair)return null;
-    /* 배치가 바뀌기 전에 재 둔 위치를 그대로 쓴다. 없으면 지금 배치로 한 번 잰다. */
-    const cache=flowAnchorCache&&flowAnchorCache.body===pair.body?flowAnchorCache:flowAnchorNodes(pair);
-    const hit=flowAnchorAtLine(cache,pair.inner.scrollTop+FLOW_TOP_LINE_PX);
+    const inner=pair.inner;
+    const sig=[inner.scrollHeight,inner.clientWidth,inner.clientHeight].join(':');
+    const cache=flowAnchorCache&&flowAnchorCache.body===pair.body?flowAnchorCache:null;
+    /* 창 크기·방향은 배치가 이미 바뀐 뒤에 통보된다. 그때는 바뀌기 전에 잡아 둔 맨 위 절을 쓴다. */
+    if(cache&&cache.signature!==sig&&flowLastAnchor)return {locator:flowLastAnchor.locator,offset:flowLastAnchor.offset};
+    const use=cache||flowAnchorNodes(pair);
+    const hit=flowAnchorAtLine(use,inner.scrollTop+FLOW_TOP_LINE_PX);
     return hit?{locator:hit.locator,offset:hit.offset}:null;
   }
 
@@ -217,6 +233,7 @@
  const inner=document.querySelector('.paper-inner');
  /* 본문을 다시 그리면 절 위치를 다시 잰다. */
  flowAnchorCache=null;
+ flowLastAnchor=null;
  body.innerHTML=READER_PAGES.map(flowSectionMarkup).join('');
  /* 흐름에서는 출처 줄을 장 끝에 한 번만 남기고, 읽던 위치 복원용
     data-flow-page 구간은 그대로 유지한다. */
@@ -260,6 +277,13 @@
         const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
         flowSetScrollTop(inner,max*restoreRatio);
       }
+    }
+    if(restoreAnchor&&restoreAnchor.locator){
+      /* 이어 보기로 연 직후, 사람이 스크롤하지 않았으면 저장한 절을 그대로 지킨다. */
+      const heldOffset=Number(restoreAnchor.offset);
+      flowAnchorHold={locator:String(restoreAnchor.locator),offset:Number.isFinite(heldOffset)?(heldOffset<0?0:(heldOffset>1?1:heldOffset)):0,ratio:flowRatioNow(inner)};
+    }else{
+      flowAnchorHold=null;
     }
     if(anchorApplied)flowSyncResumePreserve(flowRatioNow(inner));
     updateFlowProgress();
