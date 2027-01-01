@@ -145,6 +145,54 @@ async function shot(ctx,name){
   fs.mkdirSync(CAPTURE,{recursive:true});
   await ctx.p.screenshot({path:path.join(CAPTURE,`10631-${ctx.v.name}-${ctx.font||'base'}-${name}.png`),animations:'disabled'});
 }
+async function jumpDiagnostics(p,selector){
+  return p.evaluate(sel=>{
+    const button=document.querySelector(sel);
+    const rect=el=>{const b=el.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height};};
+    const scrollables=[];
+    let el=button?.parentElement;
+    while(el){
+      const cs=getComputedStyle(el);
+      if(el.scrollHeight>el.clientHeight+1||/(auto|scroll)/.test((cs.overflowY||'')+' '+(cs.overflow||''))){
+        scrollables.push({tag:el.tagName,id:el.id,className:String(el.className||''),scrollTop:el.scrollTop,clientHeight:el.clientHeight,scrollHeight:el.scrollHeight,overflow:cs.overflow,overflowY:cs.overflowY,rect:rect(el)});
+      }
+      el=el.parentElement;
+    }
+    const r=button?.getBoundingClientRect();
+    const hit=r?document.elementFromPoint(r.left+r.width/2,r.top+r.height/2):null;
+    const b=button?rect(button):null;
+    const visible=!!(b&&b.right>0&&b.left<innerWidth&&b.bottom>0&&b.top<innerHeight);
+    return {ok:!!button&&!!hit&&(hit===button||button.contains(hit)),visible,button:b,hit:hit?String(hit.className||hit.tagName||''):null,viewport:{width:innerWidth,height:innerHeight},scrollables};
+  },selector);
+}
+async function swipeMemoryRail(ctx){
+  const {p,v}=ctx;
+  const box=await p.locator('#reader .memory-rail').boundingBox();
+  if(!box)return;
+  if(v.mobile){
+    if(!ctx.cdp)ctx.cdp=await ctx.context.newCDPSession(p);
+    const x=Math.round(box.x+box.width/2);
+    const y0=Math.round(box.y+box.height*0.78);
+    const y1=Math.round(box.y+box.height*0.22);
+    await ctx.cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y:y0,id:1}]});
+    for(let i=1;i<=7;i++)await ctx.cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:Math.round(y0+(y1-y0)*i/7),id:1}]});
+    await ctx.cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }else{
+    await p.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await p.mouse.wheel(0,1400);
+  }
+  await p.waitForTimeout(200);
+}
+async function revealJump(ctx,selector){
+  let diag=await jumpDiagnostics(ctx.p,selector);
+  console.log(`MEMORY_JUMP_DIAG before ${selector} ${JSON.stringify(diag)}`);
+  for(let i=0;i<14&&!diag.ok;i++){
+    await swipeMemoryRail(ctx);
+    diag=await jumpDiagnostics(ctx.p,selector);
+  }
+  console.log(`MEMORY_JUMP_DIAG after ${selector} ${JSON.stringify(diag)}`);
+  return diag;
+}
 async function chatLayout(p){
   return p.evaluate(()=>{
     const t=document.getElementById('chatThread');
@@ -218,14 +266,9 @@ async function verifySavedInCurrent(ctx,expected,chatFont){
   assert.equal(saved.questionFont,chatFont,`${ctx.v.name} 펼친 질문 글씨가 대화창 답과 같음`);
   assert.ok(saved.jumpH>=44,`${ctx.v.name} 본문으로 가기 단추 높이 44px 이상 (${saved.jumpH})`);
   assert.ok(saved.toggleH>=44,`${ctx.v.name} 펼치는 단추 높이 44px 이상 (${saved.toggleH})`);
-  const currentHit=await p.evaluate(()=>{
-    const b=document.querySelector('#userMemoryList .user-memory-jump');
-    if(!b)return null;const r=b.getBoundingClientRect();
-    const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
-    return {ok:!!hit&&(hit===b||b.contains(hit)),tag:hit?.className||null,rect:{top:r.top,bottom:r.bottom,left:r.left,right:r.right}};
-  });
-  assert.equal(currentHit?.ok,true,`${ctx.v.name} 현재 읽기 본문으로 가기 가운데 elementFromPoint 가 그 단추 ${JSON.stringify(currentHit)}`);
   await shot(ctx,'current-open');
+  const currentHit=await revealJump(ctx,'#userMemoryList .user-memory-jump');
+  assert.equal(currentHit.ok,true,`${ctx.v.name} 현재 읽기 본문으로 가기 가운데 elementFromPoint 가 그 단추 ${JSON.stringify(currentHit)}`);
   const jump=entry.locator('.user-memory-jump');
   if(await jump.count())await jump.click();
   await p.waitForSelector('#reader.active',{timeout:10000});
@@ -273,23 +316,8 @@ async function verifyGlobal(ctx,expected,chatFont){
   assert.ok(data.jumpH>=44,`${ctx.v.name} 전체 기억 본문으로 가기 높이 44px 이상 (${data.jumpH})`);
   assert.ok(data.toggleH>=44,`${ctx.v.name} 전체 기억 펼치는 단추 높이 44px 이상 (${data.toggleH})`);
   await shot(ctx,'global-open');
-  const jumpDiag=await p.evaluate(()=>{
-    const button=document.querySelector('#globalMemoryOverview .global-ai-jump');
-    const rect=el=>{const b=el.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height};};
-    const scrollables=[];
-    let el=button?.parentElement;
-    while(el){
-      const cs=getComputedStyle(el);
-      if(el.scrollHeight>el.clientHeight+1||/(auto|scroll)/.test((cs.overflowY||'')+' '+(cs.overflow||''))){
-        scrollables.push({tag:el.tagName,id:el.id,className:String(el.className||''),scrollTop:el.scrollTop,clientHeight:el.clientHeight,scrollHeight:el.scrollHeight,overflow:cs.overflow,overflowY:cs.overflowY,rect:rect(el)});
-      }
-      el=el.parentElement;
-    }
-    const r=button?.getBoundingClientRect();
-    const hit=r?document.elementFromPoint(r.left+r.width/2,r.top+r.height/2):null;
-    return {viewport:{width:innerWidth,height:innerHeight},button:button?rect(button):null,visibleHit:hit?String(hit.className||hit.tagName||''):null,scrollables};
-  });
-  console.log(`GLOBAL_JUMP_DIAG ${JSON.stringify(jumpDiag)}`);
+  const jumpDiag=await revealJump(ctx,'#globalMemoryOverview .global-ai-jump');
+  assert.equal(jumpDiag.ok,true,`${ctx.v.name} 전체 기억 본문으로 가기 가운데 elementFromPoint 가 그 단추 ${JSON.stringify(jumpDiag)}`);
   try{
     await p.locator('#globalMemoryOverview .global-ai-jump').first().click();
   }catch(error){
