@@ -12,11 +12,17 @@ import threading
 import pytest
 
 from _support import external_ai_rig as external
-from _support.pc_change_rig import Changing, DONE, FILE, MOVED, OTHER, step
+from _support.pc_change_rig import Changing, DONE, FILE, MOVED, OTHER, only_linked, step
 
 pytestmark = pytest.mark.no_model
 REQUEST = "보고서 폴더의 파일 20개를 종류별 폴더로 나눠 줘"
 FOLDERS = ["보고서/문서", "보고서/이미지", "보고서/자료"]
+
+
+class LinkedPc(Changing):
+    def __init__(self, *args):
+        super().__init__(*args)
+        only_linked(self)
 
 
 def card(text):
@@ -62,7 +68,7 @@ async def play(pc, first_text, reply="네"):
 
 def test_twenty_file_plan_finishes_on_one_yes(monkeypatch, tmp_path):
     moves = twenty_moves()
-    pc = Changing(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE, DONE])
+    pc = LinkedPc(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE, DONE])
     seed(pc, 20)
     said, last = asyncio.run(asyncio.wait_for(
         play(pc, plan_card(FOLDERS, moves)), 150))
@@ -77,7 +83,7 @@ def test_twenty_file_plan_finishes_on_one_yes(monkeypatch, tmp_path):
 
 def test_failure_at_seventh_move_reports_six_moved(monkeypatch, tmp_path):
     moves = twenty_moves()
-    pc = Changing(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE])
+    pc = LinkedPc(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE])
     seed(pc, 20, skip={6})
     said, last = asyncio.run(asyncio.wait_for(
         play(pc, plan_card(FOLDERS, moves)), 150))
@@ -93,7 +99,7 @@ def test_failure_at_seventh_move_reports_six_moved(monkeypatch, tmp_path):
 
 def test_unplanned_file_stops_and_asks(monkeypatch, tmp_path):
     card_text = plan_card(["보고서/문서"], [(FILE, MOVED)])
-    pc = Changing(monkeypatch, tmp_path, "mkdir", [
+    pc = LinkedPc(monkeypatch, tmp_path, "mkdir", [
         step("move", path=OTHER, destination="보고서/문서/다른 글.txt"), DONE, DONE])
     (pc.disk / "다른 글.txt").write_text("다른", encoding="utf-8")
     before = tree(pc)
@@ -106,7 +112,7 @@ def test_unplanned_file_stops_and_asks(monkeypatch, tmp_path):
 def test_delete_in_plan_stops_and_asks(monkeypatch, tmp_path):
     extra = [f"4. `{FILE}` 파일을 지울까요?"]
     card_text = plan_card(["보고서/문서"], [(FILE, MOVED)], extra)
-    pc = Changing(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE])
+    pc = LinkedPc(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE])
     before = tree(pc)
     said, last = asyncio.run(asyncio.wait_for(play(pc, card_text), 120))
     assert last["turn_status"] == "needs_confirmation", (said, last)
@@ -116,7 +122,7 @@ def test_delete_in_plan_stops_and_asks(monkeypatch, tmp_path):
 
 def test_owner_stop_halts_remaining_plan_actions(monkeypatch, tmp_path):
     moves = [(f"보고서/파일{index}.txt", f"보고서/문서/파일{index}.txt") for index in range(5)]
-    pc = Changing(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE])
+    pc = LinkedPc(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE])
     seed(pc, 5)
     held_name = "_stand_in" if external.SHELL is None else "_run"
     held = getattr(external, held_name)
@@ -156,7 +162,7 @@ def test_owner_stop_halts_remaining_plan_actions(monkeypatch, tmp_path):
 
 def test_single_file_change_is_unchanged(monkeypatch, tmp_path):
     card_text = card(f"`{FILE}` 파일을 `{MOVED}`로 옮길까요?")
-    pc = Changing(monkeypatch, tmp_path, "move", [step("move"), DONE, DONE])
+    pc = LinkedPc(monkeypatch, tmp_path, "move", [step("move"), DONE, DONE])
     said, last = asyncio.run(asyncio.wait_for(play(pc, card_text), 120))
     assert last["turn_status"] == "complete", (said, last)
     assert said.startswith("했습니다.")
@@ -173,7 +179,7 @@ def test_text_only_card_reissues_action_card_then_runs_all(monkeypatch, tmp_path
     only_text = ("```a2ui" + chr(10)
                  + '{"card":"confirm","text":"위 계획대로 폴더를 만들고 파일 20개를 종류별 폴더로 옮길까요?","yes":"네, 진행","no":"아니요"}'
                  + chr(10) + "```")
-    pc = Changing(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE, DONE])
+    pc = LinkedPc(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE, DONE])
     seed(pc, 20)
 
     async def scene():

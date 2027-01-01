@@ -21,8 +21,11 @@ from openpyxl import Workbook, load_workbook
 
 from _support import external_ai_rig as external
 from _support import queue_backed_command_store as stores
-from _support.pc_change_rig import Changing, DESK, DONE, FOLDER
+from _support.pc_change_rig import Changing, DESK, DONE, FOLDER, only_linked
+from _support.engine_over_loopback import DRIVES
 from _support.pc_tool_lanes import event
+from app.chat_pc_drive import CHAT_PC_DRIVE_COMMAND
+from app.oracle_mesh_dispatch import _command_intent_target
 from app import oracle_mesh_result_routes as result_routes
 from app import oracle_mesh_read_return_routes as return_routes
 
@@ -126,6 +129,7 @@ class TogetherPc(Changing):
     def __init__(self, monkeypatch, tmp_path, change, steps):
         super().__init__(monkeypatch, tmp_path, change, steps)
         self.pc_errors = []
+        only_linked(self)
 
     async def _pc(self):
         while True:
@@ -173,11 +177,15 @@ class TogetherPc(Changing):
                         }, self.chat.state, secret=stores.SECRET))
                 else:
                     self.saved.append(row["command_text"])
-                    output, code = await asyncio.to_thread(_run_fast, row["command_text"], self.disk)
+                    if row["command_text"] == CHAT_PC_DRIVE_COMMAND:
+                        output, code = DRIVES, None
+                    else:
+                        output, code = await asyncio.to_thread(_run_fast, row["command_text"], self.disk)
                     raw = output.encode("utf-8")
                     sent = await result_routes.oracle_mesh_read_result(stores.Request({
                         "dispatch_id": row["dispatch_id"], "nonce": nonce,
-                        "node_ref": row["node_ref"], "termination": "exited", "exit_code": code,
+                        "node_ref": row["node_ref"],
+                        "termination": "no_exit_code" if code is None else "exited", "exit_code": code,
                         "content_utf8": output, "content_sha256": hashlib.sha256(raw).hexdigest(),
                         "content_bytes": len(raw),
                     }, self.chat.state, secret=stores.SECRET))
@@ -223,8 +231,32 @@ def _tool(tool_id, plan, **arguments):
     return {"plan": plan, "action": "tool", "tool_id": tool_id, "arguments": arguments}
 
 
+def test_connected_pc_question_reads_the_drives(monkeypatch, tmp_path):
+    """A PC the member paired answers "is my PC connected?" with its drives."""
+    answer = "연결돼 있고 D 드라이브가 보입니다."
+    steps = [_tool("claw.pc.query_drives", "query_drives"), {"action": "complete", "answer": answer}]
+    pc = TogetherPc(monkeypatch, tmp_path, "mkdir", steps)
+
+    async def stream_text_auto(_messages, *, tools=(), **_options):
+        if "query_drives" in [tool.name for tool in tools]:
+            yield _call("query_drives")
+            return
+        yield event(delta_content=pc.text)
+        yield event(done=True)
+
+    pc.model.stream_text_auto = stream_text_auto
+
+    async def scene():
+        async with pc.running():
+            return await pc.ask("내 PC 연결돼 있어?")
+
+    said, last = asyncio.run(asyncio.wait_for(scene(), 60))
+    assert CHAT_PC_DRIVE_COMMAND in pc.saved, (said, last, pc.prompts[-1:])
+    assert said == answer and last.get("turn_status") == "complete", (said, last)
+
+
 def test_quotes_to_vendor_totals_workbook(monkeypatch, tmp_path):
-    """가) list -> read five files -> confirm card -> yes -> save xlsx."""
+    """가) write turn from the start -> read five files -> confirm card -> yes -> save xlsx."""
     names = ["견적서1.docx", "견적서2.docx", "견적서3.xlsx", "견적서4.xlsx", "견적서5.txt"]
     table = (
         "| 업체 | 합계 |\n"
@@ -233,17 +265,11 @@ def test_quotes_to_vendor_totals_workbook(monkeypatch, tmp_path):
         "| 다라물산 | 300,000 |\n"
         "| 마바상회 | 310,000 |\n"
     )
-    question = "`보고서/견적서_합계.xlsx` 파일을 저장할까요?"
-    card_text = question + "\n\n" + table
-    answer_card = question + "\n\n" + table + "\n\n" + _card(card_text)
-    steps = [_tool("claw.pc.list_files", "files", path=".")]
+    steps = [_tool("claw.pc.list_files", "files_write", path=".")]
     for name in names:
-        steps.append(_tool("claw.pc.read_file", "files", path="보고서/" + name))
-    steps += [
-        {"action": "complete", "answer": answer_card},
-        _tool("claw.pc.write_file", "files_write", path="보고서/견적서_합계.xlsx", content=table),
-        {"action": "complete", "answer": "엑셀 파일로 저장했습니다."},
-    ]
+        steps.append(_tool("claw.pc.read_file", "files_write", path="보고서/" + name))
+    save = _tool("claw.pc.write_file", "files_write", path="보고서/견적서_합계.xlsx", content=table)
+    steps += [save, save, {"action": "complete", "answer": "엑셀 파일로 저장했습니다."}]
 
     pc = TogetherPc(monkeypatch, tmp_path, "write", steps)
     for entry in pc.chat.state.pc_device_pairing_store.links:
@@ -262,7 +288,8 @@ def test_quotes_to_vendor_totals_workbook(monkeypatch, tmp_path):
         offered.append([tool.name for tool in tools])
         pressed.append(tool_choice == "required")
         last_user = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
-        chosen = "files_write" if last_user.strip() == "네" else "files"
+        # The request asks for a saved file, so the real first model opens the turn for writing.
+        chosen = "files_write"
         if chosen in offered[-1]:
             yield _call(chosen)
             return
@@ -300,6 +327,8 @@ def test_quotes_to_vendor_totals_workbook(monkeypatch, tmp_path):
         ["마바상회", 310000],
     ]
     assert pc.members_words() == [request, "네"]
+    assert len([line for line in pc.saved if line.startswith("READ ")]) == 5, pc.saved
+    assert "저장할까요?" in first and "견적서_합계.xlsx" in first, first
 
 
 def _kind_files():
@@ -428,3 +457,85 @@ def test_split_files_text_only_card_counts_words(monkeypatch, tmp_path):
     tree = _tree(pc)
     moved = [path for path in tree if path.count("/") == 1 and not path.endswith(".bak")]
     assert len(moved) == 20, tree
+
+
+# What stays closed: a PC the member did not pair, a folder not allowed, a turn that only reads.
+MEMBER, OTHER_MEMBER = "usr-member", "usr-somebody-else"
+LINK = {"user_id": MEMBER, "mesh_node_id": DESK, "state": "active"}
+
+
+def _drive_target(links, *, owner_pairing=True):
+    """Where the drive question may go, for a member with no deployment-map row."""
+    async def links_for_owner(*, user_id):
+        return [dict(link) for link in links]
+
+    request = SimpleNamespace(state=SimpleNamespace(), app=SimpleNamespace(state=SimpleNamespace(
+        pc_device_pairing_store=SimpleNamespace(links_for_owner=links_for_owner))))
+    source = return_routes.build_oracle_mesh_return_source([{
+        "account_ref": OTHER_MEMBER, "device_id": DESK, "node_ref": DESK, "root_ref": "fixture",
+        "path_relative": "a.txt", "file_path": "D:/a.txt", "command_exec": True}],
+        stores.SECRET, return_routes.EXECUTION_MODE_MESH)
+    return asyncio.run(_command_intent_target(
+        request, source, files_target=None, account_ref="account-ref", owner_id=MEMBER,
+        device_id=DESK, user_mode=False, allow_owner_pairing=owner_pairing))
+
+
+def test_drive_question_reaches_the_pc_this_member_paired():
+    assert _drive_target([LINK]) == {"device_id": DESK, "node_ref": DESK}
+    assert _drive_target([LINK], owner_pairing=False) is None
+
+
+@pytest.mark.parametrize("link", [
+    {**LINK, "user_id": OTHER_MEMBER},
+    {**LINK, "state": "revoked"},
+    {**LINK, "paused": True},
+    {**LINK, "superseded_at": "2026-12-01T00:00:00Z"},
+    {key: value for key, value in LINK.items() if key != "user_id"},
+], ids=["other-member", "disconnected", "paused", "replaced", "owner-not-confirmed"])
+def test_drive_question_stays_closed(link):
+    assert _drive_target([link]) is None
+
+
+def _turn(monkeypatch, tmp_path, *, chosen, steps, request):
+    pc = TogetherPc(monkeypatch, tmp_path, "write", steps)
+    for entry in pc.chat.state.pc_device_pairing_store.links:
+        entry["roots"] = [root for root in entry["roots"] if root.get("label") == "보고서"]
+
+    async def stream_text_auto(_messages, *, tools=(), **_options):
+        if chosen in [tool.name for tool in tools]:
+            yield _call(chosen)
+            return
+        yield event(delta_content=pc.text)
+        yield event(done=True)
+
+    pc.model.stream_text_auto = stream_text_auto
+
+    async def scene():
+        async with pc.running():
+            return await pc.ask(request)
+
+    said, _last = asyncio.run(asyncio.wait_for(scene(), 90))
+    return pc, said
+
+
+def test_write_turn_does_not_read_outside_the_allowed_folder(monkeypatch, tmp_path):
+    outside = tmp_path.parent / (tmp_path.name + "-outside.txt")
+    outside.write_text("밖의 글 5928", encoding="utf-8")
+    path = str(outside).replace("\\", "/")
+    steps = [_tool("claw.pc.read_file", "files_write", path=path),
+             {"action": "complete", "answer": "읽지 못했어요.", "needs_info": True}]
+    pc, said = _turn(monkeypatch, tmp_path, chosen="files_write", steps=steps,
+                     request=f"`{path}` 읽어서 요약을 저장해 줘")
+    assert pc.prompts, said
+    assert not [line for line in pc.saved if line.startswith("READ ")], pc.saved
+    assert all("5928" not in str(prompt) for prompt in pc.prompts), said
+
+
+def test_read_only_turn_does_not_write(monkeypatch, tmp_path):
+    steps = [_tool("claw.pc.write_file", "files", path="보고서/메모.txt", content="바뀐 글"),
+             {"action": "complete", "answer": "읽었어요."}]
+    pc, said = _turn(monkeypatch, tmp_path, chosen="files", steps=steps,
+                     request="`보고서/메모.txt` 읽어 줘")
+    assert pc.prompts, said
+    assert not [line for line in pc.saved if "$op = " in line], pc.saved
+    assert (pc.disk / "메모.txt").read_text(encoding="utf-8") == "처음 글"
