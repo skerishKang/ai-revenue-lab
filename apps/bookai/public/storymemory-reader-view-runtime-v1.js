@@ -121,6 +121,39 @@
     inner.style.scrollBehavior=previous;
   }
 
+  /* #10601 읽는 중에 글자 크기·줄 간격 같은 읽기 설정이나 창 크기·방향이 바뀌면,
+     바뀌기 전 맨 위 절과 그 절 안의 위치로 다시 맞춘다. 밀린 자리가 먼저 저장되지
+     않도록 바뀌는 순간 같은 차례에 다시 맞춘다. 쪽 보기는 건드리지 않는다. */
+  function flowAnchorBeforeLayoutChange(){
+    if(typeof readerViewMode==='string'&&readerViewMode!=='flow')return null;
+    if(!document.getElementById('reader')?.classList.contains('active'))return null;
+    const pair=flowScrollPair();
+    if(!pair)return null;
+    /* 배치가 바뀌기 전에 재 둔 위치를 그대로 쓴다. 없으면 지금 배치로 한 번 잰다. */
+    const cache=flowAnchorCache&&flowAnchorCache.body===pair.body?flowAnchorCache:flowAnchorNodes(pair);
+    const hit=flowAnchorAtLine(cache,pair.inner.scrollTop+FLOW_TOP_LINE_PX);
+    return hit?{locator:hit.locator,offset:hit.offset}:null;
+  }
+
+  function flowReanchorAfterLayoutChange(anchor){
+    if(!anchor||!anchor.locator)return false;
+    if(typeof readerViewMode==='string'&&readerViewMode!=='flow')return false;
+    if(!document.getElementById('reader')?.classList.contains('active'))return false;
+    const pair=flowScrollPair();
+    if(!pair)return false;
+    const inner=pair.inner;
+    flowAnchorCache=null;
+    const cache=flowAnchorNodes(pair);
+    const node=cache.nodes.find(n=>n.locator===anchor.locator);
+    if(!node)return false;
+    const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
+    const raw=Number(anchor.offset);
+    const offset=Number.isFinite(raw)?(raw<0?0:(raw>1?1:raw)):0;
+    const wanted=node.top+node.height*offset-FLOW_TOP_LINE_PX;
+    flowSetScrollTop(inner,wanted<0?0:(wanted>max?max:wanted));
+    return true;
+  }
+
   /* 절로 연 경우, 이 기기에서 실제로 열린 비율을 '사람이 옮겼는지'의 기준으로 삼는다. */
   function flowSyncResumePreserve(ratio){
     if(!Number.isFinite(ratio))return;
@@ -132,6 +165,8 @@
 
   const api={
     flowAnchorSnapshot: function(){return flowAnchorSnapshot()},
+    flowAnchorBeforeLayoutChange: function(){return flowAnchorBeforeLayoutChange()},
+    flowReanchorAfterLayoutChange: function(anchor){return flowReanchorAfterLayoutChange(anchor)},
 
     readerProgressStorageKey: function(){
  return 'storymemory.readerProgress.'+encodeURIComponent(__smCurrentReaderLabel);
@@ -158,8 +193,9 @@
  if(readerViewMode==='flow'){
    const anchor=flowAnchorSnapshot();
    if(anchor){
-     payload.flowAnchorLocator=anchor.locator;
-     payload.flowAnchorOffset=anchor.offset;
+     /* 들어온 값이 있으면 그 절을 지킨다. 연다는 이유만으로 맨 위 절이 바뀌면 안 된다. */
+     if(!payload.flowAnchorLocator)payload.flowAnchorLocator=anchor.locator;
+     if(!Number.isFinite(Number(payload.flowAnchorOffset)))payload.flowAnchorOffset=anchor.offset;
      payload.flowLayoutHeight=anchor.height;
      payload.flowLayoutWidth=anchor.width;
      payload.flowLayoutViewport=anchor.viewport;
@@ -319,4 +355,21 @@
 }
   };
   g.StoryMemoryReaderViewRuntimeV1=Object.freeze(api);
+
+  /* #10601 창 크기나 휴대폰 방향이 바뀌면 바뀌기 전 맨 위 절로 다시 맞춘다.
+     배치가 바뀐 뒤에 오는 사건이라, 바뀌기 전에 재 둔 위치를 기준으로 삼는다. */
+  if(typeof g.addEventListener==='function'){
+    let pendingAnchor=null;
+    const onResize=()=>{
+      if(!pendingAnchor)pendingAnchor=flowAnchorBeforeLayoutChange();
+      if(!pendingAnchor)return;
+      const anchor=pendingAnchor;
+      pendingAnchor=null;
+      const run=()=>flowReanchorAfterLayoutChange(anchor);
+      if(typeof g.requestAnimationFrame==='function')g.requestAnimationFrame(run);
+      else run();
+    };
+    g.addEventListener('resize',onResize);
+    g.addEventListener('orientationchange',onResize);
+  }
 })(window);

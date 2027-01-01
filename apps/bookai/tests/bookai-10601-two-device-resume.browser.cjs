@@ -182,9 +182,11 @@ async function topVerse(dev) {
     const nodes = [...document.querySelectorAll('#readerPageBody [data-source-locator]')];
     const hit = nodes.filter((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > topLine; })[0];
     if (!hit) return null;
+    const r = hit.getBoundingClientRect();
     return {
       locator: hit.dataset.sourceLocator || '',
       verse: (hit.querySelector('.vn')?.textContent || '').trim(),
+      offset: Math.min(1, Math.max(0, (topLine - r.top) / Math.max(1, r.height))),
       text: String(hit.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)
     };
   });
@@ -229,9 +231,30 @@ async function resumeRecord(dev, book) {
     return {
       mode: row.mode || '', scrollRatio: Number(row.scrollRatio),
       canonicalLocator: row.canonicalLocator || row.locator || '',
-      page: Number(row.page) || 0, authoritative: row.authoritative === true
+      page: Number(row.page) || 0, authoritative: row.authoritative === true,
+      flowAnchorLocator: String(row.flowAnchorLocator || ''),
+      flowAnchorOffset: Number(row.flowAnchorOffset),
+      flowLayoutHeight: Number(row.flowLayoutHeight),
+      flowLayoutWidth: Number(row.flowLayoutWidth),
+      flowLayoutViewport: Number(row.flowLayoutViewport)
     };
   }, book);
+}
+
+/* 서버에 올라간 기록에서 #10601 새 칸을 지워 옛 기록을 만든다. */
+function stripAnchorFields(rows) {
+  for (const [id, row] of rows) {
+    const copy = JSON.parse(JSON.stringify(row));
+    const value = copy?.payload?.value;
+    if (value && typeof value === 'object') {
+      delete value.flowAnchorLocator;
+      delete value.flowAnchorOffset;
+      delete value.flowLayoutHeight;
+      delete value.flowLayoutWidth;
+      delete value.flowLayoutViewport;
+    }
+    rows.set(id, copy);
+  }
 }
 
 async function selectBookInLibrary(dev, title) {
@@ -347,24 +370,42 @@ async function runFontCase(t, srv, item, index) {
     await leaveReaderByLibraryButton(dev);
     await syncNow(dev);
     row.onServer = row.savedLocator ? serverHas(srv.rows, row.savedLocator) : false;
-    /* 다시 열어 화면의 설정에서 글자 크기를 바꾼다. 바꾼 뒤 맨 위에 보이는 절이 기준이다. */
+    /* 기준은 바꾸기 전 맨 위 절이다. 글자를 바꾼 직후에도, 다시 연 뒤에도 그 절이어야 한다. */
     await boot(dev);
     await openByContinueButton(dev, book);
+    row.beforeFont = await topVerse(dev);
+    const fontTag = item.kind === 'font-up' ? 'base-to-xl' : 'xl-to-base';
+    await shot(dev, `10601-font-${fontTag}-before.png`);
+    row.capture.push(`10601-font-${fontTag}-before.png`);
     await setFontSize(dev, item.kind === 'font-up' ? 'xl' : 'base');
-    row.saved = await topVerse(dev);
+    await dev.p.waitForTimeout(400);
+    row.afterFont = await topVerse(dev);
     row.heightOpen = await flowHeight(dev);
+    await shot(dev, `10601-font-${fontTag}-after.png`);
+    row.capture.push(`10601-font-${fontTag}-after.png`);
     await leaveReaderByLibraryButton(dev);
     await syncNow(dev);
     await boot(dev);
     await openByContinueButton(dev, book);
     row.opened = await topVerse(dev);
     row.afterRatio = await readerRatio(dev);
+    await shot(dev, `10601-font-${fontTag}-reopened.png`);
+    row.capture.push(`10601-font-${fontTag}-reopened.png`);
     const after = await resumeRecord(dev, book);
     row.afterLocator = after ? after.canonicalLocator : '';
-    row.same = !!(row.saved && row.opened && row.saved.locator && row.saved.locator === row.opened.locator);
+    const keptAfterChange = !!(row.beforeFont && row.afterFont && row.beforeFont.locator === row.afterFont.locator);
+    const judged = await judgeOpened(dev, row.beforeFont, row.opened);
+    Object.assign(row, judged);
+    row.same = keptAfterChange && (row.pass || row.same);
+    row.pass = row.same;
+    if (!keptAfterChange) {
+      row.endException = false;
+      row.note = `글자를 바꾼 직후 맨 위 절이 밀림: ${verseText(row.beforeFont)} → ${verseText(row.afterFont)}`;
+    }
   } catch (error) {
     row.note = `못 잼: ${String((error && error.message) || error).split('\n')[0]}`;
     row.same = false;
+    row.pass = false;
   } finally {
     if (dev && dev.errors && dev.errors.length) row.note += ` | 화면 오류 ${dev.errors[0].split('\n')[0]}`;
   }
@@ -406,10 +447,11 @@ async function runFontCrossCase(t, srv, item, index) {
     row.heightOpen = await flowHeight(dst);
     const after = await resumeRecord(dst, book);
     row.afterLocator = after ? after.canonicalLocator : '';
-    row.same = !!(row.saved && row.opened && row.saved.locator && row.saved.locator === row.opened.locator);
+    Object.assign(row, await judgeOpened(dst, row.saved, row.opened));
   } catch (error) {
     row.note = `못 잼: ${String((error && error.message) || error).split('\n')[0]}`;
     row.same = false;
+    row.pass = false;
   } finally {
     for (const d of [src, dst]) {
       if (d && d.errors && d.errors.length) row.note += ` | 화면 오류 ${d.errors[0].split('\n')[0]}`;
@@ -461,16 +503,11 @@ async function runCase(t, srv, item, index) {
       await shot(dst, name);
       row.capture.push(name);
     }
-    row.same = !!(row.saved && row.opened && row.saved.locator && row.saved.locator === row.opened.locator);
-    if (!row.same && row.saved && row.saved.locator) {
-      row.savedVisible = await verseVisible(dst, row.saved.locator);
-      row.atEnd = (await readerRatio(dst)) >= 0.999;
-      if (!row.savedVisible) row.note = '저장한 절이 화면에 없음';
-      else if (row.atEnd) row.note = '본문 끝이라 절을 맨 위로 올릴 수 없어 화면 안에만 보임';
-    }
+    Object.assign(row, await judgeOpened(dst, row.saved, row.opened));
   } catch (error) {
     row.note = `못 잼: ${String((error && error.message) || error).split('\n')[0]}`;
     row.same = false;
+    row.pass = false;
     try { if (dst) await shot(dst, `10601-error-${book.key}-${index + 1}.png`); } catch (_) {}
   } finally {
     for (const d of [src, dst]) {
@@ -478,6 +515,20 @@ async function runCase(t, srv, item, index) {
     }
   }
   return row;
+}
+
+/* 기대값: 저장한 절과 연 절이 같다.
+   장 끝 예외(결정): 맨 아래까지 내려가 더 내릴 수 없고 저장한 절이 화면에 보이면 통과한다.
+   그 밖의 경우에는 쓰지 않는다. */
+async function judgeOpened(dev, saved, opened) {
+  const same = !!(saved && opened && saved.locator && saved.locator === opened.locator);
+  if (same) return { same: true, endException: false, pass: true };
+  const ratio = await readerRatio(dev);
+  const atEnd = Number.isFinite(ratio) && ratio >= 0.999;
+  const visible = saved && saved.locator ? await verseVisible(dev, saved.locator) : false;
+  const endException = atEnd && visible;
+  const note = endException ? '본문 끝이라 더 내릴 수 없음 · 저장한 절이 화면에 보임' : (visible ? '' : '저장한 절이 화면에 없음');
+  return { same: false, endException, pass: endException, savedVisible: visible, atEnd, note };
 }
 
 function verseText(verse) {
@@ -502,12 +553,14 @@ test('#10601 (가) 두 기기 이어 보기 자리 · 12가지 + 글자 크기 3
       row.savedLocator || '-',
       row.afterRatio === null ? '-' : Number(row.afterRatio).toFixed(4),
       row.heightSave == null ? '-' : `${row.heightSave}→${row.heightOpen ?? '-'}`,
-      row.same ? '같음' : '다름',
+      row.same ? '같음' : (row.endException ? '끝 예외(통과)' : '다름'),
       row.note || (row.onServer ? '서버에 기록 있음' : '서버 기록 없음')
     ].join(' | '));
   }
-  const differ = rows.filter((r) => !r.same);
-  console.log(`#10601 이어 보기 어긋남 ${differ.length} / ${rows.length}`);
+  const differ = rows.filter((r) => !r.pass);
+  const exceptions = rows.filter((r) => r.endException);
+  console.log(`#10601 이어 보기 통과 ${rows.length - differ.length} / ${rows.length} · 장 끝 예외 ${exceptions.length}줄 · 어긋남 ${differ.length}`);
+  for (const row of rows.filter((r) => r.endException)) console.log(`#10601 장 끝 예외 ${row.no} | ${row.book} ${Math.round(row.ratio * 100)}% ${row.dir} | 저장 ${verseText(row.saved)} | 맨 위 ${verseText(row.opened)}`);
   for (const row of differ) {
     console.log(`#10601 어긋남 ${row.no} | ${row.book} ${Math.round(row.ratio * 100)}% ${row.dir} | 저장 ${verseText(row.saved)} | 열림 ${verseText(row.opened)} | ${row.note}`);
   }
@@ -547,6 +600,8 @@ test('#10601 (가2) 번갈아 열기 : A 저장 → B 열기 → B 저장 → A 
     } catch (error) {
       row.note = `못 잼: ${String((error && error.message) || error).split('\n')[0]}`;
       row.same = false;
+      row.pass = false;
+    row.pass = false;
     }
     rows.push(row);
   }
@@ -589,6 +644,151 @@ test('#10601 (가3) 시편 119편 스크롤 한 번에 드는 시간', { timeout
     };
   });
   console.log(`#10601 스크롤 비용 | 시편 119편 | 절 ${result.verses}개 | 본문높이 ${result.height} | ${result.steps}스텝 중앙값 ${result.median.toFixed(2)}ms | 한 스텝 ${(result.median / result.steps).toFixed(3)}ms | 라운드 ${result.rounds.map((r) => r.toFixed(1)).join(', ')}`);
+});
+
+/* ---------- (가2b) 스크롤 없이 번갈아 열기 ---------- */
+
+test('#10601 (가2b) 스크롤 없이 번갈아 열기 : B 저장 → A, B, A, B 로 열고 스크롤 없이 나간다', { timeout: 1500000 }, async (t) => {
+  const lines = [];
+  for (const name of ['고린도전서 13장', '시편 119편']) {
+    const srv = server();
+    const book = BOOKS[name];
+    const A = await device(t, srv, VIEW.A);
+    const B = await device(t, srv, VIEW.B);
+    await enterFlow(B, book);
+    await scrollFlowTo(B, 0.8);
+    const saved = await topVerse(B);
+    await leaveReaderByLibraryButton(B);
+    await syncNow(B);
+    const first = await resumeRecord(B, book);
+    const firstAnchor = first ? first.flowAnchorLocator : '';
+    lines.push(`${book.name} 처음 저장 | 맨 위 ${verseText(saved)} | 저장된 flowAnchorLocator ${firstAnchor}`);
+    for (const which of ['A', 'B', 'A', 'B']) {
+      const dev = which === 'A' ? A : B;
+      await syncNow(dev);
+      await openByContinueButton(dev, book);
+      const opened = await topVerse(dev);
+      const record = await resumeRecord(dev, book);
+      const anchorNow = record ? record.flowAnchorLocator : '';
+      const anchorKept = !!firstAnchor && anchorNow === firstAnchor;
+      const topOk = which === 'B' ? !!(opened && saved && opened.locator === saved.locator) : null;
+      lines.push(`${book.name} ${which} 열기 | 맨 위 ${verseText(opened)} | flowAnchorLocator ${anchorNow} | 처음과 같음 ${anchorKept ? '맞음' : '어긋남'}${topOk === null ? '' : ` | 처음 절이 맨 위 ${topOk ? '맞음' : '어긋남'}`}`);
+      await leaveReaderByLibraryButton(dev);
+      await syncNow(dev);
+      const afterLeave = await resumeRecord(dev, book);
+      const keepAfterLeave = !!firstAnchor && afterLeave && afterLeave.flowAnchorLocator === firstAnchor;
+      if (!keepAfterLeave) lines.push(`${book.name} ${which} 나간 뒤 | flowAnchorLocator ${afterLeave ? afterLeave.flowAnchorLocator : '-'} | 어긋남`);
+      if (!anchorKept || !keepAfterLeave || topOk === false) {
+        lines.push(`#10601 어긋남 ${book.name} ${which}`);
+      }
+    }
+    assert.equal(A.errors.length + B.errors.length, 0, '기대값: 화면 오류 없음');
+  }
+  console.log('#10601 스크롤 없이 번갈아 열기 표');
+  for (const line of lines) console.log(line);
+  const wrong = lines.filter((l) => l.includes('어긋남'));
+  console.log(`#10601 스크롤 없이 번갈아 열기 어긋남 ${wrong.length}`);
+  assert.equal(wrong.length, 0, `기대값: 스크롤하지 않고 열고 나가도 저장한 절이 그대로다 (어긋남 ${wrong.length})\n${wrong.join('\n')}`);
+});
+
+/* ---------- (가4) 긴 문단 중간 ---------- */
+
+test('#10601 (가4) 긴 문단 중간에서 저장하고 다른 기기에서 열기', { timeout: 1200000 }, async (t) => {
+  const lines = [];
+  const wrong = [];
+  for (const dir of ['A→B', 'B→A']) {
+    const srv = server();
+    const book = BOOKS['아이네이스 1권'];
+    const [from, to] = dir.split('→');
+    const src = await device(t, srv, VIEW[from]);
+    await enterFlow(src, book);
+    const placed = await src.p.evaluate(() => {
+      const inner = document.querySelector('.paper-inner');
+      const nodes = [...document.querySelectorAll('#readerPageBody [data-source-locator]')];
+      let best = null;
+      for (const el of nodes) {
+        const r = el.getBoundingClientRect();
+        if (!best || r.height > best.height) best = { el, height: r.height };
+      }
+      if (!best) return null;
+      const innerTop = inner.getBoundingClientRect().top;
+      const top = best.el.getBoundingClientRect().top - innerTop + inner.scrollTop;
+      const max = Math.max(0, inner.scrollHeight - inner.clientHeight);
+      const wanted = top + best.height * 0.5 - 26;
+      inner.scrollTop = Math.min(max, Math.max(0, wanted));
+      inner.dispatchEvent(new Event('scroll'));
+      return { locator: best.el.dataset.sourceLocator || '', height: best.height, clamped: wanted > max };
+    });
+    await src.p.waitForTimeout(800);
+    const saved = await topVerse(src);
+    await leaveReaderByLibraryButton(src);
+    await syncNow(src);
+    const dst = await device(t, srv, VIEW[to]);
+    await syncNow(dst);
+    await openByContinueButton(dst, book);
+    const opened = await topVerse(dst);
+    const diff = Math.abs((saved ? saved.offset : 0) - (opened ? opened.offset : 1));
+    const sameLocator = !!(saved && opened && saved.locator === opened.locator);
+    const judged = await judgeOpened(dst, saved, opened);
+    const ok = (sameLocator && diff <= 0.15) || judged.endException;
+    lines.push(`${dir} | 문단 ${saved ? saved.locator : '-'} 높이 ${placed ? Math.round(placed.height) : '-'} | 저장 위치 ${saved ? saved.offset.toFixed(3) : '-'} | 연 위치 ${opened ? opened.offset.toFixed(3) : '-'} | 차이 ${diff.toFixed(3)} | ${ok ? '맞음' : '어긋남'}${judged.endException ? ' (장 끝 예외)' : ''}`);
+    if (!ok) wrong.push(dir);
+  }
+  console.log('#10601 문단 중간 표');
+  console.log('방향 | 문단 | 저장 위치 | 연 위치 | 차이 | 결과');
+  for (const line of lines) console.log(line);
+  console.log(`#10601 문단 중간 어긋남 ${wrong.length} / ${lines.length}`);
+  assert.equal(wrong.length, 0, `기대값: 문단 안 위치 차이 0.15 이하 (어긋남 ${wrong.length})\n${lines.join('\n')}`);
+});
+
+/* ---------- (가5) 새 칸이 없는 옛 기록 ---------- */
+
+test('#10601 (가5) 새 칸이 없는 옛 기록은 비율로 연다', { timeout: 900000 }, async (t) => {
+  const srv = server();
+  const book = BOOKS['시편 119편'];
+  const src = await device(t, srv, VIEW.A);
+  await enterFlow(src, book);
+  await scrollFlowTo(src, 0.4);
+  const saved = await topVerse(src);
+  const before = await resumeRecord(src, book);
+  await leaveReaderByLibraryButton(src);
+  await syncNow(src);
+  stripAnchorFields(srv.rows);
+  const dst = await device(t, srv, VIEW.B);
+  await syncNow(dst);
+  await openByContinueButton(dst, book);
+  const opened = await topVerse(dst);
+  const ratio = await readerRatio(dst);
+  const storedRatio = before ? before.scrollRatio : NaN;
+  const record = await resumeRecord(dst, book);
+  const noAnchor = record ? !record.flowAnchorLocator : true;
+  const ratioKept = Number.isFinite(storedRatio) && Math.abs(ratio - storedRatio) <= 0.02;
+  console.log(`#10601 옛 기록 | 저장 비율 ${Number(storedRatio).toFixed(4)} | 연 뒤 비율 ${Number(ratio).toFixed(4)} | 새 칸 없음 ${noAnchor} | 저장한 절 ${verseText(saved)} | 연 절 ${verseText(opened)}`);
+  assert.equal(noAnchor, true, '기대값: 새 칸이 없는 기록');
+  assert.equal(ratioKept, true, `기대값: 옛 기록은 비율로 연다 (저장 ${storedRatio} → 연 뒤 ${ratio})`);
+});
+
+/* ---------- (가6) 휴대폰 방향 ---------- */
+
+test('#10601 (가6) 휴대폰 방향을 돌렸다가 되돌려도 같은 절', { timeout: 900000 }, async (t) => {
+  const srv = server();
+  const book = BOOKS['고린도전서 13장'];
+  const dev = await device(t, srv, { label: 'P', width: 390, height: 844, mobile: false });
+  await enterFlow(dev, book);
+  await scrollFlowTo(dev, 0.5);
+  const before = await topVerse(dev);
+  const h0 = await flowHeight(dev);
+  await dev.p.setViewportSize({ width: 844, height: 390 });
+  await dev.p.waitForTimeout(1000);
+  const turned = await topVerse(dev);
+  const h1 = await flowHeight(dev);
+  await dev.p.setViewportSize({ width: 390, height: 844 });
+  await dev.p.waitForTimeout(1000);
+  const back = await topVerse(dev);
+  const h2 = await flowHeight(dev);
+  console.log(`#10601 방향 | 390×844 본문높이 ${h0} 맨 위 ${verseText(before)} | 844×390 높이 ${h1} 맨 위 ${verseText(turned)} | 되돌림 높이 ${h2} 맨 위 ${verseText(back)}`);
+  assert.equal(turned && before ? turned.locator : 'x', before ? before.locator : 'y', '기대값: 방향을 돌려도 같은 절');
+  assert.equal(back && before ? back.locator : 'x', before ? before.locator : 'y', '기대값: 되돌려도 같은 절');
 });
 
 /* ---------- (나) 메모 : 화면에 보이는 단추만 누른다 ---------- */

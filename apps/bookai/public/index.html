@@ -7328,7 +7328,12 @@ function storyMemoryBeginFlowResume(record,content){
   const clamped=Math.max(0,Math.min(1,ratio));
   const token={seq:++__smFlowResumeSeq,contentId:content.id,ratio:clamped,record:{...record}};
   __smFlowResumePending=token;
-  __smFlowResumePreserve={contentId:content.id,ratio:clamped,canonicalLocator:String(record.canonicalLocator||record.locator||record.canonical_locator||''),sourcePassageId:record.sourcePassageId??null,sourceSequence:Number(record.sourceSequence)};
+  /* #10601 연다는 이유만으로 저장한 절이 이 기기의 맨 위 절로 바뀌지 않는다.
+     사람이 스크롤하기 전까지는 처음 저장한 절과 그 절 안의 위치를 지킨다. */
+  const anchorLocator=String(record.flowAnchorLocator||'').trim();
+  const anchorOffset=Number(record.flowAnchorOffset);
+  __smFlowResumePreserve={contentId:content.id,ratio:clamped,canonicalLocator:String(record.canonicalLocator||record.locator||record.canonical_locator||''),sourcePassageId:record.sourcePassageId??null,sourceSequence:Number(record.sourceSequence),
+    anchorLocator,anchorOffset:Number.isFinite(anchorOffset)?Math.max(0,Math.min(1,anchorOffset)):null};
   return token;
 }
 function storyMemoryFlowResumePreserveExtra(extra={}){
@@ -7344,6 +7349,10 @@ function storyMemoryFlowResumePreserveExtra(extra={}){
   if(preserve.canonicalLocator&&!out.canonicalLocator)out.canonicalLocator=preserve.canonicalLocator;
   if(preserve.sourcePassageId!=null&&(out.sourcePassageId==null||out.sourcePassageId===''))out.sourcePassageId=preserve.sourcePassageId;
   if(Number.isFinite(preserve.sourceSequence)&&!Number.isFinite(Number(out.sourceSequence)))out.sourceSequence=preserve.sourceSequence;
+  /* 맨 위 절은 사람이 움직이지 않았으면 저장해 둔 값을 그대로 쓴다. scrollRatio 와 본문 배치 세 칸은
+     지금 기기의 값으로 함께 쓴다(한쪽만 지키면 원래 기기에서 엉뚱한 비율로 열린다). */
+  if(preserve.anchorLocator&&!out.flowAnchorLocator)out.flowAnchorLocator=preserve.anchorLocator;
+  if(preserve.anchorOffset!=null&&!Number.isFinite(Number(out.flowAnchorOffset)))out.flowAnchorOffset=preserve.anchorOffset;
   return out;
 }
 function storyMemoryLocateExactPage(record,groups=__smDynamicReaderState?.pagePassages||[]){
@@ -7456,8 +7465,11 @@ storyMemoryBindReaderContext=async function(ctx={},options={}){
         if(canonical)finalExtra.canonicalLocator=canonical;
         /* #10620: 복원이 끝난 뒤에도 이 자리를 지킨다. 본문을 취합해 섹션을 다시 묶으면
            같은 자리의 첫 절이 바뀌어, 넘기지 않았는데 저장 자리가 밀렸다. */
+        const savedAnchor=String(saved.flowAnchorLocator||'').trim();
+        const savedOffset=Number(saved.flowAnchorOffset);
         __smFlowResumePreserve={contentId:pending.contentId,ratio:openedRatio,canonicalLocator:String(canonical||''),
-          sourcePassageId:saved.sourcePassageId??null,sourceSequence:Number(saved.sourceSequence)};
+          sourcePassageId:saved.sourcePassageId??null,sourceSequence:Number(saved.sourceSequence),
+          anchorLocator:savedAnchor,anchorOffset:Number.isFinite(savedOffset)?Math.max(0,Math.min(1,savedOffset)):null};
         if(saved.sourcePassageId!=null)finalExtra.sourcePassageId=saved.sourcePassageId;
         if(Number.isFinite(Number(saved.sourceSequence)))finalExtra.sourceSequence=Number(saved.sourceSequence);
         try{saveReaderProgress(finalExtra)}catch(_){}
