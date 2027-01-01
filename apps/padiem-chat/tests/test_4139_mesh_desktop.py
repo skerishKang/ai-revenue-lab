@@ -381,6 +381,7 @@ def test_desktop_ops_dispatch(monkeypatch, op, canonical):
 @pytest.mark.parametrize("op", [
     "desktop:explode", "desktop:capture\n800x600", "desktop:type\n",
     "desktop:keys\nctrl+alt+del", "desktop:click\n1,2,3",
+    "desktop:drag\n1,2", "desktop:swipe\n1,2",
     "hostname.exe", "desktop:",
 ])
 def test_malformed_ops_are_refused_before_a_dispatch(monkeypatch, op):

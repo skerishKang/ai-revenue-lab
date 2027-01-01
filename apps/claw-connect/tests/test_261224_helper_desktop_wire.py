@@ -53,7 +53,7 @@ def test_the_operations_pass_as_they_are():
 @pytest.mark.parametrize("op", [
     None, [], "desktop:capture", {}, {"op": "capture"}, {"v": True, "op": "capture"}, {"v": 2, "op": "capture"},
     {"v": 1, "op": "capture", "monitor": 1}, {"v": 1, "op": ["capture"]},
-    *({"v": 1, "op": op} for op in ("drag", "scroll", "CAPTURE", "")),
+    *({"v": 1, "op": op} for op in ("drag", "swipe", "CAPTURE", "")),
     *({**CLICK, **change} for change in (
         {"x": -1}, {"y": 65536}, {"x": 1.0}, {"x": "1"}, {"x": True}, {"screen": None}, {"screen": "a" * 63},
         {"button": "right"})),

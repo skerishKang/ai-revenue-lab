@@ -5,6 +5,12 @@ from desktop_stand_in import StandIn, desktop_action
 from claw_connect.helper_desktop_input import act
 
 
+def test_unknown_drag_is_refused_without_input():
+    win = StandIn()
+    got = act(win, desktop_action("drag", 20, 30), sleep=lambda _: None)
+    assert got.state == "not_executed" and not win.pressed()
+
+
 def test_double_click_sends_two_left_pairs_in_one_input_call():
     win = StandIn()
     got = act(win, desktop_action("double_click", 20, 30), sleep=lambda _: None)

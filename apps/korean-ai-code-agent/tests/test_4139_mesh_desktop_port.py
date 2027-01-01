@@ -116,6 +116,7 @@ def test_parse_click():
     "desktop:", "desktop: clic", "command:hostname.exe", "desktop:capture\nx",
     "desktop:click\n960", "desktop:click\n960,540,1", "desktop:click\n-1,5",
     "desktop:click\n99999,5", "desktop:click\na,b", "desktop:type",
+    "desktop:drag\n1,2", "desktop:swipe\n1,2",
 ])
 def test_parse_refusals(bad):
     with pytest.raises(MeshCentralDesktopRefused):

@@ -42,6 +42,19 @@ def test_added_click_variants_keep_left_monitor_coordinate_mapping(op, button, r
     assert win.pressed() == [("button", button, up) for _ in range(repeats) for up in (False, True)]
 
 
+@pytest.mark.parametrize("op,button,repeats", [("double_click", "left", 2), ("right_click", "right", 1)])
+def test_added_click_variants_use_same_negative_x_pixel_as_click(op, button, repeats):
+    from desktop_stand_in import desktop_action
+    layout = Layout((monitor(0, 0, 1920, 1080, 100, True), monitor(-1920, 0, 1920, 1080, 100)))
+    screen = layout.monitor_token(layout.monitors[0])
+    win = StandIn(layout)
+    request = desktop_action(op, 10, 20, layout)
+    request = type(request)(request.dispatch_id, {**request.op, "screen": screen})
+    got = act(win, request, **NO_SLEEP)
+    assert (got.state, win.pointer()) == ("acted", (-1910, 20))
+    assert win.pressed() == [("button", button, up) for _ in range(repeats) for up in (False, True)]
+
+
 def test_a_swapped_mouse_still_gives_the_main_button():
     win = StandIn()
     win.swapped = True

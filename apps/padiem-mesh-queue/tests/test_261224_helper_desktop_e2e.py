@@ -107,7 +107,7 @@ def test_scroll_flows_from_server_through_the_helper_once(results, make_loop, tm
     _run(go())
 
 
-@pytest.mark.parametrize("op,button,count", [("double_click", "left", 4), ("right_click", "right", 2)])
+@pytest.mark.parametrize("op,button,count", [("click", "left", 2), ("double_click", "left", 4), ("right_click", "right", 2)])
 @pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
 def test_added_clicks_flow_with_exact_buttons_and_count(op, button, count, results, make_loop, tmp_path, monkeypatch):
     pc = DesktopPc(make_loop, tmp_path, monkeypatch, results=results)
