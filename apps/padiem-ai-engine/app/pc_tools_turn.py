@@ -577,12 +577,16 @@ class PcToolsTurnRuntime:
         orch = attached
         if scope == "files_write" and child["app_id"] == "padiem-chat":
             # The read half of a Chat write turn stays inside what this PC allows.
-            from kagent.pc_query_adapter import PC_CHAT_WRITE_TOOL_IDS
-            # Chat write turns already carry the read half (list + read +
-            # name search) in PC_CHAT_WRITE_TOOL_IDS, so a write turn that
-            # must open a file keeps that read authority inside its ceiling.
-            # The server grants still intersect this ceiling below.
-            ceiling = set(PC_CHAT_WRITE_TOOL_IDS)
+            from kagent.pc_query_adapter import (
+                PC_CHAT_WRITE_TOOL_IDS, PC_FILE_WRITE_TOOL_IDS, PC_LIST_FILES_TOOL_ID,
+                PC_READ_FILE_TOOL_ID, PC_SEARCH_FILES_TOOL_ID,
+            )
+            allowed_scopes = set(self.context["allowed_scopes"])
+            ceiling = set(PC_FILE_WRITE_TOOL_IDS)
+            if "files_list" in allowed_scopes or "files" in allowed_scopes:
+                ceiling |= {PC_LIST_FILES_TOOL_ID, PC_SEARCH_FILES_TOOL_ID}
+            if "files" in allowed_scopes:
+                ceiling.add(PC_READ_FILE_TOOL_ID)
             driver = getattr(orch, "agent_step_driver", None)
             configure_scope = getattr(driver, "configure_request_scope", None)
             if callable(configure_scope):

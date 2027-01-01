@@ -323,7 +323,10 @@ class PcActionHarness:
         # IDs express ordering, never a claim that a tool has already executed.
         external = external or any(_external_material_tool(tool) for tool in preceding_tool_ids)
         if external:
-            return f"읽은 자료에 이어 `{path}` {_NOUNS.get(op, '파일')}{'를' if op in _NOUNS else '을'} {_VERBS[op]}?"
+            # The "네" that follows is matched against this same question, card lines included.
+            from app.pc_action_delegation import action_question
+
+            return "읽은 자료에 이어 " + action_question(op, arguments)
 
         # A "네" confirms exactly the shown operation and target, never a new one.
         if delegation_confirmation:

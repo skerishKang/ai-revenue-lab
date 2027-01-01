@@ -13,11 +13,13 @@ import shutil
 from pathlib import Path
 
 from _support import external_ai_rig as external
+from _support import queue_backed_command_store as stores
 from _support.engine_over_loopback import link
 from _support.external_ai_rig import FOLDER
 from _support.pc_choice_rig import DESK, LAPTOP
 from _support.pc_tool_lanes import event
 from _support.turn_save import ANSWER
+from app import oracle_mesh_read_return_routes as return_routes
 
 FILE, OTHER, MOVED, NEW_FOLDER = (FOLDER + "/" + name for name in ("메모.txt", "다른 글.txt", "새이름.txt", "새폴더"))
 BEFORE = "처음 글"
@@ -88,6 +90,16 @@ class Changing(external.ExternalAi):
 
     def went_to(self):
         return [row["node_ref"] for row in self.db.execute("SELECT node_ref FROM oracle_mesh_dispatch ORDER BY rowid")]
+
+
+def only_linked(pc):
+    """The member paired these PCs in Chat: the deployment map has no row for them, as in production."""
+    source = return_routes.build_oracle_mesh_return_source([{
+        "account_ref": "usr-somebody-else", "device_id": DESK, "node_ref": DESK, "root_ref": "fixture",
+        "path_relative": "a.txt", "file_path": "D:/a.txt", "command_exec": True}],
+        stores.SECRET, return_routes.EXECUTION_MODE_MESH)
+    for state in (pc.app.state, pc.chat.state):
+        state.oracle_mesh_return_source = source
 
 
 def _call(name):
