@@ -88,7 +88,7 @@ def test_the_owner_link_alone_proves_the_grant_only_when_it_is_handed_on():
     assert asyncio.run(_check_mesh_grant(_request(), session, device_id=OTHER_PC, owner_ref=UID)) is False
 
 
-def test_dispatch_target_hands_the_proof_on_only_when_given(monkeypatch):
+def test_dispatch_target_uses_authenticated_owner_proof(monkeypatch):
     seen = []
 
     async def check(request, session, *, device_id=None, owner_ref=None):
@@ -103,11 +103,7 @@ def test_dispatch_target_hands_the_proof_on_only_when_given(monkeypatch):
     request, link = _request(), {"mesh_node_id": PC, "link_id": LINK}
     got, denial = asyncio.run(files._dispatch_target(request, session=_session(), uid=UID, link=link))
     assert denial is None and got["node_ref"] == PC
-    assert seen == [{"device_id": PC, "owner_ref": None}]
-    got, denial = asyncio.run(files._dispatch_target(
-        request, session=_session(), uid=UID, link=link, owner_ref=UID))
-    assert denial is None and got["node_ref"] == PC
-    assert seen[-1] == {"device_id": PC, "owner_ref": UID}
+    assert seen == [{"device_id": PC, "owner_ref": UID}]
 
 
 class _Store:
