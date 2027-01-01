@@ -20,7 +20,113 @@
     });
     return active;
   }
+
+  /* #10601 두 기기 이어 보기: scrollRatio 는 화면 너비가 다르면 다른 절이 된다.
+     저장할 때 맨 위에 보이던 절의 locator 와 그 절 안의 위치(0~1), 본문 배치를 함께
+     남기고, 여는 쪽 배치가 다르면 그 절을 찾아 절 안의 위치까지 맞춰 연다.
+     절의 위치는 스크롤마다 다시 재지 않는다. 본문 배치가 그대로면 한 번 잰 값을
+     그대로 쓰고, 배치가 바뀔 때만 다시 잰다. */
+  const FLOW_TOP_LINE_PX=26;
+  const ANCHOR_TOLERANCE_PX=4;
+  let flowAnchorCache=null;
+
+  function flowScrollPair(){
+    const inner=document.querySelector('.paper-inner');
+    const body=document.getElementById('readerPageBody');
+    return inner&&body?{inner,body}:null;
+  }
+
+  function flowAnchorNodes(pair){
+    const {inner,body}=pair;
+    const signature=[inner.scrollHeight,inner.clientWidth,inner.clientHeight].join(':');
+    if(flowAnchorCache&&flowAnchorCache.signature===signature&&flowAnchorCache.body===body)return flowAnchorCache;
+    const innerTop=inner.getBoundingClientRect().top;
+    const nodes=[];
+    body.querySelectorAll('[data-source-locator]').forEach(el=>{
+      const r=el.getBoundingClientRect();
+      if(!(r.height>0))return;
+      const locator=el.dataset.sourceLocator||'';
+      if(!locator)return;
+      nodes.push({locator,top:r.top-innerTop+inner.scrollTop,height:r.height});
+    });
+    flowAnchorCache={signature,body,nodes,tops:nodes.map(n=>n.top),order:nodes.map(n=>n.top).every((v,i,a)=>i===0||a[i-1]<=v)};
+    return flowAnchorCache;
+  }
+
+  function flowAnchorAtLine(cache,line){
+    const nodes=cache.nodes;
+    if(!nodes.length)return null;
+    let found=-1;
+    if(cache.order){
+      let lo=0,hi=nodes.length-1;
+      while(lo<=hi){const mid=(lo+hi)>>1;if(cache.tops[mid]+nodes[mid].height>line){found=mid;hi=mid-1}else lo=mid+1}
+    }else{
+      for(let i=0;i<nodes.length;i++)if(nodes[i].top+nodes[i].height>line){found=i;break}
+    }
+    if(found<0)return null;
+    const node=nodes[found];
+    return {locator:node.locator,offset:Math.max(0,Math.min(1,(line-node.top)/node.height)),node};
+  }
+
+  function flowAnchorSnapshot(){
+    if(!document.getElementById('reader')?.classList.contains('active'))return null;
+    const pair=flowScrollPair();
+    if(!pair)return null;
+    const {inner}=pair;
+    const hit=flowAnchorAtLine(flowAnchorNodes(pair),inner.scrollTop+FLOW_TOP_LINE_PX);
+    if(!hit)return null;
+    return {
+      locator:hit.locator,
+      offset:Number(hit.offset.toFixed(4)),
+      height:inner.scrollHeight,
+      width:inner.clientWidth,
+      viewport:inner.clientHeight
+    };
+  }
+
+  function flowAnchorTarget(inner,anchor){
+    if(!anchor||!anchor.locator)return null;
+    const same=Math.abs(inner.scrollHeight-Number(anchor.height))<=ANCHOR_TOLERANCE_PX
+      &&Math.abs(inner.clientWidth-Number(anchor.width))<=ANCHOR_TOLERANCE_PX
+      &&Math.abs(inner.clientHeight-Number(anchor.viewport))<=ANCHOR_TOLERANCE_PX;
+    /* 배치가 저장할 때와 같으면 지금처럼 scrollRatio 로 연다. */
+    if(same)return null;
+    const pair=flowScrollPair();
+    if(!pair)return null;
+    const cache=flowAnchorNodes(pair);
+    const node=cache.nodes.find(n=>n.locator===anchor.locator);
+    /* 절을 못 찾거나 새 칸이 없는 옛 기록이면 scrollRatio 로 연다. */
+    if(!node)return null;
+    const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
+    const offset=Math.max(0,Math.min(1,Number(anchor.offset)||0));
+    return Math.max(0,Math.min(max,node.top+node.height*offset-FLOW_TOP_LINE_PX));
+  }
+
+  function flowRatioNow(inner){
+    const max=Math.max(1,inner.scrollHeight-inner.clientHeight);
+    return Math.max(0,Math.min(1,inner.scrollTop/max));
+  }
+
+  function flowSetScrollTop(inner,value){
+    const previous=inner.style.scrollBehavior;
+    inner.style.scrollBehavior='auto';
+    inner.scrollTop=value;
+    void inner.offsetHeight;
+    inner.style.scrollBehavior=previous;
+  }
+
+  /* 절로 연 경우, 이 기기에서 실제로 열린 비율을 '사람이 옮겼는지'의 기준으로 삼는다. */
+  function flowSyncResumePreserve(ratio){
+    if(!Number.isFinite(ratio))return;
+    try{
+      const preserve=typeof __smFlowResumePreserve!=='undefined'?__smFlowResumePreserve:null;
+      if(preserve)preserve.ratio=Math.max(0,Math.min(1,ratio));
+    }catch(_){}
+  }
+
   const api={
+    flowAnchorSnapshot: function(){return flowAnchorSnapshot()},
+
     readerProgressStorageKey: function(){
  return 'storymemory.readerProgress.'+encodeURIComponent(__smCurrentReaderLabel);
 },
@@ -43,6 +149,16 @@
    updatedAt:Date.now(),
    ...extra
  };
+ if(readerViewMode==='flow'){
+   const anchor=flowAnchorSnapshot();
+   if(anchor){
+     payload.flowAnchorLocator=anchor.locator;
+     payload.flowAnchorOffset=anchor.offset;
+     payload.flowLayoutHeight=anchor.height;
+     payload.flowLayoutWidth=anchor.width;
+     payload.flowLayoutViewport=anchor.viewport;
+   }
+ }
  try{BookAIStorage.setItem(readerProgressStorageKey(),JSON.stringify(payload))}catch(_){}
  if(typeof scheduleUnifiedPersist==='function')scheduleUnifiedPersist();
 },
@@ -53,9 +169,12 @@
     flowSectionMarkup: function(html,index){
  return `<section class="reader-flow-section" data-flow-page="${index}">${html}</section>`;
 },
-    renderFlowReader: function({restoreRatio=null,focusPage=null,onRestored=null}={}){
+    renderFlowReader: function({restoreRatio=null,focusPage=null,restoreAnchor=null,onRestored=null}={}){
+ let anchorApplied=false;
  const body=document.getElementById('readerPageBody');
  const inner=document.querySelector('.paper-inner');
+ /* 본문을 다시 그리면 절 위치를 다시 잰다. */
+ flowAnchorCache=null;
  body.innerHTML=READER_PAGES.map(flowSectionMarkup).join('');
  /* 흐름에서는 출처 줄을 장 끝에 한 번만 남기고, 읽던 위치 복원용
     data-flow-page 구간은 그대로 유지한다. */
@@ -89,17 +208,21 @@
       body.querySelector(`[data-flow-page="${focusPage}"]`)?.scrollIntoView({block:'start'});
       void inner.offsetHeight;
       inner.style.scrollBehavior=previous;
-    }else if(Number.isFinite(restoreRatio)){
-      const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
-      const prevBehavior=inner.style.scrollBehavior;
-      inner.style.scrollBehavior='auto';
-      inner.scrollTop=max*restoreRatio;
-      void inner.offsetHeight;
-      inner.style.scrollBehavior=prevBehavior;
+    }else if(restoreAnchor||Number.isFinite(restoreRatio)){
+      /* #10601 배치가 다르면 저장한 절로, 같으면 지금처럼 비율로 연다. */
+      const anchorTarget=restoreAnchor?flowAnchorTarget(inner,restoreAnchor):null;
+      if(anchorTarget!==null){
+        flowSetScrollTop(inner,anchorTarget);
+        anchorApplied=true;
+      }else if(Number.isFinite(restoreRatio)){
+        const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
+        flowSetScrollTop(inner,max*restoreRatio);
+      }
     }
+    if(anchorApplied)flowSyncResumePreserve(flowRatioNow(inner));
     updateFlowProgress();
     try{ if(window.storyMemorySyncVisibleToProgressV1) window.storyMemorySyncVisibleToProgressV1(); }catch(_){}
-    if(typeof onRestored==='function'){try{onRestored()}catch(_){}}
+    if(typeof onRestored==='function'){try{onRestored({ratio:flowRatioNow(inner),anchor:anchorApplied})}catch(_){}}
   });
  },
     updateFlowProgress: function(){
@@ -118,7 +241,7 @@
   saveReaderProgress({scrollRatio:ratio});
   try{ if(window.storyMemorySyncVisibleToProgressV1) window.storyMemorySyncVisibleToProgressV1(); }catch(_){}
  },
-    applyReaderViewMode: function(mode,{restore=false,restoreRatio=null,onRestored=null}={}){
+    applyReaderViewMode: function(mode,{restore=false,restoreRatio=null,restoreAnchor=null,onRestored=null}={}){
  if(g&&g.__smPageResumeHold)g.__smPageResumeHold=null;
  readerViewMode=mode==='flow'?'flow':'page';
  syncReaderViewButtons();
@@ -126,7 +249,7 @@
  const explicitRatio=(restoreRatio!==null&&restoreRatio!==undefined&&Number.isFinite(Number(restoreRatio)))?Number(restoreRatio):null;
  const flowRatio=explicitRatio!==null?explicitRatio:(restore&&Number.isFinite(stored.scrollRatio)?stored.scrollRatio:null);
  if(readerViewMode==='flow'){
-   renderFlowReader({restoreRatio:flowRatio,focusPage:(flowRatio===null&&!restore)?readerPageIndex:null,onRestored:typeof onRestored==='function'?onRestored:null});
+   renderFlowReader({restoreRatio:flowRatio,restoreAnchor:restore?restoreAnchor:null,focusPage:(flowRatio===null&&!restore&&!restoreAnchor)?readerPageIndex:null,onRestored:typeof onRestored==='function'?onRestored:null});
  }else{
    if(restore&&Number.isFinite(stored.page))readerPageIndex=Math.max(0,Math.min(READER_PAGES.length-1,stored.page));
    renderReaderPage(0);
