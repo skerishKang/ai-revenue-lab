@@ -68,7 +68,8 @@
 }
 
 .rich-code-copy,
-.rich-table-download {
+.rich-table-download,
+.rich-table-xlsx-download {
   min-height: 30px;
   padding: 4px 9px;
   border: 1px solid var(--rich-response-control-edge);
@@ -78,6 +79,8 @@
   font: inherit;
   cursor: pointer;
 }
+
+.rich-table-actions { flex-wrap: wrap; }
 
 .rich-code-copy:hover,
 .rich-table-download:hover { background: var(--rich-response-hover-bg); }

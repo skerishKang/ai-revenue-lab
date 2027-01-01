@@ -401,6 +401,37 @@
     const allRows = [tableData.header, ...tableData.rows];
     download.addEventListener("click", () => downloadCsv(allRows, tableIndex));
     actions.append(label, download);
+    const article = container.closest(".assistant-message");
+    const conversationId = window.PadiemChatConversationState?.getConversationId?.();
+    const messageNumber = article && messageList
+      ? Array.from(messageList.querySelectorAll(".user-message, .assistant-message")).indexOf(article) + 1 : 0;
+    if (conversationId && Number.isInteger(messageNumber) && messageNumber > 0) {
+      const xlsx = document.createElement("button");
+      xlsx.type = "button";
+      xlsx.className = "rich-table-xlsx-download";
+      xlsx.textContent = window.PadiemLocale?.text?.("answer-table-xlsx-download")
+        || (document.documentElement.lang === "en" ? "Download Excel" : "엑셀로 받기");
+      xlsx.addEventListener("click", async () => {
+        try {
+          const url = `/api/conversations/${encodeURIComponent(conversationId)}/messages/${messageNumber}/tables/${tableIndex + 1}/xlsx`;
+          const response = await fetch(url, { credentials: "include" });
+          if (!response.ok) throw new Error("download failed");
+          const blob = await response.blob();
+          const anchor = document.createElement("a");
+          anchor.href = URL.createObjectURL(blob);
+          const disposition = response.headers.get("Content-Disposition") || "";
+          const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+          anchor.download = encoded ? decodeURIComponent(encoded[1]) : "표.xlsx";
+          anchor.click();
+          URL.revokeObjectURL(anchor.href);
+        } catch (_) {
+          xlsx.textContent = document.documentElement.lang === "en"
+            ? "Could not create the Excel file. Please try again."
+            : "엑셀 파일을 만들지 못했습니다. 다시 눌러 주세요.";
+        }
+      });
+      actions.appendChild(xlsx);
+    }
 
     const scroller = document.createElement("div");
     scroller.className = "rich-table-scroll";
