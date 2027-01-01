@@ -609,21 +609,36 @@ _PC_CONFIRM_QUESTION = re.compile(
 )
 
 
-def confirmation_followup(messages: Any, user_text: Any) -> str | None:
-    """The prior PC confirmation question a bare affirmative reply answers."""
+def confirmation_card(messages: Any, user_text: Any) -> str | None:
+    """The text of an immediately shown A2UI confirm card a bare affirmative answers."""
+    from .pc_command_confirmation import is_affirmative_reply
+
+    if not is_affirmative_reply(user_text) or not isinstance(messages, (list, tuple)):
+        return None
     question = answered_text(messages, user_text)
     if not isinstance(question, str):
         return None
     card = re.search(r"```a2ui\s*([\s\S]*?)```", question)
-    if card is not None:
-        try:
-            payload = json.loads(card.group(1))
-        except (TypeError, ValueError):
-            return None
-        if not isinstance(payload, Mapping) or payload.get("card") != "confirm":
-            return None
-        text = payload.get("text")
-        return text if isinstance(text, str) and text.strip() else None
+    if card is None:
+        return None
+    try:
+        payload = json.loads(card.group(1))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, Mapping) or payload.get("card") != "confirm":
+        return None
+    text = payload.get("text")
+    return text.strip() if isinstance(text, str) and text.strip() else None
+
+
+def confirmation_followup(messages: Any, user_text: Any) -> str | None:
+    """The prior PC confirmation question a bare affirmative reply answers."""
+    card_text = confirmation_card(messages, user_text)
+    if card_text is not None:
+        return card_text
+    question = answered_text(messages, user_text)
+    if not isinstance(question, str) or "```a2ui" in question:
+        return None
     return question if _PC_CONFIRM_QUESTION.search(question) else None
 
 
@@ -633,6 +648,19 @@ def _pc_confirmation_tool(question: Any) -> str | None:
         return None
     from .pc_yes_answer import change_tool
     return change_tool(question)
+
+
+def _card_change_confirmed(request: Any, user_text: Any) -> bool:
+    """A bare yes to an immediately shown A2UI confirm card that asks a file change."""
+    from .pc_command_confirmation import is_affirmative_reply
+
+    state = getattr(request, "state", None)
+    return (
+        bool(getattr(state, "pc_confirmation_is_card", False))
+        and is_affirmative_reply(user_text)
+        and _pc_confirmation_tool(getattr(state, "pc_confirmation_text", None))
+        in {"files_write", "files_edit"}
+    )
 
 
 def answered_text(messages: Any, user_text: Any) -> str | None:
@@ -1913,13 +1941,8 @@ async def execute_chat_pc_drive_lane(
     first = decide(request, selected, tool_arguments, text=execution_text, links=linked, device_id=device_id)
     if changes_files:
         from .pc_yes_answer import take_question, without_consent
-        from .pc_command_confirmation import is_affirmative_reply
 
-        confirmation_text = getattr(request.state, "pc_confirmation_text", None)
-        confirmed_followup = (
-            is_affirmative_reply(user_text)
-            and _pc_confirmation_tool(confirmation_text) == "files_write"
-        )
+        confirmed_followup = _card_change_confirmed(request, user_text)
         if asked is not None and asked.device_id == device_id:
             if not await take_question(store, uid=uid, asked=asked):
                 from .chat_pc_choice import already_answered
@@ -1927,18 +1950,6 @@ async def execute_chat_pc_drive_lane(
                 return already_answered(request.state.pc_turn.language, conversation_id)
         elif not confirmed_followup:
             pc_action_context = without_consent(pc_action_context)
-        elif confirmed_followup and isinstance(pc_action_context, list):
-            prior = getattr(request.state, "pc_answered_texts", ())
-            first_user = next((at for at, row in enumerate(pc_action_context)
-                               if isinstance(row, Mapping) and row.get("role") == "user"), None)
-            if first_user is not None and isinstance(prior, (list, tuple)) and any(
-                isinstance(text, str) and _pc_confirmation_tool(text) == "files_write"
-                for text in prior
-            ):
-                pc_action_context[first_user] = {
-                    **pc_action_context[first_user],
-                    "content": confirmation_text,
-                }
     return await _execute_chat_pc_files_lane(
         request, store=store, uid=uid, subject_id=subject_id,
         workspace_id=workspace_id, user_text=user_text,
@@ -2043,6 +2054,7 @@ async def _execute_chat_pc_files_lane(
     lane = {"store": store, "uid": uid, "lane_run_id": lane_run_id, "agent_plan": agent_plan,
             "staged_conversation_id": staged_conversation_id}
     switch = ScopeSwitch(request, store, uid=uid, lane=lane, allowed=may_switch_to_write)
+    card_confirmed = _card_change_confirmed(request, user_text)
 
     def start(again: bool):
         return bridge.start(
@@ -2057,7 +2069,7 @@ async def _execute_chat_pc_files_lane(
             agent_plan=lane["agent_plan"],
             additional_system_context=additional_system_context,
             tool_arguments=_tool_arguments_for_plan(lane["agent_plan"], device_id),
-            pc_action_context=without_consent(said) if again else said,
+            pc_action_context=without_consent(said) if again and not card_confirmed else said,
             pc_delegation=pc_delegation,
             **turn_dispatch_kwargs(request),
             **({"on_text": live.push} if live is not None and not again else {}),

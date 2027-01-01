@@ -118,7 +118,9 @@ async def begin_pc_turn(
     if conversation_id is not None and change_tool(getattr(request.state, "pc_confirmation_text", None)) is not None:
         turn.asked = await asked_change(store, uid=uid, conversation_id=conversation_id)
     *before, now = messages
-    if conversation_id is not None and turn.asked is None and not getattr(request.state, "used_pc_card", False):
+    if (conversation_id is not None and turn.asked is None
+            and not getattr(request.state, "used_pc_card", False)
+            and not getattr(request.state, "pc_confirmation_is_card", False)):
         from .pc_open_request import open_change_request
 
         said = await open_change_request(store, uid=uid, conversation_id=conversation_id, before=before, reply=user_text)

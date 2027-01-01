@@ -6,6 +6,7 @@ delegated file actions; their existing Core confirmation boundary stays separate
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 import re
 
 from padiem_ai_core.pc_delegation import normalize_pc_delegation_path, parse_pc_delegation
@@ -52,6 +53,80 @@ def _same_question(shown: str, expected: str) -> bool:
     return shown == expected or shown.startswith(expected + "\n\n")
 
 
+_A2UI = re.compile(r"```a2ui\s*([\s\S]*?)```")
+_CONFIRM_WORDS = {
+    "write": r"저장",
+    "edit": r"(?:이렇게\s*바꿀까요|바꿀까요|바꿔|고쳐|수정|편집)",
+    "move": r"(?:옮길까요|옮겨|이동)",
+    "delete": r"(?:지울까요|지워|삭제)",
+    "mkdir": r"(?:만들까요|만들|생성)",
+}
+_FOLDER = re.compile(r"(?<!\S)[`'\"“”‘’]?([^\s`'\"“”‘’:,]+?)[`'\"“”‘’]?\s*폴더")
+
+
+def _confirm_card_text(content: str) -> str | None:
+    """The text inside an immediately shown A2UI confirm card, else None."""
+    found = _A2UI.search(content)
+    if found is None:
+        return None
+    try:
+        payload = json.loads(found.group(1))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, Mapping) or payload.get("card") != "confirm":
+        return None
+    text = payload.get("text")
+    return text.strip() if isinstance(text, str) and text.strip() else None
+
+
+def _under_folder(folder: str, path: str) -> bool:
+    folder = folder.strip().replace("\\", "/").strip("/").casefold()
+    path = path.strip().replace("\\", "/").strip("/").casefold()
+    return bool(folder) and (path == folder or path.startswith(folder + "/")
+                             or ("/" + folder + "/") in ("/" + path + "/"))
+
+
+def _text_target_state(text: str, target: str):
+    """True if text names this path or folder, False if it names other targets, None if no target."""
+    from app.pc_action_harness import _paths, _same_target
+
+    paths = _paths(text)
+    folders = [match.group(1) for match in _FOLDER.finditer(text) if match.group(1)]
+    files = [item for item in paths if "." in item.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]]
+    if files:
+        if any(_same_target(item, target) for item in files):
+            return not folders or any(_under_folder(folder, target) for folder in folders)
+        return False
+    if folders:
+        return any(_under_folder(folder, target) for folder in folders)
+    return None
+
+
+def _card_confirms_action(card: str, operation: str, arguments: Mapping, records, last_user: int) -> bool:
+    verb = _CONFIRM_WORDS.get(operation)
+    if verb is None or re.search(verb, card) is None:
+        return False
+    targets = [arguments.get("path")]
+    if operation == "move":
+        targets.append(arguments.get("destination"))
+    if any(not isinstance(target, str) or not target.strip() for target in targets):
+        return False
+    request_text = next(
+        (records[index].get("content", "") for index in range(last_user - 2, -1, -1)
+         if records[index].get("role") == "user"
+         and not _YES.fullmatch(str(records[index].get("content", "")))),
+        "",
+    )
+    for target in targets:
+        on_card = _text_target_state(card, target)
+        on_request = _text_target_state(request_text, target)
+        if on_card is False or on_request is False:
+            return False
+        if on_card is None and on_request is None:
+            return False
+    return True
+
+
 def confirmed_delegation_action(tool_id, arguments, records) -> bool:
     """An owner's next affirmative turn confirms exactly the shown action.
 
@@ -75,7 +150,12 @@ def confirmed_delegation_action(tool_id, arguments, records) -> bool:
     action = action_question(operation, arguments)
     forms = [action, "읽은 자료에 이어 " + action]
     forms.extend(_question(prefix, operation, arguments) for prefix in _PREFIXES)
-    return any(_same_question(shown, question) for question in forms)
+    if any(_same_question(shown, question) for question in forms):
+        return True
+    card = _confirm_card_text(shown)
+    if card is None:
+        return False
+    return _card_confirms_action(card, operation, arguments, records, last_user)
 
 
 def _absolute(path):
