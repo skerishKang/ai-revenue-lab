@@ -45,7 +45,13 @@ const metrics = (p) => p.evaluate(() => {
     max: inner.scrollHeight - inner.clientHeight,
     ratio: Number((inner.scrollTop / Math.max(1, inner.scrollHeight - inner.clientHeight)).toFixed(4)),
     topLocator: hit ? hit.dataset.sourceLocator : null,
-    topOffset: r ? Number(((line - r.top) / Math.max(1, r.height)).toFixed(3)) : null
+    topOffset: r ? Number(((line - r.top) / Math.max(1, r.height)).toFixed(3)) : null,
+    sections: document.querySelectorAll('#readerPageBody .reader-flow-section').length,
+    verses: document.querySelectorAll('#readerPageBody [data-source-locator]').length,
+    notes: document.querySelectorAll('#readerPageBody .sm-verified-source-note').length,
+    firstH: (() => { const el = document.querySelector('#readerPageBody [data-source-locator]'); return el ? Math.round(el.getBoundingClientRect().height) : null; })(),
+    fontPx: getComputedStyle(document.querySelector('#readerPageBody [data-source-locator]') || document.body).fontSize,
+    lh: getComputedStyle(document.querySelector('#readerPageBody [data-source-locator]') || document.body).lineHeight
   };
 });
 
