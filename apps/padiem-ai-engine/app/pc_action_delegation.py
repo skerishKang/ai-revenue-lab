@@ -20,7 +20,7 @@ _PREFIXES = (
     "항상 확인하도록 정한 작업입니다.",
     "위임 설정을 확인하지 못했습니다.",
 )
-_YES = re.compile(r"^\s*(?:네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
+_YES = re.compile(r"^\s*(?:(?:네|예)\s*,\s*진행|네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
 
 
 def action_question(operation, arguments):

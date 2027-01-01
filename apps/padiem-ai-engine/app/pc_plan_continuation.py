@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from kagent.pc_query_adapter import PCQueryStepError, PC_WORK_FAILURE_ANSWERS
 from app.pc_plan_actions import (
     TOOL_FOR, action_key, blocked_answer, confirmed_plan_actions, done_text,
-    failed_answer, item_key, stopped_answer,
+    failed_answer, item_key, reissue_answer, reissue_plan_actions, stopped_answer,
 )
 
 _MUTATIONS = {
@@ -36,7 +36,8 @@ class PcPlanContinuationMixin:
             return None
         actions = confirmed_plan_actions(harness.records)
         if not actions:
-            return None
+            reissue = reissue_plan_actions(harness.records)
+            return {"reissue": reissue} if reissue else None
         return {"items": [{**item, "status": "pending"} for item in actions],
                 "model_checked": False, "done": [], "active": None, "chosen": None}
 
@@ -154,4 +155,6 @@ class PcPlanContinuationMixin:
                 self._plan_disabled = True
         if self._plan_state is None:
             return await super().next_step(context, compiled_profile)
+        if "reissue" in self._plan_state:
+            return self._finish(reissue_answer(self._plan_state["reissue"]), "needs_confirmation")
         return await self._plan_next_step(context, compiled_profile)

@@ -6,6 +6,7 @@ local file actions on the card become steps; anything else stays a question.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 import re
 
 from app.pc_action_harness import _normal, _paths
@@ -15,7 +16,7 @@ TOOL_FOR = {
     "move": "claw.pc.move_file", "delete": "claw.pc.delete_file",
     "mkdir": "claw.pc.mkdir",
 }
-_YES = re.compile(r"^\s*(?:네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
+_YES = re.compile(r"^\s*(?:(?:네|예)\s*,\s*진행|네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
 _VERB = {
     "delete": re.compile(r"(?:지울까요|지워|지우|삭제|\bdelete\b)", re.I),
     "move": re.compile(r"(?:옮길까요|옮겨|옮기|이동|\bmove\b)", re.I),
@@ -24,6 +25,7 @@ _VERB = {
     "write": re.compile(r"(?:저장|쓰기|덮어쓰|덮어쓸|작성|\bwrite\b|\boverwrite\b)", re.I),
 }
 _COUNT = re.compile(r"(?:\d+\s*개|[①-⑳]\s*번)")
+_A2UI_BLOCK = re.compile(r"```a2ui\s*[\s\S]*?```")
 _FOLDER = re.compile(r"(?<!\S)[`'\"“”‘’]?([^\s`'\"“”‘’:,]+?)[`'\"“”‘’]?\s*폴더")
 
 
@@ -97,6 +99,34 @@ def confirmed_plan_actions(records) -> list[dict] | None:
         return None
     actions = parse_plan_card(card)
     return actions if len(actions) >= 2 else None
+
+
+def reissue_plan_actions(records) -> list[dict] | None:
+    """A bare yes to a text-only confirm card whose preceding text lists a multi-action plan."""
+    if not records:
+        return None
+    last_user = next((index for index in range(len(records) - 1, -1, -1)
+                      if records[index].get("role") == "user"), None)
+    if last_user is None or not _YES.fullmatch(str(records[last_user].get("content", ""))):
+        return None
+    if last_user == 0 or records[last_user - 1].get("role") != "assistant":
+        return None
+    shown = records[last_user - 1].get("content", "")
+    if not isinstance(shown, str):
+        return None
+    card = _card_text(shown)
+    if card is None or parse_plan_card(card):
+        return None
+    actions = parse_plan_card(_A2UI_BLOCK.sub("", shown))
+    return actions if len(actions) >= 2 else None
+
+
+def reissue_answer(actions: list[dict]) -> str:
+    lines = ["다음 계획을 동작 목록으로 다시 적었습니다. 아래 계획대로 진행할까요?"]
+    lines += [f"{number}. {action_question(item)}" for number, item in enumerate(actions, 1)]
+    payload = {"card": "confirm", "text": "\n".join(lines), "yes": "네, 진행", "no": "아니요"}
+    return ("계획 카드에 동작 목록을 넣어 다시 보여 드립니다." + chr(10) + "```a2ui" + chr(10)
+            + json.dumps(payload, ensure_ascii=False) + chr(10) + "```")
 
 
 def action_key(operation: str, path: str, destination: str | None = None) -> tuple:
@@ -176,5 +206,5 @@ def stopped_answer(done: list[Mapping], remaining: int) -> str:
 __all__ = [
     "TOOL_FOR", "action_key", "action_question", "blocked_answer",
     "confirmed_plan_actions", "done_text", "failed_answer", "item_key",
-    "parse_plan_card", "stopped_answer",
+    "parse_plan_card", "reissue_answer", "reissue_plan_actions", "stopped_answer",
 ]

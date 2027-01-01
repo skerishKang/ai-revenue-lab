@@ -146,3 +146,37 @@ def test_single_file_change_is_unchanged(monkeypatch, tmp_path):
     assert last["turn_status"] == "complete", (said, last)
     assert said.startswith("했습니다.")
     assert pc.folder() == {"새이름.txt": "처음 글"} and len(pc.saved) == 1
+
+
+def test_text_only_card_reissues_action_card_then_runs_all(monkeypatch, tmp_path):
+    moves = twenty_moves()
+    lines = [f"{n}. `{folder}` 폴더를 만들까요?" for n, folder in enumerate(FOLDERS, 1)]
+    start = len(FOLDERS)
+    lines += [f"{start + n}. `{src}`를 `{dst}`로 옮길까요?"
+              for n, (src, dst) in enumerate(moves, 1)]
+    body = "다음 계획으로 진행하겠습니다." + chr(10) + chr(10).join(lines)
+    only_text = ("```a2ui" + chr(10)
+                 + '{"card":"confirm","text":"위 계획대로 폴더를 만들고 파일 20개를 종류별 폴더로 옮길까요?","yes":"네, 진행","no":"아니요"}'
+                 + chr(10) + "```")
+    pc = Changing(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE, DONE])
+    seed(pc, 20)
+
+    async def scene():
+        async with pc.running():
+            pc.text, pc.talks = body + chr(10) + chr(10) + only_text, True
+            _said, first = await pc.ask(REQUEST)
+            pc.talks = False
+            again, second = await pc.ask("네, 진행", first["conversation_id"])
+            assert second["turn_status"] == "needs_confirmation", (again, second)
+            assert "```a2ui" in again and "보고서/파일0.txt" in again
+            assert len([path for path in tree(pc) if path.endswith(".txt")
+                        and path.split("/")[0] in {"문서", "이미지", "자료"}]) == 0
+            final, last = await pc.ask("네, 진행", first["conversation_id"])
+            return again, final, last
+
+    _again, final, last = asyncio.run(asyncio.wait_for(scene(), 150))
+    assert last["turn_status"] == "complete", (final, last)
+    assert "폴더 3개를 만들고 파일 20개를 옮겼습니다" in final
+    moved = [path for path in tree(pc) if path.endswith(".txt")
+             and path.split("/")[0] in {"문서", "이미지", "자료"}]
+    assert len(moved) == 20 and "파일19.txt" not in tree(pc)
