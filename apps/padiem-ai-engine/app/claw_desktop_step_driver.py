@@ -421,10 +421,10 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
         # Coordinates use the unsigned 16-bit desktop wire range.
         ("click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
                    "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),
-        ("scroll", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
-                     "y": {"type": "integer", "minimum": 0, "maximum": 65535},
+        ("scroll", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 x와 같음; 이용량 한도가 아님
+                     "y": {"type": "integer", "minimum": 0, "maximum": 65535},  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 y와 같음; 이용량 한도가 아님
                      "direction": {"type": "string", "enum": ["up", "down"]},
-                     "steps": {"type": "integer", "minimum": 1, "maximum": 65535}}),
+                     "steps": {"type": "integer", "minimum": 1, "maximum": 65535}}),  # tier-limit-keep: 4 한 번에 굴리는 칸 수로 도우미 수신 범위와 같음; 이용량 한도가 아님
         # Free text and any reviewed key combo: the executor checks the value
         # and the key-name grammar before the PC is asked. A typed value rides
         # the one-shot channel, never this row.
