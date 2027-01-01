@@ -160,7 +160,8 @@ class JobsDoor:
 
     def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
                  cancel_host: str | None = None, browser: bool = False, files: bool = False,
-                 desktop: bool = False, commands: bool = False, sessions: bool = False) -> None:
+                 desktop: bool = False, desktop_actions: bool = False,
+                 commands: bool = False, sessions: bool = False) -> None:
         self.door = door
         self._key = key
         self._take_post = take_post
@@ -172,6 +173,7 @@ class JobsDoor:
         self._files = files is True
         #: #9124 desktop: this helper runs screen steps, so it says so and takes jobs that carry one.
         self._desktop = desktop is True
+        self._desktop_actions = desktop_actions is True
         #: This helper runs the fixed read-only commands and large inputs as well, so it says so.
         self._commands = commands is True
         #: ... and the interactive sessions, from the store it shares with the pipe.
@@ -203,6 +205,7 @@ class JobsDoor:
             headers[FILES_LEVEL_HEADER] = str(FILES_LEVEL)
         if self._desktop:
             headers[DESKTOP_OPT_IN_HEADER] = "1"
+        if self._desktop and self._desktop_actions:
             headers[DESKTOP_ACTIONS_OPT_IN_HEADER] = "1"
         if self._commands:
             headers[COMMANDS_LEVEL_HEADER] = str(SESSIONS_LEVEL if self._sessions else COMMANDS_LEVEL)

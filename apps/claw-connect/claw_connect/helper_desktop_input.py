@@ -184,7 +184,6 @@ class _Input:
             if ("button", "left", False) in self.hands.down:
                 self.hands.let_go()
         self.count = 1
-        self.count = 1
 
     def keys(self) -> None:
         self._reachable(self.win.foreground())

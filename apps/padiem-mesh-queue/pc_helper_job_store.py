@@ -252,8 +252,8 @@ class PcHelperJobStore:
         self.waiting = WaitingHelpers()
         self.cancel_fields = None
 
-    def present(self, link_id, *, browser=False, files=0, desktop=False, desktop_actions=False,
-                commands=LEVEL_PLAIN) -> bool:
+    def present(self, link_id, *, browser=False, files=0, desktop=False,
+                desktop_actions=False, commands=LEVEL_PLAIN) -> bool:
         """Whether this link's helper asked its jobs door within one claim lease (and, for a browser
         step, a screen step, a file read of level ``files`` or a command of level ``commands``, said
         at that ask that it runs them)."""

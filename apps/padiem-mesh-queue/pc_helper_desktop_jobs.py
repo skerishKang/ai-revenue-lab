@@ -230,8 +230,7 @@ async def desktop_work(jobs, dispatch_id) -> dict[str, Any] | None:
         screen = jobs.screens.of(look["dispatch_id"]) if look is not None else None
         if screen is None:
             return None
-        x, y = argument.split(",")
-        coordinates = [int(value) for value in x.split(",")]
+        coordinates = [int(value) for value in argument.split(",")]
         step.update(screen=screen)
         if op == "scroll":
             step.update(x=coordinates[0], y=coordinates[1], delta=coordinates[2])

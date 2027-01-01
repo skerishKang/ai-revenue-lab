@@ -232,7 +232,9 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                         return _error(404, "not_found")
                     job.update(file_data=data, command_text=None)
         if job["kind"] == "desktop":
-            step = desktop_fields(outcome["job"], actions=desktop_actions_opt_in) if desktop_opt_in else None
+            # Validate the job's shape independently of the helper version so an older helper gets
+            # an explicit update-required response, never a malformed job or an input attempt.
+            step = desktop_fields(outcome["job"], actions=True) if desktop_opt_in else None
             if step is None:
                 return _error(404, "not_found")
             if step["desktop_op"]["op"] in {"scroll", "double_click", "right_click", "drag"} and not desktop_actions_opt_in:
