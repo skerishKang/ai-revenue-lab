@@ -276,6 +276,12 @@ class PcActionHarness:
         path = arguments.get("path")
         if not isinstance(path, str) or not path.strip():
             return self._ask(op, [])
+        if op == "write":
+            from app.pc_action_delegation import unsupported_write_question
+            from padiem_ai_core.pc_write_formats import unsupported_write_format_label
+
+            if unsupported_write_format_label(path):
+                return unsupported_write_question(path)
         users = [i for i, row in enumerate(self.records) if row["role"] == "user"]
         if not users:
             return self._ask(op, [])

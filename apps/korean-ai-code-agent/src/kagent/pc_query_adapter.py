@@ -627,7 +627,10 @@ def pc_write_file_tool_spec() -> ToolSpec:
         description=("Create or replace one file inside the approved scope on the "
                      "verified owner PC, keeping the previous contents in a backup. "
                      ".xlsx는 내용을 마크다운 표로 적는다. "
-                     "Other files are written as UTF-8 text; .docx and .pdf cannot be made with this tool. "
+                     ".docx는 제목(#)·문단·굵은 글씨(**...**)·목록·표가 있는 마크다운 글로 적는다. "
+                     "Other files are written as UTF-8 text; .pdf, .doc, .xls, .ppt, .hwp, .hwpx, .pptx, .odt, .rtf, "
+                     ".zip, picture and sound files cannot be made with this tool: tell the user in easy words first "
+                     "and ask to save as .xlsx for .xls or .docx otherwise. "
                      "mode=append keeps the file and adds the bytes at the end; "
                      "a non-UTF-8 file refuses the append"),
         scope=PC_WRITE_FILE_SCOPE,

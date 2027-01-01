@@ -10,6 +10,9 @@ import json
 import re
 
 from padiem_ai_core.pc_delegation import normalize_pc_delegation_path, parse_pc_delegation
+from padiem_ai_core.pc_write_formats import (
+    suggested_write_label, suggested_write_path, unsupported_write_format_label, write_card_details, write_card_details_for,
+)
 
 
 _OPS = {"claw.pc.write_file": "write", "claw.pc.edit_file": "edit",
@@ -23,16 +26,32 @@ _PREFIXES = (
 _YES = re.compile(r"^\s*(?:(?:네|예)\s*,\s*진행|네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
 
 
+def unsupported_write_question(path: str) -> str:
+    """Before the normal save question, offer the Word file in easy words."""
+    label = unsupported_write_format_label(path) or "이 형식"
+    suggested = suggested_write_path(path)
+    return (
+        f"`{path}` 파일은 {label} 형식이라 만들 수 없어요. "
+        f"대신 `{suggested}` 파일을 {suggested_write_label(path)}로 저장할까요?\n\n"
+        + write_card_details(suggested)
+    )
+
+
 def action_question(operation, arguments):
     """The canonical yes/no question for one file action and its exact target."""
     path = arguments.get("path", "")
+    if operation == "write" and unsupported_write_format_label(path):
+        return unsupported_write_question(path)
     if operation == "move":
         return f"`{path}` 파일을 `{arguments.get('destination', '')}`로 옮길까요?"
     if operation == "mkdir":
         return f"`{path}` 폴더를 만들까요?"
     verb = {"write": "저장할까요", "edit": "이렇게 바꿀까요",
             "delete": "지울까요"}.get(operation, "지울까요")
-    return f"`{path}` 파일을 {verb}?"
+    question = f"`{path}` 파일을 {verb}?"
+    if operation == "write":
+        question += write_card_details_for(path)
+    return question
 
 
 def _question(prefix, operation, arguments):
@@ -152,11 +171,22 @@ def confirmed_delegation_action(tool_id, arguments, records) -> bool:
     shown = before[-1].get("content", "")
     if not isinstance(shown, str):
         return False
+    path = arguments.get("path")
+    if operation == "write" and unsupported_write_format_label(path):
+        return False
     action = action_question(operation, arguments)
     forms = [action, "읽은 자료에 이어 " + action]
     forms.extend(_question(prefix, operation, arguments) for prefix in _PREFIXES)
     if any(_same_question(shown, question) for question in forms):
         return True
+    if operation == "write" and isinstance(path, str):
+        first_line = shown.strip().splitlines()[0] if shown.strip() else ""
+        for original in re.findall(r"`([^`\n]+)`", first_line):
+            if not unsupported_write_format_label(original):
+                continue
+            if (_normal_question(suggested_write_path(original)) == _normal_question(path)
+                    and _same_question(shown, unsupported_write_question(original))):
+                return True
     card = _confirm_card_text(shown)
     if card is None:
         return False
@@ -211,6 +241,8 @@ class PcActionDelegation:
         operation = _OPS.get(tool_id)
         if operation is None:
             return None  # Only the closed local-file actions can be delegated.
+        if operation == "write" and unsupported_write_format_label(arguments.get("path")):
+            return unsupported_write_question(arguments["path"])
         if confirmed_delegation_action(tool_id, arguments, records):
             return None
         policy = self.policy

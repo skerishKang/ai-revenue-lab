@@ -132,13 +132,20 @@ def safe_document_filename(display_title: str, file_format: str) -> str:
     return f"{base}.{normalized_format}"
 
 
-def _build_content_types_xml() -> str:
+def _build_content_types_xml(*, rich: bool = False) -> str:
+    extra = ""
+    if rich:
+        extra = (
+            '  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>\n'
+            '  <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>\n'
+        )
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
         '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
         '  <Default Extension="xml" ContentType="application/xml"/>\n'
         '  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>\n'
+        f'{extra}'
         '</Types>'
     )
 
@@ -152,7 +159,92 @@ def _build_root_rels_xml() -> str:
     )
 
 
-def _build_table_xml(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
+def _build_document_rels_xml() -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+        '  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>\n'
+        '  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>\n'
+        '</Relationships>'
+    )
+
+
+def _build_styles_xml() -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n'
+        '  <w:docDefaults>\n'
+        '    <w:rPrDefault><w:rPr>\n'
+        '      <w:rFonts w:ascii="Malgun Gothic" w:hAnsi="Malgun Gothic" w:eastAsia="맑은 고딕" w:cs="Malgun Gothic" w:hint="eastAsia"/>\n'
+        '      <w:sz w:val="22"/><w:szCs w:val="22"/>\n'
+        '      <w:lang w:val="ko-KR" w:eastAsia="ko-KR"/>\n'
+        '    </w:rPr></w:rPrDefault>\n'
+        '    <w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault>\n'
+        '  </w:docDefaults>\n'
+        '  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>\n'
+        '  <w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/><w:unhideWhenUsed/></w:style>\n'
+        '  <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
+        '<w:pPr><w:spacing w:before="240" w:after="240"/><w:jc w:val="center"/></w:pPr>'
+        '<w:rPr><w:b/><w:bCs/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr></w:style>\n'
+        '  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
+        '<w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr>'
+        '<w:rPr><w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>\n'
+        '  <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
+        '<w:pPr><w:keepNext/><w:spacing w:before="200" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr>'
+        '<w:rPr><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>\n'
+        '  <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
+        '<w:pPr><w:keepNext/><w:spacing w:before="160" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr>'
+        '<w:rPr><w:b/><w:bCs/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>\n'
+        '  <w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:left="720"/></w:pPr></w:style>\n'
+        '</w:styles>'
+    )
+
+
+def _build_numbering_xml() -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n'
+        '  <w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>'
+        '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/>'
+        '<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>'
+        '<w:rPr><w:rFonts w:ascii="Malgun Gothic" w:hAnsi="Malgun Gothic" w:eastAsia="맑은 고딕" w:hint="eastAsia"/></w:rPr></w:lvl>'
+        '</w:abstractNum>\n'
+        '  <w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>'
+        '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>'
+        '<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>'
+        '</w:abstractNum>\n'
+        '  <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>\n'
+        '  <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>\n'
+        '</w:numbering>'
+    )
+
+
+_BOLD_MARKUP = re.compile(r"^(?:\*\*([^*\n]+)\*\*|__([^_\n]+)__)$")
+
+
+def _inline_runs_xml(text: str, *, bold: bool = False) -> str:
+    """OOXML runs preserving Korean text and inline **bold** / __bold__."""
+    parts: list[str] = []
+    for token in re.split(r"(\*\*[^*\n]+\*\*|__[^_\n]+__)", text):
+        if not token:
+            continue
+        token_bold = bold
+        match = _BOLD_MARKUP.fullmatch(token)
+        if match:
+            token = match.group(1) or match.group(2)
+            token_bold = True
+        if not token:
+            continue
+        esc = escape_xml(token)
+        props = '<w:b/><w:bCs/>' if token_bold else ''
+        rpr = f'<w:rPr>{props}</w:rPr>' if props else ''
+        parts.append(f'<w:r>{rpr}<w:t xml:space="preserve">{esc}</w:t></w:r>')
+    return "".join(parts)
+
+
+def _build_table_xml(
+    headers: Sequence[str], rows: Sequence[Sequence[str]], *, rich: bool = False
+) -> str:
     xml_parts = [
         '<w:tbl>',
         '  <w:tblPr>',
@@ -170,10 +262,14 @@ def _build_table_xml(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> s
     # Header row
     xml_parts.append('  <w:tr>')
     for cell in headers:
-        esc = escape_xml(str(cell))
+        if rich:
+            runs = _inline_runs_xml(str(cell), bold=True)
+        else:
+            esc = escape_xml(str(cell))
+            runs = f'<w:r><w:rPr><w:b/></w:rPr><w:t>{esc}</w:t></w:r>'
         xml_parts.append(
             '    <w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/></w:tcPr>'
-            f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{esc}</w:t></w:r></w:p></w:tc>'
+            f'<w:p>{runs}</w:p></w:tc>'
         )
     xml_parts.append('  </w:tr>')
 
@@ -181,8 +277,9 @@ def _build_table_xml(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> s
     for row in rows:
         xml_parts.append('  <w:tr>')
         for cell in row:
-            esc = escape_xml(str(cell))
-            xml_parts.append(f'    <w:tc><w:p><w:r><w:t>{esc}</w:t></w:r></w:p></w:tc>')
+            runs = (_inline_runs_xml(str(cell)) if rich
+                    else f'<w:r><w:t>{escape_xml(str(cell))}</w:t></w:r>')
+            xml_parts.append(f'    <w:tc><w:p>{runs}</w:p></w:tc>')
         xml_parts.append('  </w:tr>')
 
     xml_parts.append('</w:tbl>')
@@ -198,55 +295,65 @@ def generate_docx_bytes(
     table_headers: Sequence[str] | None = None,
     table_rows: Sequence[Sequence[str]] | None = None,
     footer_text: str | None = None,
+    body_xml: Sequence[str] | None = None,
 ) -> bytes:
-    """Generates valid OOXML DOCX bytes in memory."""
-    body_parts = []
+    """Generates valid OOXML DOCX bytes in memory.
 
-    # Title paragraph
-    esc_title = escape_xml(title)
-    body_parts.append(
-        f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="36"/></w:rPr><w:t>{esc_title}</w:t></w:r></w:p>'
-    )
-    body_parts.append('<w:p/>')
+    ``body_xml`` lets a caller reuse this package builder with prebuilt body
+    paragraphs/numbering/tables (the markdown path below); when omitted the
+    original deterministic quote/order composition is unchanged.
+    """
+    rich = body_xml is not None
+    if rich:
+        body_parts = list(body_xml) or ['<w:p/>']
+    else:
+        body_parts = []
 
-    # Metadata list/paragraphs
-    if metadata_fields:
-        for k, v in metadata_fields:
-            esc_k = escape_xml(k)
-            esc_v = escape_xml(v)
-            body_parts.append(
-                f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{esc_k}: </w:t></w:r><w:r><w:t>{esc_v}</w:t></w:r></w:p>'
-            )
-        body_parts.append('<w:p/>')
-
-    # Section title
-    esc_sect = escape_xml(section_title)
-    body_parts.append(
-        f'<w:p><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>{esc_sect}</w:t></w:r></w:p>'
-    )
-    body_parts.append('<w:p/>')
-
-    # Body paragraphs
-    for line in body_text.splitlines():
-        trimmed = line.rstrip()
-        if not trimmed:
-            body_parts.append('<w:p/>')
-        else:
-            esc_line = escape_xml(trimmed)
-            body_parts.append(f'<w:p><w:r><w:t>{esc_line}</w:t></w:r></w:p>')
-    body_parts.append('<w:p/>')
-
-    # Table if present
-    if table_headers and table_rows is not None:
-        body_parts.append(_build_table_xml(table_headers, table_rows))
-        body_parts.append('<w:p/>')
-
-    # Footer if present
-    if footer_text:
-        esc_footer = escape_xml(footer_text)
+        # Title paragraph
+        esc_title = escape_xml(title)
         body_parts.append(
-            f'<w:p><w:r><w:rPr><w:i/><w:color w:val="777777"/></w:rPr><w:t>{esc_footer}</w:t></w:r></w:p>'
+            f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="36"/></w:rPr><w:t>{esc_title}</w:t></w:r></w:p>'
         )
+        body_parts.append('<w:p/>')
+
+        # Metadata list/paragraphs
+        if metadata_fields:
+            for k, v in metadata_fields:
+                esc_k = escape_xml(k)
+                esc_v = escape_xml(v)
+                body_parts.append(
+                    f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{esc_k}: </w:t></w:r><w:r><w:t>{esc_v}</w:t></w:r></w:p>'
+                )
+            body_parts.append('<w:p/>')
+
+        # Section title
+        esc_sect = escape_xml(section_title)
+        body_parts.append(
+            f'<w:p><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>{esc_sect}</w:t></w:r></w:p>'
+        )
+        body_parts.append('<w:p/>')
+
+        # Body paragraphs
+        for line in body_text.splitlines():
+            trimmed = line.rstrip()
+            if not trimmed:
+                body_parts.append('<w:p/>')
+            else:
+                esc_line = escape_xml(trimmed)
+                body_parts.append(f'<w:p><w:r><w:t>{esc_line}</w:t></w:r></w:p>')
+        body_parts.append('<w:p/>')
+
+        # Table if present
+        if table_headers and table_rows is not None:
+            body_parts.append(_build_table_xml(table_headers, table_rows))
+            body_parts.append('<w:p/>')
+
+        # Footer if present
+        if footer_text:
+            esc_footer = escape_xml(footer_text)
+            body_parts.append(
+                f'<w:p><w:r><w:rPr><w:i/><w:color w:val="777777"/></w:rPr><w:t>{esc_footer}</w:t></w:r></w:p>'
+            )
 
     document_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -260,11 +367,142 @@ def generate_docx_bytes(
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("[Content_Types].xml", _build_content_types_xml().encode("utf-8"))
+        zf.writestr("[Content_Types].xml", _build_content_types_xml(rich=rich).encode("utf-8"))
         zf.writestr("_rels/.rels", _build_root_rels_xml().encode("utf-8"))
         zf.writestr("word/document.xml", document_xml.encode("utf-8"))
+        if rich:
+            zf.writestr("word/styles.xml", _build_styles_xml().encode("utf-8"))
+            zf.writestr("word/numbering.xml", _build_numbering_xml().encode("utf-8"))
+            zf.writestr("word/_rels/document.xml.rels", _build_document_rels_xml().encode("utf-8"))
 
     return buffer.getvalue()
+
+
+_MD_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+_MD_ORDERED = re.compile(r"^\s*\d+[.)]\s+(.+)$")
+_MD_BULLET = re.compile(r"^\s*[-*+]\s+(.+)$")
+_MD_TABLE_DELIMITER = re.compile(r"^:?-{3,}:?$")
+
+
+def _split_markdown_row(line: str) -> list[str] | None:
+    text = line.strip()
+    if "|" not in text:
+        return None
+    if text.startswith("|"):
+        text = text.removeprefix("|")
+    if text.endswith("|") and not text.endswith("\\|"):
+        text = text.removesuffix("|")
+    cells: list[str] = []
+    current: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and text.startswith("|", index + 1):
+            current.append("|")
+            index += 2
+        elif char == "|":
+            cells.append("".join(current).strip())
+            current = []
+            index += 1
+        else:
+            current.append(char)
+            index += 1
+    cells.append("".join(current).strip())
+    return cells
+
+
+def _markdown_table(
+    lines: Sequence[str], start: int
+) -> tuple[list[str], list[list[str]], int] | None:
+    header = _split_markdown_row(lines[start])
+    if not header or start + 1 >= len(lines):
+        return None
+    delimiter = _split_markdown_row(lines[start + 1])
+    if (not delimiter or len(delimiter) != len(header)
+            or not all(_MD_TABLE_DELIMITER.fullmatch(cell) for cell in delimiter)):
+        return None
+    rows: list[list[str]] = []
+    index = start + 2
+    while index < len(lines) and lines[index].strip():
+        row = _split_markdown_row(lines[index])
+        if row is None or len(row) != len(header):
+            return None
+        rows.append(row)
+        index += 1
+    return header, rows, index
+
+
+def _markdown_block_start(lines: Sequence[str], index: int) -> bool:
+    line = lines[index]
+    stripped = line.strip()
+    return (
+        not stripped
+        or _MD_HEADING.match(stripped) is not None
+        or _MD_ORDERED.match(line) is not None
+        or _MD_BULLET.match(line) is not None
+        or _markdown_table(lines, index) is not None
+    )
+
+
+def markdown_to_docx_bytes(markdown: str) -> bytes:
+    """Convert one AI answer's markdown into a real WordprocessingML package.
+
+    Keeps headings (Word Title/Heading styles), paragraphs, inline **bold**,
+    bullet/numbered lists and tables. Korean text defaults to Malgun Gothic
+    (eastAsia ``맑은 고딕``) through the package styles part.
+    """
+    if not isinstance(markdown, str):
+        raise DocumentExportError("document_markdown_invalid", "markdown must be text")
+    lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    body_parts: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        if not stripped:
+            index += 1
+            continue
+        table = _markdown_table(lines, index)
+        if table is not None:
+            headers, rows, index = table
+            body_parts.append(_build_table_xml(headers, rows, rich=True))
+            body_parts.append('<w:p/>')
+            continue
+        heading = _MD_HEADING.match(stripped)
+        if heading is not None:
+            level = len(heading.group(1))
+            style = "Title" if level == 1 else "Heading1" if level == 2 else "Heading2" if level == 3 else "Heading3"
+            runs = _inline_runs_xml(heading.group(2).strip())
+            body_parts.append(f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>{runs}</w:p>')
+            index += 1
+            continue
+        ordered = _MD_ORDERED.match(line)
+        bullet = _MD_BULLET.match(line)
+        if ordered is not None or bullet is not None:
+            match = ordered if ordered is not None else bullet
+            num_id = "2" if ordered is not None else "1"
+            runs = _inline_runs_xml(match.group(1).strip())
+            body_parts.append(
+                '<w:p><w:pPr><w:pStyle w:val="ListParagraph"/>'
+                f'<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr>'
+                f'</w:pPr>{runs}</w:p>'
+            )
+            index += 1
+            continue
+        paragraph_lines = [stripped]
+        index += 1
+        while index < len(lines) and not _markdown_block_start(lines, index):
+            paragraph_lines.append(lines[index].strip())
+            index += 1
+        runs = _inline_runs_xml(" ".join(paragraph_lines))
+        body_parts.append(f'<w:p>{runs}</w:p>')
+    return generate_docx_bytes(
+        title="",
+        metadata_fields=(),
+        section_title="",
+        body_text="",
+        body_xml=body_parts,
+    )
 
 
 def export_outcome_to_file(
@@ -436,5 +674,6 @@ __all__ = [
     "safe_document_filename",
     "escape_xml",
     "generate_docx_bytes",
+    "markdown_to_docx_bytes",
     "export_outcome_to_file",
 ]
