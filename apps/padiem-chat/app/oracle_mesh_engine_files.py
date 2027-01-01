@@ -268,6 +268,16 @@ async def _engine_pc_files_call(
         bound = private.get("device_id") if isinstance(private, dict) else dispatch.get("device_id")
         if bound != device_id:
             return _error(404, "oracle_mesh_run_unavailable")
+    operation = dispatch.get("job_operation")
+    if not isinstance(operation, dict) and mode == "result":
+        job_reader = getattr(history_store, "get_pc_output_dispatch_for_owner", None)
+        if callable(job_reader):
+            try:
+                job_row = await job_reader(user_id=uid, dispatch_id=dispatch_id)
+            except Exception:
+                job_row = None
+            if isinstance(job_row, dict) and isinstance(job_row.get("job_operation"), dict):
+                operation = job_row["job_operation"]
     state = dispatch.get("state")
     if state not in {"pending", "received", "store_failed", "done", "failed"}:
         return _error(503, "oracle_mesh_dispatch_unavailable")
@@ -389,6 +399,7 @@ async def _engine_pc_files_call(
             **({"output_ref": output_ref} if output_ref else {}),
             "termination": termination,
             "exit_code": exit_code,
+            **({"operation": operation} if isinstance(operation, dict) else {}),
         },
     })
 
@@ -403,10 +414,35 @@ def _file_write_content(payload, job_operation):
     if "append" in payload and type(payload["append"]) is not bool:
         return None, False, _error(422, "oracle_mesh_file_mode_invalid")
     append = payload.get("append") is True
-    # A new .ps1 with Korean text needs its BOM to run under Windows PowerShell
-    # 5.1. The bytes are fixed here, once: the command writes them, the pinned
-    # size and digest describe them, and the verifier compares against them.
-    raw = pc_written_bytes(payload.get("path"), content.encode("utf-8"), append=append)
+    path = payload.get("path")
+    lowered = path.lower() if isinstance(path, str) else ""
+    if lowered.endswith((".docx", ".pdf")):
+        return None, False, _error(
+            422, "oracle_mesh_file_format_unsupported",
+            "이 형식은 파일 쓰기 도구로 만들 수 없습니다.",
+        )
+    if lowered.endswith(".xlsx"):
+        if append:
+            return None, False, _error(
+                422, "oracle_mesh_file_xlsx_append_invalid",
+                "엑셀(.xlsx) 파일은 덧붙이기로 저장할 수 없습니다.",
+            )
+        from .markdown_xlsx import MarkdownTableError, markdown_tables_to_xlsx
+
+        try:
+            raw = markdown_tables_to_xlsx(content)
+        except MarkdownTableError as exc:
+            code = (
+                "oracle_mesh_file_xlsx_table_missing"
+                if exc.code == "no_table"
+                else "oracle_mesh_file_xlsx_table_invalid"
+            )
+            return None, False, _error(422, code, str(exc) or None)
+    else:
+        # A new .ps1 with Korean text needs its BOM to run under Windows PowerShell
+        # 5.1. The bytes are fixed here, once: the command writes them, the pinned
+        # size and digest describe them, and the verifier compares against them.
+        raw = pc_written_bytes(path, content.encode("utf-8"), append=append)
     if job_operation is not None:
         job_operation.update(expected_bytes=len(raw), expected_sha256=hashlib.sha256(raw).hexdigest())
         if append:
@@ -682,7 +718,9 @@ async def _engine_pc_files_call_dispatch(
             return _error(503, "oracle_mesh_workspace_unavailable"), {}
         track_result = requested_mode == "job_start" or payload.get("mcp_job_result") is True
         retry = {"file_retry_fingerprint": payload["file_retry_fingerprint"]} if "file_retry_fingerprint" in payload else {}
-        job_operation = {"op": op, "path": payload["path"]} if track_result else None
+        path_text = payload.get("path")
+        xlsx_write = op == "write" and isinstance(path_text, str) and path_text.lower().endswith(".xlsx")
+        job_operation = {"op": op, "path": payload["path"]} if (track_result or xlsx_write) else None
         if op in _PC_WRITE_OPS:
             # One write step, one account. The path the PC will change is built
             # the way the listing builds its folder - the root the server picked
