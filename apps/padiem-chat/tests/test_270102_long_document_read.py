@@ -193,15 +193,15 @@ def test_6_scan_pdf_uses_the_plain_scanned_paper_message(tmp_path):
 
 def test_range_command_header_names_document_offset_and_xlsx_sheet_range(monkeypatch):
     from app.claw_pc_read_command import pc_read_chunk_command
-    from padiem_ai_core import pc_file_op_wire as wire
+    from padiem_ai_core.pc_file_op_wire import decode_file_op
     monkeypatch.setenv("MESH_QUEUE_PC_HELPER_FILES", "on")
     docx = pc_read_chunk_command(
         root="D:/문서", relative="long.docx", offset=1638, length=65_536)
-    op = wire.decode_file_op(docx)
+    op = decode_file_op(docx)
     assert op["op"] == "read_document"
     assert op["select"] == {"mode": "extract", "offset": 1638, "length": 65_536}
     xlsx = pc_read_chunk_command(
         root="D:/문서", relative="long.xlsx", sheet="Data", cell_range="A502:B502")
-    op = wire.decode_file_op(xlsx)
+    op = decode_file_op(xlsx)
     assert op["op"] == "read_document"
     assert op["select"] == {"mode": "select", "sheet": "Data", "range": "A502:B502"}
