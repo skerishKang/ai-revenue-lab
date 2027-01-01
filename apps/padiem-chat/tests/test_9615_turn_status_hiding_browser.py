@@ -14,9 +14,6 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "static"
 
@@ -64,6 +61,9 @@ def page_url(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def browser_page(page_url):
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
