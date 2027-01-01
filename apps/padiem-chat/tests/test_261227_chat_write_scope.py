@@ -120,6 +120,21 @@ def test_ordinary_reads_offer_write_but_denied_turns_do_not():
     assert tools == () and choice != "required"
 
 
+def test_confirmation_card_followup_must_be_the_immediately_prior_assistant_turn():
+    from app.chat_pc_drive import confirmation_followup
+
+    card = '```a2ui\n{"card":"confirm","text":"quotes에 저장할까요?"}\n```'
+    assert confirmation_followup([
+        {"role": "assistant", "content": card}, {"role": "user", "content": "네"},
+    ], "네") == "quotes에 저장할까요?"
+    assert confirmation_followup([
+        {"role": "assistant", "content": card},
+        {"role": "user", "content": "다른 질문"},
+        {"role": "assistant", "content": "목록만 확인했습니다."},
+        {"role": "user", "content": "네"},
+    ], "네") is None
+
+
 def test_only_searching_on_a_write_turn_is_not_counted_as_changed():
     verdict = asyncio.run(_pc_lane_verdict(
         SimpleNamespace(), uid="u", run_id="r", agent_plan=WRITE_PLAN, pc_outcome="completed"))

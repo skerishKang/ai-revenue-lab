@@ -32,6 +32,8 @@ async def answer_pc_session_or_attachment(
     )
     request.state.pc_answered_texts = (
         answered_text(messages, user_text), answered_text(stored_messages, user_text))
+    if request.state.pc_confirmation_text is not None:
+        request.state.pc_answered_texts = (request.state.pc_confirmation_text,)
     return None
 
 
