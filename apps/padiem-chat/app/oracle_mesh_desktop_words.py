@@ -18,6 +18,7 @@ DESKTOP_ENDS = {
 }
 
 _REASONS = {
+    "helper_update_required": "이 PC의 프로그램을 새로 받아야 합니다",
     "screen_locked": "PC 화면이 잠겨 있습니다.",
     "secure_desktop": "PC에 관리자 확인 창이 떠 있습니다. PC에서 직접 확인해 주세요.",
     "session_not_active": "PC에 로그인한 화면이 연결돼 있지 않습니다.",

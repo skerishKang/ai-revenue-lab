@@ -155,6 +155,7 @@ _DESKTOP_OP_LABELS = {
     "type": "문자 입력",
     "keys": "키 입력",
     "click": "마우스 클릭",
+    "scroll": "스크롤",
 }
 
 
@@ -164,6 +165,8 @@ def _desktop_op_description(op: str, arg: str | None) -> str:
         return f"키 입력 ({arg})"
     if op == "click" and arg:
         return f"마우스 클릭 ({arg})"
+    if op == "scroll" and arg:
+        return f"{label} ({arg})"
     return label
 
 
@@ -214,6 +217,9 @@ def _desktop_failed_content(
 ) -> str:
     """A desktop turn that observed no success stays an explicit notice."""
     lines = _desktop_head(dispatch, wire, op, arg)
+    if op == "scroll" and wire["termination"] == "not_executed":
+        lines.append("이 PC의 프로그램을 새로 받아야 합니다")
+        return "\n".join(lines)
     if note:
         lines.append("관측: " + desktop_note_ko(note))
     if wire["termination"] == "output_too_large":
@@ -835,6 +841,7 @@ def _shaped_result(wire: dict) -> tuple[JSONResponse | None, dict]:
     if wire.get("termination") not in (
         "exited", "cancelled", "timed_out", "no_reply", "no_exit_code",
         "not_executed", "output_too_large",
+        "helper_update_required",
         "captured", "acted", "desktop_unavailable",
     ):
         return _invalid_body("result", "termination"), {}
@@ -848,7 +855,7 @@ def _shaped_result(wire: dict) -> tuple[JSONResponse | None, dict]:
         # pipeline answers completely without reporting a number.
         if wire.get("termination") not in (
             "timed_out", "no_reply", "no_exit_code", "not_executed",
-            "captured", "acted", "desktop_unavailable", "output_too_large",
+            "captured", "acted", "desktop_unavailable", "output_too_large", "helper_update_required",
             # An owner's stop ends the client, so nothing was ever observed from
             # the PC's console. That is carried as null, never invented as 0.
             "cancelled",
@@ -1086,7 +1093,7 @@ async def _oracle_mesh_read_result_outcome(
                     outcome, summary, status = "done", "acted", "completed"
                     content = ""
                 elif wire["termination"] in (
-                    "desktop_unavailable", "timed_out", "not_executed",
+                    "desktop_unavailable", "timed_out", "not_executed", "helper_update_required",
                     "output_too_large",
                 ):
                     outcome = "failed"

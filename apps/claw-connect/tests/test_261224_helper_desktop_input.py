@@ -62,6 +62,27 @@ def test_a_point_no_monitor_shows_is_refused():
     assert (got.state, got.reason, win.sent) == ("not_executed", "outside_screens", [])
 
 
+def test_a_point_on_the_captured_second_monitor_uses_that_monitor_origin():
+    layout = Layout((monitor(0, 0, 1920, 1080, 100, True), monitor(1920, 0, 1920, 1080, 150)))
+    request = click(10, 20, layout)
+    request = type(request)(request.dispatch_id, {
+        **request.op, "screen": layout.monitor_token(layout.monitors[1])})
+    win = StandIn(layout)
+    got = act(win, request, **NO_SLEEP)
+    assert got.state == "acted" and win.pointer() == (1930, 20)
+
+
+def test_stale_or_outside_single_monitor_picture_refuses_without_press():
+    layout = Layout((monitor(0, 0, 1920, 1080, 100, True), monitor(1920, 0, 1920, 1080, 150)))
+    request = click(10, 20, layout)
+    request = type(request)(request.dispatch_id, {
+        **request.op, "screen": layout.monitor_token(layout.monitors[1])})
+    changed = Layout((monitor(0, 0, 1920, 1080, 100, True), monitor(1920, 0, 1920, 1080, 125)))
+    win = StandIn(changed)
+    got = act(win, request, **NO_SLEEP)
+    assert (got.state, got.reason, win.pressed()) == ("not_executed", "layout_changed", [])
+
+
 def test_a_pointer_that_does_not_arrive_presses_nothing():
     win, waits = StandIn(), []
     win.at = (900, 900)

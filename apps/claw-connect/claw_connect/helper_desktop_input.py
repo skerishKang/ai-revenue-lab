@@ -20,7 +20,8 @@ import time
 from typing import Any, Callable
 
 from .helper_desktop_wire import (
-    ACTED, EXTENDED_CODES, OP_CLICK, OP_KEYS, OP_TYPE, REFUSED, UNKNOWN, DesktopOutcome, DesktopRequest,
+    ACTED, EXTENDED_CODES, OP_CLICK, OP_KEYS, OP_TYPE, OP_SCROLL,
+    REFUSED, UNKNOWN, DesktopOutcome, DesktopRequest,
     combo_codes,
 )
 from .swallowed_failure_log import log_swallowed_failure
@@ -62,7 +63,7 @@ class _Hands:
     def _note(self, events: list[tuple]) -> None:
         for event in events:
             kind, what, up, *rest = event
-            if kind == "move":
+            if kind in ("move", "wheel"):
                 continue
             self.pressed = True
             press = (kind, what, False, *rest)
@@ -118,11 +119,12 @@ class _Input:
 
     def click(self, layout: Any) -> None:
         op = self.request.op
-        if op["screen"] != layout.token:
-            raise _Stop("layout_changed")
-        point = layout.to_screen(op["x"], op["y"])
+        point = (layout.to_screen(op["x"], op["y"]) if op["screen"] == layout.token
+                 else layout.picture_to_screen(op["x"], op["y"], op["screen"]))
         if point is None:
-            raise _Stop("outside_screens")
+            raise _Stop("outside_screens" if op["screen"] == layout.token else "layout_changed" if op["screen"] not in {
+                layout.monitor_token(monitor) for monitor in layout.monitors
+            } else "outside_screens")
         self._reachable(self.win.window_at(*point))
         move = ("move", layout.to_pointer(*point), False)
         self.hands.send([move])
@@ -140,6 +142,32 @@ class _Input:
             raise _Stop("layout_changed")
         button = "right" if self.win.buttons_swapped() else "left"
         self.hands.send([move, ("button", button, False), ("button", button, True)])
+
+    def scroll(self, layout: Any) -> None:
+        op = self.request.op
+        point = layout.picture_to_screen(op["x"], op["y"], op["screen"])
+        if point is None:
+            raise _Stop("layout_changed" if op["screen"] == layout.token else "outside_screens")
+        self._reachable(self.win.window_at(*point))
+        move = ("move", layout.to_pointer(*point), False)
+        self.hands.send([move])
+        for _ in range(_LOOKS):
+            x, y = self.win.pointer()
+            if abs(x - point[0]) <= 1 and abs(y - point[1]) <= 1:
+                break
+            self.sleep(_LOOK_PAUSE)
+        else:
+            raise _Stop("pointer_elsewhere")
+        self._reachable(self.win.window_at(*point))
+        self._free()
+        if self.win.layout().token != layout.token or self.win.foreground() != self.win.front:
+            raise _Stop("layout_changed")
+        target = self.win.window_at(*point)
+        self._reachable(target)
+        if not target:
+            raise _Stop("no_target_window")
+        delta = 120 * op["steps"] * (1 if op["direction"] == "up" else -1)
+        self.hands.send([("wheel", delta, False)])
         self.count = 1
 
     def keys(self) -> None:
@@ -179,6 +207,8 @@ class _Input:
                         self._free()
                         if self.request.name == OP_CLICK:
                             self.click(layout)
+                        elif self.request.name == OP_SCROLL:
+                            self.scroll(layout)
                         else:
                             {OP_KEYS: self.keys, OP_TYPE: self.text}[self.request.name]()
                 finally:
@@ -192,7 +222,7 @@ class _Input:
             reason = "input_failed" if not self.hands.down else "release_failed"
         size = {} if layout is None else {"width": layout.width, "height": layout.height}
         if reason is None:
-            what = {OP_CLICK: "click", OP_KEYS: "%d keys" % self.count,
+            what = {OP_CLICK: "click", OP_SCROLL: "scroll", OP_KEYS: "%d keys" % self.count,
                     OP_TYPE: "%d UTF-16 units" % self.count}[self.request.name]
             return DesktopOutcome(ACTED, None, "sent %s on %dx%d; screen effect not verified" % (
                 what, layout.width, layout.height), **size)

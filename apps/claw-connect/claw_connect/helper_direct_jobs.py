@@ -70,7 +70,8 @@ from .helper_door_client import (
 from .helper_command_input import (
     COMMANDS_LEVEL, COMMANDS_LEVEL_HEADER, gather_input, input_request, is_read_only_request, serve_with_input,
 )
-from .helper_desktop_jobs import DESKTOP_OPT_IN_HEADER, default_desktop_execute, job_shapes, step_runner
+from .helper_desktop_jobs import (DESKTOP_ACTIONS_OPT_IN_HEADER, DESKTOP_OPT_IN_HEADER,
+                                  default_desktop_execute, job_shapes, step_runner)
 from .helper_file_wire import FILES_LEVEL, READ_LENGTH_MAX
 from .helper_one_trip import NOT_TOGETHER, ONE_TRIP_FIELD, ONE_TRIP_HEADER, Since, bundle, stop_said, take_word
 from .helper_session_ops import SESSIONS_LEVEL, serve_session, serve_session_input, session_request
@@ -159,7 +160,8 @@ class JobsDoor:
 
     def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
                  cancel_host: str | None = None, browser: bool = False, files: bool = False,
-                 desktop: bool = False, commands: bool = False, sessions: bool = False) -> None:
+                 desktop: bool = False, desktop_actions: bool = False,
+                 commands: bool = False, sessions: bool = False) -> None:
         self.door = door
         self._key = key
         self._take_post = take_post
@@ -171,6 +173,7 @@ class JobsDoor:
         self._files = files is True
         #: #9124 desktop: this helper runs screen steps, so it says so and takes jobs that carry one.
         self._desktop = desktop is True
+        self._desktop_actions = desktop_actions is True
         #: This helper runs the fixed read-only commands and large inputs as well, so it says so.
         self._commands = commands is True
         #: ... and the interactive sessions, from the store it shares with the pipe.
@@ -202,6 +205,8 @@ class JobsDoor:
             headers[FILES_LEVEL_HEADER] = str(FILES_LEVEL)
         if self._desktop:
             headers[DESKTOP_OPT_IN_HEADER] = "1"
+        if self._desktop and self._desktop_actions:
+            headers[DESKTOP_ACTIONS_OPT_IN_HEADER] = "1"
         if self._commands:
             headers[COMMANDS_LEVEL_HEADER] = str(SESSIONS_LEVEL if self._sessions else COMMANDS_LEVEL)
         sent = Since()
@@ -1027,6 +1032,7 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     jobs = JobsDoor(door=door, key=key, take_post=take_post, report_post=report_post,
                     cancel_host=settings.report_host, browser=browser_execute is not None,
                     files=file_execute is not None, desktop=desktop_execute is not None,
+                    desktop_actions=desktop_execute is not None,
                     commands=sys.platform == "win32", sessions=sessions is not None)
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,

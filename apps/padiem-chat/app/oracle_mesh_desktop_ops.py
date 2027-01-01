@@ -86,6 +86,11 @@ def _parse_desktop_op_text(value: Any) -> tuple[str, str | None] | None:
         if not _desktop_key_combo_is_valid(arg):
             return None
         return op, arg.strip().lower()
+    if op == "scroll":
+        match = re.fullmatch(r"(\d{1,5}),(\d{1,5}),(up|down),(\d{1,5})", arg)
+        if match is None or int(match.group(1)) > 65535 or int(match.group(2)) > 65535 or int(match.group(4)) > 65535:
+            return None
+        return op, f"{int(match.group(1))},{int(match.group(2))},{match.group(3)},{int(match.group(4))}"
     match = re.fullmatch(r"(\d{1,5}),(\d{1,5})", arg)
     if match is None:
         return None

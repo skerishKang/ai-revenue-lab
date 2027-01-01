@@ -1,4 +1,4 @@
-"""#9124 desktop - one picture of the whole desktop, or the reason there is none.
+"""#9124 desktop - one monitor picture, or the reason there is none.
 
 The answer is what the result route already takes: one JPEG, one picture pixel for one real pixel,
 quality 85. A picture too large for that route is made again at a lower quality and the same size, so
@@ -31,14 +31,25 @@ def only_black(pixels: bytes) -> bool:
 
 
 def capture(win: Any) -> DesktopOutcome:
-    """Take one picture through the thin Windows layer ``win`` (helper_desktop_win32)."""
+    """Capture one monitor while binding the receipt to its full current layout.
+
+    The layout token always describes every attached monitor, so an input based on this
+    picture is still rejected if *any* monitor arrangement or scale has changed.
+    """
     try:
         with win.physical_pixels():
             reason = win.screen_state()
             if reason is not None:
                 return DesktopOutcome(UNAVAILABLE, reason)
             layout = win.layout()
-            pixels = win.grab(layout)
+            try:
+                selected = win.foreground_monitor(layout)
+            except OSError:
+                selected = None
+            if selected is None:
+                selected = next((item for item in layout.monitors if item.primary), layout.monitors[0])
+            picture = type(layout)((selected,))
+            pixels = win.grab(picture)
             reason = win.screen_state()
             if reason is None and win.layout().token != layout.token:
                 reason = "layout_changed"
@@ -46,7 +57,7 @@ def capture(win: Any) -> DesktopOutcome:
             reason = "screen_black"
         if reason is not None:
             return DesktopOutcome(UNAVAILABLE, reason)
-        width, height = layout.width, layout.height
+        width, height = picture.width, picture.height
         for quality in _QUALITIES:
             image = win.jpeg(pixels, width, height, quality)
             if not image.startswith(_JPEG):
@@ -60,4 +71,4 @@ def capture(win: Any) -> DesktopOutcome:
         return DesktopOutcome(UNAVAILABLE, "capture_failed")
     note = "captured %dx%d jpeg %dB sha256 %s" % (
         width, height, len(image), hashlib.sha256(image).hexdigest())
-    return DesktopOutcome(CAPTURED, None, note, image, layout.token, width, height)
+    return DesktopOutcome(CAPTURED, None, note, image, layout.monitor_token(selected), width, height)

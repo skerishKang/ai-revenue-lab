@@ -67,7 +67,7 @@ _WAITING_DESKTOP = """
 #: A step nobody ever had: it ends, and the end says that nothing was done.
 _END_UNSTARTED = """
     UPDATE oracle_mesh_dispatch SET state='failed', termination=CASE
-        WHEN COALESCE(termination,'')='cancelled' THEN 'cancelled' ELSE 'not_executed' END
+        WHEN COALESCE(termination,'')='cancelled' THEN 'cancelled' ELSE ? END
     WHERE dispatch_id=? AND kind='desktop' AND state='pending' AND nonce_sha256 IS NULL
 """
 
@@ -139,8 +139,8 @@ class SeenScreens:
         return self._seen.get(dispatch_id, (0, None))[1]
 
 
-async def _end_unstarted(jobs, dispatch_id, reason) -> None:
-    written = await jobs.db.prepare(_END_UNSTARTED).bind(dispatch_id).run()
+async def _end_unstarted(jobs, dispatch_id, reason, termination="not_executed") -> None:
+    written = await jobs.db.prepare(_END_UNSTARTED).bind(termination, dispatch_id).run()
     if _changed_rows(written) == 1:
         jobs.door._audit("not_executed", reason, await jobs._node_of(dispatch_id), "",
                          head=_AUDIT_HEAD, tail=" attempt=none")
@@ -165,7 +165,7 @@ async def hand_over_desktop(jobs, row, arguments, link) -> str | None:
         return "not_a_desktop_step"
     here = link is not None and jobs.present(link["link_id"], desktop=True)
     pinned = False
-    if op == "click":
+    if op in ("click", "scroll"):
         look = await _last_look(jobs, dispatch_id)
         pinned = look is not None and bool(look["by_helper"])
         if look is not None and not pinned:
@@ -177,6 +177,9 @@ async def hand_over_desktop(jobs, row, arguments, link) -> str | None:
             # Its coordinates are the helper's own picture's: nobody else may use them.
             await _end_unstarted(jobs, dispatch_id, "look_again" if here else "helper_not_there")
             return None
+    if op == "scroll" and here and not jobs.present(link["link_id"], desktop=True, desktop_actions=True):
+        await _end_unstarted(jobs, dispatch_id, "helper_update_required", "helper_update_required")
+        return None
     if not here:
         return "helper_does_not_run_this"
     written = await jobs.db.prepare(_ASSIGN_DESKTOP).bind(_now_iso(), dispatch_id).first()
@@ -208,7 +211,10 @@ async def sweep_waiting_desktop(jobs) -> None:
 
 async def desktop_may_take(jobs, *, dispatch_id, link_id) -> bool:
     """Whether the helper that is asking may have this step now: it runs them, and none is going on there."""
-    return (jobs.present(link_id, desktop=True)
+    row = await jobs.db.prepare("SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=?").bind(dispatch_id).first()
+    parsed = _parse_desktop_op_text(row["command_text"]) if row else None
+    needs_scroll = parsed is not None and parsed[0] == "scroll"
+    return (jobs.present(link_id, desktop=True, desktop_actions=needs_scroll)
             and await jobs.db.prepare(_BUSY).bind(dispatch_id, _now_iso()).first() is None)
 
 
@@ -222,13 +228,19 @@ async def desktop_work(jobs, dispatch_id) -> dict[str, Any] | None:
     op, argument = parsed
     step: dict[str, Any] = {"v": 1, "op": op}
     work: dict[str, Any] = {"desktop_op": step, "command_text": None}
-    if op == "click":
+    if op in ("click", "scroll"):
         look = await _last_look(jobs, dispatch_id)
         screen = jobs.screens.of(look["dispatch_id"]) if look is not None else None
         if screen is None:
             return None
-        x, y = argument.split(",")
-        step.update(x=int(x), y=int(y), screen=screen)
+        if op == "scroll":
+            fields = argument.split(",")
+            step.update(x=int(fields[0]), y=int(fields[1]), screen=screen,
+                        direction=fields[2], steps=int(fields[3]))
+        else:
+            coordinates = [int(value) for value in argument.split(",")]
+            step.update(screen=screen)
+            step.update(x=coordinates[0], y=coordinates[1])
     elif op == "keys":
         step["combo"] = argument
     elif op == "type":
