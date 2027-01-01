@@ -274,6 +274,7 @@ async def _pc_files_directory_target(
     matches = [
         link for link in links
         if isinstance(link, dict)
+        and link.get("device_kind") in (None, "", "pc", "phone")
         and (
             selected_device_id is None
             or link.get("mesh_node_id") == selected_device_id
@@ -425,6 +426,7 @@ async def _engine_pc_files_target(
             "roots": linked["roots"],
             "account_ref": account_ref,
             "workspace_ref": workspace_ref,
+            "device_kind": linked.get("device_kind", "pc"),
         }, None
     # No answer from the directory is NOT an error here. #5906 made "this
     # account has no linked PC" a 403, and an ordinary chat turn that only asked
