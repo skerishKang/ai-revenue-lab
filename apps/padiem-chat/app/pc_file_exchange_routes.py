@@ -296,11 +296,11 @@ async def _dispatch_target(
     """
 
     device = link.get("mesh_node_id")
-    # #9531: a caller that already proved this exact owner may hand that proof on,
-    # so the owner-bound active link admits a PC the deployment ownership map does
-    # not name. Without it the check runs exactly as before.
-    granted = (await _check_mesh_grant(request, session, device_id=device, owner_ref=owner_ref)
-               if owner_ref is not None else await _check_mesh_grant(request, session, device_id=device))
+    # The route's uid comes from the authenticated canonical session; the selected
+    # link was loaded for that same uid. Carry that trusted identity into both
+    # grant checks so the owner's active pairing can authorize an unmapped PC.
+    trusted_owner = owner_ref if isinstance(owner_ref, str) and owner_ref else uid
+    granted = await _check_mesh_grant(request, session, device_id=device, owner_ref=trusted_owner)
     if not is_pc_device_id(device) or not granted:
         return None, _error(403, "oracle_mesh_device_unverified")
     resolved, refusal = await _engine_pc_files_target(

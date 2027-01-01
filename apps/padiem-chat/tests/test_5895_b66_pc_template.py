@@ -103,7 +103,7 @@ def _state(monkeypatch, lane: Lane, *, answer=ANSWER):
                         lambda request, user_id: base._async((SimpleNamespace(
                             session_id="s", product_id="b62", tenant_id="t"), "sub", "work")))
     monkeypatch.setattr(exchange, "_check_mesh_grant",
-                        lambda request, session, *, device_id=None: base._async(True))
+                        lambda request, session, *, device_id=None, owner_ref=None: base._async(True))
 
     async def resolved_target(request, *, session, selected_device_id, user_id):
         rows = await pairing_store.links_for_owner(user_id=user_id)
