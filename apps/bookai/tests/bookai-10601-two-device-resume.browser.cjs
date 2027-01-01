@@ -296,6 +296,7 @@ function caseList() {
   /* 같은 기기에서 글자 크기를 바꿔 다시 열기. 저장과 열기의 크기가 서로 다르다. */
   list.push({ book: '시편 119편', ratio: 0.8, dir: 'A→A 기본→매우 크게', kind: 'font-up' });
   list.push({ book: '시편 119편', ratio: 0.8, dir: 'A→A 매우 크게→기본', kind: 'font-down' });
+  list.push({ book: '시편 119편', ratio: 0.8, dir: 'A→B(작은 기기 글자 매우 크게)', kind: 'font-cross' });
   return list;
 }
 
@@ -320,8 +321,9 @@ async function flowHeight(dev) {
   return dev.p.evaluate(() => document.querySelector('.paper-inner').scrollHeight);
 }
 
-/* 기본 크기로 저장 → 나가기 → 화면 설정에서 글자를 바꾸기 → '계속 읽기'로 열기.
-   반대(가장 크게 저장 → 기본으로 열기)도 같은 방법으로 잰다. */
+/* 기본 크기로 저장 → 나가기 → 화면 설정에서 글자를 가장 크게 바꾸기 → '계속 읽기'로 열기.
+   글자를 바꾸면 본문 높이가 달라지고, 그 자리에서 맨 위에 보이는 절이 다시 열었을 때도
+   맨 위에 있어야 한다. 반대(가장 크게 저장 → 기본으로 열기)도 같은 방법으로 잰다. */
 async function runFontCase(t, srv, item, index) {
   const book = BOOKS[item.book];
   const row = {
@@ -345,11 +347,11 @@ async function runFontCase(t, srv, item, index) {
     await leaveReaderByLibraryButton(dev);
     await syncNow(dev);
     row.onServer = row.savedLocator ? serverHas(srv.rows, row.savedLocator) : false;
-    /* 다시 열어 화면의 설정에서 글자 크기를 바꾸고 나간 뒤 '계속 읽기'로 연다.
-       서재를 다시 그리는 새 열기와 같은 상태로 보기 위해, 열기 전에 앱을 다시 연다. */
+    /* 다시 열어 화면의 설정에서 글자 크기를 바꾼다. 바꾼 뒤 맨 위에 보이는 절이 기준이다. */
     await boot(dev);
     await openByContinueButton(dev, book);
     await setFontSize(dev, item.kind === 'font-up' ? 'xl' : 'base');
+    row.saved = await topVerse(dev);
     row.heightOpen = await flowHeight(dev);
     await leaveReaderByLibraryButton(dev);
     await syncNow(dev);
@@ -369,9 +371,57 @@ async function runFontCase(t, srv, item, index) {
   return row;
 }
 
+/* 다른 기기의 글자를 가장 크게 바꿔 둔 뒤 이어 보기로 연다. 저장한 배치와 여는 배치가
+   기기 너비와 글자 크기 두 가지로 달라진다. */
+async function runFontCrossCase(t, srv, item, index) {
+  const book = BOOKS[item.book];
+  const row = {
+    no: index + 1, book: book.name, ratio: item.ratio, dir: item.dir,
+    saved: null, opened: null, savedRatio: null, savedLocator: null,
+    afterRatio: null, afterLocator: null, onServer: null,
+    same: null, note: '', capture: [], heightSave: null, heightOpen: null
+  };
+  let src = null, dst = null;
+  try {
+    dst = await device(t, srv, VIEW.B);
+    await openReaderByButton(dst);
+    await setFontSize(dst, 'xl');
+    await leaveReaderByLibraryButton(dst);
+    src = await device(t, srv, VIEW.A);
+    await enterFlow(src, book);
+    await scrollFlowTo(src, item.ratio);
+    row.saved = await topVerse(src);
+    row.savedRatio = await readerRatio(src);
+    row.heightSave = await flowHeight(src);
+    const record = await resumeRecord(src, book);
+    row.savedLocator = record ? record.canonicalLocator : '';
+    row.savedRatioSaved = record ? record.scrollRatio : null;
+    await leaveReaderByLibraryButton(src);
+    await syncNow(src);
+    row.onServer = row.savedLocator ? serverHas(srv.rows, row.savedLocator) : false;
+    await syncNow(dst);
+    await openByContinueButton(dst, book);
+    row.opened = await topVerse(dst);
+    row.afterRatio = await readerRatio(dst);
+    row.heightOpen = await flowHeight(dst);
+    const after = await resumeRecord(dst, book);
+    row.afterLocator = after ? after.canonicalLocator : '';
+    row.same = !!(row.saved && row.opened && row.saved.locator && row.saved.locator === row.opened.locator);
+  } catch (error) {
+    row.note = `못 잼: ${String((error && error.message) || error).split('\n')[0]}`;
+    row.same = false;
+  } finally {
+    for (const d of [src, dst]) {
+      if (d && d.errors && d.errors.length) row.note += ` | 화면 오류 ${d.errors[0].split('\n')[0]}`;
+    }
+  }
+  return row;
+}
+
 async function runCase(t, srv, item, index) {
   const book = BOOKS[item.book];
   const [from, to] = item.dir.split('→');
+  if (item.kind === 'font-cross') return runFontCrossCase(t, srv, item, index);
   if (item.kind !== 'cross') return runFontCase(t, srv, item, index);
   const row = {
     no: index + 1, book: book.name, ratio: item.ratio, dir: item.dir,
@@ -436,7 +486,7 @@ function verseText(verse) {
   return `${num}${verse.locator}`;
 }
 
-test('#10601 (가) 두 기기 이어 보기 자리 · 12가지 + 글자 크기 2가지 = 14줄', { timeout: 2400000 }, async (t) => {
+test('#10601 (가) 두 기기 이어 보기 자리 · 12가지 + 글자 크기 3가지 = 15줄', { timeout: 2400000 }, async (t) => {
   const rows = [];
   for (const [i, item] of caseList().entries()) {
     const srv = server();
