@@ -272,6 +272,7 @@ async function verifySavedInCurrent(ctx,expected,chatFont){
   const jump=entry.locator('.user-memory-jump');
   if(await jump.count())await jump.click();
   await p.waitForSelector('#reader.active',{timeout:10000});
+  if(ctx.v.mobile)await p.waitForFunction(()=>!document.body.classList.contains('memory-open'),null,{timeout:5000});
   return entry;
 }
 async function verifyGlobal(ctx,expected,chatFont){
