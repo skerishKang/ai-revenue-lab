@@ -158,7 +158,10 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
         note = (_document_preview_note(suffix, output, body["output_ref"], capped)
                 if convert_document else _text_preview_note(output, body["output_ref"]))
         if note:
-            body["output"] = body.get("output", "") + note
+            if convert_document:
+                body["output"] = body.get("output", "") + note
+            else:
+                body["output"] = _text_preview_with_note(output, body["output_ref"], note)
     if image is not None and "output_ref" not in body:
         projected = output.encode("utf-8")
         digest, content = hashlib.sha256(projected).hexdigest(), projected
@@ -193,6 +196,37 @@ def _text_preview_note(output: str, ref: dict) -> str:
             f"offset과 length는 저장된 UTF-8 글의 바이트 위치이며 "
             f"(현재 본 범위: 0~{head_bytes}, {tail_start}~{total_bytes}), "
             f"결과의 next_offset으로 계속 읽습니다.")
+
+
+def _text_preview_with_note(output: str, ref: dict, note: str) -> str:
+    """Keep the plain-text preview and its next-read note under 4096 characters."""
+    preview = _output_preview(ref)
+    if len(preview) + len(note) <= 4095:
+        return preview + note
+    head = str(ref.get("head") or "")
+    tail = str(ref.get("tail") or "")
+    separator = "\n...\n" if ref.get("truncated") else ""
+    available = max(0, 4095 - len(note) - len(separator))
+    fitted_ref = ref
+    fitted = preview
+    fitted_note = note
+    for _ in range(4):
+        keep_head = min(len(head), available // 2)
+        keep_tail = min(len(tail), max(0, available - keep_head))
+        if keep_head + keep_tail < available:
+            keep_head = min(len(head), available - keep_tail)
+        fitted_ref = {
+            **ref,
+            "head": head[:keep_head],
+            "tail": tail[-keep_tail:] if keep_tail else "",
+        }
+        fitted = _output_preview(fitted_ref)
+        fitted_note = _text_preview_note(output, fitted_ref)
+        total = len(fitted) + len(fitted_note)
+        if total <= 4095:
+            return fitted + fitted_note
+        available = max(0, available - (total - 4095))
+    return fitted + fitted_note
 
 
 def _document_preview_note(suffix: str, output: str, ref: dict, capped: bool) -> str:
