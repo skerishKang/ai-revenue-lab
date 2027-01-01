@@ -300,16 +300,26 @@
     const keys=[key];
     if(key==='storymemory.userMemories.v1'||key==='storymemory.annotations.v2')keys.push(snapshotKey);
     const result=await current('readwrite',(state,{save})=>{
-      for(const record of edits){
+      const currentView=(state.entries.get(key)??null)===before;
+      const progress=key==='storymemory.readingProgress.v1';
+      if(currentView){
+        update(key,after,state.entries);
+        if(api.shape(key))syncCopies(state.entries);
+      }else if(!progress)api.patch(state.entries,key,before,after);
+      for(let record of edits){
         const prior=state.records.get(record.record_id);
         record.updated_at=Math.max(Date.now(),record.updated_at,(prior?.updated_at||0)+1);
+        if(progress){
+          // An up-to-date edit normally contains the union already. A stale tab
+          // must instead add its changes to the row committed by the other tab.
+          const merged=api.reconcile(prior,record,currentView);
+          if(!currentView||merged!==record)api.apply(merged,state.entries);
+          if(merged===prior)continue;
+          record=merged;
+        }
         state.records.set(record.record_id,record);
         state.pending.set(record.record_id,record);
       }
-      if((state.entries.get(key)??null)===before){
-        update(key,after,state.entries);
-        if(api.shape(key))syncCopies(state.entries);
-      }else api.patch(state.entries,key,before,after);
       save(active.slot,state);
       return state;
     },{entries:keys,records:edits.map(record=>record.record_id)});
@@ -395,14 +405,23 @@
     }else if(b.updatedAt>a.updatedAt)entries.set(key,raw);
   }
   function mergeRows(state,rows,pending){
-    for(const [id,record] of rows){
+    const changed=new Set();
+    let upload=false;
+    for(const [id,row] of rows){
       const old=state.records.get(id);
-      if(old&&old.updated_at>=record.updated_at)continue;
+      const record=api.reconcile(old,row,!pending);
+      if(record===old)continue;
+      const combined=record!==row;
+      if(combined)upload=true;
+      if(combined||pending?.has(id))state.pending.set(id,record);
+      else state.pending.delete(id);
+      if(old?.updated_at===record.updated_at&&old.deleted===record.deleted&&
+          JSON.stringify(old.payload)===JSON.stringify(record.payload))continue;
       api.apply(record,state.entries);
       state.records.set(id,record);
-      if(pending.has(id))state.pending.set(id,record);
-      else state.pending.delete(id);
+      changed.add(record.payload._bookai.key);
     }
+    return {keys:[...changed],upload};
   }
   function isSlotKey(key){
     return typeof key==='string'&&(key.startsWith('account:')||key.startsWith(rowKey(GUEST,'')));
@@ -781,16 +800,10 @@
       if(!ids.length)return;
       keys.add(snapshotKey);
       const result=await current('readwrite',(state,{save})=>{
-        const changed=new Map();
-        for(const record of records){
-          const prior=changed.get(record.record_id)||state.records.get(record.record_id);
-          if(!prior||record.updated_at>prior.updated_at)changed.set(record.record_id,record);
-        }
-        if(changed.size){
-          mergeRows(state,changed,new Map());
-          save(slot,state);
-        }
-        return {state,keys:[...new Set([...changed.values()].map(row=>row.payload._bookai.key))]};
+        const rows=records.map(row=>[row.record_id,row]);
+        const merged=mergeRows(state,rows);
+        save(slot,state);
+        return {state,...merged};
       },{entries:[...keys],records:ids,pending:ids});
       if(retired)return;
       patchCache(result.state,keys);
@@ -799,6 +812,7 @@
         try{root.dispatchEvent(new CustomEvent('bookai-storage-remote',{detail:{keys:result.keys}}));}
         finally{applyingRemote=false;}
       }
+      return result.upload;
     });
   }
   async function cursor(account){
