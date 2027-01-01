@@ -10,6 +10,8 @@ refused by this helper. Receiver/provider size limits remain authoritative.
 from __future__ import annotations
 
 import base64
+import hashlib
+import re
 from dataclasses import dataclass, field
 import io
 from typing import Any, Callable
@@ -26,6 +28,47 @@ PC_FILE_BINARY_NOT_SUPPORTED_MARKER = PC_FILE_ERROR_PREFIX + "binary_not_support
 #: string, so raw image bytes are base64-framed here and the engine side owns
 #: the downscale and the MCP image projection.
 PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
+PC_ORIGINAL_REF_PREFIX = "orig_"
+PC_ORIGINAL_ENVELOPE_PREFIX = "PADIEM_ORIGINAL_CONTENT:"
+
+
+def mark_original_ref(value: str) -> str:
+    marked = PC_ORIGINAL_REF_PREFIX + value
+    if len(marked) > 128 or not value or not value[0].isalnum() or any(
+        ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@+-" for ch in value
+    ):
+        raise ValueError("invalid original reference")
+    return marked
+
+
+def is_original_ref(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(
+        r"orig_[A-Za-z0-9_-]{1,80}:pc_file_exchange:[0-9a-f]{24}", value
+    ) is not None
+
+
+def original_for_transport(raw: bytes) -> bytes:
+    digest = hashlib.sha256(raw).hexdigest()
+    return (PC_ORIGINAL_ENVELOPE_PREFIX + str(len(raw)) + ":" + digest + ":" +
+            base64.b64encode(raw).decode("ascii")).encode("ascii")
+
+
+def original_from_transport(body: bytes) -> bytes:
+    try:
+        text = body.decode("ascii")
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError("invalid original envelope") from exc
+    # Keep the grammar explicit: prefix:length:sha256:base64.
+    try:
+        prefix, length_text, digest, encoded = text.split(":", 3)
+        raw = base64.b64decode(encoded, validate=True)
+        if prefix != PC_ORIGINAL_ENVELOPE_PREFIX[:-1] or not length_text.isdecimal():
+            raise ValueError
+        if len(raw) != int(length_text) or hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError
+        return raw
+    except (UnicodeDecodeError, ValueError, base64.binascii.Error) as exc:
+        raise ValueError("invalid original envelope") from exc
 #: The words a helper ends a whole-file read with; any other is the general one.
 READ_REFUSALS = frozenset({
     "link_refused", "not_found", "too_large", "access_denied", "changed_during_read", "read_failed"})
@@ -140,7 +183,8 @@ class ReadShape:
     facts: dict[str, Any] = field(default_factory=dict)
 
 
-def read_shape(raw: bytes, *, preview: Callable[[], bytes | None] | None = None) -> ReadShape:
+def read_shape(raw: bytes, *, preview: Callable[[], bytes | None] | None = None,
+               original: bool = False) -> ReadShape:
     """Text, a picture, or a refused binary, whoever read the bytes.
 
     ``preview`` asks the PC for a small picture where no codec is here. A file the PC helper read
@@ -153,11 +197,17 @@ def read_shape(raw: bytes, *, preview: Callable[[], bytes | None] | None = None)
     try:
         raw.decode("utf-8")
     except UnicodeDecodeError:
+        if original:
+            return ReadShape(0, original_for_transport(raw), False, "read_ok_original",
+                             {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
         # #7447: image bytes ride the text channel as one bounded ASCII
         # envelope; the engine parses it, downscales and shapes the MCP
         # image content. Any other binary refuses with its own reason so a
         # quiet decode never pretends a read succeeded.
         mime = _sniff_image_mime(raw)
+        if original:
+            return ReadShape(0, original_for_transport(raw), False, "read_ok_original",
+                             {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
         if mime is None:
             return ReadShape(1, PC_FILE_BINARY_NOT_SUPPORTED_MARKER.encode("utf-8"), None,
                              "read_failed", {"error": "binary_not_supported"})
@@ -196,7 +246,8 @@ class HelperOutcome:
     note: str = ""
 
 
-def helper_outcome(kind: str, status: str, exit_code: int | None, stdout: bytes, stderr: bytes) -> HelperOutcome | None:
+def helper_outcome(kind: str, status: str, exit_code: int | None, stdout: bytes, stderr: bytes,
+                   *, original: bool = False) -> HelperOutcome | None:
     """The outcome of one finished helper job; None for a kind or a status this module does not know."""
     ending = helper_ending(status, exit_code)
     if ending is None or kind not in ("command", "read", "document"):
@@ -208,7 +259,7 @@ def helper_outcome(kind: str, status: str, exit_code: int | None, stdout: bytes,
         if status == "cancelled":
             return HelperOutcome(kind, "cancelled", None)
         if fetched:
-            shape = read_shape(stdout)
+            shape = read_shape(stdout, original=original)
             return HelperOutcome(kind, "exited", shape.exit_code, shape.body, content_is_image=shape.image, shape=shape)
         word = stderr.decode("ascii", "replace")
         marker = PC_FILE_ERROR_PREFIX + (word if word in READ_REFUSALS else "read_failed")
@@ -224,5 +275,6 @@ def helper_outcome(kind: str, status: str, exit_code: int | None, stdout: bytes,
 __all__ = [
     "DOCUMENT_REFUSALS", "HelperOutcome", "IMAGE_WIRE_PREVIEW_THRESHOLD", "PC_FILE_BINARY_NOT_SUPPORTED_MARKER",
     "PC_FILE_ERROR_PREFIX", "PC_IMAGE_ENVELOPE_PREFIX", "READ_REFUSALS", "ReadShape", "helper_outcome",
-    "image_for_transport", "read_shape",
+    "image_for_transport", "read_shape", "mark_original_ref", "is_original_ref",
+    "original_for_transport", "original_from_transport", "PC_ORIGINAL_ENVELOPE_PREFIX",
 ]

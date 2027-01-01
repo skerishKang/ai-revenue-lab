@@ -457,7 +457,7 @@ def test_a_pc_that_really_did_not_answer_is_still_a_failure(monkeypatch):
     status, body = _answer(pairing.run(exchange.pc_file_exchange_result(
         _Request(state, query={"dispatch_id": dispatch}, method="GET")
     )))
-    assert status == 502 and body["error"]["code"] == "pc_dispatch_failed"
+    assert status == 422 and body["error"]["code"] == "pc_dispatch_failed"
 
 
 def test_a_pc_read_that_exited_with_error_is_a_422_with_its_marker(monkeypatch):
@@ -523,6 +523,13 @@ def test_a_reference_read_decodes_cp949_korean(monkeypatch):
     expected = "다은 의원의 회의 인사말입니다"
     _finished(state, dispatch_id=dispatch, kind="read", text=expected.encode("cp949"))
     state.history_store.dispatches[dispatch]["file_path"] = "C:/Users/qa/cp949.txt"
+    from padiem_ai_core.pc_file_result import original_for_transport
+    state.history_store.dispatches[dispatch]["tool_request_ref"] = "orig_run-5895:pc_file_exchange:" + "a" * 24
+    state.history_store.originals[dispatch] = original_for_transport(expected.encode("cp949"))
+    import hashlib
+    state.history_store.dispatches[dispatch]["result_sha256"] = hashlib.sha256(
+        state.history_store.originals[dispatch]
+    ).hexdigest()
     status, body = _answer(pairing.run(exchange.pc_file_exchange_reference(
         _Request(state, body={"file_id": dispatch})
     )))

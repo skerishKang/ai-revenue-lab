@@ -292,7 +292,8 @@ class PcHelperCommandStore:
             return None
         return {"nonce": attempt_nonce(row["dispatch_id"], row["attempt"], row["link_id"]),
                 "status": final["status"], "exit_code": final["exit_code"],
-                **{stream + "_sha256": final[stream + "_sha256"] for stream in _STREAMS},
+                 **{stream + "_sha256": final[stream + "_sha256"] for stream in _STREAMS},
+                 "tool_request_ref": row["tool_request_ref"],
                 # Only a file the helper fetched says so: its bytes are then shaped as that file.
                 # A session's answer says so too: whoever stores it checks it first, by the one check there is.
                 # A screen step's answer is one frame, opened by whoever stores it.

@@ -12,7 +12,8 @@ from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 from padiem_ai_core.pc_desktop_result import PICTURE_MEDIA, blob_payload
 from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
 from padiem_ai_core.pc_file_result import (
-    PC_FILE_BINARY_NOT_SUPPORTED_MARKER, PC_FILE_ERROR_PREFIX, PC_IMAGE_ENVELOPE_PREFIX, read_shape,
+    PC_FILE_BINARY_NOT_SUPPORTED_MARKER, PC_FILE_ERROR_PREFIX, PC_IMAGE_ENVELOPE_PREFIX,
+    is_original_ref, read_shape,
 )
 from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
@@ -399,6 +400,7 @@ class OracleMeshDispatch:
     file_path: str
     command_id: str
     run_id: str
+    tool_request_ref: str | None = None
     #: #5015: server correlation id from the dispatch, when an older server
     #: supplies it. Used only for bounded phase logs, never for execution.
     request_id: str | None = None
@@ -1264,6 +1266,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             command_id=_require_text(dispatch.get("command_id"), "command_id"),
             run_id=_require_text(dispatch.get("run_id"), "run_id"),
             request_id=request_id,
+            tool_request_ref=tool_ref if isinstance(tool_ref, str) else None,
             kind=kind,
             command_text=command_text,
             desktop_text=desktop_text,
@@ -1498,7 +1501,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         ``preview`` asks the PC for a small picture where no codec is here. A file the PC helper read
         itself has none: the PC is not asked again over the console for bytes that already arrived.
         """
-        shape = read_shape(raw, preview=None if preview is None else lambda: preview(dispatch))
+        shape = read_shape(raw, preview=None if preview is None else lambda: preview(dispatch),
+                           original=is_original_ref(dispatch.tool_request_ref))
         if shape.phase is not None:
             self._trace_read(dispatch, shape.phase, started, **shape.facts)
         return OracleMeshExecutionOutcome(

@@ -236,7 +236,9 @@ def _result(job: dict[str, Any], which: dict[str, Any], stdout: bytes, stderr: b
     elif kind == "desktop":
         told = helper_desktop_outcome(job, stdout)
     else:
-        told = helper_outcome(kind, job["status"], job["exit_code"], stdout, stderr)
+        from padiem_ai_core.pc_file_result import is_original_ref
+        told = helper_outcome(kind, job["status"], job["exit_code"], stdout, stderr,
+                              original=is_original_ref(job.get("tool_request_ref")))
     if told is None:
         return None
     dispatch = SimpleNamespace(

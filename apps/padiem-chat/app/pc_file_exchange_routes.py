@@ -62,6 +62,7 @@ from .claw_local_task_result_projection import result_message_id
 from .history import HistoryError, validate_conversation_id
 from .pc_device_pairing_store import is_pc_device_id
 from padiem_ai_core.pc_action_verification import PC_READ_CHANGED_ANSWER, PC_READ_DENIED_ANSWER, REFUSAL_ANSWERS
+from padiem_ai_core.pc_file_result import is_original_ref, mark_original_ref, original_from_transport
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -421,11 +422,11 @@ async def _staged(answer: JSONResponse, *, run: tuple[str, str], extra: dict[str
     return _response(payload)
 
 
-def _call_ref(run_id: str, *parts: str) -> str:
+def _call_ref(run_id: str, *parts: str, limit: int = 128) -> str:
     """A stable per-call correlation, in the shape the dispatch row already accepts."""
 
     digest = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:24]
-    return (run_id + ":pc_file_exchange:" + digest)[:128]
+    return (run_id + ":pc_file_exchange:" + digest)[:limit]
 
 
 def _rows(text: str) -> list[dict[str, Any]]:
@@ -1021,7 +1022,7 @@ async def pc_file_exchange_fetch(request: Request) -> JSONResponse:
         request,
         wire={"run_id": run[0], "device_id": link.get("mesh_node_id"), "confirmed": True},
         trusted_owner=(session, uid, workspace_id),
-        tool_call_ref=_call_ref(run[0], "fetch", root, relative),
+        tool_call_ref=mark_original_ref(_call_ref(run[0], "fetch", root, relative, limit=123)),
         target=target,
         root=root,
         relative=relative,
@@ -1109,6 +1110,11 @@ async def pc_file_exchange_save(request: Request) -> JSONResponse:
         stored, refusal = await _stored_output(request, uid, source)
         if refusal is not None:
             return refusal
+        if is_original_ref(source.get("tool_request_ref")):
+            try:
+                stored = original_from_transport(stored)
+            except ValueError:
+                return _error(503, "pc_original_envelope_invalid")
         payload = stored
     name = relative.rsplit("/", 1)[-1]
     run = await _stage_run(request, uid=uid, workspace_id=workspace_id,
@@ -1265,7 +1271,7 @@ _READ_REFUSALS = {
 async def _failed_result(request: Request, uid: str, dispatch: dict[str, Any]) -> JSONResponse:
     # The PC reports a completed operation that failed as ``exited``. A missing
     # reply is a transport/server failure, not a member-file refusal.
-    status = 422 if dispatch.get("termination") == "exited" else 502
+    status = 422
     if dispatch.get("kind") == "read":
         content, _refusal = await _stored_output(request, uid, dispatch)
         if content in _READ_REFUSALS:
@@ -1310,6 +1316,12 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
     content, refusal = await _stored_output(request, uid, dispatch)
     if refusal is not None:
         return refusal
+    is_original = is_original_ref(dispatch.get("tool_request_ref"))
+    if is_original:
+        try:
+            content = original_from_transport(content)
+        except ValueError:
+            return _error(503, "pc_original_envelope_invalid")
     text = content.decode("utf-8", errors="replace")
     if dispatch.get("kind") == "command":
         account = _write_account(text)
@@ -1341,9 +1353,9 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
         return _response({"ok": True, "state": "ready", "dispatch_id": dispatch_id,
                           "items": items, "total": total, "has_more": has_more,
                           "next_cursor": next_cursor})
-    readable = _is_text(content) or (
+    readable = (not is_original) and (_is_text(content) or (
         str(dispatch.get("file_path") or "").lower().endswith((".txt", ".md", ".csv", ".log"))
-    )
+    ))
     display_text = text
     if readable and not _is_text(content):
         try:
@@ -1359,7 +1371,7 @@ async def pc_file_exchange_result(request: Request) -> JSONResponse:
         "file_id": dispatch_id,
         "name": str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1] or "파일",
         "size_bytes": len(content),
-        "sha256": dispatch.get("result_sha256"),
+        "sha256": hashlib.sha256(content).hexdigest() if is_original else dispatch.get("result_sha256"),
     })
 
 
@@ -1381,6 +1393,11 @@ async def pc_file_exchange_file(request: Request) -> Response:
     content, refusal = await _stored_output(request, uid, dispatch)
     if refusal is not None:
         return refusal
+    if is_original_ref(dispatch.get("tool_request_ref")):
+        try:
+            content = original_from_transport(content)
+        except ValueError:
+            return _error(503, "pc_original_envelope_invalid")
     name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1] or "파일"
     return Response(
         content,
@@ -1388,7 +1405,7 @@ async def pc_file_exchange_file(request: Request) -> Response:
         headers={
             "Cache-Control": "no-store",
             "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
-            "X-Padiem-PC-Content-SHA256": str(dispatch.get("result_sha256")),
+            "X-Padiem-PC-Content-SHA256": hashlib.sha256(content).hexdigest(),
         },
     )
 
@@ -1588,6 +1605,11 @@ async def pc_file_exchange_reference(request: Request) -> JSONResponse:
     content, refusal = await _stored_output(request, uid, dispatch)
     if refusal is not None:
         return refusal
+    if is_original_ref(dispatch.get("tool_request_ref")):
+        try:
+            content = original_from_transport(content)
+        except ValueError:
+            return _error(503, "pc_original_envelope_invalid")
     name = str(dispatch.get("file_path") or "").replace("\\", "/").rsplit("/", 1)[-1] or "파일"
     if name.lower().endswith(".hwp") and content[:8] == _HWP_OLE_MAGIC:
         # #6126: the older binary Hangul format is never converted. The bytes
@@ -1597,6 +1619,11 @@ async def pc_file_exchange_reference(request: Request) -> JSONResponse:
         # .hwp whose bytes are a real HWPX (ZIP) package falls through and is
         # read as HWPX below, exactly like a .hwpx upload.
         return _error(422, "legacy_hwp_unsupported")
+    if is_original_ref(dispatch.get("tool_request_ref")):
+        try:
+            content = original_from_transport(content)
+        except ValueError:
+            return _error(503, "pc_original_envelope_invalid")
     # The document parsers join on demand, never at the Worker's cold init (#6034).
     from .document_read_threads import read_document_off_loop
 
