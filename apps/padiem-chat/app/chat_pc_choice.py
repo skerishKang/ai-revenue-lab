@@ -80,7 +80,8 @@ def _key(value: Any) -> str:
 
 def _pcs(links: Any) -> list[Mapping[str, Any]]:
     return [link for link in links or () if isinstance(link, Mapping)
-            and isinstance(link.get("mesh_node_id"), str) and link.get("device_kind") in (None, "", "pc")]
+            and isinstance(link.get("mesh_node_id"), str)
+            and link.get("device_kind") in (None, "", "pc", "phone")]
 
 
 def _named(text: Any, pcs: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -198,8 +199,9 @@ async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
     from .pc_name_in_words import pcs_in_words, unclear
     from .pc_work_context import (
         SAVED_SELECTION_NONE, SAVED_SELECTION_SELECTED, SAVED_SELECTION_UNCONFIGURED,
-        _link_devices_with_presence, _mesh_presence_probe, linked_pc_targets,
+        _mesh_presence_probe, linked_pc_targets,
     )
+    from .phone_file_lane import device_kind_choice, is_phone_link
 
     turn = getattr(getattr(request, "state", None), "pc_turn", None)
     if turn is not None and turn.asked is not None and turn.asked.device_id is not None:
@@ -213,7 +215,24 @@ async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
         return None
     turn.question = turn.unclear = None
     turn.target = ""
-    pcs = _pcs(await linked_pc_targets(request, uid))
+    links = _pcs(await linked_pc_targets(request, uid))
+    kind, candidates = device_kind_choice(links, turn.user_text)
+    if kind == "phone_missing":
+        return None
+    if kind == "pc_missing" and turn.said is None:
+        return None
+    if kind == "phone" and len(candidates) == 1:
+        turn.device_id = candidates[0]["mesh_node_id"]
+        return turn.device_id
+    if kind == "pc":
+        pcs = [pc for pc in links if not is_phone_link(pc)]
+        if on_screen not in {pc["mesh_node_id"] for pc in pcs}:
+            on_screen = None
+    elif kind == "phone":
+        pcs = list(candidates)
+        on_screen = None
+    else:
+        pcs = links
     if len(pcs) < 2:
         if on_screen is not None and turn.said is None:
             turn.device_id = None
@@ -222,7 +241,7 @@ async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
     named = link_named_in(turn.user_text, pcs)
     if named is not None or unclear(*pcs_in_words(turn.user_text, pcs)):
         # 이번 말에 적힌 이름이 화면에서 고른 PC보다 앞선다. 꺼져 있으면 다른 PC로 바꾸지 않고 묻는다.
-        devices = await _link_devices_with_presence(request, pcs, now=datetime.now(timezone.utc))
+        devices = await _selection_devices(request, pcs, now=datetime.now(timezone.utc))
         if devices is not None:
             # 켜졌는지 알 수 없으면 말한 PC로 간다. 실행하는 쪽이 그 PC를 다시 확인한다.
             online, _receipt, read = (await _mesh_presence_probe(request, device_id=named, now=datetime.now(timezone.utc))
@@ -242,7 +261,7 @@ async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
     if named is not None or (device_id is not None and device_id == turn.screen_device):
         turn.device_id = device_id
         return device_id
-    devices = await _link_devices_with_presence(request, pcs, now=datetime.now(timezone.utc))
+    devices = await _selection_devices(request, pcs, now=datetime.now(timezone.utc))
     if devices is None:
         return None
     on = [device for device in devices if device.usable]
@@ -253,6 +272,28 @@ async def settle_turn_pc(request: Any, *, uid: str, saved: Any) -> str | None:
         return turn.device_id
     turn.question = _question(devices, gone=turn.device_id)
     return None
+
+
+async def _selection_devices(request: Any, pcs: list[Mapping[str, Any]], *, now: datetime) -> list | None:
+    """Directory rows for the spoken choice: PCs by presence, an active phone link as usable."""
+    from .pc_work_context import PcWorkDevice, _link_devices_with_presence
+    from .phone_file_lane import is_phone_link
+
+    pc_rows = [pc for pc in pcs if not is_phone_link(pc)]
+    devices = (
+        await _link_devices_with_presence(request, pc_rows, now=now) if pc_rows else []
+    )
+    if devices is None:
+        return None
+    for phone in (pc for pc in pcs if is_phone_link(pc)):
+        label = phone.get("label")
+        devices.append(PcWorkDevice(
+            device_id=phone["mesh_node_id"],
+            name=label if isinstance(label, str) and label else None,
+            state="CONNECTED",
+            usable=True,
+        ))
+    return devices
 
 
 async def pc_name_line(request: Any, *, uid: str, device_id: str | None, done: bool) -> str:

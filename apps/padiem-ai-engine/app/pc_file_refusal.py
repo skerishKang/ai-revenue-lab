@@ -184,6 +184,16 @@ def _validate_pc_step_arguments(
         # it was. Only the append spelling travels as its own field.
         if set(arguments) == allowed - {"mode"}:
             arguments = {**arguments, "mode": "overwrite"}
+    confirmed = False
+    if (op == "move" and isinstance(arguments, Mapping)
+            and "confirmed" in arguments and allowed is not None):
+        if arguments.get("confirmed") is not True:
+            raise ToolHandlerError(
+                "pc_file_arguments_invalid", "A confirmation marker must be true",
+            )
+        confirmed = True
+        arguments = {key: value for key, value in arguments.items() if key != "confirmed"}
+        allowed = set(allowed)
     if not isinstance(arguments, Mapping) or allowed is None or set(arguments) != allowed:
         raise ToolHandlerError(
             "pc_file_arguments_invalid", "A PC file path is required",
@@ -238,6 +248,8 @@ def _validate_pc_step_arguments(
                 "pc_file_arguments_invalid", "A PC destination path is required",
             )
         extra["destination"] = destination
+        if confirmed:
+            extra["confirmed"] = True
     if op == "list" and arguments.get("depth", 1) != 1:
         # Only a caller-named depth crosses: the default 1 stays out of the
         # dispatch payload so an undepth dispatch is byte-identical to before.

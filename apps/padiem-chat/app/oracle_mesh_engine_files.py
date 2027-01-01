@@ -197,6 +197,7 @@ async def _engine_pc_files_call(
             "delegation_roots": [{"label": root["label"], "path": root["path"]} for root in roots],
             "device": {
                 "device_id": device_id,
+                "device_kind": target.get("device_kind", "pc"),
                 "status": "configured",
                 "folder": {
                     "name": labels[0] if len(labels) == 1 else (target.get("label") or "PC"),
@@ -550,7 +551,8 @@ async def _stage_phone_file_job(
         operation["search_query"] = pc_search_query(payload.get("query"))
     response = await dispatch_oracle_mesh_command_intent(
         request, command=json.dumps(gateway_op, ensure_ascii=False, sort_keys=True),
-        wire={"run_id": payload["run_id"], "device_id": selected, "confirmed": True},
+        wire={"run_id": payload["run_id"], "device_id": selected,
+              "confirmed": payload.get("confirmed") is True},
         trusted_owner=(session, uid, command_workspace),
         tool_call_ref=tool_call_ref, files_target=target,
         read_only=read_only, job_operation=operation,
@@ -617,8 +619,8 @@ async def _phone_files_dispatch(
             target=target, read_only=True, retry=retry,
         )
     if op == "move":
-        if "confirmed" in payload and payload["confirmed"] is not True:
-            return _error(403, "pc_phone_move_unconfirmed", "이동 확인을 먼저 받아 주세요.")
+        if payload.get("confirmed") is not True:
+            return _error(403, "pc_phone_move_unconfirmed", "파일 작업 확인을 먼저 받아 주세요.")
         picked_destination = _pc_files_pick_root(roots, payload.get("destination"))
         if picked_destination is None:
             return _error(422, "oracle_mesh_file_path_invalid")
@@ -969,7 +971,7 @@ async def _engine_pc_files_call_verify(
             "write": {"append"}, "search": {"cursor", "page_size", "cancel"},
             "list": {"depth", "offset", "cursor", "recursive"},
             # #9758: a move may carry its confirmation word; the phone lane
-            # refuses an explicit non-true value, the PC lane ignores it.
+            # requires true, the PC lane ignores it.
             "move": {"confirmed"},
         }
         named = payload.get("op")

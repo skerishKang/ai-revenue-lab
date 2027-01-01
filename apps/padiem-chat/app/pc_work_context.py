@@ -774,6 +774,8 @@ def _link_devices(
     for link in links:
         if not isinstance(link, Mapping):
             continue
+        if link.get("device_kind") == "phone":
+            continue
         node_ref = link.get("mesh_node_id")
         if not is_pc_device_id(node_ref):
             continue
@@ -833,6 +835,7 @@ async def _link_devices_with_presence(
     node_ids = [
         link.get("mesh_node_id") for link in links
         if isinstance(link, Mapping) and is_pc_device_id(link.get("mesh_node_id"))
+        and link.get("device_kind") in (None, "", "pc")
     ]
     if len(node_ids) != len(set(node_ids)):
         return None
@@ -859,6 +862,7 @@ def _link_execution_target(
     candidates = [
         link.get("mesh_node_id") for link in links
         if isinstance(link, Mapping) and is_pc_device_id(link.get("mesh_node_id"))
+        and link.get("device_kind") in (None, "", "pc")
     ]
     if not candidates:
         return None
