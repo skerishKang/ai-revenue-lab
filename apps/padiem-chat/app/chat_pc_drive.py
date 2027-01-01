@@ -48,7 +48,7 @@ from .pc_scope_notice_language import shown_notice
 from .pc_scope_switch import ScopeSwitch, may_switch
 from .connector_account_shadow import mode_connector_read
 from .phone_file_lane import (
-    device_kind_choice, find_link, is_phone_link, phone_not_connected_text, says_phone,
+    device_kind_choice, find_link, has_active_phone, is_phone_link, says_phone,
 )
 from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
@@ -1272,17 +1272,16 @@ async def resolve_chat_pc_stream_context(
         selected = selection.device_id if selection.status == SAVED_SELECTION_SELECTED else None
         named_device_id = None
         links = await linked_pc_targets(request, uid) or []
-        kind, candidates = device_kind_choice(links, user_text)
-        if kind == "phone_missing":
-            return _close_pc_lane(request, "phone_not_connected")
-        if kind == "pc_missing":
-            return _close_pc_lane(request, "pc_not_connected")
-        if kind == "phone":
-            if len(candidates) != 1:
-                return _close_pc_lane(request, "phone_target_ambiguous")
-            named_device_id = candidates[0]["mesh_node_id"]
-        elif isinstance(user_text, str) and user_text.strip():
+        if isinstance(user_text, str) and user_text.strip() and links:
             named_device_id = link_named_in(user_text, links)
+            if has_active_phone(links):
+                # A phone in the spoken choice is a new target only for an
+                # account that has an active phone link.
+                kind, candidates = device_kind_choice(links, user_text)
+                if kind == "phone":
+                    if len(candidates) != 1:
+                        return _close_pc_lane(request, "phone_target_ambiguous")
+                    named_device_id = candidates[0]["mesh_node_id"]
         # #6686: only a turn that itself asks for PC work attaches the PC
         # lane. The lane's Engine admission can fail the whole turn with 503
         # entitlement_unavailable when the deployment's Control Plane
@@ -1816,17 +1815,9 @@ async def execute_chat_pc_drive_lane(
         named_device_id = picked.device_id  # 서버가 어느 저장 기기인지 물었고 회원이 골랐다.
     elif linked:
         named_device_id = link_named_in(execution_user_text or user_text, linked)
-        if named_device_id is None:
+        if named_device_id is None and has_active_phone(linked):
+            # Phone target rules apply only when this account has an active phone link.
             kind, candidates = device_kind_choice(linked, execution_user_text or user_text)
-            if kind == "phone_missing":
-                answer = phone_not_connected_text(request)
-                saved_id = await _save_pair(
-                    store, uid=uid, conversation_id=conversation_id,
-                    user_text=user_text, answer=answer,
-                )
-                if saved_id is None:
-                    raise ChatPCDriveError("conversation_not_found", "대화를 찾을 수 없습니다.", 404)
-                return _lane_outcome(answer, saved_id)
             if kind == "phone":
                 if len(candidates) != 1:
                     raise ChatPCDriveError(
