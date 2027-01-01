@@ -426,12 +426,29 @@ def _file_write_content(payload, job_operation):
     append = payload.get("append") is True
     path = payload.get("path")
     lowered = path.lower() if isinstance(path, str) else ""
-    if lowered.endswith((".docx", ".pdf")):
+    from padiem_ai_core.pc_write_formats import unsupported_write_format_label
+
+    unsupported = unsupported_write_format_label(path) if isinstance(path, str) else None
+    if unsupported:
         return None, False, _error(
             422, "oracle_mesh_file_format_unsupported",
-            "이 형식은 파일 쓰기 도구로 만들 수 없습니다.",
+            f"{unsupported} 파일은 만들 수 없어요. 워드 문서(.docx)로 저장해 주세요.",
         )
-    if lowered.endswith(".xlsx"):
+    if lowered.endswith(".docx"):
+        if append:
+            return None, False, _error(
+                422, "oracle_mesh_file_docx_append_invalid",
+                "워드(.docx) 파일은 덧붙이기로 저장할 수 없어요.",
+            )
+        from kagent.document_export import DocumentExportError, markdown_to_docx_bytes
+
+        try:
+            raw = markdown_to_docx_bytes(content)
+        except DocumentExportError as exc:
+            return None, False, _error(
+                422, "oracle_mesh_file_docx_invalid", str(exc) or None,
+            )
+    elif lowered.endswith(".xlsx"):
         if append:
             return None, False, _error(
                 422, "oracle_mesh_file_xlsx_append_invalid",
@@ -735,7 +752,8 @@ async def _engine_pc_files_call_dispatch(
         retry = {"file_retry_fingerprint": payload["file_retry_fingerprint"]} if "file_retry_fingerprint" in payload else {}
         path_text = payload.get("path")
         xlsx_write = op == "write" and isinstance(path_text, str) and path_text.lower().endswith(".xlsx")
-        job_operation = {"op": op, "path": payload["path"]} if (track_result or xlsx_write) else None
+        docx_write = op == "write" and isinstance(path_text, str) and path_text.lower().endswith(".docx")
+        job_operation = {"op": op, "path": payload["path"]} if (track_result or xlsx_write or docx_write) else None
         if op in _PC_WRITE_OPS:
             # One write step, one account. The path the PC will change is built
             # the way the listing builds its folder - the root the server picked

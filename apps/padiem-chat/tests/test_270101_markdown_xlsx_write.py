@@ -150,14 +150,17 @@ def test_no_table_does_not_save_or_dispatch(monkeypatch, tmp_path):
 
 
 
-@pytest.mark.parametrize("name", ("문서.docx", "문서.pdf"))
-def test_docx_and_pdf_writes_are_refused(monkeypatch, tmp_path, name):
+@pytest.mark.parametrize("name", ("문서.pdf", "문서.hwp", "문서.hwpx", "문서.pptx"))
+def test_unsupported_format_writes_are_refused(monkeypatch, tmp_path, name):
     path = FOLDER + "/" + name
     pc = Changing(monkeypatch, tmp_path, "write", _write_steps(TABLE, path=path))
     first, before, second = _run_ask(pc, f"`{path}`에 표를 저장해줘", "네")
     assert first[1]["turn_status"] == "needs_confirmation" and before["saved"] == []
+    assert "만들 수 없어요" in first[0]
+    assert "워드 문서(.docx)로 저장할까요?" in first[0]
     assert pc.saved == [] and pc.went_to() == []
     assert not (pc.disk / name).exists()
+    assert not (pc.disk / (name.rsplit(".", 1)[0] + ".docx")).exists()
     if second is not None:
         assert second[1]["turn_status"] != "complete", second
         assert "만들 수 없" in second[0]
