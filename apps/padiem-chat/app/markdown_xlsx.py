@@ -34,13 +34,13 @@ def _split_row(line: str) -> list[str] | None:
     if text.startswith("|"):
         text = text[1:]
     if text.endswith("|") and not text.endswith("\\|"):
-        text = text[:-1]
+        text = text[:-1]  # tier-limit-keep: 2 table text parsing, not a usage limit
     cells: list[str] = []
     current: list[str] = []
     index = 0
     while index < len(text):
         char = text[index]
-        if char == "\\" and index + 1 < len(text) and text[index + 1] == "|":
+        if char == "\\" and index + 1 < len(text) and text[index + 1] == "|":  # tier-limit-keep: 2 table text parsing, not a usage limit
             current.append("|")
             index += 2
         elif char == "|":
@@ -70,7 +70,7 @@ def _parse_tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
     index = 0
     while index < len(lines):
         header = _split_row(lines[index])
-        if header is not None and index + 1 < len(lines):
+        if header is not None and index + 1 < len(lines):  # tier-limit-keep: 2 table text parsing, not a usage limit
             delimiter = _split_row(lines[index + 1])
             if delimiter is not None and _is_delimiter_row(delimiter):
                 if len(delimiter) != len(header) or not header:
@@ -112,7 +112,7 @@ def _cell_value(text: str) -> object:
         return None
     if _NUMBER_CELL.fullmatch(value):
         digits = value.lstrip("-").split(".", 1)[0].replace(",", "")
-        if not (len(digits) > 1 and digits.startswith("0")):
+        if not (len(digits) > 1 and digits.startswith("0")):  # tier-limit-keep: 2 table text parsing, not a usage limit
             plain = value.replace(",", "")
             return float(plain) if "." in plain else int(plain)
     return value
