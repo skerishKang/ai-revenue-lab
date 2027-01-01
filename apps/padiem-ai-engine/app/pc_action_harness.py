@@ -314,6 +314,9 @@ class PcActionHarness:
                       or (selected is not None and question_intent)
                       or delegation_confirmation)
         if not (instructed or question_intent):
+            # A folder to be made is not among the listed files: ask about the one that was named.
+            if op == "mkdir":
+                return action_question(op, arguments)
             return self._ask(op, candidates, path if _mentions(speech, path) else None)
 
         # Current-turn material cannot escalate an authorized read into a write.
