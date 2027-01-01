@@ -26,6 +26,12 @@
      남기고, 여는 쪽 배치가 다르면 그 절을 찾아 절 안의 위치까지 맞춰 연다.
      절의 위치는 스크롤마다 다시 재지 않는다. 본문 배치가 그대로면 한 번 잰 값을
      그대로 쓰고, 배치가 바뀔 때만 다시 잰다. */
+  /* 0~1 비율을 그 안으로만 붙든다. 사용 한도가 아니라 위치 비율의 범위다. */
+  function clampRatio(value){
+    const n=Number(value);
+    if(!Number.isFinite(n))return 0;
+    return n<0?0:(n>1?1:n);
+  }
   const FLOW_TOP_LINE_PX=26;
   const ANCHOR_TOLERANCE_PX=4;
   let flowAnchorCache=null;
@@ -65,7 +71,7 @@
     }
     if(found<0)return null;
     const node=nodes[found];
-    return {locator:node.locator,offset:Math.max(0,Math.min(1,(line-node.top)/node.height)),node};
+    return {locator:node.locator,offset:clampRatio((line-node.top)/node.height),node};
   }
 
   function flowAnchorSnapshot(){
@@ -98,13 +104,13 @@
     /* 절을 못 찾거나 새 칸이 없는 옛 기록이면 scrollRatio 로 연다. */
     if(!node)return null;
     const max=Math.max(0,inner.scrollHeight-inner.clientHeight);
-    const offset=Math.max(0,Math.min(1,Number(anchor.offset)||0));
+    const offset=clampRatio(anchor.offset);
     return Math.max(0,Math.min(max,node.top+node.height*offset-FLOW_TOP_LINE_PX));
   }
 
   function flowRatioNow(inner){
     const max=Math.max(1,inner.scrollHeight-inner.clientHeight);
-    return Math.max(0,Math.min(1,inner.scrollTop/max));
+    return clampRatio(inner.scrollTop/max);
   }
 
   function flowSetScrollTop(inner,value){
@@ -120,7 +126,7 @@
     if(!Number.isFinite(ratio))return;
     try{
       const preserve=typeof __smFlowResumePreserve!=='undefined'?__smFlowResumePreserve:null;
-      if(preserve)preserve.ratio=Math.max(0,Math.min(1,ratio));
+      if(preserve)preserve.ratio=clampRatio(ratio);
     }catch(_){}
   }
 
