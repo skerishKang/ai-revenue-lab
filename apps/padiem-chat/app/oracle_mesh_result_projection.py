@@ -841,6 +841,7 @@ def _shaped_result(wire: dict) -> tuple[JSONResponse | None, dict]:
     if wire.get("termination") not in (
         "exited", "cancelled", "timed_out", "no_reply", "no_exit_code",
         "not_executed", "output_too_large",
+        "helper_update_required",
         "captured", "acted", "desktop_unavailable",
     ):
         return _invalid_body("result", "termination"), {}
@@ -854,7 +855,7 @@ def _shaped_result(wire: dict) -> tuple[JSONResponse | None, dict]:
         # pipeline answers completely without reporting a number.
         if wire.get("termination") not in (
             "timed_out", "no_reply", "no_exit_code", "not_executed",
-            "captured", "acted", "desktop_unavailable", "output_too_large",
+            "captured", "acted", "desktop_unavailable", "output_too_large", "helper_update_required",
             # An owner's stop ends the client, so nothing was ever observed from
             # the PC's console. That is carried as null, never invented as 0.
             "cancelled",
@@ -1092,7 +1093,7 @@ async def _oracle_mesh_read_result_outcome(
                     outcome, summary, status = "done", "acted", "completed"
                     content = ""
                 elif wire["termination"] in (
-                    "desktop_unavailable", "timed_out", "not_executed",
+                    "desktop_unavailable", "timed_out", "not_executed", "helper_update_required",
                     "output_too_large",
                 ):
                     outcome = "failed"

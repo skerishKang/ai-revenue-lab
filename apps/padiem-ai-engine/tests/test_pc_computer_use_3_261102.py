@@ -24,6 +24,7 @@ from app.claw_desktop_step_driver import (
     DESKTOP_CAPTURE_ID,
     DESKTOP_NO_PROGRESS_ANSWER,
     DESKTOP_STOP_ANSWER,
+    DESKTOP_HELPER_UPDATE_ANSWER,
     _ENGINE_DESKTOP_OWNER,
     build_claw_desktop_tool_binding,
     build_live_desktop_driver,
@@ -235,6 +236,24 @@ def test_a_cancelled_dispatch_ends_the_loop_as_a_stop():
     assert [item["op"] for item in chat.dispatches] == [
         "desktop:capture", "desktop:click",
     ]
+
+
+def test_helper_update_refusal_is_a_final_answer_without_another_step():
+    chat = Chat()
+    model = Model([{"action": "tool", "tool_id": "claw.desktop.click",
+                    "arguments": {"x": 120, "y": 64}}])
+    binding, authority, driver = _compose(chat, model)
+    context = AgentStepContext.with_results(
+        run_id=RUN, step_index=2, input_text=TASK,
+        results=(ToolExecutionResult(
+            tool_id="claw.desktop.scroll",
+            event=ToolEvent(tool_id="claw.desktop.scroll", status=RunStatus.FAILED, error_code=None),
+            output={"termination": "helper_update_required"},
+        ),),
+    )
+    decision = asyncio.run(driver.next_step(context, None))
+    assert decision.answer == "이 PC의 프로그램을 새로 받아야 합니다. 새로 받은 뒤 다시 말씀해 주세요."
+    assert decision.invocation is None and model.calls == 0
 
 
 def test_the_same_action_on_the_same_screen_stops_with_its_reason():

@@ -34,6 +34,9 @@ DESKTOP_NO_PROGRESS_ANSWER = (
     "화면이 바뀌지 않아 같은 동작을 반복하지 않고 멈췄습니다. "
     "다른 방법으로 다시 요청해 주세요."
 )
+DESKTOP_HELPER_UPDATE_ANSWER = (
+    "이 PC의 프로그램을 새로 받아야 합니다. 새로 받은 뒤 다시 말씀해 주세요."
+)
 #: The three input tools one step may choose. ``capture`` observes only.
 DESKTOP_INPUT_TOOL_IDS = frozenset({
     "claw.desktop.click", "claw.desktop.type", "claw.desktop.keys",
@@ -98,6 +101,8 @@ class StructuredDesktopStepDriver:
         # ends without sending anything else.
         if observations and observations[-1]["output"].get("stopped_by_owner") is True:
             return AgentStepDecision.complete(DESKTOP_STOP_ANSWER)
+        if observations and observations[-1]["output"].get("termination") == "helper_update_required":
+            return AgentStepDecision.complete(DESKTOP_HELPER_UPDATE_ANSWER)
         decision = await self._select_step(
             context=context, compiled_profile=compiled_profile,
             observations=tuple(observations),
@@ -291,6 +296,10 @@ async def _signed_desktop_capture(*, service, request_factory, secret, subject_i
                 "Desktop result correlation failed; do not replay the PC action",
             )
         state = observed.get("state")
+        if observed.get("termination") == "helper_update_required":
+            return {"dispatch_id": dispatch_id, "run_id": run_id, "state": "failed",
+                    "capture_receipt": None, "result_sha256": None,
+                    "execution_confirmed": False, "termination": "helper_update_required"}
         if observed.get("termination") == "cancelled":
             # The owner pressed 그만 while this action was in flight. The row
             # keeps its claim so the executor lands what actually happened,
@@ -409,6 +418,7 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
     # Oracle executor grammar. Never replay a dispatch on uncertain outcome.
     input_specs = {}
     for name, schema in (
+        # Coordinates use the unsigned 16-bit desktop wire range.
         ("click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
                    "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),
         ("scroll", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},

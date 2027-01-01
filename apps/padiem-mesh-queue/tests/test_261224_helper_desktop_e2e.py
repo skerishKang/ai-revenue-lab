@@ -113,16 +113,14 @@ def test_old_helper_refuses_scroll_but_keeps_old_click_path(results, make_loop, 
     async def go():
         async with pc.helper(desktop_actions=False):
             await pc.look()
-            messages_before = len(pc.loop.messages())
             before = len(pc.win.pressed())
             scroll = await pc.stage("desktop:scroll\n960,540,up,1")
-            await pc.landed(scroll, ("failed", "not_executed"))
+            await pc.landed(scroll, ("failed", "helper_update_required"))
             assert len(pc.win.pressed()) == before
-            await pc.until(lambda: len(pc.loop.messages()) > messages_before, "the member-facing refusal")
-            member_message = pc.loop.messages()[-1]
-            assert "이 PC의 프로그램을 새로 받아야 합니다" in member_message
-            assert "helper_update_required" not in member_message
-            assert "not_executed" not in member_message
+            row = pc.loop.queue_db.execute(
+                "SELECT termination FROM oracle_mesh_dispatch WHERE dispatch_id=?", (scroll,)
+            ).fetchone()
+            assert row[0] == "helper_update_required"
             click = await pc.stage("desktop:click\n960,540")
             await pc.landed(click, ("done", "acted"))
             assert len(pc.win.pressed()) == before + 2

@@ -67,7 +67,7 @@ _WAITING_DESKTOP = """
 #: A step nobody ever had: it ends, and the end says that nothing was done.
 _END_UNSTARTED = """
     UPDATE oracle_mesh_dispatch SET state='failed', termination=CASE
-        WHEN COALESCE(termination,'')='cancelled' THEN 'cancelled' ELSE 'not_executed' END
+        WHEN COALESCE(termination,'')='cancelled' THEN 'cancelled' ELSE ? END
     WHERE dispatch_id=? AND kind='desktop' AND state='pending' AND nonce_sha256 IS NULL
 """
 
@@ -139,8 +139,8 @@ class SeenScreens:
         return self._seen.get(dispatch_id, (0, None))[1]
 
 
-async def _end_unstarted(jobs, dispatch_id, reason) -> None:
-    written = await jobs.db.prepare(_END_UNSTARTED).bind(dispatch_id).run()
+async def _end_unstarted(jobs, dispatch_id, reason, termination="not_executed") -> None:
+    written = await jobs.db.prepare(_END_UNSTARTED).bind(termination, dispatch_id).run()
     if _changed_rows(written) == 1:
         jobs.door._audit("not_executed", reason, await jobs._node_of(dispatch_id), "",
                          head=_AUDIT_HEAD, tail=" attempt=none")
@@ -178,7 +178,7 @@ async def hand_over_desktop(jobs, row, arguments, link) -> str | None:
             await _end_unstarted(jobs, dispatch_id, "look_again" if here else "helper_not_there")
             return None
     if op == "scroll" and here and not jobs.present(link["link_id"], desktop=True, desktop_actions=True):
-        await _end_unstarted(jobs, dispatch_id, "helper_update_required")
+        await _end_unstarted(jobs, dispatch_id, "helper_update_required", "helper_update_required")
         return None
     if not here:
         return "helper_does_not_run_this"
