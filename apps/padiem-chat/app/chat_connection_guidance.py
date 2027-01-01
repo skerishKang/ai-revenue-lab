@@ -56,6 +56,16 @@ async def direct_connection_guidance(
         request, uid=uid, user_text=user_text,
     ):
         return None
+    from .phone_file_lane import (
+        has_active_phone, phone_not_connected_text, says_pc, says_phone,
+    )
+
+    if uid is not None and says_phone(user_text) and not says_pc(user_text):
+        from .pc_work_context import linked_pc_targets
+
+        links = await linked_pc_targets(request, uid)
+        if links is not None and not has_active_phone(links):
+            return phone_not_connected_text(request)
     from .chat_pc_note import pc_no_connection_text, pc_request_requires_pc
 
     if not pc_request_requires_pc(user_text):

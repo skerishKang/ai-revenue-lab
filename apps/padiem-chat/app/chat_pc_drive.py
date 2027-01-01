@@ -47,6 +47,9 @@ from .pc_late_answer import EngineWork, LateAnswer
 from .pc_scope_notice_language import shown_notice
 from .pc_scope_switch import ScopeSwitch, may_switch
 from .connector_account_shadow import mode_connector_read
+from .phone_file_lane import (
+    device_kind_choice, find_link, is_phone_link, phone_not_connected_text, says_phone,
+)
 from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
 from .history import (
@@ -495,7 +498,7 @@ _PC_EDIT_INTENT = re.compile(
 #: all, so the turn carried the "not connected" sentence and the model invented
 #: a remote-AI limit.
 _PC_EXPLICIT_REQUEST = re.compile(
-    r"(드라이브|파일|폴더|바탕화면|문서|다운로드|브라우저|컴퓨터|명령"
+    r"(드라이브|파일|폴더|바탕화면|문서|다운로드|브라우저|컴퓨터|휴대폰|핸드폰|스마트폰|명령"
     r"|PC\s*(조회|확인|검색)?"
     r"|\b(drive|files?|folder|desktop|browser|pc)\w*\b)",
     re.IGNORECASE,
@@ -513,6 +516,7 @@ def pc_explicit_request(user_text: Any, *, named_device: bool, requested_device:
         return True
     return isinstance(user_text, str) and bool(
         _PC_EXPLICIT_REQUEST.search(user_text) or pc_write_intent(user_text)
+        or says_phone(user_text)
     )
 
 
@@ -656,7 +660,7 @@ def pc_task_intent(
         return False
     if _PC_EXTERNAL_SERVICE.search(user_text):
         return False
-    if not _PC_EXPLICIT_REQUEST.search(user_text):
+    if not (_PC_EXPLICIT_REQUEST.search(user_text) or says_phone(user_text)):
         return False
     # A change request is the clearest PC work there is, so its own words count
     # as the action half of the pair.
@@ -1127,7 +1131,7 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
         return False
     try:
         session, _subject_id, workspace_id = await _resolve_chat_owner(request, uid)
-        from .pc_work_context import read_saved_device_selection, resolve_pc_work_context
+        from .pc_work_context import linked_pc_targets, read_saved_device_selection, resolve_pc_work_context
 
         selection = await read_saved_device_selection(
             request, owner_id=uid, workspace_id=workspace_id,
@@ -1137,6 +1141,10 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
         device_id = await settle_turn_pc(request, uid=uid, saved=selection)
         if pending_question(request) is not None:
             # Which PC is still open: a selected tool is answered with that question, never run.
+            return True
+        phone_link = find_link(await linked_pc_targets(request, uid), device_id)
+        if is_phone_link(phone_link):
+            await note_places(request, uid=uid, device_id=device_id)
             return True
         pc_context = await resolve_pc_work_context(
             request, owner_id=uid, workspace_id=workspace_id,
@@ -1263,10 +1271,18 @@ async def resolve_chat_pc_stream_context(
             return _close_pc_lane(request, PC_LANE_SELECTION_UNREADABLE)
         selected = selection.device_id if selection.status == SAVED_SELECTION_SELECTED else None
         named_device_id = None
-        if isinstance(user_text, str) and user_text.strip():
-            links = await linked_pc_targets(request, uid)
-            if links:
-                named_device_id = link_named_in(user_text, links)
+        links = await linked_pc_targets(request, uid) or []
+        kind, candidates = device_kind_choice(links, user_text)
+        if kind == "phone_missing":
+            return _close_pc_lane(request, "phone_not_connected")
+        if kind == "pc_missing":
+            return _close_pc_lane(request, "pc_not_connected")
+        if kind == "phone":
+            if len(candidates) != 1:
+                return _close_pc_lane(request, "phone_target_ambiguous")
+            named_device_id = candidates[0]["mesh_node_id"]
+        elif isinstance(user_text, str) and user_text.strip():
+            named_device_id = link_named_in(user_text, links)
         # #6686: only a turn that itself asks for PC work attaches the PC
         # lane. The lane's Engine admission can fail the whole turn with 503
         # entitlement_unavailable when the deployment's Control Plane
@@ -1281,6 +1297,18 @@ async def resolve_chat_pc_stream_context(
             return _close_pc_lane(request, PC_LANE_TURN_NAMES_NO_PC)
         if named_device_id is not None:
             selected = named_device_id
+        phone_selected = is_phone_link(find_link(links, selected))
+        if phone_selected:
+            from .pc_yes_answer import change_tool
+
+            scopes = ["files_list", "files"]
+            asked_tool = change_tool(confirmation_text)
+            if asked_tool is not None:
+                scopes.append(asked_tool)
+            elif pc_write_intent(user_text) or pc_write_intent(confirmation_text):
+                scopes.append("files_write")
+            return {"pc_tools": {"device_id": selected, "allowed_scopes": scopes},
+                    "subject_id": subject_id, "workspace_id": workspace_id}
         context = await resolve_pc_work_context(
             request, owner_id=uid, workspace_id=workspace_id,
             session_id=session.session_id, selected_device_id=selected,
@@ -1334,7 +1362,8 @@ async def resolve_chat_pc_stream_context(
             if asked_tool is not None:
                 scopes.append(asked_tool)
             elif pc_write_intent(user_text) or pc_write_intent(confirmation_text):
-                scopes.append("files_write")
+                scope = "files_write"
+                scopes.append(scope)
         return {"pc_tools": {"device_id": device_id, "allowed_scopes": scopes},
                 "subject_id": subject_id, "workspace_id": workspace_id}
     except Exception as exc:
@@ -1744,12 +1773,6 @@ async def execute_chat_pc_drive_lane(
             "chat_pc_store_unavailable",
             "대화 기록을 현재 사용할 수 없습니다.",
         )
-    if device_id is not None and not is_pc_device_id(device_id):
-        raise ChatPCDriveError(
-            "chat_pc_target_invalid",
-            "선택한 PC 정보가 유효하지 않습니다.",
-            422,
-        )
     await _refuse_existing_client_run_id(
         store, uid=uid, client_run_id=client_run_id,
     )
@@ -1782,13 +1805,41 @@ async def execute_chat_pc_drive_lane(
     changes_files = _pc_required_action(agent_plan) == "write"
     asked = getattr(getattr(request.state, "pc_turn", None), "asked", None) if changes_files else None
     linked = await linked_pc_targets(request, uid)
+    request_link = find_link(linked, device_id)
+    request_phone = is_phone_link(request_link)
+    if device_id is not None and not is_pc_device_id(device_id) and not request_phone:
+        raise ChatPCDriveError(
+            "chat_pc_target_invalid", "선택한 PC 정보가 유효하지 않습니다.", 422,
+        )
     picked = getattr(getattr(request, "state", None), "pc_turn", None)
     if picked is not None and picked.said is not None and picked.device_id is not None:
-        named_device_id = picked.device_id  # 서버가 어느 PC인지 물었고 회원이 고른 PC다.
+        named_device_id = picked.device_id  # 서버가 어느 저장 기기인지 물었고 회원이 골랐다.
     elif linked:
         named_device_id = link_named_in(execution_user_text or user_text, linked)
+        if named_device_id is None:
+            kind, candidates = device_kind_choice(linked, execution_user_text or user_text)
+            if kind == "phone_missing":
+                answer = phone_not_connected_text(request)
+                saved_id = await _save_pair(
+                    store, uid=uid, conversation_id=conversation_id,
+                    user_text=user_text, answer=answer,
+                )
+                if saved_id is None:
+                    raise ChatPCDriveError("conversation_not_found", "대화를 찾을 수 없습니다.", 404)
+                return _lane_outcome(answer, saved_id)
+            if kind == "phone":
+                if len(candidates) != 1:
+                    raise ChatPCDriveError(
+                        "chat_pc_target_invalid", "연결된 휴대폰이 여러 대라 하나를 고를 수 없습니다.", 409,
+                    )
+                named_device_id = candidates[0]["mesh_node_id"]
+            elif kind == "pc" and device_id not in {row["mesh_node_id"] for row in candidates}:
+                if len(candidates) == 1:
+                    named_device_id = candidates[0]["mesh_node_id"]
+                else:
+                    device_id = None
     if named_device_id is None and asked is not None:
-        named_device_id = asked.device_id  # "네"는 질문한 그 PC에서 하라는 말이다.
+        named_device_id = asked.device_id  # "네"는 질문한 그 기기에서 하라는 말이다.
     if named_device_id is not None:
         device_id = named_device_id
     elif device_id is not None:
@@ -1812,71 +1863,79 @@ async def execute_chat_pc_drive_lane(
             503,
         )
 
-    # #5015: one server-verified context for both the drive and file lanes.
-    pc_context = await resolve_pc_work_context(
-        request, owner_id=uid, workspace_id=workspace_id,
-        session_id=getattr(session, "session_id", None),
-        selected_device_id=device_id,
-    )
-    context_device_id = getattr(pc_context, "execution_device_id", None)
-    if device_id is None and is_pc_device_id(context_device_id):
-        from .pc_owner_link import resolve_owner_pc_link
+    phone_target = find_link(linked, device_id)
+    if is_phone_link(phone_target):
+        pc_context = None
+        pc_work_text = (
+            "[휴대폰 파일 작업] 이번 작업은 회원의 연결된 휴대폰에서 합니다. "
+            "휴대폰은 목록·찾기·읽기·이동만 지원하며, 승인된 폴더 안에서만 동작합니다."
+        )
+    else:
+        # #5015: one server-verified context for both the drive and file lanes.
+        pc_context = await resolve_pc_work_context(
+            request, owner_id=uid, workspace_id=workspace_id,
+            session_id=getattr(session, "session_id", None),
+            selected_device_id=device_id,
+        )
+        context_device_id = getattr(pc_context, "execution_device_id", None)
+        if device_id is None and is_pc_device_id(context_device_id):
+            from .pc_owner_link import resolve_owner_pc_link
 
-        resolved = await resolve_owner_pc_link(
-            request, owner_id=uid, device_id=context_device_id,
-        )
-        if resolved.resolved and resolved.link is not None:
-            device_id = resolved.link.get("mesh_node_id") or device_id
-    if device_id is not None:
-        selected_row = next(
-            (device for device in pc_context.devices
-             if device.device_id == device_id),
-            None,
-        )
-        if selected_row is not None and selected_row.state == "REVOKED":
-            raise ChatPCDriveError(
-                "chat_pc_selection_revoked",
-                "선택한 PC의 연결이 해제되었습니다. 작업 대상을 다시 선택해 주세요.",
-                409,
+            resolved = await resolve_owner_pc_link(
+                request, owner_id=uid, device_id=context_device_id,
             )
-        if not pc_context.selected_confirmed:
-            if not pc_context.execution.ready:
+            if resolved.resolved and resolved.link is not None:
+                device_id = resolved.link.get("mesh_node_id") or device_id
+        if device_id is not None:
+            selected_row = next(
+                (device for device in pc_context.devices
+                 if device.device_id == device_id),
+                None,
+            )
+            if selected_row is not None and selected_row.state == "REVOKED":
                 raise ChatPCDriveError(
-                    "chat_pc_target_unavailable",
-                    "선택한 PC의 서버 실행 대상을 확인할 수 없습니다. 작업 대상을 다시 확인해 주세요.",
+                    "chat_pc_selection_revoked",
+                    "선택한 PC의 연결이 해제되었습니다. 작업 대상을 다시 선택해 주세요.",
                     409,
                 )
-            raise ChatPCDriveError(
-                "chat_pc_target_mismatch",
-                "선택한 PC가 서버 실행 대상과 일치하지 않습니다. 작업 대상을 다시 선택해 주세요.",
-                403,
+            if not pc_context.selected_confirmed:
+                if not pc_context.execution.ready:
+                    raise ChatPCDriveError(
+                        "chat_pc_target_unavailable",
+                        "선택한 PC의 서버 실행 대상을 확인할 수 없습니다. 작업 대상을 다시 확인해 주세요.",
+                        409,
+                    )
+                raise ChatPCDriveError(
+                    "chat_pc_target_mismatch",
+                    "선택한 PC가 서버 실행 대상과 일치하지 않습니다. 작업 대상을 다시 선택해 주세요.",
+                    403,
+                )
+        if not pc_context.devices and not pc_context.tool_available:
+            # Neither a Broker device nor a usable server-owned Mesh target: this
+            # PC request has nothing to run on, so answer truthfully instead of
+            # letting the general model guess. An empty Broker list alone never
+            # demotes a working Mesh target (pc_work_context contract; the
+            # 2026-10-22 list/read baseline ran Mesh-only).
+            answer = _no_pc_lane_answer(files_only)
+            saved_id = await _save_pair(
+                store, uid=uid, conversation_id=conversation_id,
+                user_text=user_text, answer=answer,
             )
-    if not pc_context.devices and not pc_context.tool_available:
-        # Neither a Broker device nor a usable server-owned Mesh target: this
-        # PC request has nothing to run on, so answer truthfully instead of
-        # letting the general model guess. An empty Broker list alone never
-        # demotes a working Mesh target (pc_work_context contract; the
-        # 2026-10-22 list/read baseline ran Mesh-only).
-        answer = _no_pc_lane_answer(files_only)
-        saved_id = await _save_pair(
-            store, uid=uid, conversation_id=conversation_id,
-            user_text=user_text, answer=answer,
-        )
-        if saved_id is None:
-            raise ChatPCDriveError("conversation_not_found", "대화를 찾을 수 없습니다.", 404)
-        return _lane_outcome(answer, saved_id)
-    if not await _check_mesh_grant(request, session, device_id=device_id,
-                                   owner_ref=uid):
-        answer = _no_pc_lane_answer(files_only)
-        saved_id = await _save_pair(
-            store, uid=uid, conversation_id=conversation_id,
-            user_text=user_text, answer=answer,
-        )
-        if saved_id is None:
-            raise ChatPCDriveError("conversation_not_found", "\ub300\ud654\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.", 404)
-        return _lane_outcome(answer, saved_id)
+            if saved_id is None:
+                raise ChatPCDriveError("conversation_not_found", "대화를 찾을 수 없습니다.", 404)
+            return _lane_outcome(answer, saved_id)
+        if not await _check_mesh_grant(request, session, device_id=device_id,
+                                       owner_ref=uid):
+            answer = _no_pc_lane_answer(files_only)
+            saved_id = await _save_pair(
+                store, uid=uid, conversation_id=conversation_id,
+                user_text=user_text, answer=answer,
+            )
+            if saved_id is None:
+                raise ChatPCDriveError("conversation_not_found", "\ub300\ud654\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.", 404)
+            return _lane_outcome(answer, saved_id)
 
-    pc_work_text = render_pc_work_context(pc_context)
+        pc_work_text = render_pc_work_context(pc_context)
 
     # #5573 / Option A: one Engine call for every model-selected PC tool with a
     # verified PC context. The Engine's existing step driver still decides and
