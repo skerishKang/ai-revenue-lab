@@ -198,6 +198,22 @@ async def _engine_pc_files_call(
         # the tools already speak; several arrive as a label list, and a call
         # must then name which one it means.
         labels = [root["label"] for root in roots]
+        # The resolved target already proved this exact device belongs to the
+        # caller. Check only its liveness receipt; do not resolve identity or
+        # the account's device list a second time while building context.
+        from .pc_work_context import _mesh_presence_online
+        try:
+            online = await _mesh_presence_online(
+                request, device_id=device_id, now=datetime.now(timezone.utc),
+            )
+        except Exception:
+            online = None
+        if online is True:
+            device_status = "configured"
+        elif online is False:
+            device_status = "offline"
+        else:
+            device_status = "unknown"
         return _response({
             "ok": True,
             "roots": [{"label": label} for label in labels],
@@ -208,17 +224,20 @@ async def _engine_pc_files_call(
             "device": {
                 "device_id": device_id,
                 "device_kind": target.get("device_kind", "pc"),
-                "status": "configured",
+                "status": device_status,
                 "folder": {
                     "name": labels[0] if len(labels) == 1 else (target.get("label") or "PC"),
                     "relative_path": ".",
                 },
-                "online_verified": False,
+                "online_verified": online is True,
             },
             "tools": _pc_files_context_tools(
                 scope_claim, phone=target.get("device_kind") == "phone"),
             "run_id": payload["run_id"],
         })
+
+    if mode == "dispatch" and isinstance(run_row, dict) and run_row.get("status") == "cancelled":
+        return _error(409, "oracle_mesh_run_stopped")
 
     if requested_mode in ("read_output", "search_output", "store_output"):
         return await _engine_pc_output_call(

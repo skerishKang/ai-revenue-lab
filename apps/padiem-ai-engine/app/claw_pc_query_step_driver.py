@@ -85,6 +85,7 @@ from kagent.pc_query_adapter import (
 )
 
 from app.pc_read_coverage import SHORTENED_NOTE, coverage_note, unfinished_observation, unread
+from app.pc_plan_continuation import PcPlanContinuationMixin
 from app.pc_write_run import (
     GUIDE as WRITE_RUN_GUIDE, NOTHING_CHANGED, WRITE_RUN, changes_in, member_may_want_change, needs_write_run,
 )
@@ -343,7 +344,7 @@ _PC_MUTATION_NAMES = {
 }
 
 
-class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
+class ActionGuardedPCQueryStepDriver(PcPlanContinuationMixin, StructuredPCQueryStepDriver):
     """Check user evidence at the common PC invocation boundary.
 
     Both declared-plan and native-tool turns reach this driver, including the

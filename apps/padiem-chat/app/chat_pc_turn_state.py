@@ -18,7 +18,7 @@ def orchestration_turn_status(orchestration_data: Any, answer: Any) -> str:
     )
     if pc_outcome in {"needs_confirmation", "needs_info"}:
         return "needs_confirmation"
-    if pc_outcome in {"failed", "forbidden"}:
+    if pc_outcome in {"failed", "forbidden", "plan_incomplete", "stopped"}:
         return "failed"
     return turn_status_fields(answer).get("turn_status", "complete")
 

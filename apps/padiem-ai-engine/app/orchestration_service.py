@@ -298,6 +298,7 @@ class PreparedOrchestrationStream:
 
 _PC_OUTCOMES = frozenset({
     "needs_confirmation", "needs_info", "forbidden", "failed", "completed",
+    "plan_incomplete", "stopped",
 })
 
 
