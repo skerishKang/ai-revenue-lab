@@ -282,6 +282,8 @@ async def queue_attachment_commands(
         token=token,
         expected_bytes=loaded["size"],
         expected_sha256=loaded["sha256"],
+        # A Chat attachment save never replaces a file already at the name.
+        no_overwrite=chat_save is not None,
     )
     operation = {
         "op": "write",
