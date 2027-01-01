@@ -10,7 +10,7 @@ import base64
 import hashlib
 import secrets
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -29,6 +29,7 @@ from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
 from pc_helper_file_jobs import file_read_job, file_write_job  # noqa: E402
 
 TEXT = "가나다\r\n".encode("utf-8")
+BACKUP_DAY = date.today().isoformat()
 
 
 def _b64(raw):
@@ -37,7 +38,7 @@ def _b64(raw):
 
 def parts(op="write", relative="하위/글.txt", root=FOLDER, **more):
     value = {"op": op, "root": root, "target": root + "/" + relative, "relative": relative,
-             "backup_dir": _pc_backup_dir(root, "2026-12-24")}
+             "backup_dir": _pc_backup_dir(root, BACKUP_DAY)}
     if op == "write":
         value.update(content_b64=_b64(TEXT), append=False, allow_create_parents=False)
     if op == "edit":
@@ -71,7 +72,7 @@ def record(op="write", path="하위/글.txt", raw=TEXT, **more):
 
 def attachment(raw=TEXT, *, last=False):
     where = dict(root=FOLDER, target=FOLDER + "/첨부.bin", token="0123456789abcdef",
-                 backup_dir=_pc_backup_dir(FOLDER, "2026-12-24"))
+                 backup_dir=_pc_backup_dir(FOLDER, BACKUP_DAY))
     if not last:
         return led_attachment_chunk(offset=0, chunk_b64=_b64(raw), **where)
     return led_attachment_commit(relative="첨부.bin", expected_bytes=len(raw),

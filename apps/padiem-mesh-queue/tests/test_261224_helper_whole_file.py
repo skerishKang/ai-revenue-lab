@@ -1,6 +1,8 @@
 """#9124 files level 5: which whole-file reads the queue hands to a helper, and that the rest stay put."""
 from __future__ import annotations
 
+from datetime import date
+
 import hashlib
 import secrets
 import sys
@@ -107,7 +109,7 @@ def test_a_waiting_change_goes_back_once_its_own_switch_is_off(tmp_path, monkeyp
     monkeypatch.setenv(wire.WRITE_SWITCH_ENV, "on")
     command = led_write_command(
         _pc_write_command, op="delete", root=FOLDER, target=FOLDER + "/글.md", relative="글.md",
-        backup_dir=_pc_backup_dir(FOLDER, "2026-12-24"))
+        backup_dir=_pc_backup_dir(FOLDER, date.today().isoformat()))
 
     async def go():
         rig = ready(tmp_path, writes=True)
