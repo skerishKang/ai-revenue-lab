@@ -84,6 +84,17 @@ class PersonaKeyStore:
             + _NO_POWER_ROLE.format(ref="users.id"), user_id)
         return bool(rows) and rows[0].get("ai_tester") == 1
 
+    async def account_exists(self, user_id: str) -> bool:
+        return bool(await self._rows("SELECT 1 FROM users WHERE id=?", user_id))
+
+    async def set_ai_tester(self, user_id: str) -> bool:
+        """Set the marker once; return whether this call changed the account."""
+        result = await self._db.prepare(
+            "UPDATE users SET ai_tester=1 WHERE id=? AND COALESCE(ai_tester,0)<>1"
+        ).bind(user_id).run()
+        meta = result.get("meta", {}) if isinstance(result, dict) else getattr(result, "meta", {})
+        return bool(meta.get("changes", 0))
+
     async def is_canonical_google_account(self, user_id: str) -> bool:
         """#9475 후속: 이메일이 이미 서버가 확인한 구글 정준 행인지.
 
@@ -191,3 +202,26 @@ async def issue_persona_key(store: PersonaKeyStore, audit: Any, *, account_id: A
                            target_type="persona_key", target_id=row["id"],
                            detail={"account_id": account_id})
     return public_row(row), key
+
+
+async def mark_ai_customer(store: PersonaKeyStore, audit: Any, *, account_id: Any,
+                           actor: str, admin_authority: Any = None) -> str:
+    """Mark a validated existing non-admin account; report marked/already_marked."""
+    if not isinstance(account_id, str) or ACCOUNT_RE.fullmatch(account_id) is None:
+        raise PersonaKeyError("ai_customer_account_invalid")
+    if not await store.account_exists(account_id):
+        raise PersonaKeyError("ai_customer_account_not_found", 404)
+    if await account_is_admin(admin_authority, account_id):
+        raise PersonaKeyError("ai_customer_admin_refused", 403)
+    if await store.is_ai_customer(account_id):
+        return "already_marked"
+    if not await store.set_ai_tester(account_id):
+        # A concurrent marker is an idempotent success; disappearance is not.
+        if not await store.account_exists(account_id):
+            raise PersonaKeyError("ai_customer_account_not_found", 404)
+        return "already_marked"
+    if audit is not None:
+        await audit.append(actor_user_id=actor, action="ai_customer_mark",
+                           target_type="user", target_id=account_id,
+                           detail={"account_id": account_id})
+    return "marked"
