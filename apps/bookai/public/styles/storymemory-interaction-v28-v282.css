@@ -426,8 +426,9 @@
     top:-18px;
     z-index:4;
     padding-top:21px;
-    background:inherit;
   }
+  .memory-rail .side-head{background:var(--sm-rail-bg)}
+  .ai-panel .side-head{background:inherit}
 
   /* A slightly stronger divider makes the opaque sheet boundary obvious. */
   .memory-rail::after,

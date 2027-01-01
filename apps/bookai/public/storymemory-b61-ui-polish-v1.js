@@ -76,9 +76,9 @@ function tableHtmlFromLines(tableLines){
 function renderCompanionMarkdown(text){
   var lines=escapeLocal(text).replace(/\r\n/g,'\n').split('\n');
   var out=[],para=[],list=null,quote=[];
-  function flushPara(){if(para.length){out.push('<p>'+inlineMd(para.join(' '))+'</p>');para=[]}}
+  function flushPara(){if(para.length){out.push('<p>'+para.map(function(s){return inlineMd(s)}).join('<br>')+'</p>');para=[]}}
   function flushList(){if(list){out.push('<'+list.t+'>'+list.items.map(function(i){return '<li>'+inlineMd(i)+'</li>'}).join('')+'</'+list.t+'>');list=null}}
-  function flushQuote(){if(quote.length){out.push('<blockquote>'+inlineMd(quote.join(' '))+'</blockquote>');quote=[]}}
+  function flushQuote(){if(quote.length){out.push('<blockquote>'+quote.map(function(s){return inlineMd(s)}).join('<br>')+'</blockquote>');quote=[]}}
   function flushAll(){flushPara();flushList();flushQuote()}
   for(var li=0;li<lines.length;li++){
     var raw=lines[li];
@@ -96,7 +96,7 @@ function renderCompanionMarkdown(text){
     }
     var q=l.match(/^&gt;\s?(.*)$/);
     if(q){flushPara();flushList();quote.push(q[1]);continue}
-    var ul=l.match(/^[-*]\s+(.*)$/);
+    var ul=l.match(/^(?:[-*]|[•·])\s+(.*)$/);
     if(ul){flushPara();flushQuote();if(!list||list.t!=='ul'){flushList();list={t:'ul',items:[]}}list.items.push(ul[1]);continue}
     var ol=l.match(/^\d+[.)]\s+(.*)$/);
     if(ol){flushPara();flushQuote();if(!list||list.t!=='ol'){flushList();list={t:'ol',items:[]}}list.items.push(ol[1]);continue}
