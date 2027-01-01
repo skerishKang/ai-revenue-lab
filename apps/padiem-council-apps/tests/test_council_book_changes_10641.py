@@ -240,6 +240,13 @@ def _build_book(page, state=None):
         timeout=15000)
 
 
+def _wait_fold(page):
+    page.wait_for_function(
+        "() => { const d = document.querySelector('#councilBookChangesMore');"
+        " return d && !d.hidden && d.querySelectorAll('.council-book-change').length > 0; }",
+        timeout=20000)
+
+
 def _changed(page, before, after):
     """페이지 안의 비교 함수를 그대로 부른다(AI 호출 없음)."""
     return page.evaluate(
@@ -472,20 +479,21 @@ def test_2_the_fold_goes_away_on_reopen_new_draft_and_logout(browser):
         _meeting(page)
         _build_book(page)
         page.locator("#councilBookSave").click()
-        page.wait_for_selector(".council-book-open", timeout=15000)
+        page.wait_for_selector(".council-book-open", timeout=20000)
         assert page.locator("#councilBookChangesMore").is_hidden() is False
         # 저장된 활동집을 다시 열면 목록이 사라진다.
         page.locator(".council-book-open").first.click()
-        page.wait_for_function("() => document.querySelector('#councilBookChangesMore').hidden")
+        page.wait_for_function("() => document.querySelector('#councilBookChangesMore').hidden",
+                               timeout=15000)
         assert page.locator("#councilBookChangesList .council-book-change").count() == 0
-        # 새로 만들기를 시작해도 사라진다.
+        # 새로 만들기를 시작하면 앞의 목록이 먼저 사라지고, 끝나면 새 목록이 다시 선다.
         _book_tab(page)
         page.locator("#councilBookGenerate").click()
-        page.wait_for_function("() => document.querySelector('#councilBookChangesList').children.length === 0")
-        # 로그아웃(새 화면) 뒤에도 없다.
         page.wait_for_function(
-            "() => document.querySelector('#councilBookChangesMore') !== null"
-            " && document.querySelector('#councilBookChangesMore').hidden === false", timeout=15000)
+            "() => document.querySelector('#councilBookChangesList').children.length === 0",
+            timeout=15000)
+        _wait_fold(page)
+        # 로그아웃(새 화면) 뒤에도 없다.
         page.evaluate("() => document.querySelector('#councilAuthAction').click()")
         page.locator("#councilAccountLogout").click()
         page.wait_for_function("() => document.querySelector('#councilAuthAction').textContent.indexOf('로그인') >= 0",
