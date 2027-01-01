@@ -208,6 +208,9 @@ async def _engine_pc_files_call(
             "run_id": payload["run_id"],
         })
 
+    if mode == "dispatch" and isinstance(run_row, dict) and run_row.get("status") == "cancelled":
+        return _error(409, "oracle_mesh_run_stopped")
+
     if requested_mode in ("read_output", "search_output", "store_output"):
         return await _engine_pc_output_call(
             history_store, payload=payload, uid=uid, device_id=device_id,

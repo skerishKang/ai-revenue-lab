@@ -88,17 +88,20 @@ def _under_folder(folder: str, path: str) -> bool:
 
 def _text_target_state(text: str, target: str):
     """True if text names this path or folder, False if it names other targets, None if no target."""
-    from app.pc_action_harness import _paths, _same_target
+    from app.pc_action_harness import _normal, _paths, _same_target
 
     paths = _paths(text)
     folders = [match.group(1) for match in _FOLDER.finditer(text) if match.group(1)]
     files = [item for item in paths if "." in item.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]]
+    if any(_normal(item) == _normal(target) for item in files + folders):
+        return True
+    under = [folder for folder in folders if _under_folder(folder, target)]
+    if under:
+        return True
     if files:
-        if any(_same_target(item, target) for item in files):
-            return not folders or any(_under_folder(folder, target) for folder in folders)
-        return False
+        return any(_same_target(item, target) for item in files) and not folders
     if folders:
-        return any(_under_folder(folder, target) for folder in folders)
+        return False
     return None
 
 

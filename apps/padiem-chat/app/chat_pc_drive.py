@@ -1619,6 +1619,8 @@ async def _pc_lane_verdict(
         return "forbidden"
     if pc_outcome == "failed":
         return "failed"
+    if pc_outcome in {"plan_incomplete", "stopped"}:
+        return pc_outcome
     required = _pc_required_action(agent_plan)
     if required is None:
         return "completed"
@@ -2260,6 +2262,15 @@ async def settle_pc_lane_result(
         return _lane_outcome(
             pc_wait_text("waiting", request), staged_conversation_id,
             turn_status="in_progress", pc_outcome="in_progress",
+        )
+    if verdict in {"plan_incomplete", "stopped"} and answer and answer.strip():
+        await _save_pc_followup_answer(
+            request, store, uid=uid, run_id=lane_run_id, answer=answer.strip(),
+            run_status="cancelled" if verdict == "stopped" else "failed",
+        )
+        return _lane_outcome(
+            answer.strip(), staged_conversation_id, failed=True,
+            error_code=PC_WORK_FAILED_CODE, turn_status="failed", pc_outcome=verdict,
         )
     if verdict != "completed":
         # Only the closed reason code selects the sentence, never the model text.

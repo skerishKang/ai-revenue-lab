@@ -294,6 +294,7 @@ _PC_FILES_DOWNSTREAM_STAGE = {
     "oracle_mesh_file_search_invalid": "pc_files_search_invalid",
     "oracle_mesh_file_call_invalid": "pc_files_call_invalid",
     "oracle_mesh_workspace_unavailable": "pc_files_workspace_unavailable",
+    "oracle_mesh_run_stopped": "pc_run_stopped",
     "oracle_mesh_dispatch_unavailable": "pc_files_dispatch_unavailable",
     "oracle_mesh_unconfigured": "pc_files_unconfigured",
     # #261202: the PC ran and the stored original could not be read back (a queue read that
