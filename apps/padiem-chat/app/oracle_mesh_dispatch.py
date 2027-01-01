@@ -850,10 +850,17 @@ async def dispatch_oracle_mesh_file_read_intent(
     keyed_ref = None
     if file_retry_fingerprint is not None:
         from padiem_ai_core.pc_file_receipts import keyed_file_reference
+        from padiem_ai_core.pc_file_result import PC_ORIGINAL_REF_PREFIX, is_original_ref, mark_original_ref
 
         try:
-            keyed_ref = keyed_file_reference(wire["run_id"], tool_call_ref, file_retry_fingerprint)
-        except (KeyError, ValueError):
+            marked = is_original_ref(tool_call_ref)
+            raw_call_ref = tool_call_ref
+            if marked and tool_call_ref.startswith(PC_ORIGINAL_REF_PREFIX):
+                raw_call_ref = tool_call_ref[len(PC_ORIGINAL_REF_PREFIX):]
+            keyed_ref = keyed_file_reference(wire["run_id"], raw_call_ref, file_retry_fingerprint)
+            if marked:
+                keyed_ref = mark_original_ref(keyed_ref)
+        except (KeyError, ValueError, AttributeError):
             return _error(422, "oracle_mesh_file_call_invalid")
     session, uid, workspace_id = trusted_owner
     if (

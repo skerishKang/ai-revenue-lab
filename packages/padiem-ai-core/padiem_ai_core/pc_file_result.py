@@ -45,7 +45,8 @@ def mark_original_ref(value: str) -> str:
 
 def is_original_ref(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(
-        r"orig_[A-Za-z0-9_-]{1,80}:pc_file_exchange:[0-9a-f]{24}", value
+        r"orig_(?:[A-Za-z0-9_-]{1,80}:pc_file_exchange:[0-9a-f]{24}"
+        r"|chat_pcq_[0-9a-f]{24,32}:read_file:[0-9a-f]{24,64})", value
     ) is not None
 
 
