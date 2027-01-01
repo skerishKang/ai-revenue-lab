@@ -192,6 +192,45 @@ async function topVerse(dev) {
   });
 }
 
+/* 화면 맨 위 줄의 글자가 그 문단 전체 글자에서 몇 번째인지.
+   같은 locator 의 조각을 모두 이어 붙인 글을 기준으로 센다. */
+async function topCharPosition(dev) {
+  return dev.p.evaluate(() => {
+    const inner = document.querySelector('.paper-inner');
+    if (!inner) return null;
+    const box = inner.getBoundingClientRect();
+    const topLine = box.top + 26;
+    const nodes = [...document.querySelectorAll('#readerPageBody [data-source-locator]')];
+    const hit = nodes.filter((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > topLine; })[0];
+    if (!hit) return null;
+    const locator = hit.dataset.sourceLocator || '';
+    const pieces = nodes.filter((el) => (el.dataset.sourceLocator || '') === locator);
+    const lens = pieces.map((el) => String(el.textContent || '').length);
+    const totalLen = lens.reduce((a, b) => a + b, 0);
+    const idx = pieces.indexOf(hit);
+    let before = 0;
+    for (let i = 0; i < idx; i++) before += lens[i];
+    const r = hit.getBoundingClientRect();
+    const within = Math.min(1, Math.max(0, (topLine - r.top) / Math.max(1, r.height)));
+    return {
+      locator,
+      chars: Math.round(before + within * (lens[idx] || 0)),
+      totalLen,
+      pieces: pieces.length,
+      pieceIndex: idx
+    };
+  });
+}
+
+/* 글자 위치가 얼마나 떨어졌는지. 기준은 그 문단 글자 수의 10% 또는 80자 이하. */
+function charsClose(saved, opened) {
+  if (!saved || !opened) return { ok: false, diff: null, limit: null };
+  const limit = Math.max(80, Math.ceil(saved.totalLen * 0.1));
+  const diff = Math.abs(saved.chars - opened.chars);
+  const ok = saved.locator === opened.locator && diff <= limit;
+  return { ok, diff, limit };
+}
+
 /* 저장한 절이 지금 화면 안에 보이는지. */
 async function verseVisible(dev, locator) {
   return dev.p.evaluate((loc) => {
@@ -504,7 +543,18 @@ async function runCase(t, srv, item, index) {
       await shot(dst, name);
       row.capture.push(name);
     }
-    Object.assign(row, await judgeOpened(dst, row.saved, row.opened));
+    if (book.kind === 'book') {
+      /* 글로 쓴 책은 같은 locator 가 여러 조각으로 나뉘므로 글자 위치로 판정한다. */
+      const judged = charsClose(row.savedChars, row.openedChars);
+      row.same = judged.ok;
+      row.pass = judged.ok;
+      row.endException = false;
+      row.charDiff = judged.diff;
+      row.charLimit = judged.limit;
+      if (!judged.ok) row.note = `글자 위치 차이 ${judged.diff} (기준 ${judged.limit} 이하)`;
+    } else {
+      Object.assign(row, await judgeOpened(dst, row.saved, row.opened));
+    }
   } catch (error) {
     row.note = `못 잼: ${String((error && error.message) || error).split('\n')[0]}`;
     row.same = false;
@@ -545,7 +595,7 @@ test('#10601 (가) 두 기기 이어 보기 자리 · 12가지 + 글자 크기 3
     rows.push(await runCase(t, srv, item, i));
   }
   console.log('#10601 이어 보기 표');
-  console.log('번호 | 책 | 자리 | 방향 | 저장한 절(화면 맨 위) | 연 절(화면 맨 위) | 저장 scrollRatio | 저장 canonicalLocator | 연 뒤 scrollRatio | 본문 높이 저장→열기 | 같음 | 비고');
+  console.log('번호 | 책 | 자리 | 방향 | 저장한 절(화면 맨 위) | 연 절(화면 맨 위) | 저장 scrollRatio | 저장 canonicalLocator | 연 뒤 scrollRatio | 본문 높이 저장→열기 | 조각 저장→열기 | 글자 저장→열기 | 같음 | 비고');
   for (const row of rows) {
     console.log([
       row.no, row.book, `${Math.round(row.ratio * 100)}%`, row.dir,
@@ -554,6 +604,8 @@ test('#10601 (가) 두 기기 이어 보기 자리 · 12가지 + 글자 크기 3
       row.savedLocator || '-',
       row.afterRatio === null ? '-' : Number(row.afterRatio).toFixed(4),
       row.heightSave == null ? '-' : `${row.heightSave}→${row.heightOpen ?? '-'}`,
+      row.savedChars ? `${row.savedChars.pieces}→${row.openedChars ? row.openedChars.pieces : '-'}` : '-',
+      row.savedChars ? `${row.savedChars.chars}→${row.openedChars ? row.openedChars.chars : '-'} (차이 ${row.charDiff == null ? '-' : row.charDiff}, 기준 ${row.charLimit == null ? '-' : row.charLimit})` : '-',
       row.same ? '같음' : (row.endException ? '끝 예외(통과)' : '다름'),
       row.note || (row.onServer ? '서버에 기록 있음' : '서버 기록 없음')
     ].join(' | '));
@@ -695,7 +747,7 @@ test('#10601 (가2b) 스크롤 없이 번갈아 열기 : B 저장 → A, B, A, B
 /* ---------- (가4) 긴 문단 중간 ---------- */
 
 test('#10601 (가4) 긴 문단 중간에서 저장하고 다른 기기에서 열기', { timeout: 1200000 }, async (t) => {
-  const lines = [];
+  const rowsChars = [];
   const wrong = [];
   for (const dir of ['A→B', 'B→A']) {
     const srv = server();
@@ -721,25 +773,178 @@ test('#10601 (가4) 긴 문단 중간에서 저장하고 다른 기기에서 열
       return { locator: best.el.dataset.sourceLocator || '', height: best.height, clamped: wanted > max };
     });
     await src.p.waitForTimeout(800);
-    const saved = await topVerse(src);
+    const savedChars = await topCharPosition(src);
     await leaveReaderByLibraryButton(src);
     await syncNow(src);
     const dst = await device(t, srv, VIEW[to]);
     await syncNow(dst);
     await openByContinueButton(dst, book);
-    const opened = await topVerse(dst);
-    const diff = Math.abs((saved ? saved.offset : 0) - (opened ? opened.offset : 1));
-    const sameLocator = !!(saved && opened && saved.locator === opened.locator);
-    const judged = await judgeOpened(dst, saved, opened);
-    const ok = (sameLocator && diff <= 0.15) || judged.endException;
-    lines.push(`${dir} | 문단 ${saved ? saved.locator : '-'} 높이 ${placed ? Math.round(placed.height) : '-'} | 저장 위치 ${saved ? saved.offset.toFixed(3) : '-'} | 연 위치 ${opened ? opened.offset.toFixed(3) : '-'} | 차이 ${diff.toFixed(3)} | ${ok ? '맞음' : '어긋남'}${judged.endException ? ' (장 끝 예외)' : ''}`);
-    if (!ok) wrong.push(dir);
+    const openedChars = await topCharPosition(dst);
+    const judged = charsClose(savedChars, openedChars);
+    rowsChars.push(`${dir} | 문단 ${savedChars ? savedChars.locator : '-'} 높이 ${placed ? Math.round(placed.height) : '-'} | 조각 ${savedChars ? savedChars.pieces : '-'}→${openedChars ? openedChars.pieces : '-'} | 글자 ${savedChars ? savedChars.chars : '-'}→${openedChars ? openedChars.chars : '-'} (문단 ${savedChars ? savedChars.totalLen : '-'}자) | 차이 ${judged.diff} | 기준 ${judged.limit} | ${judged.ok ? '맞음' : '어긋남'}`);
+    if (!judged.ok) wrong.push(dir);
   }
   console.log('#10601 문단 중간 표');
   console.log('방향 | 문단 | 저장 위치 | 연 위치 | 차이 | 결과');
   for (const line of lines) console.log(line);
   console.log(`#10601 문단 중간 어긋남 ${wrong.length} / ${lines.length}`);
   assert.equal(wrong.length, 0, `기대값: 문단 안 위치 차이 0.15 이하 (어긋남 ${wrong.length})\n${lines.join('\n')}`);
+});
+
+/* ---------- (가7) 여러 조각으로 나뉜 긴 문단 ---------- */
+
+/* 여러 조각짜리 문단의 마지막 조각을 화면 맨 위에 둔다. */
+async function placeLastPiece(dev, pick) {
+  return dev.p.evaluate((pickIndex) => {
+    const inner = document.querySelector('.paper-inner');
+    const nodes = [...document.querySelectorAll('#readerPageBody [data-source-locator]')];
+    const groups = new Map();
+    for (const el of nodes) {
+      const loc = el.dataset.sourceLocator || '';
+      if (!loc) continue;
+      if (!groups.has(loc)) groups.set(loc, []);
+      groups.get(loc).push(el);
+    }
+    const multi = [...groups.entries()].filter(([, els]) => els.length >= 2).map(([loc, els]) => ({ loc, els }));
+    if (!multi.length) return null;
+    const chosen = multi[Math.min(pickIndex, multi.length - 1)];
+    const last = chosen.els[chosen.els.length - 1];
+    const innerTop = inner.getBoundingClientRect().top;
+    const top = last.getBoundingClientRect().top - innerTop + inner.scrollTop;
+    const h = last.getBoundingClientRect().height;
+    const max = Math.max(0, inner.scrollHeight - inner.clientHeight);
+    const wanted = top + Math.min(10, h * 0.2) - 26;
+    inner.scrollTop = Math.min(max, Math.max(0, wanted));
+    inner.dispatchEvent(new Event('scroll'));
+    return { locator: chosen.loc, pieces: chosen.els.length, height: h, clamped: wanted > max };
+  }, pick);
+}
+
+test('#10601 (가7) 여러 조각으로 나뉜 긴 문단의 마지막 조각에서 저장하고 다른 기기에서 열기', { timeout: 1800000 }, async (t) => {
+  const book = BOOKS['아이네이스 1권'];
+  const rows = [];
+  const wrong = [];
+  const push = (row) => {
+    rows.push(row);
+    if (!row.ok) wrong.push(row);
+  };
+
+  /* 1) 양쪽 방향, 문단 2개씩 */
+  for (const dir of ['A→B', 'B→A']) {
+    for (let pick = 0; pick < 2; pick++) {
+      const srv = server();
+      const [from, to] = dir.split('→');
+      const src = await device(t, srv, VIEW[from]);
+      await enterFlow(src, book);
+      const placed = await placeLastPiece(src, pick);
+      await src.p.waitForTimeout(800);
+      const savedChars = await topCharPosition(src);
+      const savedVerse = await topVerse(src);
+      const capName = `10601-pieces-saved-${dir.replace('→', 'to')}-${pick + 1}.png`;
+      await shot(src, capName);
+      await leaveReaderByLibraryButton(src);
+      await syncNow(src);
+      const dst = await device(t, srv, VIEW[to]);
+      await syncNow(dst);
+      await openByContinueButton(dst, book);
+      const openedChars = await topCharPosition(dst);
+      const openedVerse = await topVerse(dst);
+      await shot(dst, `10601-pieces-opened-${dir.replace('→', 'to')}-${pick + 1}.png`);
+      const judged = charsClose(savedChars, openedChars);
+      const enoughPieces = !!(savedChars && savedChars.pieces >= 2);
+      push({
+        kind: '조각 저장→열기', dir, locator: savedChars ? savedChars.locator : '-',
+        savedPieces: savedChars ? savedChars.pieces : 0, openedPieces: openedChars ? openedChars.pieces : 0,
+        savedChars: savedChars ? savedChars.chars : '-', openedChars: openedChars ? openedChars.chars : '-',
+        totalLen: savedChars ? savedChars.totalLen : '-', diff: judged.diff, limit: judged.limit,
+        savedTop: verseText(savedVerse), openedTop: verseText(openedVerse),
+        ok: judged.ok && enoughPieces,
+        note: enoughPieces ? '' : `저장할 때 조각이 ${savedChars ? savedChars.pieces : 0}개라 여러 조각 문단이 아님`
+      });
+    }
+  }
+
+  /* 2) 같은 자리에서 글자를 가장 크게 바꾼 직후와 다시 연 뒤 */
+  {
+    const srv = server();
+    const src = await device(t, srv, VIEW.A);
+    await enterFlow(src, book);
+    await placeLastPiece(src, 0);
+    await src.p.waitForTimeout(800);
+    const savedChars = await topCharPosition(src);
+    await leaveReaderByLibraryButton(src);
+    await syncNow(src);
+    const dst = await device(t, srv, VIEW.B);
+    await syncNow(dst);
+    await openByContinueButton(dst, book);
+    const before = await topCharPosition(dst);
+    await setFontSize(dst, 'xl');
+    await dst.p.waitForTimeout(500);
+    const after = await topCharPosition(dst);
+    const h1 = await flowHeight(dst);
+    await leaveReaderByLibraryButton(dst);
+    await syncNow(dst);
+    await boot(dst);
+    await openByContinueButton(dst, book);
+    const reopened = await topCharPosition(dst);
+    const h2 = await flowHeight(dst);
+    const j1 = charsClose(savedChars, after);
+    const j2 = charsClose(savedChars, reopened);
+    push({
+      kind: '글자 크게 직후', dir: 'A→B', locator: savedChars ? savedChars.locator : '-',
+      savedPieces: savedChars ? savedChars.pieces : 0, openedPieces: after ? after.pieces : 0,
+      savedChars: savedChars ? savedChars.chars : '-', openedChars: after ? after.chars : '-',
+      totalLen: savedChars ? savedChars.totalLen : '-', diff: j1.diff, limit: j1.limit,
+      savedTop: '-', openedTop: `높이 ${h1}`, ok: j1.ok && (savedChars ? savedChars.pieces >= 2 : false),
+      note: j1.ok ? '' : '글자를 바꾼 직후 자리가 밀림'
+    });
+    push({
+      kind: '글자 크게 다시 연 뒤', dir: 'A→B', locator: savedChars ? savedChars.locator : '-',
+      savedPieces: savedChars ? savedChars.pieces : 0, openedPieces: reopened ? reopened.pieces : 0,
+      savedChars: savedChars ? savedChars.chars : '-', openedChars: reopened ? reopened.chars : '-',
+      totalLen: savedChars ? savedChars.totalLen : '-', diff: j2.diff, limit: j2.limit,
+      savedTop: '-', openedTop: `높이 ${h2}`, ok: j2.ok,
+      note: j2.ok ? '' : '다시 연 뒤 자리가 밀림'
+    });
+    for (const d of [src, dst]) if (d.errors.length) push({ kind: '화면 오류', dir: '-', ok: false, note: d.errors[0].split('\n')[0] });
+  }
+
+  /* 3) 같은 자리에서 스크롤 없이 A, B, A, B 로 열기 */
+  {
+    const srv = server();
+    const A = await device(t, srv, VIEW.A);
+    const B = await device(t, srv, VIEW.B);
+    await enterFlow(B, book);
+    await placeLastPiece(B, 0);
+    await B.p.waitForTimeout(800);
+    const savedChars = await topCharPosition(B);
+    await leaveReaderByLibraryButton(B);
+    await syncNow(B);
+    for (const which of ['A', 'B', 'A', 'B']) {
+      const dev = which === 'A' ? A : B;
+      await syncNow(dev);
+      await openByContinueButton(dev, book);
+      const openedChars = await topCharPosition(dev);
+      const judged = charsClose(savedChars, openedChars);
+      await leaveReaderByLibraryButton(dev);
+      await syncNow(dev);
+      push({
+        kind: `스크롤 없이 ${which} 열기`, dir: 'B→' + which, locator: savedChars ? savedChars.locator : '-',
+        savedPieces: savedChars ? savedChars.pieces : 0, openedPieces: openedChars ? openedChars.pieces : 0,
+        savedChars: savedChars ? savedChars.chars : '-', openedChars: openedChars ? openedChars.chars : '-',
+        totalLen: savedChars ? savedChars.totalLen : '-', diff: judged.diff, limit: judged.limit,
+        savedTop: '-', openedTop: '-', ok: judged.ok, note: judged.ok ? '' : '스크롤 없이 열었는데 자리가 밀림'
+      });
+    }
+  }
+
+  console.log('#10601 여러 조각 문단 표');
+  console.log('경우 | 방향 | 문단 | 조각 저장→열기 | 글자 저장→열기 (문단 글자) | 차이 | 기준 | 결과 | 비고');
+  for (const row of rows) {
+    console.log([row.kind, row.dir, row.locator, `${row.savedPieces}→${row.openedPieces}`, `${row.savedChars}→${row.openedChars} (${row.totalLen})`, row.diff, row.limit, row.ok ? '맞음' : '어긋남', row.note].join(' | '));
+  }
+  console.log(`#10601 여러 조각 문단 어긋남 ${wrong.length} / ${rows.length}`);
+  assert.equal(wrong.length, 0, `기대값: 여러 조각 문단도 같은 글자 자리로 열린다 (어긋남 ${wrong.length})\n${wrong.map((r) => `${r.kind} ${r.dir} ${r.locator} ${r.savedChars}→${r.openedChars} ${r.note}`).join('\n')}`);
 });
 
 /* ---------- (가5) 새 칸이 없는 옛 기록 ---------- */
