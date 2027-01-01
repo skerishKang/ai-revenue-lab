@@ -1212,6 +1212,28 @@ def _broker_lines(context: PcWorkContext) -> list[str]:
     return ["로그인한 사용자·작업 공간을 확인하지 못해 등록 기기 목록을 조회하지 않았습니다."]
 
 
+def _connection_answer_lines(context: PcWorkContext) -> list[str]:
+    """Give connection questions the same owner-scoped observation as the UI.
+
+    Broker presence is informational only; these instructions must never turn
+    a status question into a PC command or imply execution permission.
+    """
+    if context.broker_status == _READY:
+        online = [device for device in context.devices
+                  if device.state == "CONNECTED" and device.usable]
+        if online:
+            labels = ", ".join(_device_label(device) for device in online[:_MAX_RENDERED_DEVICES])
+            return [f"연결 상태 질문은 등록 기기 목록 기준으로 답하세요. 현재 연결된 PC: {labels}. 상태만 답하고 PC 도구나 명령은 실행하지 마세요."]
+        if context.devices:
+            return ["연결 상태 질문에는 등록 기기가 모두 현재 오프라인이라고 답하세요. 상태만 답하고 PC 도구나 명령은 실행하지 마세요."]
+        return ["연결 상태 질문에는 연결된 PC가 없다고 답하고 PC 연결 화면에서 연결하도록 안내하세요. 상태만 답하고 PC 도구나 명령은 실행하지 마세요."]
+    if context.broker_status == _OFFLINE:
+        return ["연결 상태 질문에는 등록 기기가 현재 꺼져 있거나 연결이 끊긴 상태라고 답하세요. 상태만 답하고 PC 도구나 명령은 실행하지 마세요."]
+    if context.broker_status == _NO_DEVICE:
+        return ["연결 상태 질문에는 연결한 PC가 없다고 답하고 PC 연결 화면에서 연결하도록 안내하세요. 상태만 답하고 PC 도구나 명령은 실행하지 마세요."]
+    return ["연결 상태를 확인하지 못한 경우에만 확인할 수 없다고 답하세요. 상태 질문만으로 PC 도구나 명령은 실행하지 마세요."]
+
+
 def _execution_lines(context: PcWorkContext) -> list[str]:
     if context.offline_helper_away:
         return [
@@ -1294,6 +1316,7 @@ def render_pc_work_context(context: PcWorkContext) -> str:
         "확인은 도구 실행 시 서버가 다시 수행합니다.",
     ]
     lines.extend(_broker_lines(context))
+    lines.extend(_connection_answer_lines(context))
     if context.selection_auto_switched:
         lines.append(
             "저장된 PC가 오프라인이라 유일하게 연결된 PC를 이번 작업 대상으로 선택했습니다."

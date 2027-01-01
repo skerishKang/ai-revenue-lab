@@ -31,6 +31,7 @@ from .pc_file_write_direct import led_write_command, refused_change_path
 from padiem_ai_core.pc_action_verification import pc_written_bytes
 from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
 from .pc_document_parser_ready import paired_document_parser_ready
+from .pc_work_context import build_pc_work_context_text
 from .oracle_mesh_engine_output import (
     _engine_pc_job_response, _engine_pc_output_call, _engine_pc_result_body,
 )
@@ -188,6 +189,9 @@ async def _engine_pc_files_call(
         # the tools already speak; several arrive as a label list, and a call
         # must then name which one it means.
         labels = [root["label"] for root in roots]
+        connection_context = await build_pc_work_context_text(
+            request, owner_id=uid, selected_device_id=device_id,
+        )
         return _response({
             "ok": True,
             "roots": [{"label": label} for label in labels],
@@ -202,8 +206,9 @@ async def _engine_pc_files_call(
                     "name": labels[0] if len(labels) == 1 else (target.get("label") or "PC"),
                     "relative_path": ".",
                 },
-                "online_verified": False,
+                "online_verified": True,
             },
+            "connection_context": connection_context,
             "tools": _pc_files_context_tools(scope_claim),
             "run_id": payload["run_id"],
         })

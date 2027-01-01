@@ -1010,11 +1010,14 @@ def test_chat_lane_refuses_a_stale_screen_selection_against_the_saved_target():
 class _MainSource:
     configured = True
 
-    def __init__(self, rows):
+    def __init__(self, rows, raises=False):
         self.rows = rows
+        self.raises = raises
 
     async def list_devices(self, *, owner_id, workspace_id, now):
         del owner_id, workspace_id, now
+        if self.raises:
+            raise RuntimeError("directory unavailable")
         return self.rows
 
 
@@ -1055,6 +1058,34 @@ def test_two_usable_devices_are_never_silently_selected():
     assert context.target_device_id is None
     text = render_pc_work_context(context)
     assert "여러 대" in text and "임의로 하나를 고르지 말고" in text
+
+
+def test_connection_question_guidance_covers_online_offline_none_mixed_and_failure():
+    online = _main_resolve([_main_row("dev-a", "Own A")])
+    assert "현재 연결된 PC: Own A" in render_pc_work_context(online)
+    assert "명령은 실행하지 마세요" in render_pc_work_context(online)
+    assert "Own B" not in render_pc_work_context(online)
+
+    offline = _main_resolve([_main_row("dev-a", "Own A", state="OFFLINE", usable=False)])
+    assert "현재 꺼져 있거나 연결이 끊긴 상태" in render_pc_work_context(offline)
+
+    none = _main_resolve([])
+    assert "연결한 PC가 없다고 답하고" in render_pc_work_context(none)
+
+    mixed = _main_resolve([
+        _main_row("dev-a", "Own A"),
+        _main_row("dev-b", "Own B", state="OFFLINE", usable=False),
+    ])
+    mixed_text = render_pc_work_context(mixed)
+    assert "현재 연결된 PC: Own A" in mixed_text
+    assert "Own B" not in "현재 연결된 PC:" + mixed_text.split("현재 연결된 PC:", 1)[1].split(".", 1)[0]
+
+    failed = asyncio.run(resolve_pc_work_context(
+        SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+            claw_device_directory_source=_MainSource([], raises=True),
+        ))), owner_id="usr_owner", workspace_id="ws-1", session_id="sess_main",
+    ))
+    assert "확인하지 못한 경우에만" in render_pc_work_context(failed)
 
 
 def test_paused_and_offline_are_distinct_states():
