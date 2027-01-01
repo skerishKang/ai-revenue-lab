@@ -27,8 +27,10 @@ from .oracle_mesh_pc_attachment import (
     new_attachment_transfer_token,
 )
 from .oracle_mesh_pc_paths import _pc_files_pick_root
-from .oracle_mesh_pc_write import PC_WRITE_ACCOUNT_PREFIX, _pc_backup_dir
-from .pc_file_write_direct import led_attachment_chunk, led_attachment_commit, refused_change_path
+from .oracle_mesh_pc_write import PC_WRITE_ACCOUNT_PREFIX, _pc_backup_dir, _pc_write_command
+from .pc_file_write_direct import (
+    led_attachment_chunk, led_attachment_commit, led_write_command, refused_change_path,
+)
 from .swallowed_failure_log import log_swallowed_failure
 from .tus_chat_attachment import ACCEPTED_MEDIA, ATTACHMENT_ID, chat_attachment_store
 from .tus_core import max_upload_bytes
@@ -249,6 +251,25 @@ async def queue_attachment_commands(
         return None, _failure("pc_path_invalid", "저장할 파일 이름이 올바르지 않습니다.")
     backup_dir = _pc_backup_dir(root, datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     chunks = attachment_chunks_at(loaded["body"])
+    folder = relative.rpartition("/")[0]
+    if chat_save is not None and folder:
+        # A piece is refused when its folder is not there. Chat makes the folder the owner named
+        # first; on one that already exists this step changes nothing.
+        command = led_write_command(
+            _pc_write_command, op="mkdir", root=root, target=target_path.rpartition("/")[0],
+            backup_dir=backup_dir, relative=folder,
+        )
+        try:
+            dispatched, failure = await _dispatch(
+                request, command=command, run_id=run_id, device_id=device_id,
+                trusted_owner=trusted_owner, target=target["target"],
+                call_ref=_call_ref(run_id, ref_token, "folder"),
+            )
+        except OSError as exc:
+            log_swallowed_failure(_LOG, event="mcp_pc_attachment", stage="folder_ack", exc=exc)
+            dispatched, failure = None, None
+        if failure is not None or dispatched is None:
+            return None, _failure("pc_attachment_chunk_failed", "PC로 첨부 조각을 보내지 못했습니다.")
     for offset, chunk in chunks:
         command = led_attachment_chunk(
             root=root,
