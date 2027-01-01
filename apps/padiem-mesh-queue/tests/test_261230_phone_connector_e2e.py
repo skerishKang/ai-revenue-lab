@@ -20,12 +20,12 @@ for path in (QUEUE, QUEUE.with_name("padiem-chat"), QUEUE.with_name("claw-connec
         sys.path.insert(0, str(path))
 
 from test_9124_helper_commands import OWNER, RUN, make_loop, _run  # noqa: E402
-from claw_connect.phone_files import MOVE_OP, SEARCH_OP, PhoneFilesExecutor, make_phone_execute  # noqa: E402
+from claw_connect.phone_files import COPY_OP, MOVE_OP, SEARCH_OP, PhoneFilesExecutor, make_phone_execute  # noqa: E402
 from claw_connect.phone_files import build_phone_request  # noqa: E402
 
 
 @pytest.mark.parametrize("results", [False, True], ids=["executor-result-path", "chat-result-path"])
-@pytest.mark.parametrize("action", ["list", "search", "read", "move"])
+@pytest.mark.parametrize("action", ["list", "search", "read", "move", "copy"])
 def test_phone_operation_roundtrip(make_loop, tmp_path, results, action):
     async def exercise():
         loop = make_loop(results=results)
@@ -46,6 +46,8 @@ def test_phone_operation_roundtrip(make_loop, tmp_path, results, action):
             "search": {"op": SEARCH_OP, "path": str(download), "name_contains": "note"},
             "read": {"op": "claw.pc.read_file", "path": str(source)},
             "move": {"op": MOVE_OP, "path": str(source), "destination": str(destination),
+                     "confirmed": True},
+            "copy": {"op": COPY_OP, "path": str(source), "destination": str(destination),
                      "confirmed": True},
         }[action]
         dispatch = await loop.stage(run=RUN)
@@ -77,11 +79,19 @@ def test_phone_operation_roundtrip(make_loop, tmp_path, results, action):
             assert [entry["name"] for entry in json.loads(output)["entries"]] == ["note.txt"]
         elif action == "read":
             assert output.decode("utf-8") == "phone connector round-trip"
-        else:
+        elif action == "move":
             moved = json.loads(output)
             assert moved["op"] == MOVE_OP and moved["from"] == str(source.resolve())
+        else:
+            copied = json.loads(output)
+            assert copied["op"] == COPY_OP and copied["from"] == str(source.resolve())
+
+        if action == "move":
             assert destination.read_text(encoding="utf-8") == "phone connector round-trip"
             assert not source.exists()
+        if action == "copy":
+            assert destination.read_text(encoding="utf-8") == "phone connector round-trip"
+            assert source.read_text(encoding="utf-8") == "phone connector round-trip"
         assert len(loop.messages()) == 1
         await loop.client.aclose()
 

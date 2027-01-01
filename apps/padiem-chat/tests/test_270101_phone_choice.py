@@ -80,6 +80,15 @@ def test_owner_pc_link_never_selects_a_phone():
     assert chosen.link["mesh_node_id"] == PC_NODE
 
 
+# -- (5) the engine copy tool is handed only for a phone -----------------------
+
+def test_copy_tool_is_listed_only_for_a_phone():
+    from app.oracle_mesh_engine_files import _pc_files_context_tools
+
+    assert "claw.pc.copy_file" in _pc_files_context_tools(None, phone=True)
+    assert "claw.pc.copy_file" not in _pc_files_context_tools(None, phone=False)
+
+
 def test_phone_is_retained_in_device_choice_candidates():
     phone = {"mesh_node_id": "phone-device", "label": "내 휴대폰", "device_kind": "phone"}
     pc = {"mesh_node_id": "pc-device", "label": "사무실", "device_kind": "pc"}

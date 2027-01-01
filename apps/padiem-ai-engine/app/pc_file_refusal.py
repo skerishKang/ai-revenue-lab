@@ -150,6 +150,7 @@ _PC_STEP_ARGUMENT_KEYS: dict[str, set[str]] = {
     # is optional, so its absence is the same as false.
     "edit": {"path", "old_text", "new_text", "replace_all"},
     "move": {"path", "destination"},
+    "copy": {"path", "destination"},
     # One folder, not one file: the same write lane and approval, one argument.
     "mkdir": {"path"},
 }
@@ -185,7 +186,7 @@ def _validate_pc_step_arguments(
         if set(arguments) == allowed - {"mode"}:
             arguments = {**arguments, "mode": "overwrite"}
     confirmed = False
-    if (op == "move" and isinstance(arguments, Mapping)
+    if (op in ("move", "copy") and isinstance(arguments, Mapping)
             and "confirmed" in arguments and allowed is not None):
         if arguments.get("confirmed") is not True:
             raise ToolHandlerError(
@@ -238,7 +239,7 @@ def _validate_pc_step_arguments(
         extra["old_text"] = old_text
         extra["new_text"] = new_text
         extra["replace_all"] = replace_all
-    if op == "move":
+    if op in ("move", "copy"):
         destination = arguments.get("destination")
         if (
             not isinstance(destination, str) or not destination or len(destination) > 2048
