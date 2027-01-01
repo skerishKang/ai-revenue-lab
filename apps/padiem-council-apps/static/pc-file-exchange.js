@@ -52,6 +52,39 @@
     return locale && typeof locale.text === "function" ? locale.text(key, variables) : key;
   }
 
+  // The server's error code chooses a fixed sentence here. Server words, paths and
+  // codes never reach the screen; only a failure this map does not know keeps the
+  // old "no answer" sentence.
+  const FAILURE_COPY = Object.freeze({
+    pc_file_access_denied: "pc-exchange-file-locked",
+    pc_file_read_failed: "pc-exchange-file-locked",
+    pc_write_access_denied: "pc-exchange-file-locked",
+    pc_file_changed_during_read: "pc-exchange-file-changed",
+    pc_file_too_large: "pc-exchange-file-too-large",
+    pc_files_output_too_large: "pc-exchange-file-too-large",
+    pc_image_too_large: "pc-exchange-file-too-large",
+    pc_file_not_found: "pc-exchange-file-not-found",
+    pc_dispatch_failed: "pc-exchange-pc-unavailable",
+    pc_dispatch_expired: "pc-exchange-pc-unavailable",
+    pc_file_download_stalled: "pc-exchange-pc-unavailable",
+    pc_file_binary_not_supported: "pc-exchange-file-unsupported",
+    pc_file_format_unsupported: "pc-exchange-file-unsupported",
+    pc_reference_unreadable: "pc-exchange-file-unsupported",
+    legacy_hwp_unsupported: "pc-exchange-file-unsupported",
+  });
+
+  const WRITE_REASON_COPY = Object.freeze({
+    access_denied: "pc-exchange-file-locked",
+  });
+
+  function failureCopy(code, fallback) {
+    return (code && FAILURE_COPY[code]) || fallback || "pc-exchange-no-answer";
+  }
+
+  function errorCodeOf(body) {
+    return body && body.error && body.error.code;
+  }
+
   function element(tag, className, text) {
     const node = root.document.createElement(tag);
     if (className) node.className = className;
@@ -204,7 +237,7 @@
         done();
         return;
       }
-      refused("pc-exchange-no-answer");
+      refused(failureCopy(errorCodeOf(body), "pc-exchange-no-answer"));
       return;
     }
   }
@@ -587,7 +620,7 @@
       refused("pc-exchange-no-answer");
       return;
     }
-    const code = answer.body && answer.body.error && answer.body.error.code;
+    const code = errorCodeOf(answer.body);
     if (code === "pc_link_selection_required") {
       askForPc((answer.body.links || []).filter((link) => link && link.link_id), settings.retry);
       return;
@@ -602,7 +635,7 @@
     }
     hideChoices();
     if (answer.status !== 200 || !answer.body || answer.body.ok !== true) {
-      refused("pc-exchange-no-answer");
+      refused(failureCopy(code, "pc-exchange-no-answer"));
       return;
     }
     state.dispatchId = answer.body.dispatch_id;
@@ -771,7 +804,7 @@
         void start(SAVE, payload, (body) => {
           const saved = body.saved || {};
           if (body.ok !== true) {
-            refused("pc-exchange-save-failed");
+            refused(WRITE_REASON_COPY[saved.reason] || "pc-exchange-save-failed");
             return;
           }
           close();
@@ -826,7 +859,8 @@
         const folder = state.path === "." ? "" : state.path.replace(/\/+$/, "") + "/";
         void start(MOVE, { path: state.chosenPath, destination: folder + wanted }, (body) => {
           if (body.ok !== true) {
-            refused("pc-exchange-move-failed");
+            const saved = body.saved || {};
+            refused(WRITE_REASON_COPY[saved.reason] || "pc-exchange-move-failed");
             return;
           }
           close();
@@ -837,7 +871,8 @@
         if (!state.chosenPath) return;
         void start(DELETE, { path: state.chosenPath }, (body) => {
           if (body.ok !== true) {
-            refused("pc-exchange-delete-failed");
+            const saved = body.saved || {};
+            refused(WRITE_REASON_COPY[saved.reason] || "pc-exchange-delete-failed");
             return;
           }
           close();
