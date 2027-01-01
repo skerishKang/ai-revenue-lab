@@ -1088,6 +1088,59 @@ def test_connection_question_guidance_covers_online_offline_none_mixed_and_failu
     assert "확인하지 못한 경우에만" in render_pc_work_context(failed)
 
 
+@pytest.mark.parametrize("rows,expected_status,expected_online", [
+    ([_main_row("node-1", "Own A")], "configured", True),
+    ([_main_row("node-1", "Own A", state="OFFLINE", usable=False)], "offline", False),
+    ([], "not_connected", False),
+    ([_main_row("node-1", "Own A"), _main_row("node-2", "Own B", state="OFFLINE", usable=False)], "configured", True),
+    (None, "unknown", False),
+])
+def test_engine_pc_context_reports_owner_connection_without_dispatch(monkeypatch, rows, expected_status, expected_online):
+    import hashlib, hmac, time
+    import app.oracle_mesh_engine_files as engine_files
+    import app.oracle_mesh_dispatch as mesh_dispatch
+    from _support.pc_read_dispatch import (
+        _state, _History, _SignedRequest, _context_payload, OWNER, RUN, SUBJECT,
+    )
+    history = _History()
+    state = _state(monkeypatch, history=history)
+    state.oracle_mesh_legacy_map_lane = False
+    class LinkStore:
+        async def links_for_owner(self, *, user_id):
+            if rows == []:
+                return []
+            if user_id != OWNER:
+                return []
+            nodes = [row["deviceId"] for row in rows] if rows is not None else ["node-1"]
+            return [{"link_id":"link-own", "mesh_node_id":node, "label":"Own A",
+                     "roots":[{"root_ref":"r", "label":"Docs", "path":"C:/docs", "state":"active"}]}
+                    for node in nodes]
+        async def list_helper_update_preferences(self, *, user_id):
+            return ([{"link_id":"link-own", "mesh_node_id":row["deviceId"]} for row in rows]
+                    if user_id == OWNER and rows is not None else [])
+    state.pc_device_pairing_store = LinkStore()
+    state.control_plane_identity_authority.resolve_connector_owner_scope = (
+        lambda *, session_id: asyncio.sleep(0, result={"account_ref":"account-1", "workspace_ref":"connector-ws-1"})
+    )
+    state.claw_device_directory_source = _MainSource([], raises=(rows is None)) if rows is None else _MainSource(rows)
+    state.mesh_device_presence_store = None
+    sent = []
+    async def no_pc_send(*args, **kwargs):
+        sent.append(1)
+        raise AssertionError("context must not dispatch")
+    monkeypatch.setattr(engine_files, "dispatch_oracle_mesh_file_read_intent", no_pc_send)
+    monkeypatch.setattr(mesh_dispatch, "_resolve_memory_workspace", lambda *a: "connector-ws-1")
+    request = _SignedRequest(state, _context_payload(subject_id=SUBJECT, run_id=RUN, device_id="node-1"))
+    response = asyncio.run(engine_files._engine_pc_files_call(request, product="chat"))
+    body = json.loads(response.body)
+    assert response.status_code == 200, body
+    assert body["device"]["status"] == expected_status
+    assert body["device"]["online_verified"] is expected_online
+    assert sent == []
+    if rows is not None and len(rows) > 1:
+        assert "Own B" not in json.dumps(body["device"])
+
+
 def test_paused_and_offline_are_distinct_states():
     paused = _main_resolve([_main_row("device-1", "PC-A", usagePaused=True)])
     assert paused.status == "paused"

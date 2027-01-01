@@ -31,7 +31,7 @@ from .pc_file_write_direct import led_write_command, refused_change_path
 from padiem_ai_core.pc_action_verification import pc_written_bytes
 from .oracle_mesh_pc_walk import list_pc_page, search_pc_page
 from .pc_document_parser_ready import paired_document_parser_ready
-from .pc_work_context import build_pc_work_context_text
+from .pc_work_context import resolve_pc_work_context
 from .oracle_mesh_engine_output import (
     _engine_pc_job_response, _engine_pc_output_call, _engine_pc_result_body,
 )
@@ -189,9 +189,20 @@ async def _engine_pc_files_call(
         # the tools already speak; several arrive as a label list, and a call
         # must then name which one it means.
         labels = [root["label"] for root in roots]
-        connection_context = await build_pc_work_context_text(
-            request, owner_id=uid, selected_device_id=device_id,
+        connection_context = await resolve_pc_work_context(
+            request, owner_id=uid, workspace_id=resolved["workspace_ref"], selected_device_id=device_id,
+            execution_device_id=device_id,
         )
+        selected_rows = [row for row in connection_context.devices
+                         if row.device_id == device_id]
+        online = any(row.state == "CONNECTED" and row.usable for row in selected_rows)
+        offline = bool(selected_rows)
+        if connection_context.broker_status == "read_failed" or not connection_context.verified:
+            device_status = "unknown"
+        elif connection_context.broker_status == "no_device":
+            device_status = "not_connected"
+        else:
+            device_status = "configured" if online else "offline" if offline else "not_connected"
         return _response({
             "ok": True,
             "roots": [{"label": label} for label in labels],
@@ -201,14 +212,13 @@ async def _engine_pc_files_call(
             "delegation_roots": [{"label": root["label"], "path": root["path"]} for root in roots],
             "device": {
                 "device_id": device_id,
-                "status": "configured",
+                "status": device_status,
                 "folder": {
                     "name": labels[0] if len(labels) == 1 else (target.get("label") or "PC"),
                     "relative_path": ".",
                 },
-                "online_verified": True,
+                "online_verified": online,
             },
-            "connection_context": connection_context,
             "tools": _pc_files_context_tools(scope_claim),
             "run_id": payload["run_id"],
         })
