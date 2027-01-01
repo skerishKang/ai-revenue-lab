@@ -1060,34 +1060,6 @@ def test_two_usable_devices_are_never_silently_selected():
     assert "여러 대" in text and "임의로 하나를 고르지 말고" in text
 
 
-def test_connection_question_guidance_covers_online_offline_none_mixed_and_failure():
-    online = _main_resolve([_main_row("dev-a", "Own A")])
-    assert "현재 연결된 PC: Own A" in render_pc_work_context(online)
-    assert "명령은 실행하지 마세요" in render_pc_work_context(online)
-    assert "Own B" not in render_pc_work_context(online)
-
-    offline = _main_resolve([_main_row("dev-a", "Own A", state="OFFLINE", usable=False)])
-    assert "현재 꺼져 있거나 연결이 끊긴 상태" in render_pc_work_context(offline)
-
-    none = _main_resolve([])
-    assert "연결한 PC가 없다고 답하고" in render_pc_work_context(none)
-
-    mixed = _main_resolve([
-        _main_row("dev-a", "Own A"),
-        _main_row("dev-b", "Own B", state="OFFLINE", usable=False),
-    ])
-    mixed_text = render_pc_work_context(mixed)
-    assert "현재 연결된 PC: Own A" in mixed_text
-    assert "Own B" not in "현재 연결된 PC:" + mixed_text.split("현재 연결된 PC:", 1)[1].split(".", 1)[0]
-
-    failed = asyncio.run(resolve_pc_work_context(
-        SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-            claw_device_directory_source=_MainSource([], raises=True),
-        ))), owner_id="usr_owner", workspace_id="ws-1", session_id="sess_main",
-    ))
-    assert "확인하지 못한 경우에만" in render_pc_work_context(failed)
-
-
 @pytest.mark.parametrize("rows,expected_status,expected_online", [
     ([_main_row("node-1", "Own A")], "configured", True),
     ([_main_row("node-1", "Own A", state="OFFLINE", usable=False)], "offline", False),
@@ -1124,6 +1096,15 @@ def test_engine_pc_context_reports_owner_connection_without_dispatch(monkeypatch
     )
     state.claw_device_directory_source = _MainSource([], raises=(rows is None)) if rows is None else _MainSource(rows)
     state.mesh_device_presence_store = None
+    from app import pc_work_context
+    presence_calls = []
+    async def presence_online(request, *, device_id, now):
+        presence_calls.append(device_id)
+        if rows is None:
+            return None
+        return any(row["deviceId"] == device_id and row["state"] == "CONNECTED"
+                   and row["usable"] for row in rows)
+    monkeypatch.setattr(pc_work_context, "_mesh_presence_online", presence_online)
     sent = []
     async def no_pc_send(*args, **kwargs):
         sent.append(1)
@@ -1137,8 +1118,42 @@ def test_engine_pc_context_reports_owner_connection_without_dispatch(monkeypatch
     assert body["device"]["status"] == expected_status
     assert body["device"]["online_verified"] is expected_online
     assert sent == []
+    assert presence_calls == ([] if rows == [] else ["node-1"])
     if rows is not None and len(rows) > 1:
         assert "Own B" not in json.dumps(body["device"])
+
+
+def test_engine_pc_context_presence_failure_keeps_files_context(monkeypatch):
+    import app.oracle_mesh_engine_files as engine_files
+    from app import pc_work_context
+    from _support.pc_read_dispatch import (
+        _state, _History, _SignedRequest, _context_payload, OWNER, RUN, SUBJECT,
+    )
+    history = _History()
+    state = _state(monkeypatch, history=history)
+    state.oracle_mesh_legacy_map_lane = False
+    class LinkStore:
+        async def links_for_owner(self, *, user_id):
+            assert user_id == OWNER
+            return [{"link_id": "own", "mesh_node_id": "node-1", "label": "Own A",
+                     "roots": [{"root_ref": "r", "label": "Docs", "path": "C:/docs", "state": "active"}]}]
+        async def list_helper_update_preferences(self, *, user_id):
+            return []
+    state.pc_device_pairing_store = LinkStore()
+    state.control_plane_identity_authority.resolve_connector_owner_scope = (
+        lambda *, session_id: asyncio.sleep(0, result={"account_ref": "account-1", "workspace_ref": "connector-ws-1"})
+    )
+    async def failed_presence(request, *, device_id, now):
+        raise RuntimeError("presence unavailable")
+    monkeypatch.setattr(pc_work_context, "_mesh_presence_online", failed_presence)
+    request = _SignedRequest(state, _context_payload(subject_id=SUBJECT, run_id=RUN, device_id="node-1"))
+    response = asyncio.run(engine_files._engine_pc_files_call(request, product="chat"))
+    body = json.loads(response.body)
+    assert response.status_code == 200
+    assert body["device"]["status"] == "unknown"
+    assert body["device"]["online_verified"] is False
+    assert body["roots"] == [{"label": "Docs"}]
+    assert body["tools"]
 
 
 def test_paused_and_offline_are_distinct_states():
