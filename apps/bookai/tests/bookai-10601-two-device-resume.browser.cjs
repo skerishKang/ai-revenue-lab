@@ -473,6 +473,11 @@ async function askOnce(dev, question) {
   await p.waitForFunction((head) => [...document.querySelectorAll('#chatThread .msg.ai:not(.sm-pending) .md-body')]
     .some((el) => String(el.innerText || '').includes(head)), AI_ANSWER.slice(0, 14), { timeout: 40000 });
   await p.waitForTimeout(700);
+  /* 화면에 보이는 기억 저장 단추를 누른다. */
+  await p.locator('#chatThread .msg.ai:not(.sm-pending) .save-ai-memory').last().click();
+  await p.waitForFunction(() => [...document.querySelectorAll('#chatThread .save-ai-memory')]
+    .some((b) => /기억 저장됨/.test(b.textContent || '')), null, { timeout: 15000 });
+  await p.waitForTimeout(400);
   if (await p.evaluate(() => document.body.classList.contains('ai-open'))) {
     await p.locator('.ai-panel .sheet-close').click();
     await p.waitForFunction(() => !document.body.classList.contains('ai-open'), null, { timeout: 15000 });
