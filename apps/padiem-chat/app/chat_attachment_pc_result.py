@@ -27,7 +27,22 @@ UNCONFIRMED_NAMES_PREFIX = "PC에서 저장 결과를 받지 못한 첨부: "
 
 
 def saved_answer(target_path: Any, size: int) -> str:
-    return f"PC에 저장하고 다시 읽어 확인했어요: {target_path} ({size}바이트)."
+    return (f"PC에 저장하고 다시 읽어 확인했어요: {target_path} "
+            f"({size}바이트, SHA-256 일치).")
+
+
+def existing_answer(target_path: Any) -> str:
+    return (f"PC에 같은 이름의 파일이 이미 있어서 덮어쓰지 않았어요: {target_path}. "
+            "다른 이름으로 저장할까요? 다른 이름을 적어 다시 보내 주세요.")
+
+
+def saved_failure_reason(output: Any) -> str | None:
+    """The PC's closed failure reason for one attachment save, if it reported one."""
+    account = parse_pc_write_account(output or "")
+    if not isinstance(account, Mapping) or account.get("ok") is not False:
+        return None
+    reason = account.get("reason")
+    return reason if isinstance(reason, str) and reason else None
 
 
 def failed_answer(name: str) -> str:
@@ -116,9 +131,11 @@ async def settle_attachment_result(
                 output, expected_bytes=operation.get("expected_bytes"),
                 expected_sha256=operation.get("expected_sha256"),
             )
+        existing = size is None and saved_failure_reason(output) == "target_exists"
         await settle_attachment_save(
             store, uid=dispatch["user_id"], run_id=dispatch["run_id"],
-            answer=(failed_answer(str(chat_save.get("name") or "첨부")) if size is None
+            answer=(existing_answer(chat_save.get("target_path")) if existing
+                    else failed_answer(str(chat_save.get("name") or "첨부")) if size is None
                     else saved_answer(chat_save.get("target_path"), size)),
             status="failed" if size is None else "completed",
         )
@@ -163,11 +180,13 @@ __all__ = [
     "ORIGINAL_UNAVAILABLE_PREFIX",
     "SAVE_TITLE_PREFIX",
     "UNCONFIRMED_NAMES_PREFIX",
+    "existing_answer",
     "failed_answer",
     "is_chat_save_part",
     "original_unavailable_answer",
     "run_result_reader",
     "saved_answer",
+    "saved_failure_reason",
     "saved_message_id",
     "settle_attachment_result",
     "settle_attachment_save",

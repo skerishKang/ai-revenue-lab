@@ -183,7 +183,7 @@ def test_an_inline_text_file_without_number_is_saved_as_it_is(monkeypatch):
         SAVE, DocumentAttachment(name="notes.txt", media_type="text/plain", text="hello")))
     assert told["turn_status"] == "complete"
     assert pc.saved_paths() == ["notes.txt"]
-    assert "Desktop/notes.txt (5바이트)" in told["answer"]
+    assert "Desktop/notes.txt (5바이트, SHA-256 일치)" in told["answer"]
 
 
 def test_an_inline_text_file_keeps_its_original_line_endings_and_bom(monkeypatch):
@@ -219,7 +219,7 @@ def test_one_inline_document_without_original_does_not_stop_the_other_file(monke
     txt = DocumentAttachment(name="notes.txt", media_type="text/plain", text="hello")
     told = asyncio.run(pc.ask(SAVE, txt, pdf))
     assert pc.saved_paths() == ["notes.txt"]
-    assert "Desktop/notes.txt (5바이트)" in told["answer"]
+    assert "Desktop/notes.txt (5바이트, SHA-256 일치)" in told["answer"]
     assert "report.pdf" in told["answer"]
     assert "원본을 읽을 수 없어 저장하지 못했" in told["answer"]
     assert told["failed_attachment_names"] == ["report.pdf"]
@@ -308,7 +308,7 @@ def test_a_save_that_ends_late_lands_in_the_conversation_once(monkeypatch, signe
 
     run_id, result = asyncio.run(turn())
     assert result["status"] == "completed" and result["answer_source"] == "pc_command_result"
-    assert "Desktop/a.txt (5바이트)" in result["answer"]
+    assert "Desktop/a.txt (5바이트, SHA-256 일치)" in result["answer"]
     assert "PADIEM_PC_ACCOUNT" not in result["answer"]
     told = [row for row in pc.shown() if row["role"] == "assistant"]
     assert [row["content"] for row in told] == [result["answer"]]

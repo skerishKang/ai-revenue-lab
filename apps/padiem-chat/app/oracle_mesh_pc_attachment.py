@@ -106,16 +106,18 @@ def attachment_chunk_command(
 
 def attachment_commit_command(
     *, root: str, target: str, backup_dir: str, relative: str, token: str,
-    expected_bytes: int, expected_sha256: str,
+    expected_bytes: int, expected_sha256: str, no_overwrite: bool = False,
 ) -> str:
     """Build the final command: verify temp, back up target, swap atomically.
 
     The PC hashes the assembled temporary file with ``Get-FileHash -Algorithm
     SHA256`` and compares both its length and digest with the expected values.
     Only an exact match reaches the backup and ``Move-Item -Force`` replace.
-    A mismatch (or any failure before the move) removes the temporary file and
-    leaves the target untouched. The target's own digest and length are then
-    observed into the account line so the server can compare them again.
+    With ``no_overwrite`` an existing target is refused as ``target_exists`` and
+    stays unchanged. A mismatch (or any failure before the move) removes the
+    temporary file and leaves the target untouched. The target's own digest and
+    length are then observed into the account line so the server can compare
+    them again.
     """
     expected_sha256 = str(expected_sha256).lower()
     if (len(expected_sha256) != 64
@@ -146,9 +148,11 @@ def attachment_commit_command(
         " $tempHash = (Get-FileHash -LiteralPath $temp -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant();"
         " if ($tempBytes -ne $expectedBytes -or $tempHash -ne $expectedSha)"
         " { $reason = 'attachment_verify_failed'; throw 'padiem attachment verify failed' };"
-        " if (Test-Path -LiteralPath $target -PathType Leaf)"
-        " { $source_to_keep = $target; " + backup_step + " };"
-        " Move-Item -LiteralPath $temp -Destination $target -Force;"
+        + (" if (Test-Path -LiteralPath $target -PathType Leaf)"
+           " { $reason = 'target_exists'; throw 'padiem target exists' };" if no_overwrite else
+           " if (Test-Path -LiteralPath $target -PathType Leaf)"
+           " { $source_to_keep = $target; " + backup_step + " };")
+        + " Move-Item -LiteralPath $temp -Destination $target -Force;"
         " $bytes = $expectedBytes; $ok = $true; $reason = $null"
         " } catch { if ($reason -eq 'failed') { $reason = 'path_invalid' };"
         " if ($temp -and (Test-Path -LiteralPath $temp -ErrorAction SilentlyContinue))"
