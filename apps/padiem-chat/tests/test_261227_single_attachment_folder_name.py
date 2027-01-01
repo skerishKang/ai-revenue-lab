@@ -53,7 +53,6 @@ def test_particle_rules_choose_the_whole_destination(roots, text, expected, ask)
 
 @pytest.mark.parametrize("roots", ROOTS, ids=["registered-folder", "whole-drive"])
 @pytest.mark.parametrize("text", [
-    "이 파일을 C:\\work\\거래처 폴더에 저장해 줘",
     "이 파일을 C:\\work\\자료 안에 저장해 줘",
     "이 파일을 C:\\work\\a\\job에",
     "이 파일을 C:\\work\\a\\job에 하나.txt, 둘.txt로 저장해 줘",

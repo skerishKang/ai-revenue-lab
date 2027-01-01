@@ -28,9 +28,11 @@ from .chat_attachment_pc_result import (
     ATTACHMENT_SAVE_ANSWER_FAILED,
     SAVE_TITLE_PREFIX,
     UNCONFIRMED_NAMES_PREFIX,
+    existing_answer,
     failed_answer,
     original_unavailable_answer,
     saved_answer,
+    saved_failure_reason,
     settle_attachment_save,
     verified_saved_bytes,
 )
@@ -56,6 +58,9 @@ _LOG = logging.getLogger(__name__)
 
 ATTACHMENT_SAVE_NEED_CLARIFY = (
     "첨부 원본을 그대로 저장할까요, 아니면 내용을 만들어 저장할까요?"
+)
+ATTACHMENT_SAVE_ANSWER_NO_FILE = (
+    "PC에 저장할 첨부 파일이 없어요. 저장할 파일을 붙여 다시 보내 주세요."
 )
 _PC_SAVE_DESTINATION = re.compile(
     r"(PC|pc|컴퓨터|바탕화면|폴더|다운로드|드라이브)", re.IGNORECASE,
@@ -266,8 +271,8 @@ async def _stage_run(
 async def _poll_dispatch(
     request: Any, store: Any, *, uid: str, run_id: str, job_id: str,
     loaded: Mapping[str, Any], target: Mapping[str, Any],
-) -> str | None:
-    """The saved answer once the PC proved it, or None when the save failed."""
+) -> dict[str, str] | None:
+    """The saved or refused answer once the PC proved it, or None on failure."""
     reader = getattr(store, "get_pc_output_dispatch_for_owner", None)
     if not callable(reader):
         return None
@@ -300,7 +305,11 @@ async def _poll_dispatch(
             size = verified_saved_bytes(
                 text, expected_bytes=loaded["size"], expected_sha256=loaded["sha256"],
             )
-            return None if size is None else saved_answer(target.get("target_path"), size)
+            if size is not None:
+                return {"status": "completed", "answer": saved_answer(target.get("target_path"), size)}
+            if saved_failure_reason(text) == "target_exists":
+                return {"status": "needs_confirmation", "answer": existing_answer(target.get("target_path"))}
+            return None
         if state not in {"pending", "received", "store_failed"}:
             return None
         await asyncio.sleep(RESULT_POLL_SECONDS)
@@ -326,6 +335,7 @@ def _turn_payload(request: Any, results: list[dict[str, Any]]) -> dict[str, Any]
     running = [item for item in results if item["status"] == "in_progress"]
     lines = [item["answer"] for item in settled]
     failed_names = [item["name"] for item in settled if item["status"] == "failed"]
+    needs = any(item["status"] == "needs_confirmation" for item in settled)
     answer = "\n".join([*lines, pc_wait_text("waiting", request)] if running else lines)
     payload: dict[str, Any] = {
         "orchestration": {
@@ -333,7 +343,8 @@ def _turn_payload(request: Any, results: list[dict[str, Any]]) -> dict[str, Any]
         },
         "answer": answer,
         "decision_status": None,
-        "turn_status": ("in_progress" if running else "failed" if failed_names else "complete"),
+        "turn_status": ("in_progress" if running else "needs_confirmation" if needs
+                        else "failed" if failed_names else "complete"),
     }
     if running:
         payload["pc_pending"] = True
@@ -400,12 +411,14 @@ async def _entry_result(
     unavailable: bool = False,
 ) -> dict[str, Any]:
     answer = None
+    status = "failed"
     if sent is not None:
         loaded, target, job_id = sent
         # An absent acknowledgment is not proof that no command was accepted.
         ended = False
+        result = None
         if job_id is not None:
-            ended, answer = await await_pc_dispatch(
+            ended, result = await await_pc_dispatch(
                 _poll_dispatch(request, store, uid=uid, run_id=run_id, job_id=job_id,
                                loaded=loaded, target=target),
                 wait_seconds=wait_seconds,
@@ -414,11 +427,15 @@ async def _entry_result(
             # Nothing is stored for a wait: the PC's own report ends this run.
             await _set_run_status(store, uid, run_id, "running")
             return {"status": "in_progress", "name": name, "run_id": run_id}
-    status = "failed" if answer is None else "completed"
+        if isinstance(result, Mapping):
+            status = str(result.get("status") or "failed")
+            answer = str(result.get("answer") or "") or None
     if answer is None:
+        status = "failed"
         answer = (original_unavailable_answer(name) if unavailable
                   else failed_answer(name))
-    await settle_attachment_save(store, uid=uid, run_id=run_id, answer=answer, status=status)
+    store_status = "completed" if status == "completed" else "failed"
+    await settle_attachment_save(store, uid=uid, run_id=run_id, answer=answer, status=store_status)
     return {"status": status, "name": name, "run_id": run_id, "answer": answer}
 
 
@@ -538,7 +555,7 @@ async def run_chat_attachment_pc_save(
         roots, user_text, [entry["name"] for entry in entries],
     )
     if unclear is not None:
-        return {"answer": plan_question(unclear), "turn_status": "needs_confirmation"}
+        return {"answer": plan_question(unclear, roots), "turn_status": "needs_confirmation"}
     for entry, path in zip(entries, paths, strict=True):
         entry["path"] = path
     if (await write_confirmation_required(request, uid)
@@ -582,13 +599,21 @@ async def maybe_pc_save_response(
 ):
     """One-line route hook: answer only when this turn saves an attachment to PC."""
     kind = attachment_save_kind(user_text, raw)
-    if not attachments or not uid or kind is None or kind == "transform":
+    if not uid or kind is None or kind == "transform":
         return None
     from starlette.responses import JSONResponse
 
     from .chat_attachment_links import keep_saved_turn
     from .history_reference import with_history_reference_header
 
+    if attachments is not None and not attachments:
+        if kind != "original":
+            return None
+        saved = {"answer": ATTACHMENT_SAVE_ANSWER_NO_FILE, "turn_status": "needs_confirmation"}
+        await record_plain_answer(store, uid, conversation_id, user_text, saved)
+        return with_history_reference_header(JSONResponse(saved), history_use)
+    if not attachments:
+        return None
     saved = await run_chat_attachment_pc_save(
         request, store=store, uid=uid, raw=raw, user_text=user_text,
         attachments=attachments, conversation_id=conversation_id,
@@ -603,6 +628,7 @@ async def maybe_pc_save_response(
 
 __all__ = [
     "ATTACHMENT_SAVE_ANSWER_FAILED",
+    "ATTACHMENT_SAVE_ANSWER_NO_FILE",
     "ATTACHMENT_SAVE_NEED_CLARIFY",
     "attachment_pc_save_request",
     "attachment_save_kind",

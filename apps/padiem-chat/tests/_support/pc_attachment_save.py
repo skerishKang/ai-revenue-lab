@@ -139,12 +139,14 @@ class PcSave:
                 self.late.append(part)
         return {"dispatch_id": row["dispatch_id"], "device_id": device_id, "expires_at": None}, None
 
-    async def report(self, part, *, ok: bool = True) -> int:
+    async def report(self, part, *, ok: bool = True, reason: str | None = None) -> int:
         """The PC's own signed result for one command, through the real route."""
         operation = part["operation"] or {}
         account = {"ok": ok, "op": "write", "verification": {
             "status": "observed", "target_sha256": operation.get("expected_sha256"),
             "target_bytes": operation.get("expected_bytes")} if ok else {"status": "unavailable"}}
+        if reason:
+            account["reason"] = reason
         text = "PADIEM_PC_ACCOUNT=" + base64.b64encode(
             json.dumps(account).encode()).decode() + "\n"
         self.outputs[part["dispatch_id"]] = text
