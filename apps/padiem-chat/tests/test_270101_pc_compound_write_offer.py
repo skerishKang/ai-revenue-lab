@@ -4,6 +4,7 @@ from __future__ import annotations
 from app.chat_pc_drive import pc_tools_for_turn
 from app import pc_first_decision as first
 from app.pc_first_decision import first_decision
+from app.model_first import pc_tools_for_context
 
 
 MIXED = r"내 PC D:\자료 폴더의 파일을 종류별 폴더로 나눠 줘"
@@ -18,6 +19,12 @@ def names(text):
 def test_compound_mutation_is_offered_for_both_requests():
     assert "files_write" in names(MIXED)
     assert "files_write" in names(QUOTES)
+
+
+def test_model_context_offers_write_for_ordinary_list_but_not_refusal():
+    context = {"pc_tools": {"allowed_scopes": ["files_list", "files_write"]}}
+    assert "files_write" in {t.name for t in pc_tools_for_context(context, "내 PC D 드라이브에 뭐 있어?")}
+    assert "files_write" not in {t.name for t in pc_tools_for_context(context, "바꾸지 말고 목록만 보여 줘")}
 
 
 def test_listing_and_explicit_refusal_stay_read_only():

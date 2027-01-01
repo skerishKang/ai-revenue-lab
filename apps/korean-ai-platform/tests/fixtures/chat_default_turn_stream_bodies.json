@@ -241,7 +241,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
+                "description": "Use only when the user wants to see the names in one drive or folder and that list alone is the whole request. If the same request asks to create, save, sort into folders, move, organize, or otherwise change files, do not use this tool; choose files_write instead."
               }
             },
             {
@@ -261,7 +261,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
+                "description": "Use only when the user wants to find, list or read files and no file or folder change is requested. If the same request also asks to create, save, sort into folders, move, organize, or otherwise change files, choose files_write instead."
               }
             },
             {
@@ -273,6 +273,17 @@
                   "properties": {}
                 },
                 "description": "Open, read, capture or interact with a public webpage in the user's verified PC work browser. Login, payment, posting and sending require a conversational confirmation before execution."
+              }
+            },
+            {
+              "type": "function",
+              "function": {
+                "name": "files_write",
+                "parameters": {
+                  "type": "object",
+                  "properties": {}
+                },
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. This also covers sorting several files into folders and reading files in order to save a new combined file. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],
@@ -369,7 +380,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
+                "description": "Use only when the user wants to see the names in one drive or folder and that list alone is the whole request. If the same request asks to create, save, sort into folders, move, organize, or otherwise change files, do not use this tool; choose files_write instead."
               }
             },
             {
@@ -389,7 +400,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
+                "description": "Use only when the user wants to find, list or read files and no file or folder change is requested. If the same request also asks to create, save, sort into folders, move, organize, or otherwise change files, choose files_write instead."
               }
             },
             {
@@ -401,6 +412,17 @@
                   "properties": {}
                 },
                 "description": "Open, read, capture or interact with a public webpage in the user's verified PC work browser. Login, payment, posting and sending require a conversational confirmation before execution."
+              }
+            },
+            {
+              "type": "function",
+              "function": {
+                "name": "files_write",
+                "parameters": {
+                  "type": "object",
+                  "properties": {}
+                },
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. This also covers sorting several files into folders and reading files in order to save a new combined file. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],
@@ -497,7 +519,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
+                "description": "Use only when the user wants to see the names in one drive or folder and that list alone is the whole request. If the same request asks to create, save, sort into folders, move, organize, or otherwise change files, do not use this tool; choose files_write instead."
               }
             },
             {
@@ -517,7 +539,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
+                "description": "Use only when the user wants to find, list or read files and no file or folder change is requested. If the same request also asks to create, save, sort into folders, move, organize, or otherwise change files, choose files_write instead."
               }
             },
             {
@@ -529,6 +551,17 @@
                   "properties": {}
                 },
                 "description": "Open, read, capture or interact with a public webpage in the user's verified PC work browser. Login, payment, posting and sending require a conversational confirmation before execution."
+              }
+            },
+            {
+              "type": "function",
+              "function": {
+                "name": "files_write",
+                "parameters": {
+                  "type": "object",
+                  "properties": {}
+                },
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. This also covers sorting several files into folders and reading files in order to save a new combined file. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],
@@ -627,7 +660,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
+                "description": "Use only when the user wants to see the names in one drive or folder and that list alone is the whole request. If the same request asks to create, save, sort into folders, move, organize, or otherwise change files, do not use this tool; choose files_write instead."
               }
             },
             {
@@ -647,7 +680,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
+                "description": "Use only when the user wants to find, list or read files and no file or folder change is requested. If the same request also asks to create, save, sort into folders, move, organize, or otherwise change files, choose files_write instead."
               }
             },
             {
@@ -669,7 +702,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. This also covers sorting several files into folders and reading files in order to save a new combined file. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],
@@ -766,7 +799,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
+                "description": "Use only when the user wants to see the names in one drive or folder and that list alone is the whole request. If the same request asks to create, save, sort into folders, move, organize, or otherwise change files, do not use this tool; choose files_write instead."
               }
             },
             {
@@ -786,7 +819,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
+                "description": "Use only when the user wants to find, list or read files and no file or folder change is requested. If the same request also asks to create, save, sort into folders, move, organize, or otherwise change files, choose files_write instead."
               }
             },
             {
@@ -808,7 +841,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. This also covers sorting several files into folders and reading files in order to save a new combined file. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],
@@ -905,7 +938,7 @@
                     "asks_for_several_things"
                   ]
                 },
-                "description": "List the files and folders inside one drive or one folder on the user's verified PC when the user only asks what is there."
+                "description": "Use only when the user wants to see the names in one drive or folder and that list alone is the whole request. If the same request asks to create, save, sort into folders, move, organize, or otherwise change files, do not use this tool; choose files_write instead."
               }
             },
             {
@@ -925,7 +958,7 @@
                     }
                   }
                 },
-                "description": "Find, list or read text files on the user's verified PC when the user asks about a file's content."
+                "description": "Use only when the user wants to find, list or read files and no file or folder change is requested. If the same request also asks to create, save, sort into folders, move, organize, or otherwise change files, choose files_write instead."
               }
             },
             {
@@ -947,7 +980,7 @@
                   "type": "object",
                   "properties": {}
                 },
-                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
+                "description": "Save, change, fix, move, rename or delete a file, or create a folder, on the user's verified PC when the user asks for it. This also covers sorting several files into folders and reading files in order to save a new combined file. The previous contents are kept as a backup, and the answer says which file changed and where the backup is."
               }
             }
           ],

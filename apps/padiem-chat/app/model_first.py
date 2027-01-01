@@ -50,6 +50,7 @@ def pc_tools_for_context(
         PC_WRITE_TOOL_DEFINITION,
         _write_words,
         pc_write_intent,
+        answered_text,
     )
     from .pc_yes_answer import change_tool
 
@@ -57,6 +58,13 @@ def pc_tools_for_context(
         tool for tool in CHAT_PC_TOOL_DEFINITIONS if tool.name in allowed
     )
     asked = change_tool(confirmation_text)
+    from .pc_command_confirmation import is_affirmative_reply
+    bare_yes_without_question = (
+        is_affirmative_reply(user_text)
+        and answered_text((), user_text) is None
+        and asked is None
+        and not pc_write_intent(confirmation_text)
+    )
     if asked == "files_edit" and asked in allowed:
         return (*tools, PC_EDIT_TOOL_DEFINITION)
     # Offering the write tool does not authorize a change; the Engine checks
@@ -64,7 +72,8 @@ def pc_tools_for_context(
     words = _write_words(user_text)
     refused = bool(words) and all(words)
     if "files_write" in allowed and (
-        asked is not None or pc_write_intent(confirmation_text) or not refused
+        not bare_yes_without_question
+        and (asked is not None or pc_write_intent(confirmation_text) or not refused)
     ):
         tools = tools + (PC_WRITE_TOOL_DEFINITION,)
     return tools

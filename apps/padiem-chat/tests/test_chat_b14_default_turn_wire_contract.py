@@ -54,7 +54,7 @@ PC_READ_SCOPES = ["query_drives", "files_list", "files", "browser"]
 #: scenario -> (user text, PC scopes the verified PC allows, or None for the
 #: connector set). The tools and the tool choice come from Chat's own code.
 TOOL_SCENARIOS = {
-    "pc_read_auto": ("내 PC에 어떤 드라이브가 있는지 알려줘", PC_READ_SCOPES),
+    "pc_read_auto": ("내 PC에 어떤 드라이브가 있는지 알려줘", [*PC_READ_SCOPES, "files_write"]),
     "pc_write_required": (
         "내 PC D 드라이브의 메모.txt 파일에 오늘 할 일을 저장해 줘",
         PC_READ_SCOPES + ["files_write"],
@@ -62,7 +62,7 @@ TOOL_SCENARIOS = {
     "connector_read": ("이번 주 일정과 최근 메일을 확인해 줘", None),
 }
 EXPECTED_TOOL_NAMES = {
-    "pc_read_auto": ["query_drives", "files_list", "files", "browser"],
+    "pc_read_auto": ["query_drives", "files_list", "files", "browser", "files_write"],
     "pc_write_required": ["query_drives", "files_list", "files", "browser", "files_write"],
     "connector_read": [
         "drive_read", "calendar_read", "gmail_search", "gmail_read",
