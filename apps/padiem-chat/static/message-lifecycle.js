@@ -362,7 +362,8 @@
   function turnStateLabel(status) { const item = TURN_STATE_CATALOG[status] || TURN_STATE_CATALOG.unknown; return text(item.ko, item.en); }
   function renderTurnStateChip(article, fields) {
     if (!article || typeof article.querySelector !== "function") return false;
-    const status = fields && typeof fields.turn_status === "string" && TURN_STATE_CATALOG[fields.turn_status] ? fields.turn_status : (article.dataset.lifecycle === "failed" ? "failed" : (fields && fields.done === true && typeof fields.answer === "string" && fields.answer.trim() ? "complete" : "unknown"));
+    const hasWorkEvidence = fields && (fields.pc_pending === true || (typeof fields.pending_run_id === "string" && fields.pending_run_id.trim()) || (typeof fields.run_id === "string" && fields.run_id.trim()) || (fields.tool && typeof fields.tool === "object"));
+    const status = fields && typeof fields.turn_status === "string" && TURN_STATE_CATALOG[fields.turn_status] ? fields.turn_status : (article.dataset.lifecycle === "failed" ? "failed" : (fields && fields.done === true && !hasWorkEvidence && typeof fields.answer === "string" && fields.answer.trim() ? "complete" : "unknown"));
     const detail = fields && typeof fields.turn_status_detail === "string" ? fields.turn_status_detail.trim().slice(0, 500) : ""; // tier-limit-keep: 3 칩 한 줄 상세 표시 절단
     window.PadiemStageTimeline?.noteTurnResult?.(article, fields);
     let chip = article.querySelector("[data-turn-status-chip]");

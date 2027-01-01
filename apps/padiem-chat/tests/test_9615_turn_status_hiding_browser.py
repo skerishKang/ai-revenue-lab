@@ -220,13 +220,25 @@ def test_done_answer_without_report_defaults_to_complete_but_empty_report_stays_
       lifecycle.renderTurnStateChip(normal, {done: true, answer: '정상 응답'});
       const missing = make();
       lifecycle.renderTurnStateChip(missing, {done: true});
+      const delegated = make();
+      lifecycle.renderTurnStateChip(delegated, {done: true, answer: '맡겼습니다.', pending_run_id: 'run-1'});
+      const result = make();
+      lifecycle.renderTurnStateChip(result, {done: true, answer: '작업 결과', pending_run_id: 'run-1', turn_status: 'complete'});
+      const failed = make();
+      lifecycle.renderTurnStateChip(failed, {done: true, answer: '작업 실패', turn_status: 'failed'});
       return {
         normal: normal.querySelector('[data-turn-status-chip]')?.dataset.turnStatus,
         missing: missing.querySelector('[data-turn-status-chip]')?.dataset.turnStatus,
+        delegated: delegated.querySelector('[data-turn-status-chip]')?.dataset.turnStatus,
+        result: result.querySelector('[data-turn-status-chip]')?.dataset.turnStatus,
+        failed: failed.querySelector('[data-turn-status-chip]')?.dataset.turnStatus,
       };
     }""")
     assert result["normal"] == "complete", result
     assert result["missing"] == "unknown", result
+    assert result["delegated"] == "unknown", result
+    assert result["result"] == "complete", result
+    assert result["failed"] == "failed", result
     page.reload()
     refreshed = page.evaluate("""() => {
       const lifecycle = window.PadiemChatLifecycle;
@@ -242,7 +254,25 @@ def test_done_answer_without_report_defaults_to_complete_but_empty_report_stays_
       empty.innerHTML = '<div class="assistant-body"><section data-orchestration-ui="kit" class="capability-kit"><div class="capability-kit-header"></div></section></div>';
       document.body.appendChild(empty);
       lifecycle.renderTurnStateChip(empty, {done: true});
-      return {normal, missing: empty.querySelector('[data-turn-status-chip]').dataset.turnStatus};
+      const delegated = document.createElement('article');
+      delegated.className = 'assistant-message';
+      delegated.innerHTML = '<div class="assistant-body"><section data-orchestration-ui="kit" class="capability-kit"><div class="capability-kit-header"></div></section></div>';
+      document.body.appendChild(delegated);
+      lifecycle.renderTurnStateChip(delegated, {done: true, answer: '맡겼습니다.', pending_run_id: 'run-1'});
+      const result = document.createElement('article');
+      result.className = 'assistant-message';
+      result.innerHTML = '<div class="assistant-body"><section data-orchestration-ui="kit" class="capability-kit"><div class="capability-kit-header"></div></section></div>';
+      document.body.appendChild(result);
+      lifecycle.renderTurnStateChip(result, {done: true, answer: '작업 결과', turn_status: 'complete'});
+      const failed = document.createElement('article');
+      failed.className = 'assistant-message';
+      failed.innerHTML = '<div class="assistant-body"><section data-orchestration-ui="kit" class="capability-kit"><div class="capability-kit-header"></div></section></div>';
+      document.body.appendChild(failed);
+      lifecycle.renderTurnStateChip(failed, {done: true, answer: '작업 실패', turn_status: 'failed'});
+      return {normal, missing: empty.querySelector('[data-turn-status-chip]').dataset.turnStatus,
+        delegated: delegated.querySelector('[data-turn-status-chip]').dataset.turnStatus,
+        result: result.querySelector('[data-turn-status-chip]').dataset.turnStatus,
+        failed: failed.querySelector('[data-turn-status-chip]').dataset.turnStatus};
     }""")
     assert refreshed == result, refreshed
 
