@@ -365,16 +365,18 @@ CHAT_PC_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="files_list",
         description=(
-            "List the files and folders inside one drive or one folder on the "
-            "user's verified PC when the user only asks what is there."
+            "Use only when the user wants to see the names in one drive or folder and that list alone is the whole "
+            "request. If the same request asks to create, save, sort into folders, move, organize, or otherwise "
+            "change files, do not use this tool; choose files_write instead."
         ),
         parameters=FOLDER_PARAMETERS,
     ),
     ToolDefinition(
         name="files",
         description=(
-            "Find, list or read text files on the user's verified PC when the "
-            "user asks about a file's content."
+            "Use only when the user wants to find, list or read files and no file or folder change is requested. "
+            "If the same request also asks to create, save, sort into folders, move, organize, or otherwise change "
+            "files, choose files_write instead."
         ),
         parameters=FILE_PARAMETERS,
     ),
@@ -396,7 +398,8 @@ PC_WRITE_TOOL_DEFINITION = ToolDefinition(
     name="files_write",
     description=(
         "Save, change, fix, move, rename or delete a file, or create a folder, "
-        "on the user's verified PC when the user asks for it. The previous contents "
+        "on the user's verified PC when the user asks for it. This also covers sorting several files into folders "
+        "and reading files in order to save a new combined file. The previous contents "
         "are kept as a backup, and the answer says which file changed and "
         "where the backup is."
     ),
@@ -430,6 +433,7 @@ _PC_WRITE_DENIAL = re.compile(
     r"^[가-힣]{0,4}\s*(?:"
     r"지\s*(?:않|안|말|마)"              # 하지 않습니다 / 하지 말고 / 하지 마
     r"|(?:않|안|말)(?:습니다|고|는다|음|아|\s)"   # 않습니다 / 않고 / 말고 / 안 
+    r"|없이"                            # 수정 없이 / 저장 없이
     r"|\s*것\s*(?:이|은|을)?\s*없"      # 할 것이 없이
     r")"
 )
@@ -669,7 +673,11 @@ def pc_edit_intent(user_text: Any) -> bool:
 
 
 def pc_tools_for_turn(user_text: Any) -> tuple[ToolDefinition, ...]:
-    """The declared PC tools: the read set and write, unless the turn refuses changes; edit when asked."""
+    """Offer change capability unless the member explicitly refuses changes.
+
+    Offering is not execution: the Engine still checks the member's words and
+    asks for confirmation before a mutation.
+    """
     denied = _write_words(user_text)
     if denied and all(denied):
         return CHAT_PC_TOOL_DEFINITIONS

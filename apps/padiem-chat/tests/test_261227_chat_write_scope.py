@@ -86,12 +86,14 @@ def test_write_requests_offer_the_write_tool_with_consistent_descriptions():
     assert "The previous contents are kept as a backup" in PC_WRITE_TOOL_DEFINITION.description
     assert "found or read first" not in PC_WRITE_TOOL_DEFINITION.description
     assert tools["files"] == (
-        "Find, list or read text files on the user's verified PC when the "
-        "user asks about a file's content."
+        "Use only when the user wants to find, list or read files and no file or folder change is requested. "
+        "If the same request also asks to create, save, sort into folders, move, organize, or otherwise change "
+        "files, choose files_write instead."
     )
     assert tools["files_list"] == (
-        "List the files and folders inside one drive or one folder on the "
-        "user's verified PC when the user only asks what is there."
+        "Use only when the user wants to see the names in one drive or folder and that list alone is the whole "
+        "request. If the same request asks to create, save, sort into folders, move, organize, or otherwise "
+        "change files, do not use this tool; choose files_write instead."
     )
     assert tools["files_write"] == PC_WRITE_TOOL_DEFINITION.description
     # 편집 전용·폴더 만들기 전용 계획은 그대로.
@@ -100,12 +102,17 @@ def test_write_requests_offer_the_write_tool_with_consistent_descriptions():
     assert _declared_plan_for_tool("files_mkdir", MKDIR_PLAN) == MKDIR_PLAN
 
 
-def test_read_only_and_denied_turns_never_offer_a_write_tool():
+def test_ordinary_reads_offer_write_but_denied_turns_do_not():
     context = {"pc_tools": {"allowed_scopes": ["files", "files_write"], "device_id": "dev_a"}}
     offered = {tool.name for tool in pc_tools_for_context(context, "작은메모.txt 읽어 줘")}
-    assert "files_write" not in offered
-    offered = {tool.name for tool in pc_tools_for_context(context, "파일을 바꾸지 마")}
-    assert "files_write" not in offered
+    assert "files_write" in offered
+    refusals = (
+        "파일을 바꾸지 마", "수정 없이 보여 줘", "저장 없이 목록만 보여 줘",
+        "do not edit the file", "without save, show the list",
+    )
+    for sentence in refusals:
+        offered = {tool.name for tool in pc_tools_for_context(context, sentence)}
+        assert "files_write" not in offered, sentence
     assert "files_write" in {tool.name for tool in pc_tools_for_turn("안내문.txt로 저장해 줘")}
     assert "files_write" not in {tool.name for tool in pc_tools_for_turn("파일을 바꾸지 마")}
     request = SimpleNamespace(state=SimpleNamespace(pc_confirmation_text=None, used_pc_card=False))
@@ -161,7 +168,8 @@ def test_write_tool_and_rule_descriptions_match_main_text():
     from app.harness_tool_rules import harness_tool_rules
     assert PC_WRITE_TOOL_DEFINITION.description == (
         "Save, change, fix, move, rename or delete a file, or create a folder, "
-        "on the user's verified PC when the user asks for it. The previous contents "
+        "on the user's verified PC when the user asks for it. This also covers sorting several files into folders "
+        "and reading files in order to save a new combined file. The previous contents "
         "are kept as a backup, and the answer says which file changed and "
         "where the backup is."
     )

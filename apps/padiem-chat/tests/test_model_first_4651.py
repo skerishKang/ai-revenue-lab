@@ -222,17 +222,19 @@ def test_pc_tools_are_intersected_with_the_server_scope():
     assert {tool.name for tool in pc_tools_for_context(context, PC_TEXT)} == {"files_list", "files"}
 
 
-def test_write_tool_is_offered_only_when_the_turn_asks_for_a_change():
+def test_write_tool_is_offered_unless_the_turn_refuses_a_change():
     context = {
         "pc_tools": {
             "device_id": DEVICE_ID,
             "allowed_scopes": ["files", "files_write"],
         }
     }
-    read_only = {tool.name for tool in pc_tools_for_context(context, "파일 목록 보여줘")}
+    ordinary_read = {tool.name for tool in pc_tools_for_context(context, "파일 목록 보여줘")}
     writing = {tool.name for tool in pc_tools_for_context(context, "이 파일 고쳐줘")}
-    assert read_only == {"files"}
+    refused = {tool.name for tool in pc_tools_for_context(context, "파일을 바꾸지 말고 목록만 보여줘")}
+    assert ordinary_read == {"files", "files_write"}
     assert writing == {"files", "files_write"}
+    assert refused == {"files"}
 
 
 def test_direct_path_uses_the_same_dispatch_guard(monkeypatch):
