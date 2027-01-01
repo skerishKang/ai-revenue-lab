@@ -116,9 +116,9 @@ class PcPlanContinuationMixin:
         arguments = {"path": item["path"]}
         if item["op"] == "move":
             arguments["destination"] = item["destination"]
-        decision = {"action": "tool", "tool_id": TOOL_FOR[item["op"]], "arguments": arguments}
         # The signed card already holds exactly this action; the same ceiling still applies.
         self._plan_exact = (TOOL_FOR[item["op"]], arguments) if state["signed"] else None
+        decision = {"action": "tool", "tool_id": TOOL_FOR[item["op"]], "arguments": arguments}
         try:
             selected = self._decision(decision, observations)
         except PCQueryStepError as exc:
