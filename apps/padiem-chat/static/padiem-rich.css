@@ -55,7 +55,8 @@
 }
 
 .rich-code-copy,
-.rich-table-download {
+.rich-table-download,
+.rich-table-xlsx-download {
   min-height: 28px;
   border-color: var(--rich-edge);
   border-radius: 6px;

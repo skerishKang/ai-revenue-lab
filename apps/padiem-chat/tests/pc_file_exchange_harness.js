@@ -659,7 +659,7 @@ async function main() {
   await settle();
   const status = statusOf(silent);
   check("an operation the PC never answered is told to the owner plainly",
-    status && status.allText() === copyOf("pc-exchange-no-answer")
+    status && status.allText() === copyOf("pc-exchange-pc-unavailable")
     && !/코드|dispatch|HTTP|path/i.test(status.allText()),
     status && status.allText());
 
