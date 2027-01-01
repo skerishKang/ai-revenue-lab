@@ -483,7 +483,7 @@ def test_attachment_intent_classification_and_path_choice():
     ]
     assert _pick_attachment_path(roots, "PC 바탕화면에 저장해줘", "report.pdf") == "바탕화면/report.pdf"
     assert _pick_attachment_path(roots, "'문서/월간.txt'에 저장해줘", "report.pdf") == "문서/월간.txt"
-    assert _pick_attachment_path([{"label": "문서", "path": "D:/문서"}], "PC에 저장해줘", "report.pdf") == "report.pdf"
+    assert _pick_attachment_path([{"label": "문서", "path": "D:/문서"}], "PC에 저장해줘", "report.pdf") is None
 
 
 def _attachment_save_setup(monkeypatch, history, *, account_ok=True, two_attachments=False):
@@ -595,7 +595,7 @@ def test_admin_attachment_save_does_not_ask(monkeypatch):
     attachment = SimpleNamespace(name="report.txt", text_value="hello", text="hello")
     payload = asyncio.run(run_chat_attachment_pc_save(
         _attach_request(history), store=history, uid=OWNER, raw={},
-        user_text="첨부를 바탕화면에 저장해줘", attachments=[attachment],
+        user_text="첨부를 문서 폴더에 저장해줘", attachments=[attachment],
         conversation_id=CONVERSATION, wait_seconds=5.0,
     ))
     assert payload["turn_status"] == "complete"
@@ -618,7 +618,7 @@ def test_attachment_save_failure_names_the_failed_attachment(monkeypatch):
     attachment = SimpleNamespace(name="report.txt", text_value="hello", text="hello")
     payload = asyncio.run(run_chat_attachment_pc_save(
         _attach_request(history), store=history, uid=OWNER, raw={},
-        user_text="첨부를 바탕화면에 저장해줘", attachments=[attachment],
+        user_text="첨부를 문서 폴더에 저장해줘", attachments=[attachment],
         conversation_id=CONVERSATION, wait_seconds=5.0,
     ))
     assert payload["turn_status"] == "failed"
@@ -643,7 +643,7 @@ def test_two_attachments_both_save_and_report_paths(monkeypatch):
     ]
     payload = asyncio.run(run_chat_attachment_pc_save(
         _attach_request(history), store=history, uid=OWNER, raw={},
-        user_text="첨부를 바탕화면에 저장해줘", attachments=attachments,
+        user_text="첨부를 문서 폴더에 저장해줘", attachments=attachments,
         conversation_id=CONVERSATION, wait_seconds=5.0,
     ))
     assert payload["turn_status"] == "complete"
@@ -671,7 +671,7 @@ def test_attachment_save_timeout_stays_in_progress(monkeypatch):
     attachment = SimpleNamespace(name="report.txt", text_value="hello", text="hello")
     payload = asyncio.run(run_chat_attachment_pc_save(
         _attach_request(history), store=history, uid=OWNER, raw={},
-        user_text="첨부를 바탕화면에 저장해줘", attachments=[attachment],
+        user_text="첨부를 문서 폴더에 저장해줘", attachments=[attachment],
         conversation_id=CONVERSATION, wait_seconds=0.01,
     ))
     assert payload["turn_status"] == "in_progress"

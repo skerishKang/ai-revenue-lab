@@ -49,9 +49,9 @@ def test_plain_names_answer_is_not_attached_to_a_compound_write(monkeypatch):
     assert "plain" not in decision
 
 
-def test_read_only_request_can_still_finish_as_a_plain_listing():
+def test_read_only_request_can_still_finish_as_a_plain_listing(monkeypatch):
     from app import orchestration_routes
-    orchestration_routes._turn_metrics = lambda _request: {}
+    monkeypatch.setattr(orchestration_routes, "_turn_metrics", lambda _request: {})
     request = type("Request", (), {"state": type("State", (), {})()})()
     given = {
         "path": "D:", "written_in_this_message": True,

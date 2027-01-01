@@ -421,6 +421,10 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
         # Coordinates use the unsigned 16-bit desktop wire range.
         ("click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
                    "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),
+        ("double_click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 x와 같음; 이용량 한도가 아님
+                           "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 y와 같음; 이용량 한도가 아님
+        ("right_click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 x와 같음; 이용량 한도가 아님
+                         "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 y와 같음; 이용량 한도가 아님
         ("scroll", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 x와 같음; 이용량 한도가 아님
                      "y": {"type": "integer", "minimum": 0, "maximum": 65535},  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 y와 같음; 이용량 한도가 아님
                      "direction": {"type": "string", "enum": ["up", "down"]},
@@ -431,7 +435,7 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
         ("type", {"text": {"type": "string", "minLength": 1, "maxLength": 20000}}),
         ("keys", {"combo": {"type": "string", "minLength": 1, "maxLength": 64}}),
     ):
-        required = (["x", "y"] if name == "click" else
+        required = (["x", "y"] if name in ("click", "double_click", "right_click") else
                     ["x", "y", "direction", "steps"] if name == "scroll" else
                     ["text" if name == "type" else "combo"])
         properties = dict(schema)
@@ -454,8 +458,8 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
                 or not all(isinstance(v, str) and v for v in owner)):
                 raise ToolHandlerError("desktop_admission_required", "Verified run required")
             typed_text = None
-            if _name == "click":
-                op = f"desktop:click\n{arguments['x']},{arguments['y']}"
+            if _name in ("click", "double_click", "right_click"):
+                op = f"desktop:{_name}\n{arguments['x']},{arguments['y']}"
             elif _name == "scroll":
                 op = f"desktop:scroll\n{arguments['x']},{arguments['y']},{arguments['direction']},{arguments['steps']}"
             elif _name == "type":
@@ -614,6 +618,9 @@ def build_live_desktop_driver(*, b14_client, chat_service, request_factory,
             "text": (
                 "Return exactly one JSON object. Choose from "
                 "claw.desktop.click (x,y), claw.desktop.type (text), "
+                "claw.desktop.double_click (x,y) to open a desktop or folder file/program; "
+                "use claw.desktop.right_click (x,y) to open the menu at that point. "
+                "For buttons and links, use one click as before. "
                 "claw.desktop.keys (combo), claw.desktop.scroll (x,y,delta), "
                 "claw.desktop.capture "
                 "(use_pinned_device=true), or complete (answer). "
@@ -661,6 +668,7 @@ def build_live_desktop_driver(*, b14_client, chat_service, request_factory,
         select_step=select_step, read_capture=read_capture,
         allowed_tool_ids=frozenset({
             "claw.desktop.capture", "claw.desktop.click",
+            "claw.desktop.double_click", "claw.desktop.right_click",
             "claw.desktop.type", "claw.desktop.keys", "claw.desktop.scroll",
         }),
         is_stopped=run_stopped,

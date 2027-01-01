@@ -62,7 +62,10 @@ _OP_TYPE = "type"
 _OP_KEYS = "keys"
 _OP_CLICK = "click"
 _OP_SCROLL = "scroll"
-_DESKTOP_OPS = (_OP_CAPTURE, _OP_TYPE, _OP_KEYS, _OP_CLICK, _OP_SCROLL)
+_OP_DOUBLE_CLICK = "double_click"
+_OP_RIGHT_CLICK = "right_click"
+_DESKTOP_OPS = (_OP_CAPTURE, _OP_TYPE, _OP_KEYS, _OP_CLICK, _OP_SCROLL,
+                _OP_DOUBLE_CLICK, _OP_RIGHT_CLICK)
 #: #6460 step 2: the owner's highest authority is the default, so the combo
 #: list is no longer closed. What stays closed is the *vocabulary*: a key name
 #: from this table, at most three modifiers, and never the SAS chord. Anything
@@ -145,6 +148,7 @@ _KEY_UP = 2
 _KEY_EXDOWN = 5
 _KEY_EXUP = 4
 _MOUSE_LEFT = 0x02
+_MOUSE_RIGHT = 0x08
 #: JPEG tiles, the browser default image type (1 = JPEG).
 _IMAGE_TYPE_JPEG = 1
 _IMAGE_QUALITY = 50
@@ -950,10 +954,18 @@ class MeshCentralDesktopPort:
             elif op == _OP_KEYS:
                 session.press_keys(arg or "")
                 note = f"sent keys {arg} on {width}x{height}; screen effect not verified"
+            elif op == _OP_SCROLL:
+                coords = (arg or "").split(",")
+                session.scroll(int(coords[0]), int(coords[1]),
+                               120 * int(coords[3]) * (1 if coords[2] == "up" else -1))
+                note = f"sent scroll {arg} on {width}x{height}; screen effect not verified"
             else:
                 coords = (arg or "").split(",")
-                session.click(int(coords[0]), int(coords[1]))
-                note = f"sent click {arg} on {width}x{height}; screen effect not verified"
+                x, y = int(coords[0]), int(coords[1])
+                button = _MOUSE_RIGHT if op == _OP_RIGHT_CLICK else _MOUSE_LEFT
+                repeats = 2 if op == _OP_DOUBLE_CLICK else 1
+                session.click(x, y, button=button, repeats=repeats)
+                note = f"sent {op.replace('_', ' ')} {arg} on {width}x{height}; screen effect not verified"
         except MeshCentralDesktopRefused as exc:
             return MeshCentralDesktopOutcome(
                 termination="not_executed",
@@ -1205,8 +1217,10 @@ class _DesktopSession:
                     "key delivery uncertain; do not replay"
                 ) from exc
 
-    def click(self, x: int, y: int) -> None:
-        for frame in msc_click(x, y):
+    def click(self, x: int, y: int, *, button: int = _MOUSE_LEFT, repeats: int = 1) -> None:
+        frames = [msc_mouse_move(x, y)] + [frame for _ in range(repeats) for frame in (
+            msc_mouse_down(x, y, button), msc_mouse_up(x, y, button))]
+        for frame in frames:
             try:
                 self._relay.send_binary(frame)
             except Exception as exc:

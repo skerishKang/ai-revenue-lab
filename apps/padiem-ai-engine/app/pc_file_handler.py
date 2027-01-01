@@ -42,6 +42,41 @@ from .pc_file_transport import (
     _signed_files_call,
 )
 
+def _phone_action_observation(op: str, path: str, extra: dict, output: str, dispatch_id: str):
+    """Read the phone connector's structured move result, or None for a PC result."""
+    if op != "move":
+        return None
+    try:
+        parsed = json.loads(output)
+    except (TypeError, ValueError):
+        return None
+    expected = "claw.pc.move_file"
+    if not isinstance(parsed, dict) or parsed.get("op") != expected:
+        return None
+
+    def _same(first, second):
+        return (isinstance(first, str) and isinstance(second, str)
+                and first.replace("\\", "/").rstrip("/").casefold()
+                == second.replace("\\", "/").rstrip("/").casefold())
+
+    destination = extra.get("destination")
+    verified = (
+        _same(parsed.get("from"), path) and _same(parsed.get("to"), destination)
+        and isinstance(parsed.get("record_id"), str) and bool(parsed["record_id"])
+    )
+    from app.pc_action_verification import mutation_observation
+
+    verification = {
+        "status": "verified" if verified else "failed",
+        "reason": "phone_connector_reported" if verified else "content_mismatch",
+        "operation": op, "path": path, "destination": destination,
+        "label": "검증됨" if verified else "검증 실패",
+    }
+    account = {"op": op, "ok": verified, "target": destination, "bytes": None}
+    return mutation_observation(verification=verification, account=account,
+                                final={"output": output}, dispatch_id=dispatch_id)
+
+
 def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, secret,
                           first_chunk=None):
     async def handler(arguments):
@@ -285,6 +320,11 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                 from app.pc_action_verification import mutation_observation, verify_pc_action
 
                 final = await _final_result()
+                phone_observation = _phone_action_observation(
+                    op, path, extra, final["output"], dispatch_id)
+                if phone_observation is not None:
+                    emit_progress("result")
+                    return phone_observation
                 account = _pc_write_result(final["output"])
                 verification = verify_pc_action(
                     operation=op, path=path, extra=extra, account=account,
