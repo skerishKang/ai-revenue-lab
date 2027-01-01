@@ -269,7 +269,8 @@ def test_checks_follow_the_draft_on_save_and_return(browser, width, save):
         _generate_book(page)
         original = _book_state(page)
         assert "강당 사용 시간 확인" in original["notes"] and "나눔 도서 수량 확인" in original["notes"]
-        assert original["fact"] == "원문과 대조해 2곳을 고쳤습니다"
+        # #10641: 초안과 대조본의 본문이 같으므로 화면 숫자는 0곳이다.
+        assert original["fact"] == "원문과 대조했습니다"
         _assert_draft(original, original)
         if save:
             _save_book(page)

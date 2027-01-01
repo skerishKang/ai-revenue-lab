@@ -1187,6 +1187,153 @@
     if (!second.body) return { body: first.body, notes: first.notes, count: 0 };
     return { body: second.body, notes: second.notes.length ? second.notes : first.notes, count };
   }
+  // #10641: 활동집 '고친 곳 보기' — AI 를 다시 부르지 않고, 첫 초안(first.body)과
+  // 대조한 글(final.body)을 화면에서 문장 단위로 맞춘다. 여기서는 읽기만 한다.
+  const BOOK_SENTENCE_END = ".!?。！？";
+  // 목록 기호만 다른 글은 달라진 것으로 세지 않는다. "3.5도"처럼 숫자 사이의 점은
+  // 목록 기호가 아니므로 기호 뒤에 빈칸(또는 줄 끝)이 있을 때만 떼어 낸다.
+  function bookStripListMarker(text) {
+    let value = String(text == null ? "" : text);
+    let before;
+    do {
+      before = value;
+      value = value.replace(/^(?:[-*•·‣–—]+|[0-9]{1,2}[.)‥]|[①-⑳])[\s\u3000]+/, "");
+      value = value.replace(/^(?:[-*•·‣–—]+|[0-9]{1,2}[.)‥]|[①-⑳])$/, "");
+    } while (value !== before);
+    return value;
+  }
+  // 문장을 견줄 때 쓰는 열쇠 — 줄바꿈·앞뒤 빈칸·목록 기호를 없앤 글.
+  function bookCompareKey(text) {
+    return bookStripListMarker(String(text == null ? "" : text).replace(/\s+/g, " ").trim())
+      .replace(/\s+/g, " ").trim();
+  }
+  // 마침표로만 나누면 "3.5도" 와 "2027. 1. 5." 가 잘린다. 숫자 사이의 점은 문장 끝이 아니다.
+  function bookNumericDot(text, index) {
+    const before = text.charAt(index - 1);
+    const after = text.charAt(index + 1);
+    if (/[0-9]/.test(after)) return true;
+    if (!/[0-9]/.test(before)) return false;
+    let next = index + 1;
+    while (next < text.length && /\s/.test(text.charAt(next))) next += 1;
+    return next < text.length && /[0-9]/.test(text.charAt(next));
+  }
+  // "2027. 1. 5." 처럼 날짜를 적은 점은 문장 끝이 아니다.
+  const BOOK_DATE_DOT = /(?:^|[^0-9])[0-9]{4}\.[\s\u3000]*[0-9]{1,2}\.[\s\u3000]*[0-9]{1,2}\.$/;
+  function splitBookSentences(text) {
+    const out = [];
+    String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n").forEach((line) => {
+      const value = bookStripListMarker(line.trim()).trim();
+      if (!value) return;
+      let start = 0;
+      let index = 0;
+      while (index < value.length) {
+        const ch = value.charAt(index);
+        if (BOOK_SENTENCE_END.indexOf(ch) < 0) { index += 1; continue; }
+        if (ch === "." && (bookNumericDot(value, index)
+            || BOOK_DATE_DOT.test(value.slice(start, index + 1)))) { index += 1; continue; }
+        let end = index + 1;
+        while (end < value.length && BOOK_SENTENCE_END.indexOf(value.charAt(end)) >= 0) end += 1;
+        const piece = value.slice(start, end).trim();
+        if (piece) out.push(piece);
+        start = end;
+        index = end;
+      }
+      const tail = value.slice(start).trim();
+      if (tail) out.push(tail);
+    });
+    return out;
+  }
+  // 두 글의 문장을 맞세운다. 같은 문장(자리까지 같은 것)은 빼고, 남은 것끼리
+  // 자리 순서대로 짝지어 '바뀐 문장'을, 한쪽에만 남은 것을 '뺀 문장'/'더한 문장'으로
+  // 만든다. 자리만 옮긴 문장은 양쪽에서 함께 걷어 낸다.
+  function bookChangeList(beforeText, afterText) {
+    const before = splitBookSentences(beforeText);
+    const after = splitBookSentences(afterText);
+    const beforeKeys = before.map(bookCompareKey);
+    const afterKeys = after.map(bookCompareKey);
+    const n = before.length;
+    const m = after.length;
+    const anchors = [[-1, -1]];
+    if (n && m && n * m <= 400000) {
+      const width = m + 1;
+      const table = new Uint32Array((n + 1) * width);
+      for (let i = n - 1; i >= 0; i -= 1) {
+        for (let j = m - 1; j >= 0; j -= 1) {
+          table[i * width + j] = beforeKeys[i] === afterKeys[j]
+            ? table[(i + 1) * width + j + 1] + 1
+            : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+        }
+      }
+      let i = 0;
+      let j = 0;
+      while (i < n && j < m) {
+        if (beforeKeys[i] === afterKeys[j]) { anchors.push([i, j]); i += 1; j += 1; continue; }
+        if (table[(i + 1) * width + j] >= table[i * width + j + 1]) i += 1;
+        else j += 1;
+      }
+    }
+    anchors.push([n, m]);
+    // 자리까지 같은 문장을 먼저 걷어 내고, 남은 문장 중 양쪽에 같은 것이 있으면
+    // 자리만 옮긴 문장이다 — 뺀 것도 더한 것도 아니므로 함께 걷어 낸다.
+    const anchoredA = new Set();
+    const anchoredB = new Set();
+    for (let r = 1; r < anchors.length - 1; r += 1) {
+      anchoredA.add(anchors[r][0]);
+      anchoredB.add(anchors[r][1]);
+    }
+    const movedA = new Set();
+    const movedB = new Set();
+    {
+      const pool = new Map();
+      for (let k = 0; k < m; k += 1) {
+        if (anchoredB.has(k)) continue;
+        const key = afterKeys[k];
+        pool.set(key, (pool.get(key) || 0) + 1);
+      }
+      for (let k = 0; k < n; k += 1) {
+        if (anchoredA.has(k)) continue;
+        const key = beforeKeys[k];
+        const count = pool.get(key) || 0;
+        if (count > 0) { pool.set(key, count - 1); movedA.add(k); }
+      }
+      const poolA = new Map();
+      for (let k = 0; k < n; k += 1) {
+        if (anchoredA.has(k)) continue;
+        const key = beforeKeys[k];
+        poolA.set(key, (poolA.get(key) || 0) + 1);
+      }
+      for (let k = 0; k < m; k += 1) {
+        if (anchoredB.has(k)) continue;
+        const key = afterKeys[k];
+        const count = poolA.get(key) || 0;
+        if (count > 0) { poolA.set(key, count - 1); movedB.add(k); }
+      }
+    }
+    const items = [];
+    for (let r = 0; r < anchors.length - 1; r += 1) {
+      const lo = anchors[r];
+      const hi = anchors[r + 1];
+      const keepA = [];
+      const keepB = [];
+      for (let k = lo[0] + 1; k < hi[0]; k += 1) {
+        if (!anchoredA.has(k) && !movedA.has(k)) keepA.push(k);
+      }
+      for (let k = lo[1] + 1; k < hi[1]; k += 1) {
+        if (!anchoredB.has(k) && !movedB.has(k)) keepB.push(k);
+      }
+      const pairs = Math.min(keepA.length, keepB.length);
+      for (let k = 0; k < pairs; k += 1) {
+        items.push({ kind: "changed", before: before[keepA[k]], after: after[keepB[k]] });
+      }
+      for (let k = pairs; k < keepA.length; k += 1) {
+        items.push({ kind: "removed", before: before[keepA[k]] });
+      }
+      for (let k = pairs; k < keepB.length; k += 1) {
+        items.push({ kind: "added", after: after[keepB[k]] });
+      }
+    }
+    return items;
+  }
   // 261220 C: the submit button and notice line tick together every second as
   // '생성 중… N초' and stop as soon as generation ends.
   function setGeneratingLabel(button, label) {
@@ -4574,7 +4721,8 @@
           }
           function askOpenRecord(file, li) {
             closeOpenAsk();
-            const box = el("div", "council-archive-open-confirm");
+            // #10641: 물음 상자는 기록 목록(ul) 안에 들어가므로 자식은 li 여야 한다.
+            const box = el("li", "council-archive-open-confirm");
             box.id = "councilArchiveOpenConfirm";
             box.setAttribute("role", "group");
             box.appendChild(el("p", "council-archive-open-text",
@@ -4637,12 +4785,23 @@
             const moveDown = el("button", "council-record-move", "↓");
             moveDown.type = "button";
             moveDown.setAttribute("aria-label", f.name + " 아래로");
+            // #10641: 물음 상자가 떠 있으면 ↑↓ 를 누를 때 상자를 닫고 바로 옆 기록과
+            // 자리를 바꿉니다. 상자는 기록이 아니므로 건너뜁니다.
+            const neighbour = (node, step) => {
+              let walk = node;
+              while (walk && !walk.classList.contains("council-archive-item")) {
+                walk = step < 0 ? walk.previousElementSibling : walk.nextElementSibling;
+              }
+              return walk || null;
+            };
             moveUp.addEventListener("click", () => {
-              const previous = li.previousElementSibling;
+              closeOpenAsk();
+              const previous = neighbour(li.previousElementSibling, -1);
               if (previous) { ul.insertBefore(li, previous); announceMove(li); }
             });
             moveDown.addEventListener("click", () => {
-              const next = li.nextElementSibling;
+              closeOpenAsk();
+              const next = neighbour(li.nextElementSibling, 1);
               if (next) { ul.insertBefore(next, li); announceMove(li); }
             });
             const moves = el("span", "council-record-moves");
@@ -4710,6 +4869,18 @@
         // #10192 2: the fact-check guidance comes after the result body/actions,
         // so it never reads before the draft itself.
         bookResult.append(factCheck, factResult);
+        // #10641: 안내 아래 '고친 곳 보기' 접기. 처음에는 접혀 있고, '기간으로 고르기'
+        // 접기와 같은 모양을 쓴다. 이 목록은 본문 칸·복사·내려받기·저장에 들어가지 않는다.
+        const bookChanges = document.createElement("details");
+        bookChanges.className = "council-book-changes-more";
+        bookChanges.id = "councilBookChangesMore";
+        bookChanges.hidden = true;
+        bookChanges.appendChild(el("summary", null, "고친 곳 보기"));
+        const bookChangesList = document.createElement("ol");
+        bookChangesList.className = "council-book-changes-list";
+        bookChangesList.id = "councilBookChangesList";
+        bookChanges.appendChild(bookChangesList);
+        bookResult.appendChild(bookChanges);
 
         const bookBtn = el("button", "council-generate", "선택 기록으로 활동집 초안 생성");
         bookBtn.type = "button";
@@ -4739,6 +4910,32 @@
           bookNotes.hidden = !(lines && lines.length);
           factResult.textContent = message;
           factResult.hidden = !message;
+        }
+
+        // #10641: '고친 곳 보기'. 바뀐 문장은 고치기 전·고친 뒤를 짝으로, 빠진 문장과
+        // 새로 들어간 문장은 한쪽만 보인다. 글은 textContent 로만 넣는다.
+        function renderBookChanges(items) {
+          bookChangesList.replaceChildren();
+          const list = Array.isArray(items) ? items : [];
+          list.forEach((item) => {
+            const row = document.createElement("li");
+            row.className = "council-book-change";
+            row.setAttribute("data-kind", item.kind);
+            const kind = item.kind === "removed" ? "뺀 문장"
+              : item.kind === "added" ? "더한 문장" : "바뀐 문장";
+            row.appendChild(el("p", "council-book-change-kind", kind));
+            const add = (cls, tag, text) => {
+              const line = el("p", "council-book-change-line " + cls);
+              line.appendChild(el("span", "council-book-change-tag", tag));
+              line.appendChild(el("span", "council-book-change-text", String(text == null ? "" : text)));
+              row.appendChild(line);
+            };
+            if (item.kind !== "added") add("council-book-change-before", "고치기 전", item.before);
+            if (item.kind !== "removed") add("council-book-change-after", "고친 뒤", item.after);
+            bookChangesList.appendChild(row);
+          });
+          bookChanges.open = false;
+          bookChanges.hidden = !list.length;
         }
 
 
@@ -4781,6 +4978,8 @@
             }
             setNotice(bookNotice, "활동집 초안을 만드는 중…", "busy");
             renderBookChecks([]);
+            // #10641: 새로 만들기를 시작하면 앞의 '고친 곳 보기'는 사라진다.
+            renderBookChanges([]);
             stage = "generate";
             const answer = await apiChat(buildBookPrompt(contents), "meeting", (partial) => {
               setResultValue(bookOutput, splitBookDraft(partial).body);
@@ -4794,16 +4993,26 @@
             // and its checks.
             let final = first;
             let factMessage = "";
+            let changeItems = null;
             try {
               const checked = await apiChat(buildBookFactCheckPrompt(contents, first.body), "meeting");
               final = mergeBookCheck(first, checked);
-              factMessage = final.count > 0 ? "원문과 대조해 " + final.count + "곳을 고쳤습니다" : "원문과 대조했습니다";
+              // #10641: 화면에 보이는 숫자와 목록은 AI 가 말한 수가 아니라
+              // 실제로 달라진 문장 수다. 견주지 못하면 지금 안내를 그대로 두고 단추가 없다.
+              try {
+                changeItems = bookChangeList(first.body, final.body);
+              } catch (_) {
+                changeItems = null;
+              }
+              const places = changeItems ? changeItems.length : final.count;
+              factMessage = places > 0 ? "원문과 대조해 " + places + "곳을 고쳤습니다" : "원문과 대조했습니다";
             } catch (_) {
               // Keep the first draft; only the notice tells the writer to check.
               factMessage = "원문 대조를 하지 못했습니다. 사실관계를 직접 확인해 주세요";
             }
             setResultValue(bookOutput, final.body);
             renderBookChecks(final.notes, factMessage);
+            renderBookChanges(changeItems);
             bookResult.hidden = false;
             bookFailed = false;
             finishGeneration(bookNotice, bookResult);
@@ -4913,6 +5122,8 @@
               const stored = splitBookDraft(content);
               setResultValue(bookOutput, stored.body);
               renderBookChecks(stored.notes);
+              // #10641: 저장된 활동집을 다시 열면 앞의 '고친 곳 보기'는 사라진다.
+              renderBookChanges([]);
               bookFailed = false;
               setNotice(bookNotice, "");
               refreshBookSave();
@@ -4946,6 +5157,7 @@
       buildBookFactCheckPrompt,
       splitBookDraft,
       mergeBookCheck,
+      bookChanges: bookChangeList,
       // The PC check runs when the tool is actually opened, never at page load.
       onOpen() { if (pcSection) pcSection.check(); },
       // #10580 7: the home search opens the 회의정리 screen on the matching tab.

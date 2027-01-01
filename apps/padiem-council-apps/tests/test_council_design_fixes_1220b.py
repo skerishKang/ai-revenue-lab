@@ -69,7 +69,8 @@ def test_activity_book_cleanup_runs_before_and_after_factcheck_and_note_is_below
         "고친 본문"
     )
     assert success["output"] == cleaned_checked, success["output"]
-    assert success["fact"] == "원문과 대조해 2곳을 고쳤습니다", success
+    # #10641: 화면 숫자는 AI 가 말한 수가 아니라 실제로 달라진 문장 수다(4곳).
+    assert success["fact"] == "원문과 대조해 4곳을 고쳤습니다", success
     # 대조 전 초안도 정리되어 두 번째 요청으로 간다(원문·규칙은 그대로).
     assert "1. 책 제목 후보\n다솜동 활동집\n· 첫째 항목\n· 둘째 항목\n본문은 그대로 강조입니다." in success["prompt2"], success["prompt2"]
     assert "###" not in success["prompt2"] and "**" not in success["prompt2"], success["prompt2"]
