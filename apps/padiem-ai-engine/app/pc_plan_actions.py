@@ -52,8 +52,8 @@ def _line_actions(line: str) -> list[dict]:
     move_word = bool(_VERB["move"].search(line))
     if _VERB["delete"].search(line):
         return [{"op": "delete", "path": path} for path in paths]
-    if move_word or (len(paths) >= 2 and ("→" in line or "->" in line)):
-        if len(paths) < 2:
+    if move_word or (paths[1:] and ("→" in line or "->" in line)):
+        if not paths[1:]:
             return []
         return [{"op": "move", "path": paths[index], "destination": paths[index + 1]}
                 for index in range(0, len(paths) - 1, 2)]
@@ -98,7 +98,7 @@ def confirmed_plan_actions(records) -> list[dict] | None:
     if card is None:
         return None
     actions = parse_plan_card(card)
-    return actions if len(actions) >= 2 else None
+    return actions if actions[1:] else None
 
 
 def reissue_plan_actions(records) -> list[dict] | None:
@@ -118,7 +118,7 @@ def reissue_plan_actions(records) -> list[dict] | None:
     if card is None or parse_plan_card(card):
         return None
     actions = parse_plan_card(_A2UI_BLOCK.sub("", shown))
-    return actions if len(actions) >= 2 else None
+    return actions if actions[1:] else None
 
 
 def reissue_answer(actions: list[dict]) -> str:
