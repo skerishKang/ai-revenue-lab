@@ -121,7 +121,7 @@ class PcPlanContinuationMixin:
         decision = {"action": "tool", "tool_id": TOOL_FOR[item["op"]], "arguments": arguments}
         try:
             selected = self._decision(decision, observations)
-        except PCQueryStepError as exc:
+        except PCQueryStepError:
             if observations and callable(self._checkpoint_answer):
                 return self._finish(self._checkpoint_answer(
                     observations, reason="model_step_invalid"), "completed")
