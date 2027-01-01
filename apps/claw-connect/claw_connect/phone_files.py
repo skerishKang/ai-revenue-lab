@@ -23,6 +23,7 @@ inside the folders the owner allowed, and nowhere else.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -41,9 +42,10 @@ LIST_OP = "claw.pc.list_files"
 READ_OP = "claw.pc.read_file"
 SEARCH_OP = "claw.pc.search_files"
 MOVE_OP = "claw.pc.move_file"
+COPY_OP = "claw.pc.copy_file"
 UNDO_OP = "claw.pc.undo_move"
-FILE_OPS = frozenset({LIST_OP, READ_OP, SEARCH_OP, MOVE_OP, UNDO_OP})
-_MUTATING_OPS = frozenset({MOVE_OP, UNDO_OP})
+FILE_OPS = frozenset({LIST_OP, READ_OP, SEARCH_OP, MOVE_OP, COPY_OP, UNDO_OP})
+_MUTATING_OPS = frozenset({MOVE_OP, COPY_OP, UNDO_OP})
 
 
 class PhoneRefused(Exception):
@@ -110,6 +112,7 @@ class PhoneFilesExecutor:
             READ_OP: self._read_file,
             SEARCH_OP: self._search_files,
             MOVE_OP: self._move_file,
+            COPY_OP: self._copy_file,
             UNDO_OP: self._undo_move,
         }[op]
         return handler(operation)
@@ -337,6 +340,46 @@ class PhoneFilesExecutor:
         }
         self._append_record(record)
         return {"op": MOVE_OP, "from": str(source), "to": str(destination), "record_id": record_id}
+
+    def _copy_file(self, operation: dict[str, Any]) -> dict[str, Any]:
+        source = self._resolve(operation.get("path"))
+        destination = self._resolve(operation.get("destination"))
+        if operation.get("confirmed") is not True:
+            raise PhoneRefused("phone_copy_confirmation_required")
+        if not source.is_file():
+            raise PhoneRefused("phone_path_invalid")
+        if os.path.lexists(destination):
+            raise PhoneRefused("phone_destination_exists")
+        if not destination.parent.is_dir():
+            raise PhoneRefused("phone_path_invalid")
+        temp = destination.parent / (".padiem-copy-" + secrets.token_hex(8))
+        try:
+            source_size = source.stat().st_size
+            source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+            # Write under a temporary name, verify, then rename onto the real
+            # name. A failed copy leaves no partial file at the destination.
+            with source.open("rb") as src, temp.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+            copied_size = temp.stat().st_size
+            copied_hash = hashlib.sha256(temp.read_bytes()).hexdigest()
+            if copied_size != source_size or copied_hash != source_hash:
+                raise PhoneRefused("phone_copy_verification_failed")
+            if os.path.lexists(destination):
+                raise PhoneRefused("phone_destination_exists")
+            os.replace(temp, destination)
+        except PhoneRefused:
+            raise
+        except OSError:
+            raise PhoneRefused("phone_copy_failed") from None
+        finally:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+        return {
+            "op": COPY_OP, "from": str(source), "to": str(destination),
+            "size": copied_size, "sha256": copied_hash,
+        }
 
     def _undo_move(self, operation: dict[str, Any]) -> dict[str, Any]:
         record_id = operation.get("record_id")

@@ -181,6 +181,42 @@ def test_phone_move_with_explicit_unconfirmed_marker_is_refused(monkeypatch):
     assert state.history_store.rows == before
 
 
+def test_phone_copy_stages_confirmed_structured_job(monkeypatch):
+    state = _phone_state(monkeypatch)
+    status, body = _dispatch(state, _base_payload(
+        op="copy", path="notes.txt", destination="notes-copy.txt", tool_call_ref=MOVE_CALL,
+        confirmed=True,
+    ))
+    assert status == 200, body
+    row, gateway = _staged_gateway(state, body)
+    assert gateway == {
+        "op": "claw.pc.copy_file", "path": ROOT + "/notes.txt",
+        "destination": ROOT + "/notes-copy.txt", "confirmed": True,
+    }
+    assert row["read_only"] is False
+
+
+def test_phone_copy_explicit_unconfirmed_is_refused(monkeypatch):
+    state = _phone_state(monkeypatch)
+    status, body = _dispatch(state, _base_payload(
+        op="copy", path="notes.txt", destination="notes-copy.txt",
+        tool_call_ref=MOVE_CALL, confirmed=False,
+    ))
+    assert status == 403, body
+    assert body["error"]["code"] == "pc_phone_copy_unconfirmed"
+    assert state.history_store.rows == {}
+
+
+def test_pc_link_never_runs_phone_copy(monkeypatch):
+    state = _phone_state(monkeypatch, kind=None)
+    status, body = _dispatch(state, _base_payload(
+        op="copy", path="notes.txt", destination="notes-copy.txt",
+        tool_call_ref=MOVE_CALL, confirmed=True,
+    ))
+    assert status == 422, body
+    assert body["error"]["code"] == "oracle_mesh_file_op_invalid"
+    assert state.history_store.rows == {}
+
 
 @pytest.mark.parametrize("overrides", [
     {"op": "write", "path": "notes.txt", "content": "x", "tool_call_ref": WRITE_CALL},

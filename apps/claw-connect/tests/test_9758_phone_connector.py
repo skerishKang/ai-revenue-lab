@@ -19,7 +19,8 @@ import pytest
 from claw_connect import device_key_storage, helper_device_key_posix
 from claw_connect.helper_device_key import DeviceKey, DeviceKeyRefused
 from claw_connect.phone_files import (
-    MOVE_OP, SEARCH_OP, PhoneFilesExecutor, PhoneRefused, build_phone_request, make_phone_execute,
+    COPY_OP, MOVE_OP, SEARCH_OP, PhoneFilesExecutor, PhoneRefused, build_phone_request,
+    make_phone_execute,
 )
 
 SEED = bytes(range(1, 33))
@@ -230,6 +231,72 @@ def test_move_destination_guards(phone):
                    "destination": str(phone.outside / "x.txt"), "confirmed": True})
     assert outside_dest.value.code == "phone_path_outside_scope"
     assert source.exists()
+
+
+def test_copy_requires_confirmation_and_verifies_copy(phone):
+    import hashlib
+
+    source = phone.download / "a.txt"
+    destination = phone.pictures / "copy.txt"
+    with pytest.raises(PhoneRefused) as refused:
+        phone.run({"op": COPY_OP, "path": str(source), "destination": str(destination)})
+    assert refused.value.code == "phone_copy_confirmation_required"
+    assert source.read_text(encoding="utf-8") == "hello phone"
+    assert not destination.exists()
+
+    result = phone.run({"op": COPY_OP, "path": str(source), "destination": str(destination),
+                        "confirmed": True})
+    content = destination.read_bytes()
+    assert source.exists()  # copy must not remove or alter the source
+    assert result == {
+        "op": COPY_OP, "from": str(source.resolve()), "to": str(destination.resolve()),
+        "size": len(content), "sha256": hashlib.sha256(content).hexdigest(),
+    }
+    assert content == source.read_bytes()
+
+
+def test_copy_destination_and_scope_guards(phone):
+    source = phone.download / "a.txt"
+    existing = phone.download / "sub" / "b.txt"
+    with pytest.raises(PhoneRefused) as overwrite:
+        phone.run({"op": COPY_OP, "path": str(source), "destination": str(existing),
+                   "confirmed": True})
+    assert overwrite.value.code == "phone_destination_exists"
+    with pytest.raises(PhoneRefused) as outside:
+        phone.run({"op": COPY_OP, "path": str(source),
+                   "destination": str(phone.outside / "copy.txt"), "confirmed": True})
+    assert outside.value.code == "phone_path_outside_scope"
+    with pytest.raises(PhoneRefused) as outside_source:
+        phone.run({"op": COPY_OP, "path": str(phone.outside / "secret.txt"),
+                   "destination": str(phone.download / "copy.txt"), "confirmed": True})
+    assert outside_source.value.code == "phone_path_outside_scope"
+    assert source.exists() and existing.read_text(encoding="utf-8") == "nested"
+
+
+def test_failed_copy_leaves_no_partial_file_or_temp(phone, monkeypatch):
+    source = phone.download / "a.txt"
+    destination = phone.pictures / "copy.txt"
+
+    def broken_copy(src, dst):
+        dst.write(b"part")
+        raise OSError("disk full")
+
+    monkeypatch.setattr("claw_connect.phone_files.shutil.copyfileobj", broken_copy)
+    with pytest.raises(PhoneRefused) as failed:
+        phone.run({"op": COPY_OP, "path": str(source), "destination": str(destination),
+                   "confirmed": True})
+    assert failed.value.code == "phone_copy_failed"
+    assert not destination.exists()
+    assert list(phone.pictures.glob(".padiem-copy-*")) == []
+    assert source.read_text(encoding="utf-8") == "hello phone"
+
+
+def test_copy_operation_adapter_accepts_file_op(phone):
+    operation = {"op": COPY_OP, "path": str(phone.download / "a.txt"),
+                 "destination": str(phone.pictures / "a-copy.txt"), "confirmed": True}
+    assert build_phone_request({"kind": "file", "operation": operation}) == operation
+    assert build_phone_request({"kind": "command", "command_text": json.dumps(operation),
+                                "operation": {"phone_file": True}}) == operation
 
 
 def test_build_phone_request_and_execute_frames(phone):
