@@ -20,6 +20,8 @@ DESKTOP_ACTIONS_OPT_IN_HEADER = "X-Padiem-Device-Desktop-Actions"
 _FIELDS = {
     "capture": {"v": int, "op": str},
     "click": {"v": int, "op": str, "x": int, "y": int, "screen": str},
+    "double_click": {"v": int, "op": str, "x": int, "y": int, "screen": str},
+    "right_click": {"v": int, "op": str, "x": int, "y": int, "screen": str},
     "scroll": {"v": int, "op": str, "x": int, "y": int, "screen": str, "direction": str, "steps": int},
     "type": {"v": int, "op": str, "chars": int, "sha256": str},
     "keys": {"v": int, "op": str, "combo": str},
@@ -48,7 +50,7 @@ def desktop_fields(job: dict[str, Any], *, actions: bool = False) -> dict[str, A
             or job.get("command_text") is not None
             or not all(type(op[name]) is kind for name, kind in fields.items())):
         return None
-    if op["op"] == "scroll" and not actions:
+    if op["op"] in {"scroll", "double_click", "right_click"} and not actions:
         return None
     if op["op"] != "type":
         return None if "desktop_text" in job else {"desktop_op": dict(op)}

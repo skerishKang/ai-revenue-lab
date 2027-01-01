@@ -108,6 +108,8 @@ def test_parse_unknown_key_combos_refused(spec):
 
 def test_parse_click():
     assert parse_desktop_op("desktop:click\n960,540") == ("click", "960,540")
+    assert parse_desktop_op("desktop:double_click\n960,540") == ("double_click", "960,540")
+    assert parse_desktop_op("desktop:right_click\n960,540") == ("right_click", "960,540")
 
 
 @pytest.mark.parametrize("bad", [
@@ -539,6 +541,17 @@ def test_click_sends_move_press_release():
     sent = b"".join(sockets["relay"].sent_binary)
     for frame in msc_click(960, 540):
         assert frame in sent
+
+
+@pytest.mark.parametrize("op,button,repeats", [("double_click", 0x02, 2), ("right_click", 0x08, 1)])
+def test_added_clicks_send_exact_buttons_and_repeats(op, button, repeats):
+    port, sockets = _make_port(_authcookie_script(), [(0x1, b"c"), (0x2, _screen_size_frame(800, 600))])
+    outcome = port.run_desktop_op(node_ref="node//abc", op=op, arg="960,540", timeout_seconds=10)
+    assert outcome.termination == "acted"
+    sent = sockets["relay"].sent_binary
+    expected = [msc_mouse_move(960, 540)] + [frame for _ in range(repeats) for frame in (
+        msc_mouse_down(960, 540, button), msc_mouse_up(960, 540, button))]
+    assert sent[-len(expected):] == expected
 
 
 def test_refused_op_never_touches_the_network():

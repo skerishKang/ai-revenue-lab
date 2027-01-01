@@ -366,6 +366,8 @@ def test_desktop_dispatch_reuses_the_command_grant(monkeypatch):
     ("desktop:type\nhello", "desktop:type\nhello"),
     ("desktop:keys\nctrl+s", "desktop:keys\nctrl+s"),
     ("desktop:click\n960,540", "desktop:click\n960,540"),
+    ("desktop:double_click\n960,540", "desktop:double_click\n960,540"),
+    ("desktop:right_click\n960,540", "desktop:right_click\n960,540"),
 ])
 def test_desktop_ops_dispatch(monkeypatch, op, canonical):
     setup_auth(monkeypatch)

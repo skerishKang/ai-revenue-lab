@@ -33,6 +33,15 @@ def test_a_click_lands_on_the_real_pixel_under_the_pictures(x, y, real):
     assert win.pressed() == [("button", "left", False), ("button", "left", True)]
 
 
+@pytest.mark.parametrize("op,button,repeats", [("double_click", "left", 2), ("right_click", "right", 1)])
+def test_added_click_variants_keep_left_monitor_coordinate_mapping(op, button, repeats):
+    from desktop_stand_in import desktop_action
+    win = StandIn(LEFT_ABOVE)
+    got = act(win, desktop_action(op, 0, 0, LEFT_ABOVE), **NO_SLEEP)
+    assert (got.state, win.pointer()) == ("acted", (-1920, -200))
+    assert win.pressed() == [("button", button, up) for _ in range(repeats) for up in (False, True)]
+
+
 def test_a_swapped_mouse_still_gives_the_main_button():
     win = StandIn()
     win.swapped = True
