@@ -67,9 +67,71 @@ def test_no_monitor_is_not_a_layout(monitors):
 def test_a_picture_carries_its_size_and_its_layouts_token():
     layout = Layout((monitor(0, 0, 1920, 1080, 150, True), monitor(-1920, 0, 1920, 1080)))
     got = capture(StandIn(layout))
-    assert (got.state, got.reason, got.width, got.height) == ("captured", None, 3840, 1080)
-    assert got.screen == layout.token and got.image == b"\xff\xd8\xff" + bytes([85])
-    assert got.note.startswith("captured 3840x1080 jpeg 4B sha256 ") and "xff" not in repr(got)
+    assert (got.state, got.reason, got.width, got.height) == ("captured", None, 1920, 1080)
+    assert got.screen == layout.monitor_token(next(m for m in layout.monitors if m.primary))
+    assert got.image == b"\xff\xd8\xff" + bytes([85])
+    assert got.note.startswith("captured 1920x1080 jpeg 4B sha256 ") and "xff" not in repr(got)
+
+
+def test_capture_defaults_to_foreground_monitor_and_keeps_full_layout_token():
+    layout = Layout((monitor(0, 0, 1920, 1080, 100, True),
+                     monitor(-1600, -200, 1600, 900, 150)))
+    win = StandIn(layout)
+    win.foreground_monitor_index = 0
+    got = capture(win)
+    assert (got.state, got.width, got.height, got.screen) == (
+        "captured", 1600, 900, layout.monitor_token(layout.monitors[0]))
+    assert win.grabbed_layouts == [Layout((layout.monitors[0],))]
+
+
+def test_capture_chooses_monitor_with_largest_foreground_overlap():
+    layout = Layout((monitor(0, 0, 1920, 1080, 100, True), monitor(1920, 0, 1600, 900, 150)))
+    win = StandIn(layout)
+    win.foreground_rect = (1700, 100, 2500, 700)
+    got = capture(win)
+    assert (got.width, got.height) == (1600, 900)
+    assert win.grabbed_layouts == [Layout((layout.monitors[1],))]
+
+
+def test_left_monitor_capture_coordinates_keep_negative_origin_across_dpi():
+    layout = Layout((monitor(0, 0, 1920, 1080, 100, True), monitor(-1600, -200, 1600, 900, 150)))
+    win = StandIn(layout)
+    win.foreground_monitor_index = 0
+    got = capture(win)
+    assert (got.width, got.height, got.screen) == (1600, 900, layout.monitor_token(layout.monitors[0]))
+    assert layout.picture_to_screen(0, 0, got.screen) == (-1600, -200)
+    assert layout.picture_to_screen(1600, 900, got.screen) is None
+    # DPI is represented in the token, while geometry and mapping remain physical pixels.
+    assert got.screen != Layout((monitor(0, 0, 1920, 1080, 100, True),
+                                 monitor(-1600, -200, 1600, 900, 100))).monitor_token(
+                                     monitor(-1600, -200, 1600, 900, 100))
+
+
+def test_capture_mapping_binds_three_monitor_layout_and_rejects_duplicate_sized_display():
+    layout = Layout((monitor(0, 0, 1920, 1080, 100, True),
+                     monitor(1920, 0, 1920, 1080, 150),
+                     monitor(-1280, -200, 1280, 1024, 125)))
+    right = next(item for item in layout.monitors if item.left == 1920)
+    screen = layout.monitor_token(right)
+    assert layout.picture_to_screen(10, 20, screen) == (1930, 20)
+    assert layout.picture_to_screen(1920, 20, screen) is None
+    moved = Layout((monitor(0, 0, 1920, 1080, 100, True),
+                    monitor(-1920, 0, 1920, 1080, 150),
+                    monitor(1920, 0, 1920, 1080, 125)))
+    assert moved.picture_to_screen(10, 20, screen) is None
+    duplicate = Layout((monitor(0, 0, 1920, 1080, 100, True),
+                        monitor(1920, 0, 1920, 1080, 100)))
+    right = next(item for item in duplicate.monitors if item.left == 1920)
+    assert duplicate.picture_to_screen(10, 20, duplicate.monitor_token(right)) == (1930, 20)
+    assert duplicate.picture_to_screen(1920, 20, duplicate.monitor_token(right)) is None
+
+
+def test_foreground_monitor_unavailable_does_not_grab():
+    win = StandIn()
+    win.foreground_available = False
+    got = capture(win)
+    assert got.state == "captured" and got.screen == ONE.monitor_token(ONE.monitors[0])
+    assert win.grabbed_layouts == [ONE]
 
 
 @pytest.mark.parametrize("reason", ["screen_locked", "secure_desktop", "session_not_active", "other_desktop"])

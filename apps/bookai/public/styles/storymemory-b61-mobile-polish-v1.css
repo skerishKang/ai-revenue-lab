@@ -637,3 +637,37 @@ body.smr-theme-dark #reader .ai-panel .ask {
   .today-cloud-button { min-height: 44px !important; }
   .auth-gate-primary, .auth-gate-secondary { min-height: 44px !important; }
 }
+
+/* #10659: dark theme memory cards use the dark answer palette for surfaces,
+   text, counters and small action buttons. Other themes keep their cards. */
+body.smr-theme-dark #reader .memory-rail :is(.user-memory-entry,.annotation-memory-entry,.memory-item,.global-memory-stat,.global-context-card,.global-context-card.active){
+  background:var(--sm-ai-answer-bg);
+  border-color:var(--line);
+  color:var(--sm-ai-answer-ink);
+}
+body.smr-theme-dark #reader .memory-rail :is(.annotation-memory-entry:hover,.memory-item:hover,.memory-item.on){
+  background:var(--sm-ai-answer-bg);
+}
+body.smr-theme-dark #reader .memory-rail :is(.user-memory-main b,.annotation-memory-entry b,.global-context-main strong,.global-memory-stat b,.global-context-preview button,.global-ai-entry-toggle,.user-memory-toggle,.user-memory-jump,.global-ai-jump,.user-memory-question b,.global-ai-question b,.user-memory-question span,.global-ai-question span){
+  color:var(--sm-ai-answer-ink);
+}
+body.smr-theme-dark #reader .memory-rail :is(.user-memory-main small,.annotation-memory-entry small,.global-context-main small,.global-memory-stat span,.global-context-preview small,.global-ai-toggle-label){
+  color:var(--sm-memory-muted);
+}
+body.smr-theme-dark #reader .memory-rail :is(.user-memory-main p,.user-memory-body,.user-memory-body p,.annotation-memory-entry span,.global-ai-answer,.global-ai-answer p){
+  color:var(--sm-ai-answer-ink);
+}
+body.smr-theme-dark #reader .memory-rail .global-context-counts i{
+  background:var(--sm-rail-bg);
+  color:var(--sm-ai-answer-ink);
+  border:1px solid var(--line);
+}
+body.smr-theme-dark #reader .memory-rail :is(.user-memory-actions button,.annotation-entry-actions button){
+  background:var(--sm-rail-bg);
+  color:var(--sm-ai-answer-ink);
+  border:1px solid var(--line);
+}
+body.smr-theme-dark #reader .memory-rail :is(.user-memory-actions button:hover,.annotation-entry-actions button:hover){
+  background:var(--sm-ai-answer-bg);
+  color:var(--sm-ai-answer-ink);
+}

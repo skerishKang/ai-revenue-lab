@@ -34,9 +34,13 @@ DESKTOP_NO_PROGRESS_ANSWER = (
     "화면이 바뀌지 않아 같은 동작을 반복하지 않고 멈췄습니다. "
     "다른 방법으로 다시 요청해 주세요."
 )
+DESKTOP_HELPER_UPDATE_ANSWER = (
+    "이 PC의 프로그램을 새로 받아야 합니다. 새로 받은 뒤 다시 말씀해 주세요."
+)
 #: The three input tools one step may choose. ``capture`` observes only.
 DESKTOP_INPUT_TOOL_IDS = frozenset({
     "claw.desktop.click", "claw.desktop.type", "claw.desktop.keys",
+    "claw.desktop.scroll",
 })
 
 
@@ -97,6 +101,8 @@ class StructuredDesktopStepDriver:
         # ends without sending anything else.
         if observations and observations[-1]["output"].get("stopped_by_owner") is True:
             return AgentStepDecision.complete(DESKTOP_STOP_ANSWER)
+        if observations and observations[-1]["output"].get("termination") == "helper_update_required":
+            return AgentStepDecision.complete(DESKTOP_HELPER_UPDATE_ANSWER)
         decision = await self._select_step(
             context=context, compiled_profile=compiled_profile,
             observations=tuple(observations),
@@ -290,6 +296,10 @@ async def _signed_desktop_capture(*, service, request_factory, secret, subject_i
                 "Desktop result correlation failed; do not replay the PC action",
             )
         state = observed.get("state")
+        if observed.get("termination") == "helper_update_required":
+            return {"dispatch_id": dispatch_id, "run_id": run_id, "state": "failed",
+                    "capture_receipt": None, "result_sha256": None,
+                    "execution_confirmed": False, "termination": "helper_update_required"}
         if observed.get("termination") == "cancelled":
             # The owner pressed 그만 while this action was in flight. The row
             # keeps its claim so the executor lands what actually happened,
@@ -408,15 +418,22 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
     # Oracle executor grammar. Never replay a dispatch on uncertain outcome.
     input_specs = {}
     for name, schema in (
+        # Coordinates use the unsigned 16-bit desktop wire range.
         ("click", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},
                    "y": {"type": "integer", "minimum": 0, "maximum": 65535}}),
+        ("scroll", {"x": {"type": "integer", "minimum": 0, "maximum": 65535},  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 x와 같음; 이용량 한도가 아님
+                     "y": {"type": "integer", "minimum": 0, "maximum": 65535},  # tier-limit-keep: 4 화면 좌표 범위로 누르기의 y와 같음; 이용량 한도가 아님
+                     "direction": {"type": "string", "enum": ["up", "down"]},
+                     "steps": {"type": "integer", "minimum": 1, "maximum": 65535}}),  # tier-limit-keep: 4 한 번에 굴리는 칸 수로 도우미 수신 범위와 같음; 이용량 한도가 아님
         # Free text and any reviewed key combo: the executor checks the value
         # and the key-name grammar before the PC is asked. A typed value rides
         # the one-shot channel, never this row.
         ("type", {"text": {"type": "string", "minLength": 1, "maxLength": 20000}}),
         ("keys", {"combo": {"type": "string", "minLength": 1, "maxLength": 64}}),
     ):
-        required = ["x", "y"] if name == "click" else ["text" if name == "type" else "combo"]
+        required = (["x", "y"] if name == "click" else
+                    ["x", "y", "direction", "steps"] if name == "scroll" else
+                    ["text" if name == "type" else "combo"])
         properties = dict(schema)
         properties["call_ref"] = {"type": "string", "minLength": 1, "maxLength": 120}
         input_specs[name] = ToolSpec(
@@ -439,6 +456,8 @@ def build_claw_desktop_tool_binding(*, service, request_factory, secret):
             typed_text = None
             if _name == "click":
                 op = f"desktop:click\n{arguments['x']},{arguments['y']}"
+            elif _name == "scroll":
+                op = f"desktop:scroll\n{arguments['x']},{arguments['y']},{arguments['direction']},{arguments['steps']}"
             elif _name == "type":
                 op = "desktop:type"
                 typed_text = arguments["text"]
@@ -595,7 +614,8 @@ def build_live_desktop_driver(*, b14_client, chat_service, request_factory,
             "text": (
                 "Return exactly one JSON object. Choose from "
                 "claw.desktop.click (x,y), claw.desktop.type (text), "
-                "claw.desktop.keys (combo), claw.desktop.capture "
+                "claw.desktop.keys (combo), claw.desktop.scroll (x,y,delta), "
+                "claw.desktop.capture "
                 "(use_pinned_device=true), or complete (answer). "
                 'Tool format: {"action":"tool","tool_id":"...","arguments":{}}. '
                 'Completion format: {"action":"complete","answer":"..."}. '
@@ -641,7 +661,7 @@ def build_live_desktop_driver(*, b14_client, chat_service, request_factory,
         select_step=select_step, read_capture=read_capture,
         allowed_tool_ids=frozenset({
             "claw.desktop.capture", "claw.desktop.click",
-            "claw.desktop.type", "claw.desktop.keys",
+            "claw.desktop.type", "claw.desktop.keys", "claw.desktop.scroll",
         }),
         is_stopped=run_stopped,
     )

@@ -70,7 +70,8 @@ def test_a_look_a_click_a_text_and_a_combo_are_done_once_and_land(pc, capfd, cap
                 assert await pc.for_the_executor() is None
             assert [job["desktop_op"]["op"] for job in pc.jobs_seen] == ["capture", "click", "type", "keys"]
             assert all(job["command_text"] is None and job["kind"] == "desktop" for job in pc.jobs_seen)
-            assert pc.jobs_seen[1]["desktop_op"]["screen"] == pc.win.layouts[-1].token
+            assert pc.jobs_seen[1]["desktop_op"]["screen"] == pc.win.layouts[-1].monitor_token(
+                next(item for item in pc.win.layouts[-1].monitors if item.primary))
             messages = pc.loop.messages()
             assert "연결된 PC: 화면 캡처" in messages[0] and look in messages[0]
             assert "연결된 PC: 마우스 클릭" in messages[1] and "PC에 입력을 보냈습니다" in messages[1]
@@ -84,6 +85,82 @@ def test_a_look_a_click_a_text_and_a_combo_are_done_once_and_land(pc, capfd, cap
             out, err = capfd.readouterr()
             for private in (SECRET_TEXT, "960,540", "ctrl+s"):
                 assert private not in out + err + caplog.text
+    _run(go())
+
+
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_scroll_flows_from_server_through_the_helper_once(results, make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch, results=results)
+    async def go():
+        async with pc.helper():
+            look = await pc.look()
+            job = await pc.stage("desktop:scroll\n960,540,down,2")
+            await pc.landed(job, ("done", "acted"))
+            assert any(event == ("wheel", -240, False) for event in pc.win.sent)
+            assert pc.jobs_seen[-1]["desktop_op"] == {
+                "v": 1, "op": "scroll", "x": 960, "y": 540, "direction": "down", "steps": 2,
+                "screen": pc.win.layouts[-1].monitor_token(
+                    next(item for item in pc.win.layouts[-1].monitors if item.primary)),
+            }
+            assert pc.loop.messages()[-1].find("스크롤") >= 0
+            assert look
+    _run(go())
+
+
+@pytest.mark.parametrize("results", [False, True], ids=["executor", "chat"])
+def test_old_helper_refuses_scroll_but_keeps_old_click_path(results, make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch, results=results)
+    async def go():
+        async with pc.helper(desktop_actions=False):
+            await pc.look()
+            before = len(pc.win.pressed())
+            scroll = await pc.stage("desktop:scroll\n960,540,up,1")
+            await pc.landed(scroll, ("failed", "helper_update_required"))
+            assert len(pc.win.pressed()) == before
+            row = pc.loop.queue_db.execute(
+                "SELECT termination FROM oracle_mesh_dispatch WHERE dispatch_id=?", (scroll,)
+            ).fetchone()
+            assert row[0] == "helper_update_required"
+            click = await pc.stage("desktop:click\n960,540")
+            await pc.landed(click, ("done", "acted"))
+            assert len(pc.win.pressed()) == before + 2
+    _run(go())
+
+
+@pytest.mark.parametrize("change", ["layout", "outside"])
+def test_scroll_does_not_roll_when_layout_or_point_is_invalid(change, make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch)
+    async def go():
+        async with pc.helper():
+            await pc.look()
+            if change == "layout":
+                from desktop_stand_in import Layout, monitor
+                pc.win.layouts.append(Layout((monitor(0, 0, 1600, 900, primary=True),)))
+            coord = "65535,65535" if change == "outside" else "960,540"
+            before = len([event for event in pc.win.sent if event[0] == "wheel"])
+            job = await pc.stage(f"desktop:scroll\n{coord},up,1")
+            await pc.landed(job, ("failed", "not_executed"))
+            assert len([event for event in pc.win.sent if event[0] == "wheel"]) == before
+    _run(go())
+
+
+def test_taken_scroll_with_lost_answer_is_not_rolled_again(make_loop, tmp_path, monkeypatch):
+    pc = DesktopPc(make_loop, tmp_path, monkeypatch)
+    async def go():
+        async with pc.helper():
+            await pc.look()
+            def lose_answer(job, body, answer):
+                if b"final" in body:
+                    raise OSError("response lost")
+            pc.after_report = lose_answer
+            job = await pc.stage("desktop:scroll\n960,540,down,1")
+            await pc.until(lambda: any(event[0] == "wheel" for event in pc.win.sent), "the wheel stand-in")
+            await pc.until(lambda: pc.final_there(job), "the final result")
+            count = len([event for event in pc.win.sent if event[0] == "wheel"])
+        pc.after_report = lambda job, body, answer: None
+        pc.lapse(job)
+        await _never_again(pc, job, 1, ("failed", "no_reply"))
+        assert len([event for event in pc.win.sent if event[0] == "wheel"]) == count == 1
     _run(go())
 
 
@@ -368,7 +445,8 @@ def test_a_look_is_known_to_its_click_once_somebody_has_it_to_store(make_loop, t
                 assert (await commands.read_helper_result(dispatch_id=look, **names))["kind"] == "desktop"
             else:
                 assert (await commands.next_final())["kind"] == "desktop"
-            assert pc.jobs.screens.of(look) == pc.win.layouts[-1].token
+            assert pc.jobs.screens.of(look) == pc.win.layouts[-1].monitor_token(
+                next(item for item in pc.win.layouts[-1].monitors if item.primary))
     _run(go())
 
 

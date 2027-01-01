@@ -19,6 +19,7 @@ from .helper_desktop_step import StartMarks, serve_desktop_step
 from .helper_desktop_wire import REFUSED, DesktopOutcome, desktop_request
 
 DESKTOP_OPT_IN_HEADER = "X-Padiem-Device-Desktop"
+DESKTOP_ACTIONS_OPT_IN_HEADER = "X-Padiem-Device-Desktop-Actions"
 MARKS_FOLDER = "helper-desktop-started"
 
 

@@ -24,6 +24,7 @@ _WTS_ACTIVE, _WTS_LOCKED = 0, 0
 _READ_OBJECTS, _OBJECT_NAME = 0x1, 2
 _KEY_EXTENDED, _KEY_UP, _KEY_UNICODE = 0x1, 0x2, 0x4
 _MOVE_TO = 0x1 | 0x8000 | 0x4000  # move, absolute, over the whole desktop
+_WHEEL = 0x0800
 _BUTTONS = {("left", False): 0x2, ("left", True): 0x4, ("right", False): 0x8, ("right", True): 0x10}
 _RGB32 = 0x22009
 _LONG_VALUE = 4
@@ -127,6 +128,7 @@ class DesktopWindows:
             "OpenInputDesktop": (_P, dword, truth, dword), "CloseDesktop": (truth, _P),
             "GetUserObjectInformationW": (truth, _P, integer, _P, dword, _P),
             "WindowFromPoint": (_P, wintypes.POINT), "GetForegroundWindow": (_P,),
+            "GetWindowRect": (truth, _P, _P),
             "GetWindowThreadProcessId": (dword, _P, _P),
             "GetAsyncKeyState": (ctypes.c_short, integer), "GetSystemMetrics": (integer, integer),
             "GetCursorPos": (truth, _P), "MapVirtualKeyW": (wintypes.UINT, wintypes.UINT, wintypes.UINT),
@@ -212,6 +214,21 @@ class DesktopWindows:
             monitors.append(Monitor(place.left, place.top, place.right, place.bottom, across.value,
                                     bool(info.dwFlags & 1)))
         return Layout(tuple(monitors))
+
+    def foreground_monitor(self, layout: Layout) -> Monitor | None:
+        """Return the monitor with the largest overlap with the foreground window."""
+        window = self._user.GetForegroundWindow()
+        if not window:
+            return None
+        rectangle = wintypes.RECT()
+        if not self._user.GetWindowRect(window, ctypes.byref(rectangle)):
+            return None
+        def overlap(monitor: Monitor) -> int:
+            width = max(0, min(rectangle.right, monitor.right) - max(rectangle.left, monitor.left))
+            height = max(0, min(rectangle.bottom, monitor.bottom) - max(rectangle.top, monitor.top))
+            return width * height
+        best = max(layout.monitors, key=overlap)
+        return best if overlap(best) else None
 
     def grab(self, layout: Layout) -> bytes:
         """The desktop's pixels, four bytes each (blue, green, red, nothing), top row first."""
@@ -333,6 +350,8 @@ class DesktopWindows:
             return _Input(type=0, mi=_Mouse(dx=what[0], dy=what[1], dwFlags=_MOVE_TO))
         if kind == "button":
             return _Input(type=0, mi=_Mouse(dwFlags=_BUTTONS[what, up]))
+        if kind == "wheel":
+            return _Input(type=0, mi=_Mouse(mouseData=what, dwFlags=_WHEEL))
         flags = _KEY_UP if up else 0
         if kind == "char":
             return _Input(type=1, ki=_Key(wScan=what, dwFlags=flags | _KEY_UNICODE))

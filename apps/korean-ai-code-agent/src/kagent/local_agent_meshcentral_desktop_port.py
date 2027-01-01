@@ -61,7 +61,8 @@ _OP_CAPTURE = "capture"
 _OP_TYPE = "type"
 _OP_KEYS = "keys"
 _OP_CLICK = "click"
-_DESKTOP_OPS = (_OP_CAPTURE, _OP_TYPE, _OP_KEYS, _OP_CLICK)
+_OP_SCROLL = "scroll"
+_DESKTOP_OPS = (_OP_CAPTURE, _OP_TYPE, _OP_KEYS, _OP_CLICK, _OP_SCROLL)
 #: #6460 step 2: the owner's highest authority is the default, so the combo
 #: list is no longer closed. What stays closed is the *vocabulary*: a key name
 #: from this table, at most three modifiers, and never the SAS chord. Anything
@@ -217,14 +218,20 @@ def parse_desktop_op(command_text: Any) -> tuple[str, str | None]:
         spec = arg.strip().lower()
         parse_key_combo(spec)
         return op, spec
-    # click: two unsigned wire-range integers, nothing else.
+    if op == _OP_SCROLL:
+        match = re.fullmatch(r"(\d{1,5}),(\d{1,5}),(up|down),(\d{1,5})", arg)
+        if match is None or any(int(match.group(i)) > _MAX_WIRE_COORD for i in (1, 2, 4)):
+            raise MeshCentralDesktopRefused("scroll needs x,y,direction,steps")
+        if int(match.group(4)) == 0:
+            raise MeshCentralDesktopRefused("scroll steps must be positive")
+        return op, f"{int(match.group(1))},{int(match.group(2))},{match.group(3)},{int(match.group(4))}"
     match = re.fullmatch(r"(\d{1,5}),(\d{1,5})", arg)
     if match is None:
         raise MeshCentralDesktopRefused("click needs 'x,y' coordinates")
-    x, y = int(match.group(1)), int(match.group(2))
-    if x > _MAX_WIRE_COORD or y > _MAX_WIRE_COORD:
+    values = [int(match.group(i)) for i in range(1, 3)]
+    if any(value > _MAX_WIRE_COORD for value in values):
         raise MeshCentralDesktopRefused("click coordinates exceed the wire field")
-    return op, f"{x},{y}"
+    return op, f"{values[0]},{values[1]}"
 
 
 # ---- MSC frames ------------------------------------------------------
@@ -1206,6 +1213,10 @@ class _DesktopSession:
                 raise MeshCentralDesktopRefused(
                     "click delivery uncertain; do not replay"
                 ) from exc
+
+    def scroll(self, x: int, y: int, delta: int) -> None:
+        self._relay.send_binary(msc_mouse_move(x, y))
+        self._relay.send_binary(msc_frame(_INPUT_MOUSE, bytes((0, 0x80)) + _u16(x) + _u16(y) + _u16(delta & 0xffff)))
 
 
 __all__ = [

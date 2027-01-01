@@ -127,9 +127,11 @@ class DesktopPc:
         if self.loop.by_chat:
             await self.until(lambda: self.state(job)[0] != "pending", "the host stored it")
         else:
-            await self.until(lambda: self.final_there(job), "the helper's answer")
-            report = await asyncio.to_thread(self.loop.executor(asyncio.get_running_loop()).run_once)
-            assert report["ok"] is True, report
+            await self.until(lambda: self.final_there(job) or self.state(job)[0] != "pending",
+                             "the helper's answer or queue refusal")
+            if self.final_there(job):
+                report = await asyncio.to_thread(self.loop.executor(asyncio.get_running_loop()).run_once)
+                assert report["ok"] is True, report
         assert self.state(job) == ends
 
     async def look(self, **more):
@@ -139,7 +141,7 @@ class DesktopPc:
 
     # -- the PC ------------------------------------------------------------------
     @contextlib.asynccontextmanager
-    async def helper(self, *, desktop=True):
+    async def helper(self, *, desktop=True, desktop_actions=True):
         """One life of the helper: leaving the block is the end of its process, marks stay on the disk."""
         loop, aloop = self.loop, asyncio.get_running_loop()
         if self.private is None:
@@ -170,7 +172,8 @@ class DesktopPc:
             self.before_step()
             serve(request, sink, **how)
 
-        doors = helper.JobsDoor(door=door, key=key, take_post=take, report_post=report, desktop=desktop)
+        doors = helper.JobsDoor(door=door, key=key, take_post=take, report_post=report, desktop=desktop,
+                                desktop_actions=desktop_actions)
         stop = threading.Event()
         direct = helper.DirectHelper(door=door, jobs=doors, secret=SECRET, limit=2, execute=helper._refuse,
                                      desktop_execute=execute if desktop else None,

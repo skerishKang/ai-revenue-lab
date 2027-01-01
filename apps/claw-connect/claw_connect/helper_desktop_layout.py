@@ -1,10 +1,7 @@
-"""#9124 desktop - where the screens are, and the one place a picture's point becomes a screen's.
+"""#9124 desktop - monitor layouts, picture coordinates and physical positions.
 
-The picture of a capture is the whole desktop, one picture pixel for one real pixel: the smallest
-rectangle around every monitor. Its point (0, 0) is that rectangle's corner, which has negative
-screen coordinates when a monitor stands left of or above the primary one. All numbers here are real
-pixels (helper_desktop_win32 asks Windows in that mode), so a monitor's scale never enters the sum;
-it is part of ``token``, because a changed scale moves everything drawn on that monitor.
+Capture pictures one monitor at a time. Each picture starts at that monitor's top-left;
+the receipt binds that monitor to the complete physical layout and its display scale.
 """
 from __future__ import annotations
 
@@ -58,6 +55,24 @@ class Layout:
         """The same word for the same monitors, places, sizes and scales; another for any change."""
         rows = [[m.left, m.top, m.right, m.bottom, m.dpi, m.primary] for m in self.monitors]
         return hashlib.sha256(json.dumps(rows).encode("ascii")).hexdigest()
+
+    def monitor_token(self, monitor: Monitor) -> str:
+        """Bind a captured monitor to this full layout, including its scale and position."""
+        if monitor not in self.monitors:
+            raise ValueError("monitor is not in layout")
+        row = [monitor.left, monitor.top, monitor.right, monitor.bottom, monitor.dpi, monitor.primary]
+        return hashlib.sha256((self.token + ":" + json.dumps(row).encode("ascii").decode("ascii")).encode("ascii")).hexdigest()
+
+    def picture_to_screen(self, x: int, y: int, screen: str) -> tuple[int, int] | None:
+        """Map a single-monitor picture pixel only when its full-layout token still matches."""
+        if screen == self.token:
+            return self.to_screen(x, y)
+        for monitor in self.monitors:
+            if self.monitor_token(monitor) == screen:
+                if not (0 <= x < monitor.right - monitor.left and 0 <= y < monitor.bottom - monitor.top):
+                    return None
+                return x + monitor.left, y + monitor.top
+        return None
 
     def to_screen(self, x: int, y: int) -> tuple[int, int] | None:
         """The real pixel under one picture pixel, or None where no monitor shows it."""
