@@ -153,7 +153,27 @@ class PCContextCompactor:
             self._add("user", {"role": "user", "content": input_text})
         for observation in observations:
             body = _json(observation)
-            key = hashlib.sha256(body.encode()).hexdigest()
+            identity = body
+            if (isinstance(observation, Mapping)
+                    and observation.get("tool_id") == "claw.pc.read_file_chunk"):
+                output = observation.get("output")
+                page = None
+                if isinstance(output, Mapping) and isinstance(output.get("output"), str):
+                    try:
+                        page = json.loads(output["output"])
+                    except ValueError:
+                        page = None
+                if (isinstance(page, Mapping) and type(page.get("offset")) is int
+                        and type(page.get("next_offset")) is int
+                        and type(page.get("size_bytes")) is int):
+                    arguments = observation.get("arguments")
+                    path = arguments.get("path") if isinstance(arguments, Mapping) else None
+                    identity = _json({
+                        "path": path, "offset": page["offset"],
+                        "next_offset": page["next_offset"],
+                        "size_bytes": page["size_bytes"], "unit": page.get("unit"),
+                    })
+            key = hashlib.sha256(identity.encode()).hexdigest()
             self._add("tool-" + key, {"role": "tool_result", "content": body})
 
     def _archive(self, owner: str | None = None):
