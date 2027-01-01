@@ -58,7 +58,11 @@
       if(!locator)return;
       nodes.push({locator,top:r.top-innerTop+inner.scrollTop,height:r.height});
     });
-    flowAnchorCache={signature,body,nodes,tops:nodes.map(n=>n.top),order:nodes.map(n=>n.top).every((v,i,a)=>i===0||a[i-1]<=v)};
+    /* 글자 크기·줄 간격처럼 배치를 바꾸는 값은 본문 높이가 아니라 줄 높이로 본다.
+       본문 높이는 같은 기기라도 내용 묶음에 따라 달라진다. */
+    const first=body.querySelector('[data-source-locator]');
+    const lineHeight=first?Number.parseFloat(getComputedStyle(first).lineHeight)||0:0;
+    flowAnchorCache={signature,body,nodes,tops:nodes.map(n=>n.top),order:nodes.map(n=>n.top).every((v,i,a)=>i===0||a[i-1]<=v),lineHeight};
     return flowAnchorCache;
   }
 
@@ -85,34 +89,36 @@
     const hit=flowAnchorAtLine(flowAnchorNodes(pair),inner.scrollTop+FLOW_TOP_LINE_PX);
     if(!hit)return null;
     flowLastAnchor={locator:hit.locator,offset:hit.offset};
-    const layout={height:inner.scrollHeight,width:inner.clientWidth,viewport:inner.clientHeight};
+    const layout={height:inner.scrollHeight,width:inner.clientWidth,viewport:inner.clientHeight,lineHeight:flowAnchorNodes(pair).lineHeight||0};
     /* #10601 연다는 이유만으로 저장한 절이 이 기기의 맨 위 절로 바뀌지 않는다.
        사람이 스크롤해 비율이 달라지기 전에는 처음 저장한 절과 그 절 안의 위치를 그대로 둔다.
        본문 배치 세 칸은 지금 기기의 값을 쓴다. */
     const hold=flowAnchorHold;
     if(hold&&hold.locator&&Math.abs(flowRatioNow(inner)-hold.ratio)<=0.0005){
-      return {locator:hold.locator,offset:hold.offset,height:layout.height,width:layout.width,viewport:layout.viewport};
+      return {locator:hold.locator,offset:hold.offset,height:layout.height,width:layout.width,viewport:layout.viewport,lineHeight:layout.lineHeight};
     }
     return {
       locator:hit.locator,
       offset:Number(hit.offset.toFixed(4)),
       height:layout.height,
       width:layout.width,
-      viewport:layout.viewport
+      viewport:layout.viewport,
+      lineHeight:layout.lineHeight
     };
   }
 
   function flowAnchorTarget(inner,anchor){
     if(!anchor||!anchor.locator)return null;
-    const same=Math.abs(inner.scrollHeight-Number(anchor.height))<=ANCHOR_TOLERANCE_PX
-      &&Math.abs(inner.clientWidth-Number(anchor.width))<=ANCHOR_TOLERANCE_PX
-      &&Math.abs(inner.clientHeight-Number(anchor.viewport))<=ANCHOR_TOLERANCE_PX;
-    /* 배치가 저장할 때와 같으면 지금처럼 scrollRatio 로 연다. */
-    if(same)return null;
     const pair=flowScrollPair();
     if(!pair)return null;
-    const cache=flowAnchorNodes(pair);
-    const node=cache.nodes.find(n=>n.locator===anchor.locator);
+    const now=flowAnchorNodes(pair);
+    /* 배치가 같은지는 보이는 너비·높이와 줄 높이로 본다. 본문 전체 높이는 같은 기기라도 내용 묶음에 따라 달라진다. */
+    const same=Math.abs(inner.clientWidth-Number(anchor.width))<=ANCHOR_TOLERANCE_PX
+      &&Math.abs(inner.clientHeight-Number(anchor.viewport))<=ANCHOR_TOLERANCE_PX
+      &&Math.abs(now.lineHeight-Number(anchor.lineHeight||0))<=1;
+    /* 배치가 저장할 때와 같으면 지금처럼 scrollRatio 로 연다. */
+    if(same)return null;
+    const node=now.nodes.find(n=>n.locator===anchor.locator);
     /* 절을 못 찾거나 새 칸이 없는 옛 기록이면 scrollRatio 로 연다. */
     if(!node)return null;
     const max=Math.max(0,inner.scrollHeight-inner.clientHeight);

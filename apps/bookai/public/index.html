@@ -7149,7 +7149,8 @@ function storyMemoryExactResumeSnapshot(extra={}){
     flowAnchorOffset:flowAnchor.offset,
     flowLayoutHeight:flowAnchor.height,
     flowLayoutWidth:flowAnchor.width,
-    flowLayoutViewport:flowAnchor.viewport
+    flowLayoutViewport:flowAnchor.viewport,
+    flowLineHeight:flowAnchor.lineHeight
   }:{};
   return {
     ...anchorFields,
@@ -7320,7 +7321,8 @@ function storyMemoryFlowResumeAnchor(record){
   const height=Number(record.flowLayoutHeight),width=Number(record.flowLayoutWidth),viewport=Number(record.flowLayoutViewport);
   if(!Number.isFinite(height)||!Number.isFinite(width)||!Number.isFinite(viewport))return null;
   const raw=Number(record.flowAnchorOffset);
-  return {locator,offset:Number.isFinite(raw)?Math.max(0,Math.min(1,raw)):0,height,width,viewport};
+  const lineHeight=Number(record.flowLineHeight);
+  return {locator,offset:Number.isFinite(raw)?Math.max(0,Math.min(1,raw)):0,height,width,viewport,lineHeight:Number.isFinite(lineHeight)?lineHeight:0};
 }
 function storyMemoryBeginFlowResume(record,content){
   const ratio=Number(record?.scrollRatio);

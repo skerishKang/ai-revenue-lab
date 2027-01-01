@@ -252,6 +252,7 @@ function stripAnchorFields(rows) {
       delete value.flowLayoutHeight;
       delete value.flowLayoutWidth;
       delete value.flowLayoutViewport;
+      delete value.flowLineHeight;
     }
     rows.set(id, copy);
   }

@@ -41,6 +41,7 @@ const record = {
   flowLayoutHeight: 18422,
   flowLayoutWidth: 704,
   flowLayoutViewport: 812,
+  flowLineHeight: 38.9,
   authoritative: true,
   updatedAt: 1767200000000
 };
@@ -50,7 +51,7 @@ const record = {
   const rows = await BookAIRecords.records(RESUME_KEY, JSON.stringify(record));
   assert.equal(rows.length, 1, '기대값: 이어 보기 기록 하나가 동기화 모양이 된다');
   const value = rows[0].payload.value;
-  for (const field of ['flowAnchorLocator', 'flowAnchorOffset', 'flowLayoutHeight', 'flowLayoutWidth', 'flowLayoutViewport']) {
+  for (const field of ['flowAnchorLocator', 'flowAnchorOffset', 'flowLayoutHeight', 'flowLayoutWidth', 'flowLayoutViewport', 'flowLineHeight']) {
     assert.equal(value[field], record[field], `기대값: 동기화 모양에 ${field} 가 남는다`);
   }
   assert.equal(value.scrollRatio, record.scrollRatio, '기대값: scrollRatio 는 그대로 남는다');
@@ -66,7 +67,7 @@ const record = {
   const target = store({});
   backup.restore(target, JSON.stringify(snapshot));
   const restored = JSON.parse(target.getItem(RESUME_KEY));
-  for (const field of ['flowAnchorLocator', 'flowAnchorOffset', 'flowLayoutHeight', 'flowLayoutWidth', 'flowLayoutViewport']) {
+  for (const field of ['flowAnchorLocator', 'flowAnchorOffset', 'flowLayoutHeight', 'flowLayoutWidth', 'flowLayoutViewport', 'flowLineHeight']) {
     assert.equal(restored[field], record[field], `기대값: 백업을 되돌린 뒤에도 ${field} 가 남는다`);
   }
   assert.equal(JSON.stringify(snapshot).includes('SECRET'), false, '기대값: 비밀 값은 백업에 없다');
