@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 
 import pytest
 
+from _support import external_ai_rig as external
 from _support.pc_change_rig import Changing, DONE, FILE, MOVED, OTHER, step
 
 pytestmark = pytest.mark.no_model
@@ -116,6 +118,15 @@ def test_owner_stop_halts_remaining_plan_actions(monkeypatch, tmp_path):
     moves = [(f"보고서/파일{index}.txt", f"보고서/문서/파일{index}.txt") for index in range(5)]
     pc = Changing(monkeypatch, tmp_path, "mkdir", [DONE, DONE, DONE])
     seed(pc, 5)
+    held_name = "_stand_in" if external.SHELL is None else "_run"
+    held = getattr(external, held_name)
+    release = threading.Event()
+
+    def hold_until_cancel(command, disk):
+        release.wait(5)
+        return held(command, disk)
+
+    monkeypatch.setattr(external, held_name, hold_until_cancel)
 
     async def scene():
         async with pc.running():
@@ -127,10 +138,14 @@ def test_owner_stop_halts_remaining_plan_actions(monkeypatch, tmp_path):
                 rows = pc.db.execute(
                     "SELECT run_id FROM oracle_mesh_dispatch ORDER BY rowid").fetchall()
                 if rows:
-                    stopped = await pc.member("POST", "/api/pc/cancel", json={"run_id": rows[0]["run_id"]})
-                    assert stopped.status_code == 200, stopped.text
+                    try:
+                        stopped = await pc.member("POST", "/api/pc/cancel", json={"run_id": rows[0]["run_id"]})
+                        assert stopped.status_code == 200, stopped.text
+                    finally:
+                        release.set()
                     break
                 await asyncio.sleep(0.02)
+            release.set()
             return await asking
 
     said, last = asyncio.run(asyncio.wait_for(scene(), 150))
