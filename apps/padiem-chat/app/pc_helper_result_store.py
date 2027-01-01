@@ -39,7 +39,7 @@ from typing import Any
 
 from padiem_ai_core.pc_desktop_result import PICTURE_MEDIA, blob_payload, helper_desktop_outcome
 from padiem_ai_core.pc_file_op_wire import DOCUMENT_SOURCE_MEDIA
-from padiem_ai_core.pc_file_result import helper_outcome
+from padiem_ai_core.pc_file_result import PC_ORIGINAL_FILE_MEDIA, helper_outcome, is_original_ref
 from padiem_ai_core.pc_result_text import result_payload
 from padiem_ai_core.pc_session_result import helper_session_outcome
 
@@ -236,9 +236,17 @@ def _result(job: dict[str, Any], which: dict[str, Any], stdout: bytes, stderr: b
     elif kind == "desktop":
         told = helper_desktop_outcome(job, stdout)
     else:
-        from padiem_ai_core.pc_file_result import is_original_ref
-        told = helper_outcome(kind, job["status"], job["exit_code"], stdout, stderr,
-                              original=is_original_ref(job.get("tool_request_ref")))
+        original = is_original_ref(job.get("tool_request_ref"))
+        if (original and kind == "read" and job["status"] == "ok" and job["exit_code"] == 0
+                and not stderr and stdout):
+            dispatch = SimpleNamespace(
+                dispatch_id=which["dispatch_id"], nonce=job["nonce"], node_ref=which["node_ref"], kind="read")
+            told = SimpleNamespace(
+                kind="read", termination="exited", exit_code=0, body=stdout,
+                stream_stdout=None, stream_stderr=None, content_is_image=None, note="",
+            )
+            return blob_payload(dispatch, told, note="", media=PC_ORIGINAL_FILE_MEDIA), stdout
+        told = helper_outcome(kind, job["status"], job["exit_code"], stdout, stderr)
     if told is None:
         return None
     dispatch = SimpleNamespace(

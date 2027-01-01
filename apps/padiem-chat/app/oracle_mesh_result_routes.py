@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse, Response
 from padiem_ai_core.pc_detached_page import (
     PAGE_COMMAND_TEXT, DetachedPageError, parse_detached_output_page,
 )
+from padiem_ai_core.pc_file_result import PC_ORIGINAL_FILE_MEDIA
 
 from .chat_attachment_pc_result import is_chat_save_part, settle_attachment_result
 from .auth_routes import current_user_id
@@ -148,8 +149,9 @@ async def _direct_handoff_result(
 
 async def _store_oracle_mesh_read_original(
     history_store: Any, *, dispatch: dict[str, Any],
-    conversation_id: str, message_id: str, raw: str,
+    conversation_id: str, message_id: str, raw: str | bytes,
     expected_sha256: str, expected_bytes: int,
+    media_type: str = "text/plain; charset=utf-8",
 ) -> None:
     """Store one verified read body through the existing command-result store.
 
@@ -164,11 +166,12 @@ async def _store_oracle_mesh_read_original(
         store = getattr(history_store, "store_oracle_mesh_original", None)
     if not callable(store):
         raise HistoryError("oracle mesh result store is unavailable")
+    kwargs = {"media_type": media_type} if media_type != "text/plain; charset=utf-8" else {}
     await store(
         user_id=dispatch["user_id"], dispatch_id=dispatch["dispatch_id"],
         conversation_id=conversation_id, message_id=message_id,
         raw=raw, expected_sha256=expected_sha256,
-        expected_bytes=expected_bytes,
+        expected_bytes=expected_bytes, **kwargs,
     )
 
 
@@ -295,12 +298,12 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
     command_output = bundle["command_output"]
     read_output = bundle["read_output"]
     read_stored_output = bundle["read_stored_output"]
+    read_blob = bundle.get("read_blob")
     desktop_note = bundle["desktop_note"]
     desktop_blob = bundle["desktop_blob"]
     desktop_op = bundle["desktop_op"]
     desktop_arg = bundle["desktop_arg"]
-    stream_stdout = bundle.get("stream_stdout")
-    stream_stderr = bundle.get("stream_stderr")
+    stream_stdout, stream_stderr = bundle.get("stream_stdout"), bundle.get("stream_stderr")
     streams_dropped = bundle.get("streams_dropped")
     result_digest = bundle["result_digest"]
     result_size = bundle["result_size"]
@@ -362,9 +365,14 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
                 revision_ref=dispatch["revision_ref"] + ":" + dispatch["receipt_ref"],
             )
         try:
+            media_type = (
+                _DESKTOP_SCREENSHOT_MEDIA_TYPE if desktop_blob is not None
+                else PC_ORIGINAL_FILE_MEDIA if read_blob is not None
+                else "text/plain; charset=utf-8"
+            )
             await store_result_attempt(
                 history_store, dispatch, conversation_id, base_message_id, raw,
-                _DESKTOP_SCREENSHOT_MEDIA_TYPE if desktop_blob is not None else "text/plain; charset=utf-8",
+                media_type,
             )
         except HistoryForbidden:
             return _error(403, "oracle_mesh_conversation_forbidden")
@@ -387,7 +395,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
         return stream_error
     from .chat_pc_session import project_history_result
     session_messages = project_history_result(run_row, dispatch, command_output)
-    if read_stored_output is not None and not durable:
+    if (read_blob is not None or read_stored_output is not None) and not durable:
         # #5015: the Engine read lane retrieves the exact verified body from
         # this existing store. Storing before the conversation projection
         # keeps a store failure retryable with the same bytes; the executor
@@ -396,9 +404,10 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
             await _store_oracle_mesh_read_original(
                 history_store, dispatch=dispatch,
                 conversation_id=conversation_id, message_id=base_message_id,
-                raw=read_stored_output,
+                raw=read_blob if read_blob is not None else read_stored_output,
                 expected_sha256=result_digest,
                 expected_bytes=result_size,
+                media_type=PC_ORIGINAL_FILE_MEDIA if read_blob is not None else "text/plain; charset=utf-8",
             )
         except HistoryForbidden:
             try:
@@ -433,7 +442,7 @@ async def _store_verified_result(request: Any, bundle: dict[str, Any]) -> JSONRe
         result_size=result_size,
         summary=summary,
         wire=wire,
-        original_stored=durable,
+        original_stored=durable or read_blob is not None,
     )
     if resp is not None:
         return resp

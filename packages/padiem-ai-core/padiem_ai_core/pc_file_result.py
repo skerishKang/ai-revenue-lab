@@ -30,11 +30,13 @@ PC_FILE_BINARY_NOT_SUPPORTED_MARKER = PC_FILE_ERROR_PREFIX + "binary_not_support
 PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
 PC_ORIGINAL_REF_PREFIX = "orig_"
 PC_ORIGINAL_ENVELOPE_PREFIX = "PADIEM_ORIGINAL_CONTENT:"
+#: Raw member-file bytes travel in the result binary frame under this media type.
+PC_ORIGINAL_FILE_MEDIA = "application/octet-stream"
 
 
 def mark_original_ref(value: str) -> str:
     marked = PC_ORIGINAL_REF_PREFIX + value
-    if len(marked) > 128 or not value or not value[0].isalnum() or any(
+    if len(marked) > 128 or not value or not value[0].isalnum() or any(  # tier-limit-keep: 3 dispatch ref length
         ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@+-" for ch in value
     ):
         raise ValueError("invalid original reference")
@@ -62,7 +64,7 @@ def original_from_transport(body: bytes) -> bytes:
     try:
         prefix, length_text, digest, encoded = text.split(":", 3)
         raw = base64.b64decode(encoded, validate=True)
-        if prefix != PC_ORIGINAL_ENVELOPE_PREFIX[:-1] or not length_text.isdecimal():
+        if prefix + ":" != PC_ORIGINAL_ENVELOPE_PREFIX or not length_text.isdecimal():
             raise ValueError
         if len(raw) != int(length_text) or hashlib.sha256(raw).hexdigest() != digest:
             raise ValueError
@@ -190,6 +192,11 @@ def read_shape(raw: bytes, *, preview: Callable[[], bytes | None] | None = None,
     ``preview`` asks the PC for a small picture where no codec is here. A file the PC helper read
     itself has none: the PC is not asked again over the console for bytes that already arrived.
     """
+    if original:
+        # The legacy text-channel envelope remains for callers of this helper;
+        # member fetch now sends raw bytes in the result binary frame instead.
+        return ReadShape(0, original_for_transport(raw), False, "read_ok_original",
+                         {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
     bom_text = _bom_decoded_text(raw)
     if bom_text is not None:
         body, encoding = bom_text
@@ -277,4 +284,5 @@ __all__ = [
     "PC_FILE_ERROR_PREFIX", "PC_IMAGE_ENVELOPE_PREFIX", "READ_REFUSALS", "ReadShape", "helper_outcome",
     "image_for_transport", "read_shape", "mark_original_ref", "is_original_ref",
     "original_for_transport", "original_from_transport", "PC_ORIGINAL_ENVELOPE_PREFIX",
+    "PC_ORIGINAL_FILE_MEDIA",
 ]

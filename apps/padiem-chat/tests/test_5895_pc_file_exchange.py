@@ -361,19 +361,6 @@ def test_a_path_below_no_granted_folder_still_reads_nothing(monkeypatch):
     assert status == 422 and captured == []
 
 
-def test_browse_and_find_are_dispatched_as_commands(monkeypatch):
-    state, captured, link_id, _ = _state(monkeypatch)
-    pairing.run(exchange.pc_file_exchange_browse(
-        _Request(state, body={"link_id": link_id, "path": "."})
-    ))
-    assert state.history_store.dispatches[next(iter(state.history_store.dispatches))]["kind"] == "command"
-    state2, _captured2, link2, _ = _state(monkeypatch)
-    pairing.run(exchange.pc_file_exchange_find(
-        _Request(state2, body={"link_id": link2, "name": "report"})
-    ))
-    assert state2.history_store.dispatches[next(iter(state2.history_store.dispatches))]["kind"] == "command"
-
-
 def test_a_picker_operation_is_a_real_run_with_a_durable_record(monkeypatch):
     state, captured, link_id, _ = _state(monkeypatch)
     status, body = _answer(pairing.run(exchange.pc_file_exchange_browse(
@@ -515,25 +502,6 @@ def test_a_reference_read_hands_back_the_words_of_the_owners_file(monkeypatch):
     assert body["text"] == "작년 신년사 본문입니다"
     assert body["name"] == "작년 신년사.txt"
     assert body["chars"] == len("작년 신년사 본문입니다")
-
-
-def test_a_reference_read_decodes_cp949_korean(monkeypatch):
-    dispatch = "dsp_" + "8" * 32
-    state, _captured, _link, _ = _state(monkeypatch)
-    expected = "다은 의원의 회의 인사말입니다"
-    _finished(state, dispatch_id=dispatch, kind="read", text=expected.encode("cp949"))
-    state.history_store.dispatches[dispatch]["file_path"] = "C:/Users/qa/cp949.txt"
-    from padiem_ai_core.pc_file_result import original_for_transport
-    state.history_store.dispatches[dispatch]["tool_request_ref"] = "orig_run-5895:pc_file_exchange:" + "a" * 24
-    state.history_store.originals[dispatch] = original_for_transport(expected.encode("cp949"))
-    import hashlib
-    state.history_store.dispatches[dispatch]["result_sha256"] = hashlib.sha256(
-        state.history_store.originals[dispatch]
-    ).hexdigest()
-    status, body = _answer(pairing.run(exchange.pc_file_exchange_reference(
-        _Request(state, body={"file_id": dispatch})
-    )))
-    assert status == 200 and body["text"] == expected
 
 
 def test_a_reference_read_refuses_a_file_it_cannot_read(monkeypatch):

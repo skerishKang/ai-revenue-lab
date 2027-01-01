@@ -52,10 +52,10 @@ async def dispatch_pin(store, user_id, dispatch_id, attempt_ref=None):
 async def inspect_attempt(store, dispatch_id, nonce_digest, node_ref):
     """Find the scope without consuming a result or changing the delivery state."""
     rows = await store._first(
-        f"SELECT {_SCOPE_COLUMNS} FROM oracle_mesh_dispatch d "
+        f"SELECT {_SCOPE_COLUMNS}, d.tool_request_ref, d.file_path FROM oracle_mesh_dispatch d "
         "WHERE dispatch_id=? AND nonce_sha256=? AND node_ref=? "
         "AND user_id NOT LIKE 'deleted:%' UNION ALL SELECT "
-        f"{_ATTEMPT_COLUMNS} FROM oracle_mesh_result_attempts a JOIN oracle_mesh_dispatch d "
+        f"{_ATTEMPT_COLUMNS}, d.tool_request_ref, d.file_path FROM oracle_mesh_result_attempts a JOIN oracle_mesh_dispatch d "
         "ON d.dispatch_id=a.dispatch_id AND d.user_id=a.user_id "
         "WHERE a.dispatch_id=? AND a.nonce_sha256=? AND a.node_ref=? LIMIT 1",
         dispatch_id, nonce_digest, node_ref,
@@ -217,7 +217,7 @@ async def store_attempt_original(store, *, user_id, dispatch_id, conversation_id
     if media_type == "image/jpeg":
         if not raw.startswith(bytes.fromhex("ffd8ff")):
             raise HistoryError("mesh original is not a JPEG screenshot")
-    elif media_type != "text/plain; charset=utf-8":
+    elif media_type not in ("text/plain; charset=utf-8", "application/octet-stream"):
         raise HistoryError("unsupported mesh original media type")
     if limit is not None and len(raw) > limit:
         raise HistoryError("mesh original exceeds the bounded storage envelope")
