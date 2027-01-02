@@ -11,9 +11,10 @@ from collections.abc import Mapping
 
 from kagent.pc_query_adapter import PCQueryStepError, PC_WORK_FAILURE_ANSWERS
 from app.pc_plan_actions import (
-    TOOL_FOR, action_key, blocked_answer, confirmed_plan_actions, done_text,
+    _YES, TOOL_FOR, action_key, blocked_answer, confirmed_plan_actions, done_text,
     failed_answer, item_key, reissue_answer, reissue_plan_actions, stopped_answer,
 )
+from app.pc_plan_collect import signed_plan_actions
 
 _MUTATIONS = {
     "claw.pc.write_file": "write", "claw.pc.edit_file": "edit",
@@ -22,24 +23,41 @@ _MUTATIONS = {
 }
 
 
+def confirmed_signed_actions(records, secret) -> list[dict] | None:
+    """A bare yes right after a card this server signed."""
+    last_user = next((index for index in range(len(records or ()) - 1, -1, -1)
+                      if records[index].get("role") == "user"), None)
+    if (last_user is None or last_user == 0 or records[last_user - 1].get("role") != "assistant"
+            or not _YES.fullmatch(str(records[last_user].get("content", "")))):
+        return None
+    return signed_plan_actions(records[last_user - 1].get("content", ""), secret)
+
+
 class PcPlanContinuationMixin:
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._plan_state = None
         self._plan_disabled = False
         self._plan_pending = None
+        self._plan_exact = None
         self._plan_seen = 0
 
     def _load_plan(self):
         harness = getattr(self, "_action_harness", None)
         if harness is None:
             return None
-        actions = confirmed_plan_actions(harness.records)
+        signed = confirmed_signed_actions(harness.records, getattr(self, "plan_secret", None))
+        actions = signed or confirmed_plan_actions(harness.records)
         if not actions:
             reissue = reissue_plan_actions(harness.records)
             return {"reissue": reissue} if reissue else None
         return {"items": [{**item, "status": "pending"} for item in actions],
-                "model_checked": False, "done": [], "active": None, "chosen": None}
+                "signed": bool(signed), "model_checked": False, "done": [], "active": None, "chosen": None}
+
+    def _plan_approved(self, invocation) -> bool:
+        exact, self._plan_exact = self._plan_exact, None
+        return (exact is not None and invocation.tool_id == exact[0]
+                and dict(invocation.arguments) == exact[1])
 
     def _plan_observe(self, state, new_observations):
         item = state["active"]
@@ -98,6 +116,8 @@ class PcPlanContinuationMixin:
         arguments = {"path": item["path"]}
         if item["op"] == "move":
             arguments["destination"] = item["destination"]
+        # The signed card already holds exactly this action; the same ceiling still applies.
+        self._plan_exact = (TOOL_FOR[item["op"]], arguments) if state["signed"] else None
         decision = {"action": "tool", "tool_id": TOOL_FOR[item["op"]], "arguments": arguments}
         try:
             selected = self._decision(decision, observations)
@@ -131,7 +151,8 @@ class PcPlanContinuationMixin:
             finished = self._plan_observe(state, new)
             if finished is not None:
                 return finished
-        if not state["model_checked"]:
+        # A signed card is run as it is: nothing the model says now can change or stop it.
+        if not state["model_checked"] and not (state["signed"] and "claim" in self.scope_state):
             decision = await self._select_step(
                 context=context, compiled_profile=compiled_profile,
                 observations=tuple(observations))
@@ -141,7 +162,7 @@ class PcPlanContinuationMixin:
                     await self._record_admitted_scope()
             state["model_checked"] = True
             blocked = self._plan_model_decision(state, decision)
-            if blocked is not None:
+            if blocked is not None and not state["signed"]:
                 return blocked
         return self._plan_run_next(state, observations)
 

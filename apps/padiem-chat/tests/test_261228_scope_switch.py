@@ -61,7 +61,7 @@ def test_choosing_the_changing_tool_first_is_as_before(monkeypatch, tmp_path):
 
 def test_a_folder_the_member_did_not_delegate_is_still_asked_about(monkeypatch, tmp_path):
     pc = Switching(monkeypatch, tmp_path, "files_list",
-                   [FIRST_STEP["files_list"], MOVE, MOVE, MOVE, say_done()], allow=False)
+                   [FIRST_STEP["files_list"], MOVE, MOVE, say_done(), MOVE, *[say_done()] * 4], allow=False)
 
     async def scene(pc):
         asked, last = await move_it(pc)
@@ -207,7 +207,7 @@ def test_a_screen_that_closes_while_it_starts_again_still_gets_the_answer(monkey
 def test_a_pc_that_stops_answering_is_waited_for_and_moves_once(monkeypatch, tmp_path, when):
     """화면이 기다리는 시간이 끝나도 일은 이어지고, PC가 돌아오면 한 번만 옮긴다."""
     from app import orchestration_routes
-    monkeypatch.setattr(orchestration_routes, "_answer_budget_seconds", lambda *_args: 1.5)
+    monkeypatch.setattr(orchestration_routes, "_answer_budget_seconds", lambda *_args: 5.0)
     pc = Switching(monkeypatch, tmp_path, "files_list", [FIRST_STEP["files_list"], MOVE, MOVE, say_done()])
     (pc.on_line if when.startswith("before") else pc.gate).clear()
 

@@ -9,7 +9,7 @@ import asyncio
 import pytest
 
 from _support.external_ai_rig import FOLDER
-from _support.pc_change_rig import BEFORE, Changing, DESK, DONE, LAPTOP, step
+from _support.pc_change_rig import BEFORE, Changing, DESK, DONE, LAPTOP, step, asked_then_yes
 from _support.pc_owner_crosscheck import verified_4139_owner  # noqa: F401
 from app.chat_pc_drive import CHAT_PC_TOOL_DEFINITIONS, pc_tools_for_turn
 
@@ -21,7 +21,7 @@ SAYINGS = ["새폴더라는 폴더 하나 만들어줘", "거기에 새폴더 �
 
 
 def play(monkeypatch, tmp_path, scene, *, steps=None):
-    pc = Changing(monkeypatch, tmp_path, "mkdir", steps or [step("mkdir"), step("mkdir"), *[DONE] * 4])
+    pc = Changing(monkeypatch, tmp_path, "mkdir", steps or asked_then_yes("mkdir"))
 
     async def go():
         async with pc.running():
@@ -65,7 +65,7 @@ def test_a_yes_does_not_cover_another_folder(monkeypatch, tmp_path):
         return await pc.ask("네", last["conversation_id"])
 
     pc, (said, last) = play(monkeypatch, tmp_path, scene, steps=[
-        step("mkdir"), step("mkdir", path=FOLDER + "/다른폴더"), DONE])
+        step("mkdir"), DONE, step("mkdir", path=FOLDER + "/다른폴더"), DONE])
     assert last["turn_status"] == "needs_confirmation" and "만들까요?" in said
     assert (pc.folder(), pc.saved) == (UNTOUCHED, [])
 
