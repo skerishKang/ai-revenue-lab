@@ -7,8 +7,10 @@ function unitOfLocator(loc){
   try{ if(typeof window.storyMemoryUnitKeyOfLocatorV1==='function'){ var known=window.storyMemoryUnitKeyOfLocatorV1(loc); if(known) return known; } }catch(_){}
   try{ var p=String(loc||'').split(':'); return p.slice(0,p[0]==='bible'?4:3).join(':'); }catch(_){ return null; }
 }
-function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,proseBrowseTarget){
+function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,proseBrowseTarget,unitCeiling){
   if(!auth||!wk||!ceiling||typeof window.storyMemoryGetUnitBodySourceV1!=='function')return null;
+  /* #10601 · 처음 읽어요 모드에서는 그 장에서 읽은 곳까지만 본문을 쓴다. */
+  var cut=readingMode==='first_read'?(unitCeiling||ceiling):ceiling;
   var src=null; try{src=window.storyMemoryGetUnitBodySourceV1();}catch(_){src=null;}
   if(!src||src.authoritative_reader!==true||String(src.work_key||'')!==String(wk)||!Array.isArray(src.passages))return null;
   var raw=src.passages;
@@ -20,7 +22,7 @@ function buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,
     if(!isCompat(loc,wk)) continue;
     if(famOf(loc)!==famOf(ceiling)) continue;
     allCompatible.push({p:p,loc:loc,index:i});
-    if(readingMode==='first_read'&&cmp(loc,ceiling)>0) continue;
+    if(readingMode==='first_read'&&cut&&cmp(loc,cut)>0) continue;
     usable.push({p:p,loc:loc,index:i});
   }
   if(!allCompatible.length||!usable.length)return null;
@@ -168,6 +170,26 @@ function buildBoundedCompanionPacketV1(opts){
   var cmp=window.storyMemoryCompareLocatorV1?window.storyMemoryCompareLocatorV1:function(){return 0;};
   /* 261106 · 읽기 방식과 연 장 집합(설계 A·B). 판정과 워커 정책에 쓰인다. */
   var readingMode=(window.storyMemoryGetReadingModeV1&&wk)?window.storyMemoryGetReadingModeV1(wk):null;
+  /* #10601 · 장마다 읽은 자리. 성경은 66권이 한 책이라 furthest 하나로는 장별 범위를 알 수 없다. */
+  var unitFurthestMap=(progress&&progress.unit_furthest&&typeof progress.unit_furthest==='object')?progress.unit_furthest:{};
+  var currentUnitForCut=rc?rc.current_unit_key:null;
+  var visibleEndCut=(rc&&(rc.visible_locator_end||rc.visible_locator_start))||null;
+  function unitReadLocator(unitKey){
+    if(!unitKey) return null;
+    if(typeof unitFurthestMap[unitKey]==='string'&&unitFurthestMap[unitKey]) return unitFurthestMap[unitKey];
+    /* 옛 기록: furthest_read_locator 가 있는 장이면 그 자리까지. */
+    if(ceiling&&unitOfLocator(ceiling)===unitKey) return ceiling;
+    if(currentUnitForCut&&unitKey===currentUnitForCut&&visibleEndCut) return visibleEndCut;
+    return null;
+  }
+  function unitCutFor(locator){
+    if(readingMode!=='first_read'||!ceiling) return ceiling;
+    var per=unitReadLocator(unitOfLocator(locator));
+    if(!per) return ceiling;
+    try{ return cmp(per,ceiling)>0?ceiling:per; }catch(_){ return ceiling; }
+  }
+  var unitReadCurrent=readingMode==='first_read'?unitReadLocator(currentUnitForCut):null;
+  if(unitReadCurrent&&ceiling){ try{ if(cmp(unitReadCurrent,ceiling)>0) unitReadCurrent=ceiling; }catch(_){} }
   var openedUnits=[];
   if(window.storyMemoryGetOpenedUnitsV1&&wk){ try{ openedUnits=window.storyMemoryGetOpenedUnitsV1(wk)||[]; }catch(_){ openedUnits=[]; } }
   /* 261106 · 결정론 질문 분류(설계 C). 근거 범위 산출과 coReader 판정에 같은
@@ -197,6 +219,7 @@ function buildBoundedCompanionPacketV1(opts){
       if(!ovIsCompat(ovloc,wk)){retrievalOverrideFiltered++;continue;}
       if(ceiling && ovFamOf(ovloc)!==ovFamOf(ceiling)){retrievalOverrideFiltered++;continue;}
       if(ceiling && cmp(ovloc,ceiling)>0){retrievalOverrideFiltered++;continue;}
+      if(readingMode==='first_read' && unitCutFor(ovloc) && cmp(ovloc,unitCutFor(ovloc))>0){retrievalOverrideFiltered++;continue;}
       retrievalOverrideAllowed.push({canonical_locator:ovloc, sequence:(Number.isFinite(Number(ovp.sequence))?Number(ovp.sequence):null), text:String(ovp.text||ovp.ko||ovp.en||'').slice(0,2000), language:ovp.language||null});
     }
     if(!retrievalOverrideAllowed.length) throw new Error('retrieval_override_empty');
@@ -218,7 +241,7 @@ function buildBoundedCompanionPacketV1(opts){
     if(!boundary_available){filteredFutureSourceCount++;continue;}
     if(!isCompat(loc,wk)){filteredFutureSourceCount++;continue;}
     if(ceiling && famOf(loc)!==famOf(ceiling)){filteredFutureSourceCount++;continue;}
-    if(cmp(loc,ceiling)<=0){allowedPassages.push(p);}
+    if(cmp(loc,ceiling)<=0 && !(readingMode==='first_read'&&unitCutFor(loc)&&cmp(loc,unitCutFor(loc))>0)){allowedPassages.push(p);}
     else{filteredFutureSourceCount++;}
   }
   /* B61 #1804 · prior-page model-visible grounding. For the live companion path
@@ -250,6 +273,7 @@ function buildBoundedCompanionPacketV1(opts){
           if(!ploc || have[ploc]) continue;
           if(!boundary_available || !isCompat(ploc,wk)) continue;
           if(ceiling && (famOf(ploc)!==famOf(ceiling) || cmp(ploc,ceiling)>0)) continue;
+          if(readingMode==='first_read'&&unitCutFor(ploc)&&cmp(ploc,unitCutFor(ploc))>0) continue;
           have[ploc]=true;
           allowedPassages.push({
             canonical_locator:ploc,
@@ -288,7 +312,7 @@ function buildBoundedCompanionPacketV1(opts){
     var derivedUnit=null; try{ derivedUnit=unitOfAnn(aloc); }catch(_){}
     if(currentUnitKey && derivedUnit && derivedUnit!==currentUnitKey){filteredWrongUnitAnnCount++;continue;}
     if(!boundary_available){filteredFutureAnnCount++;continue;}
-    if(cmp(aloc,ceiling)<=0){
+    if(cmp(aloc,ceiling)<=0 && !(readingMode==='first_read'&&unitCutFor(aloc)&&cmp(aloc,unitCutFor(aloc))>0)){
       allowedAnnotations.push({id:String(a.id||''),kind:String(a.kind),locator:String(aloc),unit:String(a.unit||derivedUnit||''),text:String(a.text||'').slice(0,2000),color:a.color?String(a.color):null,note:a.note?String(a.note).slice(0,2000):null,createdAt:Number.isFinite(Number(a.createdAt))?Number(a.createdAt):null});
     }
     else{filteredFutureAnnCount++;}
@@ -311,7 +335,7 @@ function buildBoundedCompanionPacketV1(opts){
   }else if(!isCompat(selLoc,wk) || (ceiling && famOf(selLoc)!==famOf(ceiling))){
     selected_reasons.push('selected_incompatible_work');
     selLoc=null;selText=null;
-  }else if(cmp(selLoc,ceiling)>0){
+  }else if(cmp(selLoc,ceiling)>0 || (readingMode==='first_read'&&unitCutFor(selLoc)&&cmp(selLoc,unitCutFor(selLoc))>0)){
     selected_reasons.push('selected_beyond_ceiling');
     selLoc=null;selText=null;
   }else{
@@ -327,7 +351,7 @@ function buildBoundedCompanionPacketV1(opts){
     proseBrowseTarget=proseWideChars-reserveChars-marginChars;
     if(proseBrowseTarget<1)proseBrowseTarget=1;
   }
-  var unitBody=buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,proseBrowseTarget);
+  var unitBody=buildUnitBodyV1(opts,rc,wk,auth,readingMode,ceiling,cmp,isCompat,famOf,proseBrowseTarget,unitReadCurrent);
   var coReader=null;
   if(window.storyMemoryCoReaderDecisionV1){
     /* B61 #1724 · thread permitted evidence CONTENT (not just a count) so the
@@ -385,7 +409,7 @@ function buildBoundedCompanionPacketV1(opts){
     mode:'storymemory_bounded_companion',
     source_scope:'ceiling_filtered',
     reader_context:rc,
-    reading_progress:progress?{furthest_read_locator:progress.furthest_read_locator,knowledge_ceiling_locator:progress.knowledge_ceiling_locator,reading_mode:readingMode,opened_units:openedUnits.slice(0,512),updatedAt:progress.updatedAt}:null,
+    reading_progress:progress?{furthest_read_locator:progress.furthest_read_locator,knowledge_ceiling_locator:progress.knowledge_ceiling_locator,reading_mode:readingMode,opened_units:openedUnits.slice(0,512),unit_furthest:unitFurthestMap,unit_read_unit:unitReadCurrent?currentUnitForCut:null,unit_read_locator:unitReadCurrent||null,updatedAt:progress.updatedAt}:null,
     annotation_context:{version:'1',work_key:wk,unit_key:currentUnitKey,annotations:allowedAnnotations,count:allowedAnnotations.length},
     source_passages:allowedPassages,
     selected:selected_packet,

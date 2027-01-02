@@ -9,6 +9,7 @@ var STORAGE_KEY='storymemory.readingProgress.v1';
 var VERSION=1;
 var READING_MODES=['browse','first_read'];
 var MAX_OPENED_UNITS=512;
+var MAX_UNIT_KEY=160; // tier-limit-keep: 3 장 열쇠·자리 길이 상한(받는 쪽 한계)
 function unitKeyOfLocator(locator){
   try{
     var p=String(locator||'').split(':');
@@ -26,6 +27,22 @@ function sanitizeOpenedUnits(raw){
     if(seen.has(v)) continue;
     seen.add(v);
     out.push(v);
+  }
+  return out;
+}
+/* 261228 · 장마다 실제로 읽은 마지막 자리. { 장(unit_key): 그 장에서 가장 멀리 본 locator }
+   모양만 통과시키고, 장과 locator 가 맞지 않으면 버린다. 개수 상한은 opened_units 와 같다. */
+function sanitizeUnitFurthest(raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)) return {};
+  var out={}; var count=0;
+  for(var k in raw){
+    if(!Object.prototype.hasOwnProperty.call(raw,k)) continue;
+    if(count>=MAX_OPENED_UNITS) break;
+    if(typeof k!=='string'||!k||k.length>MAX_UNIT_KEY) continue;
+    var v=raw[k];
+    if(typeof v!=='string'||!v||v.length>MAX_UNIT_KEY) continue;
+    if(unitKeyOfLocator(v)!==k) continue;
+    out[k]=v; count++;
   }
   return out;
 }
@@ -104,10 +121,21 @@ function mergeProgress(base, extra, preferExtra){
   }
   const furthest = later('furthest_read_locator');
   const ceiling = later('knowledge_ceiling_locator');
+  /* 장마다 더 먼 쪽을 남긴다. 새 칸만 달라도 합쳐진다. */
+  function mergeUnits(){
+    const a = sanitizeUnitFurthest(base.unit_furthest);
+    const b = sanitizeUnitFurthest(extra.unit_furthest);
+    const out = {...a};
+    Object.keys(b).forEach(key => { out[key] = compareLocators(b[key], out[key]) > 0 ? b[key] : out[key]; });
+    return out;
+  }
+  const unitFurthest = mergeUnits();
   if(units.length === first.length && furthest === base.furthest_read_locator &&
-      ceiling === base.knowledge_ceiling_locator && reading === mode(base)) return base;
+      ceiling === base.knowledge_ceiling_locator && reading === mode(base) &&
+      JSON.stringify(unitFurthest) === JSON.stringify(sanitizeUnitFurthest(base.unit_furthest))) return base;
   return {...base, opened_units:units, reading_mode:reading,
-    furthest_read_locator:furthest, knowledge_ceiling_locator:ceiling};
+    furthest_read_locator:furthest, knowledge_ceiling_locator:ceiling,
+    unit_furthest:unitFurthest};
 }
 function loadStore(){
   try{
@@ -128,6 +156,7 @@ function loadStore(){
         furthest_read_locator:locator,
         knowledge_ceiling_locator:locator,
         opened_units:sanitizeOpenedUnits(v.opened_units),
+        unit_furthest:sanitizeUnitFurthest(v.unit_furthest),
         reading_mode:READING_MODES.includes(v.reading_mode)?v.reading_mode:null,
         updatedAt:Number(v.updatedAt)||Date.now()
       };
@@ -140,7 +169,7 @@ function saveStore(store){
 }
 function getProgress(workKey){
   if(!workKey) return null;
-  var s=loadStore(); var w=s.works[workKey]; return w ? {furthest_read_locator:w.furthest_read_locator, knowledge_ceiling_locator:w.knowledge_ceiling_locator, opened_units:(w.opened_units||[]).slice(), reading_mode:w.reading_mode||null, updatedAt:w.updatedAt} : null;
+  var s=loadStore(); var w=s.works[workKey]; return w ? {furthest_read_locator:w.furthest_read_locator, knowledge_ceiling_locator:w.knowledge_ceiling_locator, opened_units:(w.opened_units||[]).slice(), unit_furthest:{...(w.unit_furthest||{})}, reading_mode:w.reading_mode||null, updatedAt:w.updatedAt} : null;
 }
 function advanceProgress(workKey, locator){
   if(!workKey || !locator) return null;
@@ -149,13 +178,25 @@ function advanceProgress(workKey, locator){
   var cur=s.works[workKey]||null;
   var changed=false;
   if(!cur){
-    cur={furthest_read_locator:String(locator), knowledge_ceiling_locator:String(locator), opened_units:[], reading_mode:null, updatedAt:Date.now()};
+    cur={furthest_read_locator:String(locator), knowledge_ceiling_locator:String(locator), opened_units:[], unit_furthest:{}, reading_mode:null, updatedAt:Date.now()};
     s.works[workKey]=cur; changed=true;
   }
   /* 실제로 연 장을 읽은 집합에 기록한다 (furthest 가 뒤로 안 가도 추가). */
   var unit=unitKeyOfLocator(locator);
   if(unit && cur.opened_units.indexOf(unit)<0 && cur.opened_units.length<MAX_OPENED_UNITS){
     cur.opened_units.push(unit); changed=true;
+  }
+  /* 그 장에서 본 자리만 앞으로 옮긴다. 다른 장의 기록은 건드리지 않는다. */
+  if(unit && unitKeyOfLocator(locator)===unit){
+    var furthestMap=sanitizeUnitFurthest(cur.unit_furthest);
+    var there=typeof furthestMap[unit]==='string'?furthestMap[unit]:null;
+    if(!there){
+      if(Object.keys(furthestMap).length<MAX_OPENED_UNITS){
+        furthestMap[unit]=String(locator); cur.unit_furthest=furthestMap; changed=true;
+      }
+    } else if(compareLocators(locator, there)>0){
+      furthestMap[unit]=String(locator); cur.unit_furthest=furthestMap; changed=true;
+    }
   }
   var cmp=compareLocators(locator, cur.furthest_read_locator);
   if(cmp>0){
@@ -223,6 +264,13 @@ window.storyMemorySyncVisibleToProgressV1=syncVisibleToProgress;
 window.storyMemoryLocatorWorkFamilyV1=locatorWorkFamily;
 window.storyMemoryIsLocatorCompatibleWithWorkV1=isLocatorCompatibleWithWork;
 window.storyMemoryUnitKeyOfLocatorV1=unitKeyOfLocator;
+window.storyMemoryGetUnitFurthestV1=function(workKey,unitKey){
+  if(!workKey) return null;
+  var s=loadStore(); var w=s.works[workKey]; if(!w) return null;
+  var map=sanitizeUnitFurthest(w.unit_furthest);
+  if(unitKey) return typeof map[unitKey]==='string'?map[unitKey]:null;
+  return map;
+};
 window.storyMemoryGetOpenedUnitsV1=getOpenedUnits;
 window.storyMemoryGetReadingModeV1=getReadingMode;
 window.storyMemorySetReadingModeV1=setReadingMode;
