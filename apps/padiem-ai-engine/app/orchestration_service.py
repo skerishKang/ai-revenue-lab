@@ -1028,8 +1028,8 @@ class OrchestrationEngineService:
             # beside a listing, #6460), and the plan shape already fixed which
             # scope this run is. Server grants are still intersected on top.
             from kagent.pc_query_adapter import (
-                CHAT_APP_ID, PC_CHAT_REQUEST_SCOPE_TOOLS, PC_NAMES_TOOL_IDS,
-                PC_REQUEST_SCOPE_TOOLS,
+                CHAT_APP_ID, PC_CHAT_REQUEST_SCOPE_TOOLS, PC_CHAT_WRITE_TOOL_IDS,
+                PC_NAMES_TOOL_IDS, PC_REQUEST_SCOPE_TOOLS,
             )
             table = PC_REQUEST_SCOPE_TOOLS
             if app_id == CHAT_APP_ID and pc_gateway is None and shape == (
@@ -1037,7 +1037,12 @@ class OrchestrationEngineService:
                     ("move_file", "claw.pc.move_file"),
                     ("delete_file", "claw.pc.delete_file")):
                 table = PC_CHAT_REQUEST_SCOPE_TOOLS
-            scope_tools = frozenset(table[ceiling])
+            # #10681: the save turn's admitted scope carries the range read, but
+            # the ceiling handed to the driver stays what it was. The range read
+            # still opens only with the same read grant as read_file.
+            scope_tools = (PC_CHAT_WRITE_TOOL_IDS
+                           if table is PC_CHAT_REQUEST_SCOPE_TOOLS and ceiling == "files_write"
+                           else frozenset(table[ceiling]))
             if (app_id == CHAT_APP_ID and pc_gateway is None and declared_plan is None
                     and scope_tools <= PC_NAMES_TOOL_IDS):
                 # The first Chat model took "which drives" for "what is in this drive", or the
