@@ -84,6 +84,9 @@ def test_a_file_the_helper_fetched_is_sent_as_it_was_before(case):
     assert (dispatch.kind, outcome.termination, outcome.exit_code, outcome.content_is_image) == (
         expected["kind"], expected["termination"], expected["exit_code"], expected["image"])
     assert hashlib.sha256(outcome.body).hexdigest() == expected["body_sha256"]
+    if case["name"] == "read-cp949":
+        # #10681: a Notepad cp949 file is read as Korean, not refused as binary.
+        assert outcome.body.decode("utf-8").strip() == "홍길동 계정의 한글 폴더"
     if expected["payload_sha256"] is not None:
         payload = json.dumps(result_payload(dispatch, outcome), sort_keys=True, separators=(",", ":")).encode()
         assert hashlib.sha256(payload).hexdigest() == expected["payload_sha256"]
