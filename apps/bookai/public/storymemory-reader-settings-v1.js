@@ -64,6 +64,9 @@
     }
   }catch(_){}
   function apply(){
+    /* #10601 글자 크기·줄 간격이 바뀌어 본문 배치가 달라지면, 바뀌기 전 맨 위 절로 다시 맞춘다. */
+    var runtime=window.StoryMemoryReaderViewRuntimeV1;
+    var keepAnchor=runtime&&typeof runtime.flowAnchorBeforeLayoutChange==='function'?runtime.flowAnchorBeforeLayoutChange():null;
     var root=document.documentElement,body=document.body;
     root.style.setProperty('--font-bible',FONTS[state.font]);
     if(state.font==='serif'&&!document.getElementById('sm-serif-font-link')){
@@ -85,6 +88,7 @@
     var paper=PAPERS[state.theme];
     if(paper)root.style.setProperty('--reader-paper',paper);
     else root.style.removeProperty('--reader-paper');
+    if(keepAnchor&&typeof runtime.flowReanchorAfterLayoutChange==='function')runtime.flowReanchorAfterLayoutChange(keepAnchor);
     syncPanel();
   }
   function segRow(label,field){

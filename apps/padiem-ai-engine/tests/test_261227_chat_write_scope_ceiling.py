@@ -72,7 +72,7 @@ def test_chat_write_claim_names_the_read_ops_it_was_admitted_for():
     driver._admit_request_scope({})
     claim = driver.scope_state["claim"]
     assert claim["admitted"] == "files_write"
-    assert set(claim["ops"]) == {"list", "read", "search_name", "write", "move", "delete", "mkdir"}
+    assert set(claim["ops"]) == {"list", "read", "read_chunk", "search_name", "write", "move", "delete", "mkdir"}
     # Without the read grants the same declaration admits the write ops only.
     write_only = SimpleNamespace(
         app_id="padiem-chat",

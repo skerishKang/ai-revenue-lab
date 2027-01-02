@@ -42,7 +42,9 @@ import re
 import time
 from typing import Any, Awaitable, Callable, Mapping
 
-from padiem_ai_core._pc_core_invoke import pc_core_log, pc_core_stage
+from padiem_ai_core._pc_core_invoke import (
+    pc_core_log, pc_core_stage, pc_refusal_log, pc_step_admitted,
+)
 from padiem_ai_core.agent_definition import AgentExecutionBudget, BoundedAgentDefinition
 from padiem_ai_core.agent_profile_adapter import (
     CompiledAgentProfile,
@@ -250,9 +252,12 @@ PC_NAMES_TOOL_IDS = PC_REQUEST_SCOPE_TOOLS["files_list"] | PC_REQUEST_SCOPE_TOOL
 PC_CHAT_WRITE_TOOL_IDS = PC_FILE_WRITE_TOOL_IDS | frozenset({
     PC_LIST_FILES_TOOL_ID, PC_READ_FILE_TOOL_ID, PC_SEARCH_FILES_TOOL_ID,
 })
+#: #10681: a Chat save turn that may read a file may read it in ranges too — the
+#: admitted write scope carries the range read, while the ceiling the Chat turn
+#: hands in (PC_CHAT_WRITE_TOOL_IDS) stays what it was.
 PC_CHAT_REQUEST_SCOPE_TOOLS = {
     **PC_REQUEST_SCOPE_TOOLS,
-    "files_write": PC_CHAT_WRITE_TOOL_IDS,
+    "files_write": PC_CHAT_WRITE_TOOL_IDS | frozenset({PC_READ_CHUNK_TOOL_ID}),
 }
 #: A read-scoped run whose step asked to change a file changed nothing: the
 #: owner's request was not a permission refusal, it just needs saying again.
@@ -1007,6 +1012,13 @@ class StructuredPCQueryStepDriver:
         # read grant independently of that plan's narrower list of tools.
         if PC_READ_FILE_TOOL_ID not in grants:
             self._allowed_tool_ids -= {PC_READ_CHUNK_TOOL_ID}
+        # #10681: reading a file in ranges rides the same read grant as reading it
+        # whole. A Chat save turn that already allows the whole-file read allows
+        # the range read too, under the same folder and file checks; nothing else
+        # opens with it.
+        if (PC_READ_FILE_TOOL_ID in self._allowed_tool_ids
+                and PC_READ_CHUNK_TOOL_ID in grants):
+            self._allowed_tool_ids |= {PC_READ_CHUNK_TOOL_ID}
         existing = self.scope_state.get("claim")
         if isinstance(existing, dict):
             self._allowed_tool_ids &= self._admitted_tool_ids(existing.get("admitted"))
@@ -1107,12 +1119,14 @@ class StructuredPCQueryStepDriver:
                         "output": result.output_copy()} for result in resolved]
         decision = await self._select_step(context=context, compiled_profile=compiled_profile,
                                            observations=tuple(observations))
+        pc_step_admitted("none", len(observations) + 1)
         if self._request_scope_enabled:
             first = "claim" not in self.scope_state
             self._admit_request_scope(decision if isinstance(decision, Mapping) else {})
             claim = self.scope_state["claim"]
             if first:
                 await self._record_admitted_scope()
+            pc_step_admitted(claim.get("admitted"), len(observations) + 1)
             if self._needs_write_run(decision, observations):
                 # The frozen scope stays as it is: this run ends unchanged and only says so.
                 return self._finish(PC_WRITE_SCOPE_MISMATCH_ANSWER, "forbidden")
@@ -1122,6 +1136,7 @@ class StructuredPCQueryStepDriver:
                     raise PCQueryStepError("request scope is missing", detail="tool_scope_denied")
                 return self._decision(decision, observations)
             except PCQueryStepError as refused:
+                self._log_refused(decision, refused)
                 # A narrowed permission is an observation to the same run, not
                 # an HTTP 400. One recovery decision cannot widen the fixed run.
                 observation = {"event": "pc_scope_denied", "pc_scope": dict(claim),
@@ -1144,6 +1159,7 @@ class StructuredPCQueryStepDriver:
                                 PC_WORK_FAILURE_ANSWERS["step_invalid"], "failed", "step_invalid")
                     return step
                 except PCQueryStepError as exc:
+                    self._log_refused(repaired, exc)
                     if observations and callable(self._checkpoint_answer):
                         return self._finish(self._checkpoint_answer(
                             observations, reason="model_step_invalid"), "completed")
@@ -1153,11 +1169,17 @@ class StructuredPCQueryStepDriver:
                         PC_WORK_FAILURE_ANSWERS["step_invalid"], "failed", "step_invalid")
         try:
             return self._decision(decision, observations)
-        except PCQueryStepError:
+        except PCQueryStepError as exc:
+            self._log_refused(decision, exc)
             if observations and callable(self._checkpoint_answer):
                 return self._finish(self._checkpoint_answer(
                     observations, reason="model_step_invalid"), "completed")
             raise
+
+    def _log_refused(self, decision: Any, refused: PCQueryStepError) -> None:
+        tool_id = decision.get("tool_id") if isinstance(decision, Mapping) else None
+        pc_refusal_log(tool_id, "tool_scope_denied" if refused.out_of_scope
+                       else refused.code or "step_invalid")
 
     def _decision(self, decision, observations) -> AgentStepDecision:
         if not isinstance(decision, Mapping):

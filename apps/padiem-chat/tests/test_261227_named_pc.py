@@ -9,7 +9,7 @@ import asyncio
 import pytest
 
 from _support import engine_over_loopback as loopback
-from _support.pc_change_rig import BEFORE, CHANGES, Changing, DESK, DONE, LAPTOP, step
+from _support.pc_change_rig import BEFORE, CHANGES, Changing, DESK, DONE, LAPTOP, step, asked_then_yes
 from _support.pc_choice_rig import THIRD
 from _support.pc_owner_crosscheck import verified_4139_owner  # noqa: F401
 from app.chat_pc_choice import PROMPTS
@@ -35,7 +35,7 @@ class Home(Changing):
         asked = "\n        return SimpleNamespace(answer=json.dumps(steps.pop(0), ensure_ascii=False))"
         assert asked in loopback.ENGINE_PROCESS or _OBEYS in loopback.ENGINE_PROCESS
         monkeypatch.setattr(loopback, "ENGINE_PROCESS", loopback.ENGINE_PROCESS.replace(asked, _OBEYS))
-        super().__init__(monkeypatch, tmp_path, change, steps or [step(change), step(change), *[DONE] * 4])
+        super().__init__(monkeypatch, tmp_path, change, steps or asked_then_yes(change))
         links = self.chat.state.pc_device_pairing_store.links
         links.append({**links[-1], "mesh_node_id": THIRD, "link_id": "link-third", "label": "OLD-03"})
         self.presence.on.add(THIRD)
