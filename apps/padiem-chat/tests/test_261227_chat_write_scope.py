@@ -148,7 +148,7 @@ def test_chat_signed_claim_and_pre_dispatch_verifier_agree():
         PC_CHAT_WRITE_TOOL_IDS, StructuredPCQueryStepDriver, pc_query_authorization,
     )
 
-    chat_ops = ["list", "read", "search_name", "write", "move", "delete", "mkdir"]
+    chat_ops = ["list", "read", "read_chunk", "search_name", "write", "move", "delete", "mkdir"]
     claim = _claim(chat_ops)
     parsed, error = routes._engine_pc_scope_claim(
         _claim_request(claim), b'{"mode":"context"}', product="chat")
@@ -166,7 +166,7 @@ def test_chat_signed_claim_and_pre_dispatch_verifier_agree():
         _claim_request(engine_claim), b'{"mode":"context"}', product="chat")
     assert error is None and parsed == engine_claim
     # PC로 보내기 직전의 확인도 같은 답을 내야 한다.
-    for op in ("list", "read", "search_name", "write", "move", "delete", "mkdir"):
+    for op in ("list", "read", "read_chunk", "search_name", "write", "move", "delete", "mkdir"):
         assert op in parsed["ops"]
     # 다른 제품의 쓰기 범위에는 읽기·목록이 그대로 막힌다.
     claw = _claim(["write", "move", "delete", "mkdir"], product="claw")
