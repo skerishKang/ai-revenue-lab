@@ -11,7 +11,7 @@ import threading
 
 import pytest
 
-import test_270102_together_practice as practice
+from _support import together_pc as practice
 
 pytestmark = pytest.mark.no_model
 REQUEST = "이 폴더의 파일을 종류별 폴더로 나눠 줘"
