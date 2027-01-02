@@ -85,6 +85,7 @@ from kagent.pc_query_adapter import (
 )
 
 from app.pc_read_coverage import SHORTENED_NOTE, coverage_note, unfinished_observation, unread
+from app.pc_plan_collect import PLAN_GUIDE, PcPlanCollectMixin, PlanCard
 from app.pc_plan_continuation import PcPlanContinuationMixin
 from app.pc_write_run import (
     GUIDE as WRITE_RUN_GUIDE, NOTHING_CHANGED, WRITE_RUN, changes_in, member_may_want_change, needs_write_run,
@@ -344,7 +345,7 @@ _PC_MUTATION_NAMES = {
 }
 
 
-class ActionGuardedPCQueryStepDriver(PcPlanContinuationMixin, StructuredPCQueryStepDriver):
+class ActionGuardedPCQueryStepDriver(PcPlanCollectMixin, PcPlanContinuationMixin, StructuredPCQueryStepDriver):
     """Check user evidence at the common PC invocation boundary.
 
     Both declared-plan and native-tool turns reach this driver, including the
@@ -582,6 +583,8 @@ class ActionGuardedPCQueryStepDriver(PcPlanContinuationMixin, StructuredPCQueryS
         from app.pc_browser_execution import browser_pending_question, browser_step_question
         from kagent.pc_browser_tools import BROWSER_TOOL_IDS
 
+        if isinstance(decision, PlanCard):
+            return self._finish(decision["answer"], decision["outcome"])
         gateway = getattr(self, "_pc_gateway", None)
         pending = browser_pending_question(observations)
         if pending:
@@ -633,6 +636,8 @@ class ActionGuardedPCQueryStepDriver(PcPlanContinuationMixin, StructuredPCQueryS
             return self._complete_pc_answer(
                 selected.answer, observations,
                 needs_info=decision.get("needs_info") is True)
+        if self._plan_approved(invocation):
+            return selected
         harness = getattr(self, "_action_harness", None)
         if harness is None:
             # Missing provenance never treats flattened model context as a
@@ -941,6 +946,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
                 "or check a PC. An earlier answer that said so, or that this was not permitted, is not "
                 "today's state; call the tool. "
             )
+        if driver.collects_plan():
+            scope_instruction += PLAN_GUIDE
         if driver.may_need_write_run():
             scope_instruction += WRITE_RUN_GUIDE
         prompt_prefix = (
@@ -1154,6 +1161,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
         answer_presenter=plain_user_answer,
         checkpoint_answer=checkpoint_answer,
     )
+    driver.plan_secret = secret if isinstance(secret, str) and len(secret) >= 32 else None  # tier-limit-keep: 1 짧은 키로는 계획에 서명하지 않음
     driver.configure_messages = lambda messages: compactor.configure_messages(messages)
     driver.prepare_native_messages = prepare_native_messages
     driver.get_compaction_context = lambda: compactor

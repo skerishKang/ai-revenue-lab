@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-from _support.pc_change_rig import BEFORE, CHANGES, Changing, DESK, DONE, FILE, LAPTOP, OTHER, step
+from _support.pc_change_rig import BEFORE, CHANGES, Changing, DESK, DONE, FILE, LAPTOP, OTHER, step, asked_then_yes
 from _support.pc_owner_crosscheck import verified_4139_owner  # noqa: F401
 from app.pc_yes_answer import change_tool, without_consent
 
@@ -20,7 +20,7 @@ UNTOUCHED = {"메모.txt": BEFORE}
 
 def play(monkeypatch, tmp_path, change, scene, *, steps=None):
     """회원이 부탁하고 서버가 물은 다음 ``scene(pc, 대화)``을 한다."""
-    pc = Changing(monkeypatch, tmp_path, change, steps or [step(change), step(change), *[DONE] * 4])
+    pc = Changing(monkeypatch, tmp_path, change, steps or asked_then_yes(change))
 
     async def go():
         async with pc.running():
