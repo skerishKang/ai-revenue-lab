@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from kagent.pc_query_adapter import (
-    PC_CHAT_WRITE_TOOL_IDS, PC_READ_CHUNK_TOOL_ID, PC_READ_FILE_TOOL_ID, PC_SEARCH_CONTENT_TOOL_ID,
+    PC_CHAT_WRITE_TOOL_IDS, PC_READ_FILE_TOOL_ID, PC_SEARCH_CONTENT_TOOL_ID,
     StructuredPCQueryStepDriver, pc_query_authorization,
 )
 from padiem_ai_core._pc_core_invoke import pc_refusal_log, pc_step_admitted
@@ -41,9 +41,15 @@ def _run(decision, capsys):
     return [line for line in capsys.readouterr().out.splitlines() if line.startswith("pc_tool_refused ")]
 
 
-@pytest.mark.parametrize("tool_id", [PC_READ_CHUNK_TOOL_ID, PC_SEARCH_CONTENT_TOOL_ID])
-def test_a_read_outside_the_write_turn_names_the_tool_and_the_step(tool_id, capsys):
-    lines = _run({"action": "tool", "tool_id": tool_id, "arguments": {"path": SECRET_PATH}}, capsys)
+@pytest.mark.parametrize("tool_id,arguments", [
+    (PC_SEARCH_CONTENT_TOOL_ID, {"path": SECRET_PATH}),
+    # #10681: the range read opens in the save turn with the read grant, so the
+    # outside-the-write-turn example is a background job whose operation is a
+    # read the admitted write scope still does not carry.
+    ("claw.pc.start_job", {"operation": {"op": "search_content", "query": "견적", "path": SECRET_PATH}}),
+])
+def test_a_read_outside_the_write_turn_names_the_tool_and_the_step(tool_id, arguments, capsys):
+    lines = _run({"action": "tool", "tool_id": tool_id, "arguments": arguments}, capsys)
     assert lines == [f"pc_tool_refused tool={tool_id} code=tool_scope_denied admitted=files_write step=1"]
 
 

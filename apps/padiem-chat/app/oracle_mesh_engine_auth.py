@@ -91,6 +91,7 @@ _ENGINE_PC_FILES_SCOPE_OPS = {
 #: other products keep the table above.
 _ENGINE_PC_CHAT_WRITE_OPS = [
     "write", "edit", "move", "delete", "mkdir", "list", "read", "search_name",
+    "read_chunk",
 ]
 
 
