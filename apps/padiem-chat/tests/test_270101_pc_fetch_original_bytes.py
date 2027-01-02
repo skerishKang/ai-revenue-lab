@@ -187,6 +187,10 @@ def test_ai_read_of_non_original_files_is_unchanged():
         outcome = executor._shape_read(dispatch, raw, 0.0)
         if name == "사진.jpg":
             assert outcome.exit_code == 0
+        elif name == "메모.txt":
+            # cp949 메모장 글은 원래 내용 그대로 UTF-8로 읽힌다.
+            assert outcome.exit_code == 0
+            assert outcome.body == raw.decode("cp949").encode("utf-8")
         else:
             assert outcome.exit_code == 1 and outcome.body == expected_marker, name
 
