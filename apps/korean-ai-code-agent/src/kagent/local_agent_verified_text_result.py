@@ -161,8 +161,25 @@ def decode_bounded_utf8_content(
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        raise VerifiedTextResultRefused("verified file text is not UTF-8") from None
+        # A Notepad file from the cp949 days is text too: read it as cp949 and
+        # hand the model correct Korean. Real binary bytes keep the refusal.
+        legacy = _cp949_text(raw)
+        if legacy is None:
+            raise VerifiedTextResultRefused("verified file text is not UTF-8") from None
+        text = legacy
     return bounded_utf8_text(text, None)
+
+
+def _cp949_text(raw: bytes) -> str | None:
+    if not raw or b"\x00" in raw:
+        return None
+    try:
+        text = raw.decode("cp949")
+    except UnicodeDecodeError:
+        return None
+    if any(ord(ch) < 32 and ch not in "\n\r\t" for ch in text):
+        return None
+    return text
 
 
 @dataclass(frozen=True, slots=True)

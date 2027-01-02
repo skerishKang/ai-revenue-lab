@@ -186,6 +186,23 @@ class ReadShape:
     facts: dict[str, Any] = field(default_factory=dict)
 
 
+def _cp949_text(raw: bytes) -> str | None:
+    """Text that is not UTF-8 but is Korean cp949, read as cp949.
+
+    A Notepad file from before UTF-8 defaults is cp949. Bytes that carry a NUL or
+    a control character are not text and keep the binary refusal.
+    """
+    if not raw or b"\x00" in raw:
+        return None
+    try:
+        text = raw.decode("cp949")
+    except UnicodeDecodeError:
+        return None
+    if any(ord(ch) < 32 and ch not in "\n\r\t" for ch in text):
+        return None
+    return text
+
+
 def read_shape(raw: bytes, *, preview: Callable[[], bytes | None] | None = None,
                original: bool = False) -> ReadShape:
     """Text, a picture, or a refused binary, whoever read the bytes.
@@ -217,6 +234,11 @@ def read_shape(raw: bytes, *, preview: Callable[[], bytes | None] | None = None,
             return ReadShape(0, original_for_transport(raw), False, "read_ok_original",
                              {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
         if mime is None:
+            legacy = _cp949_text(raw)
+            if legacy is not None:
+                body = legacy.encode("utf-8")
+                return ReadShape(0, body, False, "read_ok_text",
+                                 {"encoding": "cp949", "bytes": len(raw)})
             return ReadShape(1, PC_FILE_BINARY_NOT_SUPPORTED_MARKER.encode("utf-8"), None,
                              "read_failed", {"error": "binary_not_supported"})
         wire_bytes, wire_mime = image_for_transport(raw, mime)
