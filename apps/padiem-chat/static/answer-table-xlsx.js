@@ -36,7 +36,10 @@
     const conversationId = window.PadiemChatConversationState?.getConversationId?.();
     const messageNumber = messageNumberFor(article);
     if (!conversationId || messageNumber < 1) return;
-    article.querySelectorAll(".rich-table-block").forEach((block, tableIndex) => {
+    // #10681: answers carrying an a2ui card put their table in .a2ui-table-block;
+    // its CSV button sits in the same .rich-table-actions row. Both kinds are
+    // counted in one order, the same order the server reads the stored answer.
+    article.querySelectorAll(".rich-table-block, .a2ui-table-block").forEach((block, tableIndex) => {
       const actions = block.querySelector(".rich-table-actions");
       if (!actions || actions.querySelector(".rich-table-xlsx-download")) return;
       const button = document.createElement("button");
