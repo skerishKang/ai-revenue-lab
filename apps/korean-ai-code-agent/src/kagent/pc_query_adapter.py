@@ -252,9 +252,12 @@ PC_NAMES_TOOL_IDS = PC_REQUEST_SCOPE_TOOLS["files_list"] | PC_REQUEST_SCOPE_TOOL
 PC_CHAT_WRITE_TOOL_IDS = PC_FILE_WRITE_TOOL_IDS | frozenset({
     PC_LIST_FILES_TOOL_ID, PC_READ_FILE_TOOL_ID, PC_SEARCH_FILES_TOOL_ID,
 })
+#: #10681: a Chat save turn that may read a file may read it in ranges too — the
+#: admitted write scope carries the range read, while the ceiling the Chat turn
+#: hands in (PC_CHAT_WRITE_TOOL_IDS) stays what it was.
 PC_CHAT_REQUEST_SCOPE_TOOLS = {
     **PC_REQUEST_SCOPE_TOOLS,
-    "files_write": PC_CHAT_WRITE_TOOL_IDS,
+    "files_write": PC_CHAT_WRITE_TOOL_IDS | frozenset({PC_READ_CHUNK_TOOL_ID}),
 }
 #: A read-scoped run whose step asked to change a file changed nothing: the
 #: owner's request was not a permission refusal, it just needs saying again.
@@ -1009,6 +1012,13 @@ class StructuredPCQueryStepDriver:
         # read grant independently of that plan's narrower list of tools.
         if PC_READ_FILE_TOOL_ID not in grants:
             self._allowed_tool_ids -= {PC_READ_CHUNK_TOOL_ID}
+        # #10681: reading a file in ranges rides the same read grant as reading it
+        # whole. A Chat save turn that already allows the whole-file read allows
+        # the range read too, under the same folder and file checks; nothing else
+        # opens with it.
+        if (PC_READ_FILE_TOOL_ID in self._allowed_tool_ids
+                and PC_READ_CHUNK_TOOL_ID in grants):
+            self._allowed_tool_ids |= {PC_READ_CHUNK_TOOL_ID}
         existing = self.scope_state.get("claim")
         if isinstance(existing, dict):
             self._allowed_tool_ids &= self._admitted_tool_ids(existing.get("admitted"))
