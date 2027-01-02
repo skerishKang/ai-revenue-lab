@@ -517,6 +517,7 @@ async function runCase(t, srv, item, index) {
     await enterFlow(src, book);
     await scrollFlowTo(src, item.ratio);
     row.saved = await topVerse(src);
+    row.savedChars = await topCharPosition(src);
     row.savedRatio = await readerRatio(src);
     const record = await resumeRecord(src, book);
     row.savedLocator = record ? record.canonicalLocator : '';
@@ -535,6 +536,7 @@ async function runCase(t, srv, item, index) {
     row.continueLabel = await openByContinueButton(dst, book);
     row.afterMode = await dst.p.evaluate(() => readerViewMode);
     row.opened = await topVerse(dst);
+    row.openedChars = await topCharPosition(dst);
     row.afterRatio = await readerRatio(dst);
     const after = await resumeRecord(dst, book);
     row.afterLocator = after ? after.canonicalLocator : '';
@@ -785,10 +787,10 @@ test('#10601 (가4) 긴 문단 중간에서 저장하고 다른 기기에서 열
     if (!judged.ok) wrong.push(dir);
   }
   console.log('#10601 문단 중간 표');
-  console.log('방향 | 문단 | 저장 위치 | 연 위치 | 차이 | 결과');
-  for (const line of lines) console.log(line);
-  console.log(`#10601 문단 중간 어긋남 ${wrong.length} / ${lines.length}`);
-  assert.equal(wrong.length, 0, `기대값: 문단 안 위치 차이 0.15 이하 (어긋남 ${wrong.length})\n${lines.join('\n')}`);
+  console.log('방향 | 문단 | 조각 | 글자 위치 | 차이 | 기준 | 결과');
+  for (const line of rowsChars) console.log(line);
+  console.log(`#10601 문단 중간 어긋남 ${wrong.length} / ${rowsChars.length}`);
+  assert.equal(wrong.length, 0, `기대값: 문단 안 글자 위치 차이가 기준 이하 (어긋남 ${wrong.length} / ${rowsChars.length})`);
 });
 
 /* ---------- (가7) 여러 조각으로 나뉜 긴 문단 ---------- */
