@@ -74,9 +74,19 @@ async function openGenesis(ctx) {
   await p.waitForTimeout(700);
 }
 
+async function closeAiPanel(ctx) {
+  const { p } = ctx;
+  if (!(await p.evaluate(() => document.body.classList.contains('ai-open')))) return;
+  await p.locator('.ai-panel .sheet-close').click();
+  await p.waitForFunction(() => !document.body.classList.contains('ai-open'), null, { timeout: 15000 });
+  await p.waitForTimeout(200);
+}
+
 async function openSettings(ctx) {
   const { p } = ctx;
   if (await p.evaluate(() => document.body.classList.contains('smr-open'))) return;
+  /* AI 패널이 열려 있으면 읽기 도구 단추를 가린다. 먼저 닫는다. */
+  await closeAiPanel(ctx);
   await p.locator('#smalOverflowBtn').click();
   await p.waitForTimeout(150);
   await p.locator('.srsg-btn').click();
