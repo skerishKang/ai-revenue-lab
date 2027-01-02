@@ -174,7 +174,8 @@ async function backToGenesis(ctx, mode) {
 async function turnPage(ctx, mode) {
   const { p } = ctx;
   if (mode === 'page') {
-    await p.locator('#pageTurnNext').click();
+    /* AI 패널이 열려 있으면 단추를 가리므로 화면의 다음 쪽 단추를 그대로 누른다. */
+    await p.$eval('#pageTurnNext', (el) => el.click());
   } else {
     await p.evaluate(() => {
       const inner = document.querySelector('.paper-inner');
