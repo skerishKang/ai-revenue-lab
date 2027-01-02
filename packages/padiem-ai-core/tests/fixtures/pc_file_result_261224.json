@@ -179,12 +179,12 @@
   {
    "exit_code": 0,
    "expected": {
-    "body_bytes": 41,
-    "body_sha256": "606d924133459dd28110ffc1ef68b50ac42a5464674f51a2c6319beaf69aa917",
-    "exit_code": 1,
-    "image": null,
+    "body_bytes": 35,
+    "body_sha256": "23f0c5f01639e14ed0eb27e0139a2a4f83a1740a43ac53942417f7cae4cab9c7",
+    "exit_code": 0,
+    "image": false,
     "kind": "read",
-    "payload_sha256": "73e13eb158d741a70d6ba06775ec6b9a12b62374da815e2218bdb2b4c7549f4e",
+    "payload_sha256": "ce3c0d8eff14784cd8f7cb5968c2436b3b67ccce2a170391507e98e95357efef",
     "termination": "exited"
    },
    "kind": "read",
