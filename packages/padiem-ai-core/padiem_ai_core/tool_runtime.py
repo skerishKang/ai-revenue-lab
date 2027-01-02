@@ -10,7 +10,7 @@ import time
 from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
-from ._pc_core_invoke import pc_core_log, pc_core_stage
+from ._pc_core_invoke import pc_core_log, pc_core_stage, pc_refusal_log
 from .contracts import (
     AgentProfile,
     ApprovalPolicy,
@@ -487,6 +487,8 @@ class ToolRuntime:
         error_class: ErrorClass,
         duration_ms: int | None = None,
     ) -> ToolRuntimeError:
+        if tool_id.startswith("claw.pc.") and status in (RunStatus.POLICY_BLOCKED, RunStatus.REJECTED):
+            pc_refusal_log(tool_id, code)
         return ToolRuntimeError(
             code,
             message,

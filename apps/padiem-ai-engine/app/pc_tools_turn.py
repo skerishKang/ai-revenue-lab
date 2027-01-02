@@ -14,6 +14,7 @@ import json
 import logging
 import uuid
 
+from padiem_ai_core._pc_core_invoke import pc_refusal_log
 from padiem_ai_core.agent_execution_bridge import AgentPlanExecutor
 from padiem_ai_core.execution_runtime import ExecutionResult, ExecutionRuntimeError
 from padiem_ai_core.orchestration import OrchestrationError
@@ -237,11 +238,16 @@ def definitions(context):
     return existing + _remote_definitions(context) + _browser_definitions(context)
 
 
+def _log_not_offered(context, tool_id):
+    pc_refusal_log(tool_id, "pc_tool_scope_denied", admitted=",".join(context["allowed_scopes"]))
+
+
 def _native_remote_scope(context, tool_id, arguments):
     from kagent.pc_remote_tools import remote_requested_scope
     if tool_id in {"claw.pc.start_job", "claw.pc.batch"}:
         scope = remote_requested_scope(tool_id, arguments)
         if scope is None or scope not in _base_tool_names(context):
+            _log_not_offered(context, tool_id)
             raise OrchestrationError("pc_tool_scope_denied", "The requested PC scope was not offered.")
         return scope
     # Handle/job retrieval grants no new file authority. Reuse a supplied
@@ -455,6 +461,9 @@ class PcToolsTurnRuntime:
             raise OrchestrationError("pc_tool_call_invalid", "A single complete PC tool call is required.")
         call = calls[0]
         if call.name not in tool_names(self.context):
+            _log_not_offered(self.context, "claw.pc." + {
+                "files": "read_file", "files_list": "list_files", "files_write": "write_file",
+            }.get(call.name, str(call.name)))
             raise OrchestrationError("pc_tool_scope_denied", "The requested PC scope was not offered.")
         raw_args = getattr(call, "arguments", None)
         # Only the no-argument tool accepts absent/empty arguments. Never turn
